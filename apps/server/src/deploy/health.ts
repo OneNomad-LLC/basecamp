@@ -1,4 +1,5 @@
 import { request } from "node:http";
+import { sleep } from "../sleep.ts";
 import type { HealthCheckResult } from "./diagnose.ts";
 
 // Defaults, and why:
@@ -66,13 +67,6 @@ async function tryOnce(url: string, timeoutMs: number, signal: AbortSignal | und
     return name === "TimeoutError" || name === "AbortError" ? "timeout" : "refused";
   }
 }
-
-const sleep = (ms: number, signal?: AbortSignal) =>
-  new Promise<void>((resolve) => {
-    const timer = setTimeout(done, ms);
-    function done() { clearTimeout(timer); signal?.removeEventListener("abort", done); resolve(); }
-    signal?.addEventListener("abort", done, { once: true });
-  });
 
 /**
  * Ask the app's health URL until it answers 2xx or 3xx, the start-up allowance runs out, the container

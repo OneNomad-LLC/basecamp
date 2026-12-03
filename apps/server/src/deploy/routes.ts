@@ -5,11 +5,10 @@ import { inspectContainer } from "../docker/containers.ts";
 import { listRoutes, removeRoute, setRoute, type CaddyOptions } from "../proxy/caddy.ts";
 import { settingsOf } from "./facts.ts";
 import { containerName } from "./names.ts";
+import { RETIRED } from "./statuses.ts";
 
 // Routes are written by the deploy job's switch and by nothing else. A route is only useful while its deployment
 // is serving or about to serve; these helpers look at what a route points at and repair it.
-
-const RETIRED = ["superseded", "failed", "cancelled"] as const;
 
 /** Passed in so this file does not import the deploy job (which imports this one). */
 export interface RouteOps {

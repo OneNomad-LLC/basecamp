@@ -3,6 +3,8 @@ import type { DeploymentStatus } from "@nomad-deploy/schema/entities/deployment"
 import { ApiException, apiError } from "@nomad-deploy/schema/errors";
 import { routes } from "@nomad-deploy/schema/routes/registry";
 import { containerName } from "../deploy/names.ts";
+import { isFinal } from "../deploy/statuses.ts";
+import { sleep } from "../sleep.ts";
 import type { DbOrTx } from "../db/client.ts";
 import { deployment } from "../db/schema.ts";
 import { inspectContainer } from "../docker/containers.ts";
@@ -16,20 +18,12 @@ const POLL_MS = 400;
 const CLOSE_GRACE_MS = 1500;
 const RUNTIME_TAIL = 200;
 
-const FINAL: readonly DeploymentStatus[] = ["live", "failed", "cancelled", "superseded"];
 /** The contract's `end` reasons: a deployment that is or was live finished. */
 const endReason = (s: DeploymentStatus): "finished" | "failed" | "cancelled" => (s === "failed" ? "failed" : s === "cancelled" ? "cancelled" : "finished");
 
 let followers = 0;
 /** Streams that are following something right now. Zero once every client has gone. For tests. */
 export const openLogFollowers = (): number => followers;
-
-const sleep = (ms: number, signal: AbortSignal) =>
-  new Promise<void>((resolve) => {
-    const timer = setTimeout(done, ms);
-    function done() { clearTimeout(timer); signal.removeEventListener("abort", done); resolve(); }
-    signal.addEventListener("abort", done, { once: true });
-  });
 
 const noRunningVersion = () =>
   new ApiException(apiError("conflict", { reason: "no_running_version" }, {
@@ -69,7 +63,7 @@ export default (handle: Registrar) => {
     try {
       // A deployment that already ended has a complete log: close it so the follow below delivers it and returns at once.
       // (A build that failed never reaches the deploy job, so nothing else closes its log.)
-      if (FINAL.includes(dep.status)) await closeLog(target);
+      if (isFinal(dep.status)) await closeLog(target);
       let following = true;
       const follow = followLogs(target, (r) => { s.send("log", toLogLine(r)); }, { ...(since ? { since } : {}), signal: s.signal })
         .finally(() => { following = false; });
@@ -77,7 +71,7 @@ export default (handle: Registrar) => {
         await Promise.race([follow, sleep(POLL_MS, s.signal)]);
         if (!following || s.signal.aborted) break;
         const status = await statusOf();
-        if (status && FINAL.includes(status)) {
+        if (status && isFinal(status)) {
           // The job that ended it normally closes the log a moment later; if it never does, we do.
           await Promise.race([follow, sleep(CLOSE_GRACE_MS, s.signal)]);
           if (following && !s.signal.aborted) await closeLog(target);

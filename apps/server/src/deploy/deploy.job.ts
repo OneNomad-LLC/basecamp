@@ -19,7 +19,9 @@ import { appendLog, closeLog, lastLines, readRuntimeLogs, type LogStep, type Log
 import { reasonOf, type Logger } from "../logger.ts";
 import { autoAddress } from "../proxy/address.ts";
 import { getRoute, removeRoute, setRoute, type Route } from "../proxy/caddy.ts";
+import { sleep } from "../sleep.ts";
 import { containerName } from "./names.ts";
+import { ACTIVE, IN_PROGRESS, RETIRED } from "./statuses.ts";
 import { appOfRoute, reapRoutes, routeBackToLive, type RouteOps } from "./routes.ts";
 import { diagnose, type ContainerFacts, type Diagnosis, type DiagnoseFacts, type HealthCheckFacts } from "./diagnose.ts";
 import { loadBaseFacts, settingsOf, type BaseFacts } from "./facts.ts";
@@ -56,8 +58,6 @@ export const DEFAULT_GRACE_MS = 30_000;
 /** `docker stop` waits this long for the app to exit on SIGTERM before it is killed. */
 export const DEFAULT_STOP_TIMEOUT_SECONDS = 10;
 const RUNTIME_TAIL = 20;
-const ACTIVE = ["starting", "checking"] as const;
-const RETIRED = ["superseded", "failed", "cancelled"] as const;
 
 export interface DeployContext {
   db: Db;
@@ -105,17 +105,32 @@ export async function routeHostname(db: DbOrTx, d: { appId: string; environmentI
   return autoAddress({ appSlug: row.appSlug, projectSlug: row.projectSlug, serverIp: row.serverIp, ...(row.kind === "preview" && row.branch ? { previewBranch: row.branch } : {}) });
 }
 
+/** What a test may change about a deploy or rollback: timings. A server never sets it. */
+export type DeployTuning = Partial<Pick<DeployContext, "graceMs" | "stopTimeoutSeconds" | "health" | "probe" | "retention">> & {
+  /** Longest a rollback request waits for the outcome. */
+  waitMs?: number;
+};
+
+/**
+ * The one place a deploy context is made, for the deploy job and for a rollback, so both get the same logger, network,
+ * proxy addresses and reach. (They were made twice, and the rollback's copy had no logger: its clean-up errors were dropped.)
+ */
+export function deployContextFor(deps: Pick<Deps, "db" | "log"> & { deployTuning?: DeployTuning; config: Pick<Deps["config"], "dataDir" | "caddyAdminUrl" | "caddyHttpUrl" | "appsNetwork"> }): DeployContext & { waitMs?: number } {
+  return {
+    db: deps.db, dataDir: deps.config.dataDir, caddyAdminUrl: deps.config.caddyAdminUrl, caddyHttpUrl: deps.config.caddyHttpUrl ?? null,
+    appsNetwork: deps.config.appsNetwork ?? DEFAULT_APPS_NETWORK, reach: defaultReach(),
+    ...(deps.log ? { log: deps.log } : {}),
+    ...deps.deployTuning,
+  };
+}
+
 /**
  * `*.job.ts` convention: the default export receives the server deps and registers the handler. It also finishes what a
  * dead process left behind. The returned promise settles when that is done: `loadJobFiles` awaits it and the worker
  * starts after, so no job is claimed while recovery is still deciding which deployments are stuck.
  */
-export default async function registerDeployJob(deps: Pick<Deps, "db" | "log"> & { config: Pick<Deps["config"], "dataDir" | "caddyAdminUrl" | "caddyHttpUrl" | "appsNetwork"> }): Promise<void> {
-  const ctx: DeployContext = {
-    db: deps.db, dataDir: deps.config.dataDir, caddyAdminUrl: deps.config.caddyAdminUrl,
-    appsNetwork: deps.config.appsNetwork ?? DEFAULT_APPS_NETWORK, reach: defaultReach(), caddyHttpUrl: deps.config.caddyHttpUrl ?? null,
-    ...(deps.log ? { log: deps.log } : {}),
-  };
+export default async function registerDeployJob(deps: Pick<Deps, "db" | "log"> & { deployTuning?: DeployTuning; config: Pick<Deps["config"], "dataDir" | "caddyAdminUrl" | "caddyHttpUrl" | "appsNetwork"> }): Promise<void> {
+  const ctx = deployContextFor(deps);
   registerHandler(DEPLOY_JOB_TYPE, (j, signal) => runDeploy(ctx, j, signal));
   // A failure here must not stop the server; the next start tries again.
   await recoverInterruptedWork(ctx).catch((e) => ctx.log?.error({ reason: reasonOf(e) }, "Recovering interrupted deployments at start-up failed; the next start tries again."));
@@ -191,14 +206,6 @@ function patchStep(steps: DeploymentStep[], name: DeploymentStepName, status: De
 /** Old containers are retired after the new version is live, so a failure here changes nothing for the deployment: say so in the log. */
 function warnCleanup(ctx: Pick<DeployContext, "log">, e: unknown, deploymentId?: string): void {
   ctx.log?.warn({ ...(deploymentId ? { deploymentId } : {}), reason: reasonOf(e) }, "Old containers could not be removed; they are removed after the next deploy of this app or the next server start.");
-}
-
-function sleep(ms: number, signal?: AbortSignal): Promise<void> {
-  return new Promise((resolve) => {
-    const timer = setTimeout(done, ms);
-    function done() { clearTimeout(timer); signal?.removeEventListener("abort", done); resolve(); }
-    signal?.addEventListener("abort", done, { once: true });
-  });
 }
 
 /** A sentence for the log and diagnosis, without internals: only errors we raised ourselves are quoted. */
@@ -552,7 +559,7 @@ export async function recoverInterruptedWork(ctx: Pick<DeployContext, "db" | "da
   await failStaleJobs(db, 0);
   await sweepPartialUploads(ctx.dataDir).catch((e) => ctx.log?.warn({ reason: reasonOf(e) }, "Partial uploads could not be removed; the next start tries again."));
   await rm(join(ctx.dataDir, "builds"), { recursive: true, force: true }).catch((e) => ctx.log?.warn({ reason: reasonOf(e) }, "Old build folders could not be removed; the next start tries again."));
-  const stuck = await db.select().from(deployment).where(inArray(deployment.status, ["queued", "building", "starting", "checking"]));
+  const stuck = await db.select().from(deployment).where(inArray(deployment.status, IN_PROGRESS));
   const failed: string[] = [];
   const requeued: string[] = [];
   for (const d of stuck) {

@@ -15,6 +15,7 @@ import { appendLog, type LogTarget } from "../logs/store.ts";
 import type { AppRow, ProjectRow } from "../projects/lookup.ts";
 import { runDeploy, type DeployContext } from "./deploy.job.ts";
 import { byWentLive, wasLive } from "./retention.ts";
+import { isInProgress } from "./statuses.ts";
 
 // Rollback (F10). A rollback makes an earlier deployment's version live again WITHOUT rebuilding, as a NEW
 // deployment row that reuses the target's image, ref and configuration snapshot. The target row is never touched,
@@ -46,15 +47,11 @@ const POLL_MS = 50;
 const nd = brand.cliCommand;
 
 type DeploymentRow = typeof deployment.$inferSelect;
-const IN_PROGRESS = ["queued", "building", "starting", "checking"] as const;
 
 export interface RollbackContext extends DeployContext {
   /** Longest wait for the outcome. Default `ROLLBACK_WAIT_MS`. */
   waitMs?: number;
 }
-
-/** Test seam for the context the route builds (health timings, grace period, wait). Leave empty in production. */
-export const rollbackTuning: Partial<RollbackContext> = {};
 
 /** Runs that were started and have not finished (the grace period and clean-up are part of the run). Tests await it. */
 export const rollbacksInFlight = new Set<Promise<void>>();
@@ -107,7 +104,7 @@ export async function chooseTarget(db: DbOrTx, theApp: AppRow, deploymentId: str
   if (!env) throw unusable("no_environment", "This app has no production environment to roll back.", `Deploy the app first with \`${nd} deploy --prod\`.`);
   const rows = await db.select().from(deployment).where(eq(deployment.environmentId, env.id)).orderBy(desc(deployment.createdAt));
   const current = rows.find((r) => r.status === "live") ?? null;
-  const inProgress = rows.filter((r) => (IN_PROGRESS as readonly string[]).includes(r.status)).map((r) => r.id);
+  const inProgress = rows.filter((r) => isInProgress(r.status)).map((r) => r.id);
   const already = (r: DeploymentRow) => new ApiException(apiError("conflict", { deploymentId: r.id, liveDeploymentId: current?.id ?? null }, {
     message: r.id === current?.id ? `Deployment ${r.id} is the one live now.` : `The version live now (deployment ${current?.id}) already runs deployment ${r.id}'s image.`,
     hint: `There is nothing to roll back to. To go to an earlier version, pick another deployment from \`${nd} deployments list\`, or leave the deployment out to use the one that was live before this.`,
@@ -187,7 +184,7 @@ export async function createRollbackRow(db: Db, req: RollbackRequest): Promise<{
 
 // ---- running it and waiting --------------------------------------------------------------------------------------
 
-const ENDED = (s: string) => !(IN_PROGRESS as readonly string[]).includes(s);
+const ENDED = (s: string) => !isInProgress(s);
 
 /** Polls the row until it ends or `waitMs` passes. Returns the last row read and whether it ended. */
 export async function waitForEnd(db: DbOrTx, id: string, waitMs: number): Promise<{ row: DeploymentRow; ended: boolean }> {

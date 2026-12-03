@@ -1,9 +1,8 @@
 import { eq } from "drizzle-orm";
 import { routes } from "@nomad-deploy/schema/routes/registry";
 import { app } from "../db/schema.ts";
-import { defaultReach } from "../deploy/deploy.job.ts";
-import { planRollback, rollBack, savedSettingsNote, rollbackTuning, type RollbackContext } from "../deploy/rollback.ts";
-import { DEFAULT_APPS_NETWORK } from "../http/env.ts";
+import { deployContextFor } from "../deploy/deploy.job.ts";
+import { planRollback, rollBack, savedSettingsNote } from "../deploy/rollback.ts";
 import type { Registrar } from "../http/handle.ts";
 import { deploymentUrl } from "../projects/address.ts";
 import { findProjectAndApp } from "../projects/lookup.ts";
@@ -34,11 +33,7 @@ export default (handle: Registrar) => {
       });
     }
 
-    const rollbackCtx: RollbackContext = {
-      db, dataDir: config.dataDir, caddyAdminUrl: config.caddyAdminUrl, appsNetwork: config.appsNetwork ?? DEFAULT_APPS_NETWORK,
-      reach: defaultReach(), ...rollbackTuning,
-    };
-    const row = await rollBack(rollbackCtx, { principal, project: found.project, app: found.app, deploymentId: ctx.body.deploymentId, ip: ctx.ip, now: clock() });
+    const row = await rollBack(deployContextFor(ctx.deps), { principal, project: found.project, app: found.app, deploymentId: ctx.body.deploymentId, ip: ctx.ip, now: clock() });
     // The saved settings are read again: they may have changed while the rollback was running.
     const [saved] = await db.select().from(app).where(eq(app.id, found.app.id));
     return { ...toDeployment(row, await deploymentUrl(db, config, row)), note: saved ? savedSettingsNote(row.configSnapshot, saved) : null };

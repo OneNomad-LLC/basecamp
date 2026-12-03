@@ -7,7 +7,7 @@ import { randomBytes } from "node:crypto";
 import * as tar from "tar";
 import { docker } from "../docker/client.ts";
 import { type DockerError, mapDockerError } from "../docker/errors.ts";
-import { buildImage, inspectImage } from "../docker/images.ts";
+import { buildImage, inspectImage, removeImage } from "../docker/images.ts";
 import { type Owner, ownerLabels } from "../docker/labels.ts";
 import { removeContainer } from "../docker/containers.ts";
 import { lineSplitter } from "../docker/lines.ts";
@@ -295,7 +295,7 @@ export async function runRailpack(options: RailpackBuildOptions): Promise<string
       });
     } finally {
       await holder.remove({ force: true }).catch(() => undefined);
-      await d.getImage(`nomad-build:${outTag}`).remove().catch(() => undefined);
+      await removeImage(`nomad-build:${outTag}`, { unlabelled: true }).catch(() => undefined);
     }
     const built = await inspectImage(tag);
     if (!built) throw new Error(`Build of "${tag}" finished but the image is missing.`);

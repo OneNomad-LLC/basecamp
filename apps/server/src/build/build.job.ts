@@ -12,6 +12,7 @@ import { diagnose } from "../deploy/diagnose.ts";
 import { buildLimitsFor, loadBaseFacts } from "../deploy/facts.ts";
 import { enqueue, registerHandler, type JobInfo } from "../jobs/queue.ts";
 import { appendLog, closeLog, lastLines, type LogTarget } from "../logs/store.ts";
+import { sleep } from "../sleep.ts";
 import { BuildStepError, executePlan, planBuild } from "./plan.ts";
 import { extractUpload } from "./upload.ts";
 
@@ -92,11 +93,7 @@ async function lockApp(db: Db, appId: string, signal: AbortSignal): Promise<AppL
           },
         };
       }
-      await new Promise<void>((resolve) => {
-        const timer = setTimeout(wake, LOCK_POLL_MS);
-        function wake() { clearTimeout(timer); signal.removeEventListener("abort", wake); resolve(); }
-        signal.addEventListener("abort", wake, { once: true });
-      });
+      await sleep(LOCK_POLL_MS, signal);
     }
   } catch (e) {
     done(true);

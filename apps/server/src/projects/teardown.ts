@@ -7,7 +7,9 @@ import { listContainers, removeContainer } from "../docker/containers.ts";
 import { DockerError } from "../docker/errors.ts";
 import { listImages, removeImage } from "../docker/images.ts";
 import { buildCacheVolume, removeVolume } from "../docker/volumes.ts";
+import { IN_PROGRESS } from "../deploy/statuses.ts";
 import { cancelJob } from "../jobs/queue.ts";
+import { sleep } from "../sleep.ts";
 import { deleteLogs } from "../logs/store.ts";
 import { listRoutes, removeRoute } from "../proxy/caddy.ts";
 
@@ -55,10 +57,8 @@ export interface TeardownEnv {
   stopWaitMs?: number;
 }
 
-const IN_FLIGHT = ["queued", "building", "starting", "checking"] as const;
 const JOB_TYPES = ["build", "deploy"];
 const payloadIn = (ids: string[]) => sql`${job.payload}->>'deploymentId' in (${sql.join(ids.map((id) => sql`${id}`), sql`, `)})`;
-const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /** Step 0. Returns once no build or deploy job of the app is running. */
 async function stopInFlightWork(db: Db, appId: string, deploymentIds: string[], waitMs: number): Promise<void> {
@@ -66,7 +66,7 @@ async function stopInFlightWork(db: Db, appId: string, deploymentIds: string[], 
   await db.transaction(async (tx) => {
     await tx.select({ id: environment.id }).from(environment).where(eq(environment.appId, appId)).orderBy(environment.id).for("update");
     await tx.update(deployment).set({ status: "cancelled", finishedAt: sql`now()` })
-      .where(and(eq(deployment.appId, appId), inArray(deployment.status, [...IN_FLIGHT])));
+      .where(and(eq(deployment.appId, appId), inArray(deployment.status, IN_PROGRESS)));
   });
   const mine = and(inArray(job.type, JOB_TYPES), payloadIn(deploymentIds));
   for (const j of await db.select({ id: job.id }).from(job).where(and(mine, inArray(job.status, ["queued", "running"])))) await cancelJob(db, j.id);

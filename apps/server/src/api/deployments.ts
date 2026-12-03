@@ -1,5 +1,5 @@
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
-import type { Deployment, DeploymentStatus, DeploymentStep } from "@nomad-deploy/schema/entities/deployment";
+import type { Deployment, DeploymentStep } from "@nomad-deploy/schema/entities/deployment";
 import { ApiException, apiError } from "@nomad-deploy/schema/errors";
 import { idPrefixes, newId, type Id } from "@nomad-deploy/schema/ids";
 import { routes } from "@nomad-deploy/schema/routes/registry";
@@ -11,6 +11,7 @@ import { diagnose } from "../deploy/diagnose.ts";
 import { routeHostname } from "../deploy/deploy.job.ts";
 import { deploymentUrl, urlFor } from "../projects/address.ts";
 import { loadBaseFacts } from "../deploy/facts.ts";
+import { BUILDING, IN_PROGRESS, isInProgress } from "../deploy/statuses.ts";
 import type { Registrar } from "../http/handle.ts";
 import { cancelJob } from "../jobs/queue.ts";
 import { appendLog, closeLog } from "../logs/store.ts";
@@ -20,7 +21,6 @@ export type DeploymentRow = typeof deployment.$inferSelect;
 
 const stepNames = ["build", "start container", "health check", "switch traffic"] as const;
 /** The states a cancel can still stop. */
-const CANCELLABLE: readonly DeploymentStatus[] = ["queued", "building", "starting", "checking"];
 const STEP_OF: Record<string, (typeof stepNames)[number]> = { queued: "build", building: "build", starting: "start container", checking: "health check" };
 
 const legacyFailure = { kind: "unrecognised", command: null, servingDeploymentId: null } as const;
@@ -97,7 +97,7 @@ export default (handle: Registrar) => {
     if (ctx.dryRun) {
       const address = urlFor(ctx.deps.config, await routeHostname(db, { appId: theApp.id, environmentId: env.id }));
       const [busy] = await db.select({ id: deployment.id }).from(deployment)
-        .where(and(eq(deployment.appId, theApp.id), inArray(deployment.status, ["queued", "building"]))).limit(1);
+        .where(and(eq(deployment.appId, theApp.id), inArray(deployment.status, BUILDING))).limit(1);
       return ctx.plan({
         summary: `Would build ${proj.slug}/${theApp.slug} from upload ${upload.id} and, if it is healthy, serve it at ${address}.`,
         wouldDo: [
@@ -151,7 +151,7 @@ export default (handle: Registrar) => {
     const { db } = ctx.deps;
     const { dep, app: theApp } = await findDeployment(db, ctx.principal!.organisationId, ctx.params.deploymentId);
     const principal = await ctx.authorize({ organisationId: dep.organisationId, projectId: theApp.projectId });
-    if (!CANCELLABLE.includes(dep.status)) throw notCancellable(dep.status);
+    if (!isInProgress(dep.status)) throw notCancellable(dep.status);
 
     if (ctx.dryRun) {
       return ctx.plan({
@@ -175,7 +175,7 @@ export default (handle: Registrar) => {
       const rows = await tx.update(deployment).set({
         status: "cancelled", failure, finishedAt: sql`now()`,
         steps: dep.steps.map((s) => (s.status === "pending" || s.status === "running" ? { ...s, status: "skipped" as const, finishedAt: at } : s)),
-      }).where(and(eq(deployment.id, dep.id), inArray(deployment.status, [...CANCELLABLE]))).returning({ id: deployment.id });
+      }).where(and(eq(deployment.id, dep.id), inArray(deployment.status, IN_PROGRESS))).returning({ id: deployment.id });
       if (rows.length === 0) return false;
       await recordAudit(tx, {
         by: principal, action: routeAuditAction.deploymentsCancel!, target: { type: "deployment", id: dep.id }, organisationId: dep.organisationId,

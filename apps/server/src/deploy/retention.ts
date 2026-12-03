@@ -4,6 +4,7 @@ import type { DeploymentStep } from "@nomad-deploy/schema/entities/deployment";
 import type { Db, DbOrTx } from "../db/client.ts";
 import { deployment, environment } from "../db/schema.ts";
 import { expireLog } from "../logs/store.ts";
+import { BUILDING, isInProgress, RETIRED } from "./statuses.ts";
 import { containerImages } from "../docker/containers.ts";
 import { removeImage } from "../docker/images.ts";
 import { reasonOf, silentLogger, type Logger } from "../logger.ts";
@@ -84,11 +85,10 @@ export function planRetention(rows: Row[], keep = KEEP_PREVIOUS_LIVE_DEPLOYMENTS
 }
 
 type ArtifactRow = Pick<Row, "id" | "status" | "steps" | "createdAt" | "finishedAt"> & { sourceUploadId: string | null };
-const IN_PROGRESS = ["queued", "building", "starting", "checking"];
 
 /** Pure: the deployments whose log and source archive can go. Exported for the tests. */
 export function planArtifacts(rows: ArtifactRow[], keep = KEEP_PREVIOUS_LIVE_DEPLOYMENTS): ArtifactRow[] {
-  const ended = rows.filter((r) => !IN_PROGRESS.includes(r.status));
+  const ended = rows.filter((r) => !isInProgress(r.status));
   const rollbackable = ended.filter((r) => r.status === "superseded" && wasLive(r)).sort(byWentLive).slice(0, keep);
   const others = ended.filter((r) => r.status !== "live" && !(r.status === "superseded" && wasLive(r)))
     .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || (a.id < b.id ? 1 : -1)).slice(0, keep);
@@ -109,7 +109,7 @@ async function removeArtifacts(db: Db, scope: { environmentId: string }, dataDir
         if (r.sourceUploadId) {
           // The same archive can be deployed again while it is still queued or being built.
           const [wanted] = await db.select({ id: deployment.id }).from(deployment)
-            .where(and(eq(deployment.sourceUploadId, r.sourceUploadId), inArray(deployment.status, ["queued", "building"]))).limit(1);
+            .where(and(eq(deployment.sourceUploadId, r.sourceUploadId), inArray(deployment.status, BUILDING))).limit(1);
           if (!wanted) await deleteUpload(db, dataDir, r.sourceUploadId);
         }
       } catch (e) {
@@ -167,7 +167,7 @@ export async function applyRetention(db: Db, scope: { environmentId: string }, o
           const ids = removable.filter((r) => r.image === image).map((r) => r.id);
           const cleared = ids.length
             ? await tx.update(deployment).set({ image: null })
-              .where(and(inArray(deployment.id, ids), eq(deployment.image, image), inArray(deployment.status, ["failed", "cancelled", "superseded"])))
+              .where(and(inArray(deployment.id, ids), eq(deployment.image, image), inArray(deployment.status, RETIRED)))
               .returning({ id: deployment.id })
             : [];
           result.removedImages.push(image);

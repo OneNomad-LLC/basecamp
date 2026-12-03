@@ -1,4 +1,5 @@
 import type { Db } from "../db/client.ts";
+import type { DeployTuning } from "../deploy/deploy.job.ts";
 import type { Logger } from "../logger.ts";
 
 // Everything a handler needs, in one plain object. Nothing in the HTTP shell reads module-level state,
@@ -33,6 +34,8 @@ export interface Deps {
   clock: () => Date;
   /** The server's logger, for background work (jobs). main.ts sets it once the HTTP server exists; tests may leave it out. */
   log?: Logger;
+  /** Tests only: timings for deploys and rollbacks (a short grace period, quick health checks). Leave unset on a server. */
+  deployTuning?: DeployTuning;
   /** Extra health checks (for example the proxy). The database check is built in. Must not throw. */
   healthChecks?: Record<string, () => Promise<CheckResult>>;
 }
