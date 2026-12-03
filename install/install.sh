@@ -81,8 +81,10 @@ containers, then prints a one-time setup link for the owner. Never asks a questi
 Options:
   --dry-run            Run every check and print what would be done. Changes nothing, installs nothing.
   --json               Print one JSON object on stdout at the end. Progress goes to stderr.
-  --public-url <url>   The address people will use, for example https://deploy.example.com or
-                       http://203.0.113.7. Default: http://<this server's address on its default route>.
+  --public-url <url>   The address people will use: http:// and this server's IPv4 address, for example
+                       http://203.0.113.7. No port, no IPv6 address and no domain name yet (the automatic app
+                       addresses are built from the IPv4 address; domain names come in a later version).
+                       Default: http://<this server's address on its default route>.
   --image <ref>        Use this published server image.
   --build-from <path>  Build the server image here from a checkout of the source (needs <path>/apps/server/Dockerfile).
                        One of --image or --build-from is required the first time; later runs reuse the last.
@@ -99,7 +101,8 @@ A dry run reports every failing check (the first one is "error", the rest are in
 Exit codes:
    0  success (or a dry run where every check passed)
    1  unexpected failure: read the messages above it
-   2  bad usage, or the flags conflict with an existing install
+   2  bad usage (a --public-url that is a domain name, has a port or is an IPv6 address, for one), or the
+      flags conflict with an existing install
   10  not running as root: run it with sudo
   11  unsupported operating system (supported: Ubuntu 22.04 and 24.04, Debian 12)
   12  unsupported CPU architecture (supported: x86-64 and arm64)
@@ -382,6 +385,16 @@ resolve_sources() {
 
 private_ip() { case "$1" in 10.*|192.168.*|127.*|169.254.*|172.1[6-9].*|172.2[0-9].*|172.3[0-1].*|100.6[4-9].*|100.[7-9][0-9].*|100.1[0-2][0-9].*) return 0 ;; *) return 1 ;; esac; }
 
+ipv4_ok() { # a.b.c.d, each part 0 to 255, nothing else
+  case "$1" in ''|*[!0-9.]*|.*|*.|*..*) return 1 ;; esac
+  old_ifs="$IFS"; IFS=.; set -f
+  # shellcheck disable=SC2086  # split on the dots on purpose; globbing is off
+  set -- $1
+  IFS="$old_ifs"; set +f
+  [ $# -eq 4 ] || return 1
+  for part in "$@"; do [ "${#part}" -le 3 ] && [ "$part" -le 255 ] || return 1; done
+}
+
 resolve_public_url() {
   PUBLIC_URL="$PUBLIC_URL_FLAG"
   [ -n "$PUBLIC_URL" ] || PUBLIC_URL="$(env_get ND_PUBLIC_BASE_URL)"
@@ -402,10 +415,23 @@ resolve_public_url() {
   fi
   case "$PUBLIC_URL" in
     http://*|https://*) ;;
-    *) check_fail usage $EX_USAGE "--public-url must start with http:// or https://, but it is \"$PUBLIC_URL\"." "Example: --public-url https://deploy.example.com"; PUBLIC_URL="http://unknown" ;;
+    *) check_fail usage $EX_USAGE "--public-url must start with http:// or https://, but it is \"$PUBLIC_URL\"." "Example: --public-url http://203.0.113.7"; PUBLIC_URL="http://unknown" ;;
   esac
   PUBLIC_URL="${PUBLIC_URL%/}"
-  PUBLIC_HOST="$(printf '%s' "$PUBLIC_URL" | sed -e 's#^[a-z]*://##' -e 's#[/?].*$##' -e 's#:[0-9]*$##')"
+  PUBLIC_HOST="${PUBLIC_URL#*://}"; PUBLIC_HOST="${PUBLIC_HOST%%[/?#]*}"
+  # What can work in this version: the automatic app addresses are built from the server's IPv4 address
+  # (<app>-<project>.<ip>.sslip.io) and the addresses the server reports carry no port. Domains arrive in phase 2.
+  supported="This version supports http:// and the server's IPv4 address alone, for example --public-url http://203.0.113.7. Domain names, ports and IPv6 addresses come in a later version."
+  bad=""
+  case "$PUBLIC_HOST" in
+    \[*) bad="is an IPv6 address, which the installer does not support yet" ;;
+    *:*) bad="has a port, and the addresses this version reports carry no port" ;;
+    *) ipv4_ok "$PUBLIC_HOST" || bad="is not an IPv4 address (a domain name cannot work yet)" ;;
+  esac
+  if [ -n "$bad" ]; then
+    check_fail usage $EX_USAGE "The public address \"$PUBLIC_URL\" ${bad}." "$supported"
+    PUBLIC_URL="http://unknown"; PUBLIC_HOST="unknown"
+  fi
   ok "public address: ${PUBLIC_URL}"
 }
 

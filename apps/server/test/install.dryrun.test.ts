@@ -175,3 +175,39 @@ describe("install.sh, what it says at the end", () => {
     expect(finishWith("http://203.0.113.7/setup#token=abc false 0.1.0 ''", 1).json).toMatchObject({ ok: true, setupComplete: false, setupUrl: "http://203.0.113.7/setup#token=abc" });
   });
 });
+
+describe("install.sh --public-url", () => {
+  const withUrl = (url: string, env: Record<string, string> = {}) =>
+    run("ubuntu:24.04", ["--dry-run", "--json", "--image", "example/x:1", "--public-url", url], { env });
+
+  it("accepts http:// and an IPv4 address, with or without a trailing slash", () => {
+    expect(withUrl("http://203.0.113.7").code).toBe(0);
+    expect(withUrl("http://203.0.113.7/").json).toMatchObject({ publicUrl: "http://203.0.113.7" });
+  });
+
+  for (const [what, url, why] of [
+    ["a domain name", "https://deploy.example.com", "not an IPv4 address"],
+    ["a domain name over http", "http://deploy.example.com", "not an IPv4 address"],
+    ["an address with a port", "http://203.0.113.7:8080", "has a port"],
+    ["an IPv6 address", "http://[2001:db8::1]", "IPv6"],
+    ["an IPv6 address with a port", "http://[2001:db8::1]:8080", "IPv6"],
+    ["four numbers that are not an address", "http://999.1.1.1", "not an IPv4 address"],
+  ] as const) {
+    it(`refuses ${what} with exit 2 and says what is supported`, () => {
+      const r = withUrl(`'${url}'`);
+      expect(r.code).toBe(2);
+      expect(r.json).toMatchObject({ ok: false, error: { code: "usage" } });
+      expect((r.json.error as { message: string }).message).toContain(why);
+      const hint = (r.json.error as { hint: string }).hint;
+      expect(hint).toContain("--public-url http://203.0.113.7");
+      expect(hint).toContain("come in a later version");
+    });
+  }
+
+  it("does not touch the test overrides: the published ports come from ND_INSTALL_*, not from the address", () => {
+    const r = withUrl("http://203.0.113.7", { ND_INSTALL_HTTP_PORT: "28080", ND_INSTALL_HTTPS_PORT: "28443" });
+    expect(r.code).toBe(0);
+    expect((r.json.plan as string[]).join("\n")).toContain("ports 28080 and 28443");
+    expect(r.json).toMatchObject({ publicUrl: "http://203.0.113.7" });
+  });
+});
