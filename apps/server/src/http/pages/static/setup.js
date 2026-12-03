@@ -12,7 +12,8 @@ const form = $("setup-form");
 const email = $("email");
 const password = $("password");
 const confirm = $("confirm");
-const inputs = [email, password, confirm];
+const organisation = $("organisationName");
+const inputs = [organisation, email, password, confirm];
 
 if (!token) showOnly(sections, "no-token");
 
@@ -31,7 +32,7 @@ form.addEventListener("submit", async (event) => {
     return;
   }
   setBusy(form, true);
-  const r = await api("POST", "/v1/auth/setup", { setupToken: token, email: email.value, password: password.value });
+  const r = await api("POST", "/v1/auth/setup", { setupToken: token, email: email.value, password: password.value, organisationName: organisation.value.trim() || undefined });
   if (r.ok) {
     password.value = "";
     confirm.value = "";

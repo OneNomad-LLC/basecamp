@@ -89,7 +89,7 @@ export async function getSetupStatus(db: DbOrTx): Promise<{ needed: boolean; has
  */
 export async function completeSetup(
   db: Db,
-  input: { rawToken: string; email: string; password: string; serverAddress: string },
+  input: { rawToken: string; email: string; password: string; serverAddress: string; organisationName?: string | undefined },
 ) {
   return db.transaction(async (tx) => {
     assertPasswordPolicy(input.password);
@@ -101,6 +101,10 @@ export async function completeSetup(
     )).returning();
     if (!link) throw invalidLink();
     if (await hasOwner(tx, link.organisationId)) throw invalidLink();
+
+    // The organisation exists since the link was made, with the placeholder name. A blank name leaves that in place.
+    const name = input.organisationName?.trim();
+    if (name) await tx.update(organisation).set({ name: name.slice(0, 100) }).where(eq(organisation.id, link.organisationId));
 
     const [owner] = await tx.insert(user).values({
       id: newId(idPrefixes.user), organisationId: link.organisationId, email: input.email.trim().toLowerCase(),

@@ -81,7 +81,7 @@ export default (handle: Registrar) => {
     const { config } = ctx.deps;
     const { user, sessionToken } = await completeSetup(ctx.deps.db, {
       rawToken: ctx.body.setupToken, email: ctx.body.email, password: ctx.body.password,
-      serverAddress: bareHost(new URL(config.publicBaseUrl).hostname),
+      serverAddress: bareHost(new URL(config.publicBaseUrl).hostname), organisationName: ctx.body.organisationName,
     });
     setSessionCookie(ctx.reply, config, sessionToken, new Date(Date.now() + SESSION_ABSOLUTE_LIFETIME_MS));
     await recordAudit(ctx.deps.db, {

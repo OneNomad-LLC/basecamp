@@ -15,7 +15,12 @@ export const setup = defineRoute({
   path: "/v1/auth/setup",
   summary: "Create the owner account from the one-time setup link. Signs the new owner in.",
   access: access.public,
-  body: z.object({ setupToken: z.string().min(1).describe("The token in the setup link."), email, password }),
+  body: z.object({
+    setupToken: z.string().min(1).describe("The token in the setup link."),
+    email,
+    password,
+    organisationName: z.string().trim().max(100).optional().describe('What to call the organisation. Blank or left out means "My organisation".'),
+  }),
   successStatus: 201,
   response: userResultSchema,
   errors: ["setup_link_invalid", "conflict"],

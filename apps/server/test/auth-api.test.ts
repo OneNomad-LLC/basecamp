@@ -7,7 +7,7 @@ import { CLI_LOGIN_LIFETIME_MS, CLI_LOGIN_MAX_PENDING } from "../src/auth/cli-lo
 import { listAudit } from "../src/audit.ts";
 import { hashPassword } from "../src/auth/password.ts";
 import { createSetupLink, ensureOrganisation } from "../src/auth/setup.ts";
-import { auditEvent, server as serverTable, session as sessionTable, token as tokenTable, user as userTable } from "../src/db/schema.ts";
+import { auditEvent, organisation as organisationTable, server as serverTable, session as sessionTable, token as tokenTable, user as userTable } from "../src/db/schema.ts";
 import { seedUser } from "./db.ts";
 import { TEST_BASE_URL, withTestApp } from "./app.ts";
 
@@ -55,6 +55,16 @@ describe("setup", () => {
     expect(json(me).user.id).toBe(body.user.id);
     const [audit] = await t.db.select().from(auditEvent).where(eq(auditEvent.action, "auth.setup"));
     expect(audit?.actorUserId).toBe(body.user.id);
+  });
+
+  it("takes an optional organisation name, trimmed, at most 100 characters", async () => {
+    const org = await ensureOrganisation(t.db);
+    const link = await createSetupLink(t.db, { organisationId: org.id, createdFrom: "server" });
+    const tooLong = await call(routes.authSetup, { setupToken: link.token, email: "o@example.test", password: PASSWORD, organisationName: "x".repeat(101) });
+    expect(tooLong.statusCode).toBe(400);
+    const ok = await call(routes.authSetup, { setupToken: link.token, email: "o@example.test", password: PASSWORD, organisationName: "  Tidewater  " });
+    expect(ok.statusCode).toBe(201);
+    expect((await t.db.select().from(organisationTable))[0]?.name).toBe("Tidewater");
   });
 
   it("stores the server's bare host: no port, no IPv6 brackets", async () => {

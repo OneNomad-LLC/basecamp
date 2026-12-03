@@ -95,6 +95,13 @@ describe("the pages", () => {
     expect(setup).toContain("nd-admin setup-link");
   });
 
+  it("setup asks for an optional organisation name, which the script sends", async () => {
+    const setup = (await get("/setup")).body;
+    expect(setup).toMatch(/id="organisationName"[^>]*maxlength="100"/);
+    expect(setup).not.toMatch(/id="organisationName"[^>]* required/);
+    expect((await get("/_plain/setup.js")).body).toContain("organisationName");
+  });
+
   it("every input has a label and its error is tied to it", async () => {
     for (const url of ["/setup", "/login"]) {
       const html = (await get(url)).body;

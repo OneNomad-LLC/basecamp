@@ -12,7 +12,7 @@ const t = withTestDb();
 beforeEach(() => t.reset());
 
 const PASSWORD = "correct horse battery staple";
-const finish = (rawToken: string, over: Partial<{ email: string; password: string }> = {}) =>
+const finish = (rawToken: string, over: Partial<{ email: string; password: string; organisationName: string }> = {}) =>
   completeSetup(t.db, { rawToken, email: "Owner@Example.test", password: PASSWORD, serverAddress: "203.0.113.5", ...over });
 async function newLink() {
   const org = await ensureOrganisation(t.db);
@@ -45,6 +45,19 @@ describe("setup", () => {
     expect(await t.db.select().from(server)).toMatchObject([{ organisationId: org.id, address: "203.0.113.5" }]);
     expect((await getSession(t.db, sessionToken))?.user.id).toBe(owner.id);
     expect(await getSetupStatus(t.db)).toEqual({ needed: false, hasLiveLink: false });
+  });
+
+  it("names the organisation when asked (trimmed), and keeps the placeholder when the name is absent or blank", async () => {
+    const named = await newLink();
+    await finish(named.token, { organisationName: "  Tidewater Ltd  " });
+    expect((await t.db.select().from(organisation))[0]?.name).toBe("Tidewater Ltd");
+    await t.reset();
+    for (const organisationName of [undefined, "", "   "]) {
+      const l = await newLink();
+      await finish(l.token, organisationName === undefined ? {} : { organisationName });
+      expect((await t.db.select().from(organisation))[0]?.name).toBe("My organisation");
+      await t.reset();
+    }
   });
 
   it("stores a hash, not the token, and expires after the lifetime", async () => {
