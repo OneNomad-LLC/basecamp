@@ -68,6 +68,21 @@ describe("result shape", () => {
     expect(d.nextAction).toContain("--public-url");
   });
 
+  it.each([
+    ["no punctuation", "fatal: cannot read config file", "fatal: cannot read config file. Production"],
+    ["a full stop", "fatal: cannot read config file.", "fatal: cannot read config file. Production"],
+    ["an exclamation mark", "fatal: out of luck!", "fatal: out of luck! Production"],
+    ["a colon", "fatal: details follow:", "fatal: details follow. Production"],
+    ["trailing whitespace", "fatal: cannot read config file \t ", "fatal: cannot read config file. Production"],
+    ["a closing quote", 'fatal: no such key "port"', 'fatal: no such key "port". Production'],
+  ])("a quoted log line with %s still joins into well-formed sentences", (_name, line, expected) => {
+    const d = diagnose(deploy({ container: exited(1), lastLines: [line] }));
+    expect(d.reason).toContain(expected);
+    expect(d.reason).not.toMatch(/[^.!?"] Production/);
+    expect(d.reason).not.toMatch(/[:;,]\./);
+    expect(d.reason).toMatch(/serving traffic\.$/);
+  });
+
   it("every kind has a matcher except the fallback, and no matcher is listed twice", () => {
     const kinds = matchers.map((m) => m.kind);
     expect(new Set(kinds).size).toBe(kinds.length);

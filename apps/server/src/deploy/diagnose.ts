@@ -584,6 +584,12 @@ export const matchers: readonly Matcher[] = [
   matchHealthRefused,
 ];
 
+/** A sentence that ends in a full stop, whatever a quoted log line ended with ("...config file" or "...:" or "...!"). */
+export const endSentence = (s: string): string => {
+  const t = s.trimEnd();
+  return /[.!?]$/.test(t) ? t : `${t.replace(/[:;,\s]+$/, "")}.`;
+};
+
 function productionNote(facts: DiagnoseFacts): { sentence: string; serving: string | null } {
   if (facts.liveDeploymentId && facts.liveDeploymentId !== facts.deploymentId) {
     return { sentence: `Production is unaffected: ${facts.liveDeploymentId} is still serving traffic.`, serving: facts.liveDeploymentId };
@@ -618,7 +624,7 @@ export function diagnose(facts: DiagnoseFacts): Diagnosis {
   const prod = productionNote(facts);
   return {
     step: facts.step,
-    reason: [found.reason, prod.sentence].filter(Boolean).join(" "),
+    reason: [found.reason, prod.sentence].filter(Boolean).map(endSentence).join(" "),
     lastLines,
     nextAction: found.nextAction,
     kind,
