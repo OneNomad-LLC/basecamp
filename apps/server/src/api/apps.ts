@@ -57,7 +57,8 @@ export default (handle: Registrar) => {
     }
     const base = slugify(body.name, "app");
     const slug = freeSlug(base, await takenAppSlugs(db, proj.id, base));
-    const branch = body.source.type === "github" ? body.source.branch : null;
+    // The schema refuses a github source in this version, so an app made here has no branch: it is uploaded, not pulled.
+    const branch: string | null = null;
 
     if (ctx.dryRun) {
       return ctx.plan({

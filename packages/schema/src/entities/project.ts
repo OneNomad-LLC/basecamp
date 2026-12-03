@@ -5,7 +5,7 @@ import { idSchema, slug, timestamp } from "./common.ts";
 export const projectSchema = z.object({
   id: idSchema(idPrefixes.project),
   organisationId: idSchema(idPrefixes.organisation),
-  name: z.string().min(1).max(100),
+  name: z.string().trim().min(1).max(100),
   slug,
   createdAt: timestamp,
 }).meta({ id: "Project" });

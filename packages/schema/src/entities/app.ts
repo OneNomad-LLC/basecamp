@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { brand } from "../brand.ts";
 import { idPrefixes } from "../ids.ts";
 import { idSchema, slug, timestamp } from "./common.ts";
 
@@ -12,10 +13,53 @@ export const appSourceSchema = z.discriminatedUnion("type", [
 ]).meta({ id: "AppSource" });
 export type AppSource = z.infer<typeof appSourceSchema>;
 
+/**
+ * What the API accepts for an app. The server and the CLI both read these (the CLI checks the same limits before it sends anything), so there is
+ * one list. Memory has no upper bound the API can know (the server's own memory is not part of the contract): 1 TB is a sanity limit, not a promise.
+ */
+export const appLimits = {
+  port: { min: 1, max: 65535 },
+  cpuLimit: { min: 0.01, max: 256 }, // cores
+  memoryLimitMb: { min: 64, max: 1_048_576 },
+  nameMaxLength: 100,
+  healthCheckPathMaxLength: 2048,
+  commandMaxLength: 4096,
+  rootDirectoryMaxLength: 255,
+} as const;
+
+const controlCharacter = /[\u0000-\u001f\u007f]/; // eslint-disable-line no-control-regex
+
+/** Why this is not a usable root directory, or null when it is: relative, inside what was uploaded, with / between folders. */
+export function rootDirectoryProblem(value: string): string | null {
+  if (value === "") return "The root directory must not be empty: use . for the top folder.";
+  if (value.length > appLimits.rootDirectoryMaxLength) return `The root directory must be at most ${appLimits.rootDirectoryMaxLength} characters.`;
+  if (controlCharacter.test(value)) return "The root directory must not contain control characters.";
+  if (value.startsWith("/") || /^[a-zA-Z]:/.test(value)) return "The root directory must be relative to the uploaded folder (no leading / and no drive letter).";
+  if (value.includes("\\")) return "The root directory must use / between folders, not a backslash.";
+  if (value.split("/").includes("..")) return "The root directory must stay inside the uploaded folder: it must not contain ..";
+  return null;
+}
+
+/** Why this is not a usable health check path, or null: it starts with /, is not very long, and has no space or control character. */
+export function healthCheckPathProblem(value: string): string | null {
+  if (!value.startsWith("/")) return "The health check path must start with /, for example /health, or / for the home page.";
+  if (value.length > appLimits.healthCheckPathMaxLength) return `The health check path must be at most ${appLimits.healthCheckPathMaxLength} characters.`;
+  if (/\s/.test(value) || controlCharacter.test(value)) return "The health check path must not contain spaces or control characters.";
+  return null;
+}
+
 // Unset commands mean "use what the builder detected".
 const builder = z.enum(["auto", "dockerfile"]);
-const rootDirectory = z.string();
-const command = z.string().min(1).nullable();
+const rootDirectory = z.string().superRefine((value, ctx) => {
+  const problem = rootDirectoryProblem(value);
+  if (problem) ctx.addIssue({ code: "custom", message: problem });
+});
+const command = z
+  .string()
+  .min(1)
+  .max(appLimits.commandMaxLength)
+  .refine((c) => !c.includes("\0"), "A command must not contain a NUL byte.")
+  .nullable();
 // A build's own limits, separate from the running app's. null means "use the server default" below, so an app saved
 // before these existed (its stored settings lack them) behaves the same as one that never set them.
 export const defaultBuildMemoryLimitMb = 1024;
@@ -50,10 +94,13 @@ export const updateBuildSettingsSchema = z.object({
   buildTimeoutMinutes: buildTimeoutMinutes.optional(),
 }).meta({ id: "UpdateBuildSettings" });
 
-const port = z.number().int().min(1).max(65535);
-const healthCheckPath = z.string().startsWith("/");
-const cpuLimit = z.number().positive().max(256); // cores
-const memoryLimitMb = z.number().int().min(64);
+const port = z.number().int().min(appLimits.port.min).max(appLimits.port.max);
+const healthCheckPath = z.string().superRefine((value, ctx) => {
+  const problem = healthCheckPathProblem(value);
+  if (problem) ctx.addIssue({ code: "custom", message: problem });
+});
+const cpuLimit = z.number().min(appLimits.cpuLimit.min).max(appLimits.cpuLimit.max); // cores
+const memoryLimitMb = z.number().int().min(appLimits.memoryLimitMb.min).max(appLimits.memoryLimitMb.max);
 
 const appConfigShape = {
   buildSettings: buildSettingsSchema.prefault({}),
@@ -68,7 +115,8 @@ export const appSchema = z.object({
   organisationId: idSchema(idPrefixes.organisation),
   projectId: idSchema(idPrefixes.project),
   serverId: idSchema(idPrefixes.server),
-  name: z.string().min(1).max(100),
+  // Trimmed: "  web  " is "web", and a name of only spaces is empty.
+  name: z.string().trim().min(1).max(appLimits.nameMaxLength),
   // Derived from the name on create, unique per project, never changed afterwards. Routes address apps by it.
   slug,
   source: appSourceSchema,
@@ -79,9 +127,15 @@ export const appSchema = z.object({
 }).meta({ id: "App" });
 export type App = z.infer<typeof appSchema>;
 
+// Only upload can be deployed in this version, so a github source is refused here, in words, instead of being saved and failing at the first deploy.
+const uploadOnlySource = appSourceSchema.refine((s) => s.type === "upload", {
+  message: `A GitHub source arrives in a later version of ${brand.productName}. For now leave source out (or send { "type": "upload" }) and deploy a folder with \`${brand.cliCommand} deploy\`.`,
+  path: ["type"],
+});
+
 export const createAppInputSchema = z.object({
   name: appSchema.shape.name,
-  source: appSourceSchema.default({ type: "upload" }),
+  source: uploadOnlySource.default({ type: "upload" }),
   ...appConfigShape,
 }).meta({ id: "CreateAppInput" });
 export type CreateAppInput = z.infer<typeof createAppInputSchema>;

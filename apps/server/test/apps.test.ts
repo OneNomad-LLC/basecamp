@@ -56,16 +56,40 @@ describe("appsCreate", () => {
     expect(a).toMatchObject({ action: "app.create", targetId: body.id, projectId: shop.id });
   });
 
-  it("keeps given settings, uses the branch of a github source for the environment, and adds a suffix on a slug clash", async () => {
+  it("keeps given settings and adds a suffix on a slug clash", async () => {
     const owner = await t.signedInOwner();
     const shop = await seedShop(owner);
-    const first = appSchema.parse((await create(owner, shop.slug, { name: "Api", port: 8080, memoryLimitMb: 256, source: { type: "github", repo: "acme/api", branch: "release" } })).json());
-    expect(first).toMatchObject({ slug: "api", port: 8080, memoryLimitMb: 256, source: { type: "github", repo: "acme/api", branch: "release" } });
-    expect((await t.db.select().from(environment))[0]!.branch).toBe("release");
+    const first = appSchema.parse((await create(owner, shop.slug, { name: "Api", port: 8080, memoryLimitMb: 256 })).json());
+    expect(first).toMatchObject({ slug: "api", port: 8080, memoryLimitMb: 256, source: { type: "upload" } });
+    expect((await t.db.select().from(environment))[0]!.branch).toBeNull();
     expect(appSchema.parse((await create(owner, shop.slug, { name: "API" })).json()).slug).toBe("api-2");
     // the same name in another project does not clash
     const other = await seedProject(t.db, owner.organisationId);
     expect(appSchema.parse((await create(owner, other.id, { name: "Api" })).json()).slug).toBe("api");
+  });
+
+  it("refuses what the server cannot honour, in words, and creates nothing: a github source, a root directory outside the upload, an absurd limit", async () => {
+    const owner = await t.signedInOwner();
+    const shop = await seedShop(owner);
+    const before = await counts();
+    const github = await create(owner, shop.slug, { name: "Gh", source: { type: "github", repo: "acme/api", branch: "main" } });
+    expect(github.statusCode).toBe(400);
+    expect(github.json()).toMatchObject({ code: "validation_failed", detail: { reason: "invalid_request" } });
+    expect(JSON.stringify(github.json().detail.issues)).toMatch(/later version/);
+    for (const bad of [{ buildSettings: { rootDirectory: "../x" } }, { buildSettings: { rootDirectory: "/etc" } }, { buildSettings: { rootDirectory: "a\b" } }, { memoryLimitMb: 99_999_999 }, { cpuLimit: 0.0001 }, { healthCheckPath: "/a b" }, { buildSettings: { startCommand: "x".repeat(5000) } }]) {
+      const res = await create(owner, shop.slug, { name: "Bad", ...(bad as Partial<CreateBody>) });
+      expect(res.statusCode, JSON.stringify(bad).slice(0, 60)).toBe(400);
+      expect(res.json().detail.reason).toBe("invalid_request");
+    }
+    expect(await counts()).toEqual(before);
+  });
+
+  it("trims the name, and derives the slug from the trimmed name", async () => {
+    const owner = await t.signedInOwner();
+    const shop = await seedShop(owner);
+    const body = appSchema.parse((await create(owner, shop.slug, { name: "   My App  " })).json());
+    expect(body).toMatchObject({ name: "My App", slug: "my-app" });
+    expect((await create(owner, shop.slug, { name: "    " })).statusCode).toBe(400);
   });
 
   it("a new app has the build limits unset (the server defaults apply), and they can be set, within bounds", async () => {
