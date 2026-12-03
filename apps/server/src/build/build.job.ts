@@ -1,0 +1,186 @@
+import { mkdir, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { and, eq, sql } from "drizzle-orm";
+import type { DeploymentFailure, DeploymentStep } from "@nomad-deploy/schema/entities/deployment";
+import { deploymentStepNames } from "@nomad-deploy/schema/entities/deployment";
+import { ApiException } from "@nomad-deploy/schema/errors";
+import type { Db, DbOrTx } from "../db/client.ts";
+import { app, deployment } from "../db/schema.ts";
+import { removeImage } from "../docker/images.ts";
+import type { Deps } from "../http/deps.ts";
+import { enqueue, registerHandler, type JobInfo } from "../jobs/queue.ts";
+import { appendLog, lastLines, type LogTarget } from "../logs/store.ts";
+import { BuildStepError, executePlan, planBuild } from "./plan.ts";
+import { extractUpload } from "./upload.ts";
+
+export const BUILD_JOB_TYPE = "build";
+export const DEPLOY_JOB_TYPE = "deploy";
+/** At most two builds run at once across the server (set by the worker's group limits in main.ts). */
+export const BUILD_GROUP = "build";
+
+const LAST_LINES = 20;
+const LOCK_POLL_MS = 250;
+/** Shown on every build failure until task 1.26's diagnosis replaces it with something specific. */
+const GENERIC_NEXT_ACTION = "Read the last lines of the build log, fix the problem in your code or build settings, then deploy again.";
+
+/** The one place that knows the job type, the concurrency group and the payload shape. Call inside the transaction that creates the deployment. */
+export function enqueueBuild(db: DbOrTx, d: { id: string; organisationId: string }): Promise<string> {
+  return enqueue(db, { organisationId: d.organisationId, type: BUILD_JOB_TYPE, payload: { deploymentId: d.id }, concurrencyGroup: BUILD_GROUP });
+}
+
+/** The image tag for a deployment's build. Stored in `deployment.image`, so a rollback can find it. */
+export const imageTag = (appId: string, deploymentId: string): string => `nomad/${appId}:${deploymentId}`;
+
+export interface BuildContext {
+  db: Db;
+  dataDir: string;
+}
+
+/** `*.job.ts` convention: the default export receives the server deps and registers the handler. */
+export default function registerBuildJob(deps: Pick<Deps, "db"> & { config: Pick<Deps["config"], "dataDir"> }): void {
+  const ctx = { db: deps.db, dataDir: deps.config.dataDir };
+  registerHandler(BUILD_JOB_TYPE, (job, signal) => runBuild(ctx, job, signal));
+}
+
+const iso = (d = new Date()) => d.toISOString();
+
+function stepsWith(build: Partial<DeploymentStep> & Pick<DeploymentStep, "status">, others: DeploymentStep["status"]): DeploymentStep[] {
+  return deploymentStepNames.map((name) =>
+    name === "build"
+      ? { name, startedAt: null, finishedAt: null, ...build }
+      : { name, status: others, startedAt: null, finishedAt: null },
+  );
+}
+
+/** Hold a per-app Postgres advisory lock on its own connection. Polls so an abort ends the wait. Returns the release function, or null if aborted. */
+async function lockApp(db: Db, appId: string, signal: AbortSignal): Promise<(() => Promise<void>) | null> {
+  const client = await db.$client.connect();
+  const run = async (fn: "pg_try_advisory_lock" | "pg_advisory_unlock") => {
+    const res = await client.query<{ ok: boolean }>(`select ${fn}(hashtextextended($1, 0)) as ok`, ["build-app:" + appId]);
+    return res.rows[0]?.ok === true;
+  };
+  try {
+    while (!signal.aborted) {
+      if (await run("pg_try_advisory_lock")) {
+        return async () => {
+          try { await run("pg_advisory_unlock"); } finally { client.release(); }
+        };
+      }
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(done, LOCK_POLL_MS);
+        function done() { clearTimeout(timer); signal.removeEventListener("abort", done); resolve(); }
+        signal.addEventListener("abort", done, { once: true });
+      });
+    }
+  } catch (e) {
+    client.release(true);
+    throw e;
+  }
+  client.release();
+  return null;
+}
+
+/** Why a build failed, in one sentence for the failure record and the log. */
+function reasonFor(err: unknown): string {
+  if (err instanceof BuildStepError) return `The build failed at "${err.step}": ${err.message}`;
+  if (err instanceof ApiException) return `${err.error.message} ${err.error.hint}`;
+  return "The server hit an unexpected error while building. Check the server logs, then deploy again.";
+}
+
+/**
+ * The build handler. Exported for tests; the server reaches it through the default export above.
+ * Rethrows after recording a failure, so the queue marks the job failed too. A cancel returns normally.
+ */
+export async function runBuild(ctx: BuildContext, job: Pick<JobInfo, "payload">, signal: AbortSignal): Promise<void> {
+  const { db, dataDir } = ctx;
+  const deploymentId = job.payload.deploymentId;
+  if (typeof deploymentId !== "string") throw new Error("The build job has no deploymentId in its payload.");
+  const [dep] = await db.select().from(deployment).where(eq(deployment.id, deploymentId));
+  if (!dep || dep.status !== "queued") return; // gone, cancelled or already built: nothing to do
+  const [theApp] = await db.select().from(app).where(eq(app.id, dep.appId));
+  if (!theApp) return;
+
+  const target: LogTarget = { dataDir, deploymentId };
+  const secrets: string[] = []; // phase 2 fills this with the app's environment variable values
+  const writes: Promise<void>[] = [];
+  const log = (stream: "stdout" | "system", text: string) => {
+    writes.push(appendLog(target, { stream, step: "build", text }, { secrets }).catch(() => undefined));
+  };
+
+  // Two builds of one app share a cache volume, so the second waits (still "queued") for the first.
+  const unlock = await lockApp(db, theApp.id, signal);
+  const workDir = join(dataDir, "builds", deploymentId);
+  const tag = imageTag(theApp.id, deploymentId);
+  let startedAt = new Date();
+  const cancel = async () => {
+    const at = iso();
+    await db.update(deployment).set({
+      status: "cancelled", finishedAt: sql`now()`,
+      steps: stepsWith({ status: "skipped", startedAt: iso(startedAt), finishedAt: at }, "skipped"),
+    }).where(and(eq(deployment.id, deploymentId), sql`${deployment.status} in ('queued', 'building')`));
+    log("system", "Build cancelled.");
+  };
+
+  try {
+    if (!unlock) return await cancel();
+    // Claim: only a queued deployment starts building, so a cancel that landed while we waited wins.
+    startedAt = new Date();
+    const claimed = await db.update(deployment).set({
+      status: "building", startedAt: sql`now()`,
+      steps: stepsWith({ status: "running", startedAt: iso(startedAt) }, "pending"),
+      configSnapshot: dep.configSnapshot ?? {
+        port: theApp.port, healthCheckPath: theApp.healthCheckPath, cpuLimit: theApp.cpuLimit,
+        memoryLimitMb: theApp.memoryLimitMb, buildSettings: theApp.buildSettings,
+      },
+    }).where(and(eq(deployment.id, deploymentId), eq(deployment.status, "queued"))).returning({ id: deployment.id });
+    if (claimed.length === 0) return;
+    log("system", "Build started.");
+
+    try {
+      if (!dep.sourceUploadId) throw new Error("This deployment has no uploaded source to build.");
+      await mkdir(workDir, { recursive: true });
+      log("system", "Unpacking the upload.");
+      await extractUpload({ dataDir, uploadId: dep.sourceUploadId, destDir: workDir });
+      const plan = await planBuild(workDir, theApp.buildSettings);
+      log("system", plan.summary);
+      for (const w of plan.warnings) log("system", `Warning: ${w}`);
+      await executePlan(plan, {
+        contextDir: workDir, tag,
+        owner: { appId: theApp.id, deploymentId },
+        limits: { cpus: theApp.cpuLimit, memoryBytes: theApp.memoryLimitMb * 1024 * 1024 },
+        onOutput: (line) => log("stdout", line),
+        signal,
+      });
+      if (signal.aborted) {
+        await removeImage(tag).catch(() => undefined);
+        return await cancel();
+      }
+    } catch (err) {
+      if (signal.aborted) return await cancel();
+      await Promise.all(writes);
+      const lines = (await lastLines(target, LAST_LINES, "build")).map((r) => r.text);
+      const reason = reasonFor(err);
+      log("system", reason);
+      const failure: DeploymentFailure = { step: "build", reason, lastLines: lines, nextAction: GENERIC_NEXT_ACTION };
+      await db.update(deployment).set({
+        status: "failed", failure, finishedAt: sql`now()`,
+        steps: stepsWith({ status: "failed", startedAt: iso(startedAt), finishedAt: iso() }, "skipped"),
+      }).where(and(eq(deployment.id, deploymentId), eq(deployment.status, "building")));
+      throw err;
+    }
+
+    log("system", `Build finished: ${tag}`);
+    // The status change and the deploy job go in together, so a crash cannot leave a built deployment with no deploy job.
+    await db.transaction(async (tx) => {
+      const moved = await tx.update(deployment).set({
+        status: "starting", image: tag,
+        steps: stepsWith({ status: "succeeded", startedAt: iso(startedAt), finishedAt: iso() }, "pending"),
+      }).where(and(eq(deployment.id, deploymentId), eq(deployment.status, "building"))).returning({ id: deployment.id });
+      if (moved.length > 0) await enqueue(tx, { organisationId: dep.organisationId, type: DEPLOY_JOB_TYPE, payload: { deploymentId } });
+    });
+  } finally {
+    await Promise.all(writes);
+    await rm(workDir, { recursive: true, force: true });
+    await unlock?.();
+  }
+}

@@ -1,6 +1,7 @@
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import type { Deps } from "./deps.ts";
 import type { Registrar } from "./handle.ts";
 
 const isSource = (name: string) => name.endsWith(".ts") && !name.endsWith(".d.ts") && !name.endsWith(".test.ts");
@@ -18,8 +19,11 @@ export async function loadApiFiles(dir: string, handle: Registrar): Promise<stri
   return files;
 }
 
-/** Imports every `*.job.ts` under `dir`, at any depth. Importing registers the job handlers. */
-export async function loadJobFiles(dir: string): Promise<string[]> {
+/**
+ * Imports every `*.job.ts` under `dir`, at any depth, and calls each default export with the server deps.
+ * That function registers the job handler(s) with `registerHandler`, closing over what it needs from `deps`.
+ */
+export async function loadJobFiles(dir: string, deps: Deps): Promise<string[]> {
   const found: string[] = [];
   const walk = (d: string) => {
     for (const entry of readdirSync(d, { withFileTypes: true })) {
@@ -29,6 +33,12 @@ export async function loadJobFiles(dir: string): Promise<string[]> {
   };
   walk(dir);
   found.sort();
-  for (const file of found) await import(pathToFileURL(file).href);
+  for (const file of found) {
+    const mod = (await import(pathToFileURL(file).href)) as { default?: unknown };
+    if (typeof mod.default !== "function") {
+      throw new Error(`${file} must \`export default\` a function that receives the server deps and registers its job handler.`);
+    }
+    await (mod.default as (d: Deps) => unknown)(deps);
+  }
   return found;
 }
