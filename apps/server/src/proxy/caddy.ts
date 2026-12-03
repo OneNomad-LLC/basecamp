@@ -63,7 +63,9 @@ async function call(
     res = await fetch(`${base}${path}`, {
       method,
       // Caddy refuses requests that carry no Origin, which is how Node's fetch sends them.
-      headers: { origin: new URL(base).origin, ...(body === undefined ? {} : { "content-type": "application/json" }) },
+      // "close": Caddy restarts its admin server on every config change and drops idle keep-alive
+      // connections, so a pooled connection fails with "other side closed" when the next call is quick.
+      headers: { origin: new URL(base).origin, connection: "close", ...(body === undefined ? {} : { "content-type": "application/json" }) },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch (e) {
