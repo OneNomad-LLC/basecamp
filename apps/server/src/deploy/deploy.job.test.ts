@@ -42,12 +42,15 @@ const gate = vi.hoisted(() => {
 });
 
 // Lets one test make the Docker listing (which clean-up after a switch uses) fail; every other call passes through.
-const listing = vi.hoisted(() => ({ failWith: null as Error | null }));
+const listing = vi.hoisted(() => ({ failWith: null as Error | null, delayMs: 0 }));
 vi.mock("../docker/containers.ts", async (original) => {
   const m = await original<typeof import("../docker/containers.ts")>();
   return {
     ...m,
-    listContainers: (...a: Parameters<typeof m.listContainers>) => (listing.failWith ? Promise.reject(listing.failWith) : m.listContainers(...a)),
+    listContainers: async (...a: Parameters<typeof m.listContainers>) => {
+      if (listing.delayMs) await new Promise((r) => setTimeout(r, listing.delayMs));
+      return listing.failWith ? Promise.reject(listing.failWith) : m.listContainers(...a);
+    },
     runContainer: async (...a: Parameters<typeof m.runContainer>) => { await gate.pause("runContainer"); return m.runContainer(...a); },
   };
 });
@@ -268,6 +271,7 @@ beforeEach(async () => {
   gate.hold = {};
   gate.reached = {};
   evidence.failLastLines = false;
+  listing.delayMs = 0;
 });
 
 /** Deploy version A of a fresh app and return it live. */
@@ -331,10 +335,11 @@ describe("a first deploy", () => {
     expect(JSON.stringify(lines)).not.toContain("hunter2");
   }, 60_000);
 
-  it("registers the handler for the deploy job type through the default export, once", () => {
-    const deps = { db: t.db, config: { dataDir: "/x", caddyAdminUrl: adminUrl, appsNetwork: net } };
-    registerDeployJob(deps);
-    expect(() => registerDeployJob(deps)).toThrow(/already registered/);
+  it("registers the handler for the deploy job type through the default export, once", async () => {
+    const deps = { db: t.db, config: { dataDir: await mkdtemp(join(tmpdir(), `nd-reg-${sfx}-`)), caddyAdminUrl: adminUrl, appsNetwork: net } };
+    dataDirs.push(deps.config.dataDir);
+    await registerDeployJob(deps);
+    await expect(registerDeployJob(deps)).rejects.toThrow(/already registered/);
     expect(DEPLOY_JOB_TYPE).toBe("deploy");
   });
 });
@@ -946,6 +951,38 @@ describe("after a server restart", () => {
     expect((await row(stuck)).status).toBe("queued");
     // Running it again changes nothing: now it has a queued job.
     expect((await recoverInterruptedWork({ db: t.db, dataDir: s.dataDir, caddyAdminUrl: adminUrl, retention: false })).requeued).toEqual([]);
+  }, 60_000);
+
+  it("B17: the default export does not settle until recovery has run, so the worker starts after it", async () => {
+    const s = await seedApp();
+    const stuck = await seedDeployment(s, images.a);
+    listing.delayMs = 1200; // recovery lists containers; make it slow
+    let settled = false;
+    const registered = registerDeployJob({ db: t.db, config: { dataDir: s.dataDir, caddyAdminUrl: adminUrl, appsNetwork: net } }).then(() => { settled = true; });
+    await sleep(400);
+    expect(settled).toBe(false);
+    await registered;
+    listing.delayMs = 0;
+    const queued = await t.db.select().from(job).where(eq(job.type, "deploy"));
+    expect(queued.map((j) => (j.payload as { deploymentId: string }).deploymentId)).toEqual([stuck]);
+  }, 60_000);
+
+  it("B17: a deployment whose deploy job is running right now is not queued a second time", async () => {
+    const s = await seedApp();
+    const id = await seedDeployment(s, images.a);
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    registerHandler(DEPLOY_JOB_TYPE, async () => { await held; });
+    const stop = new AbortController();
+    const worker = runWorker({ db: t.db, workerId: "test", pollIntervalMs: 50, concurrency: 2, groupLimits: {}, signal: stop.signal });
+    await enqueue(t.db, { organisationId: s.orgId, type: DEPLOY_JOB_TYPE, payload: { deploymentId: id } });
+    await until(async () => (await t.db.select().from(job).where(eq(job.status, "running"))).length > 0, "the job running");
+    const out = await recoverInterruptedWork({ db: t.db, dataDir: s.dataDir, caddyAdminUrl: adminUrl, retention: false });
+    release();
+    stop.abort();
+    await worker;
+    expect(out.requeued).toEqual([]);
+    expect((await t.db.select().from(job).where(eq(job.type, "deploy"))).filter((j) => j.status === "queued")).toHaveLength(0);
   }, 60_000);
 
   it("B13: removes the partial uploads and unpacked build folders a dead process left", async () => {

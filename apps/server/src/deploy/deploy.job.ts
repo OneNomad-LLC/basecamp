@@ -105,16 +105,20 @@ export async function routeHostname(db: DbOrTx, d: { appId: string; environmentI
   return autoAddress({ appSlug: row.appSlug, projectSlug: row.projectSlug, serverIp: row.serverIp, ...(row.kind === "preview" && row.branch ? { previewBranch: row.branch } : {}) });
 }
 
-/** `*.job.ts` convention: the default export receives the server deps and registers the handler. It also finishes what a dead process left behind. */
-export default function registerDeployJob(deps: Pick<Deps, "db" | "log"> & { config: Pick<Deps["config"], "dataDir" | "caddyAdminUrl" | "caddyHttpUrl" | "appsNetwork"> }): void {
+/**
+ * `*.job.ts` convention: the default export receives the server deps and registers the handler. It also finishes what a
+ * dead process left behind. The returned promise settles when that is done: `loadJobFiles` awaits it and the worker
+ * starts after, so no job is claimed while recovery is still deciding which deployments are stuck.
+ */
+export default async function registerDeployJob(deps: Pick<Deps, "db" | "log"> & { config: Pick<Deps["config"], "dataDir" | "caddyAdminUrl" | "caddyHttpUrl" | "appsNetwork"> }): Promise<void> {
   const ctx: DeployContext = {
     db: deps.db, dataDir: deps.config.dataDir, caddyAdminUrl: deps.config.caddyAdminUrl,
     appsNetwork: deps.config.appsNetwork ?? DEFAULT_APPS_NETWORK, reach: defaultReach(), caddyHttpUrl: deps.config.caddyHttpUrl ?? null,
     ...(deps.log ? { log: deps.log } : {}),
   };
   registerHandler(DEPLOY_JOB_TYPE, (j, signal) => runDeploy(ctx, j, signal));
-  // Runs before the worker starts claiming jobs. A failure here must not stop the server; the next start tries again.
-  void recoverInterruptedWork(ctx).catch((e) => ctx.log?.error({ reason: reasonOf(e) }, "Recovering interrupted deployments at start-up failed; the next start tries again."));
+  // A failure here must not stop the server; the next start tries again.
+  await recoverInterruptedWork(ctx).catch((e) => ctx.log?.error({ reason: reasonOf(e) }, "Recovering interrupted deployments at start-up failed; the next start tries again."));
 }
 
 // ---- small pieces --------------------------------------------------------------------------------------------
