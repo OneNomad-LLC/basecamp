@@ -57,10 +57,7 @@ export class ServerAddressError extends ApiException {
   }
 }
 
-/**
- * A stored server address without its port or IPv6 brackets. Installs made before setup stored the bare host hold
- * "203.0.113.5:8080" or "[2001:db8::1]"; this is how those are read, so no migration is needed.
- */
+/** A stored server address without its port or IPv6 brackets: "203.0.113.5:8080" and "[2001:db8::1]" give the host alone. */
 export function bareHost(address: string): string {
   const v = address.trim();
   const m = /^\[([^\]]+)\](?::\d+)?$/.exec(v) ?? /^([^:]+):\d+$/.exec(v);

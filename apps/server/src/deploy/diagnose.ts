@@ -124,6 +124,7 @@ export interface PrintedAddress {
 const announce = /listening|listen on|started server|running on|local:|serving|ready on|available (?:on|at)|server (?:is )?(?:started|running)/i;
 const hostPort = /(?:https?:\/\/)?(localhost|127(?:\.\d+){3}|0\.0\.0\.0|\[::1?\]|::1|::|[\w.-]+):(\d{2,5})\b/;
 const bareRe = /\bport[ :=]+(\d{2,5})\b/i;
+const MAX_PORT = 65535;
 
 /** The last address the app announced, from lines such as "Listening on port 8080" or "Local: http://localhost:8080". */
 export function printedAddress(lines: readonly string[]): PrintedAddress | null {
@@ -131,13 +132,15 @@ export function printedAddress(lines: readonly string[]): PrintedAddress | null 
   for (const l of lines) {
     if (!announce.test(l) || /EADDRINUSE|already in use|error/i.test(l)) continue;
     const hp = hostPort.exec(l);
+    // The app's own output is not trusted: "port 99999" is not a port to suggest.
+    if (hp && Number(hp[2]) > MAX_PORT) continue;
     if (hp) {
       const host = hp[1]!.toLowerCase();
       found = { port: Number(hp[2]), loopback: host === "localhost" || host.startsWith("127.") || host === "[::1]" || host === "::1" };
       continue;
     }
     const bare = bareRe.exec(l);
-    if (bare) found = { port: Number(bare[1]), loopback: false };
+    if (bare && Number(bare[1]) <= MAX_PORT) found = { port: Number(bare[1]), loopback: false };
   }
   return found;
 }

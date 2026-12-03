@@ -137,7 +137,15 @@ export class RailpackFailure extends Error {
   }
 }
 
-export async function ensureBuilderImage(onOutput?: (line: string) => void): Promise<void> {
+let preparing: Promise<void> | undefined;
+
+/** Two first builds at once share one preparation of the builder image instead of building it twice. */
+export function ensureBuilderImage(onOutput?: (line: string) => void): Promise<void> {
+  preparing ??= prepareBuilderImage(onOutput).finally(() => { preparing = undefined; });
+  return preparing;
+}
+
+async function prepareBuilderImage(onOutput?: (line: string) => void): Promise<void> {
   if (await inspectImage(BUILDER_TAG)) return;
   onOutput?.(`Preparing the automatic builder (Railpack ${RAILPACK_VERSION}), first use only.`);
   const dir = await mkdtemp(join(tmpdir(), "nd-builder-"));

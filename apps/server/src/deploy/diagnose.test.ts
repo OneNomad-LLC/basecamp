@@ -121,6 +121,10 @@ describe("printedAddress", () => {
 
   it("ignores lines that are not an announcement, and address-in-use errors", () => {
     expect(printedAddress(["connect ECONNREFUSED 127.0.0.1:5432"])).toBeNull();
+    // The app's own output is not trusted: a number that is not a port is never suggested.
+    expect(printedAddress(["Listening on http://0.0.0.0:99999"])).toBeNull();
+    expect(printedAddress(["Server started, port 70000"])).toBeNull();
+    expect(printedAddress(["Listening on port 8080", "Listening on http://0.0.0.0:99999"])).toEqual({ port: 8080, loopback: false });
     expect(printedAddress(["Error: listen EADDRINUSE: address already in use :::3000"])).toBeNull();
   });
 

@@ -23,7 +23,8 @@ const stepNames = ["build", "start container", "health check", "switch traffic"]
 /** The states a cancel can still stop. */
 const STEP_OF: Record<string, (typeof stepNames)[number]> = { queued: "build", building: "build", starting: "start container", checking: "health check" };
 
-const legacyFailure = { kind: "unrecognised", command: null, servingDeploymentId: null } as const;
+/** What a stored failure that lacks these fields reads as (the schema defaults them the same way). */
+const failureDefaults = { kind: "unrecognised", command: null, servingDeploymentId: null } as const;
 
 const notFound = () => new ApiException(apiError("not_found"));
 
@@ -43,7 +44,7 @@ export function toDeployment(r: DeploymentRow, url: string | null = null): Deplo
   return {
     id: r.id as Deployment["id"], organisationId: r.organisationId as Deployment["organisationId"],
     appId: r.appId as Deployment["appId"], environmentId: r.environmentId as Deployment["environmentId"],
-    ref: r.ref, image: r.image, status: r.status, url, rolledBackFrom: rolledBackFromOf(r), steps: r.steps, failure: r.failure && { ...legacyFailure, ...r.failure }, createdBy,
+    ref: r.ref, image: r.image, status: r.status, url, rolledBackFrom: rolledBackFromOf(r), steps: r.steps, failure: r.failure && { ...failureDefaults, ...r.failure }, createdBy,
     createdAt: r.createdAt.toISOString(), startedAt: r.startedAt?.toISOString() ?? null, finishedAt: r.finishedAt?.toISOString() ?? null,
   };
 }
