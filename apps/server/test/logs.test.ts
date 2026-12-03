@@ -105,6 +105,7 @@ describe("stream deployment logs", () => {
     const res = await fetch(`${base}/v1/deployments/${id}/logs/stream${query}`, { headers: tok.headers, signal: ctl.signal });
     return { res, ctl };
   };
+  const isLogOrEnd = (e: string) => e === "log" || e === "end";
   const reasonOf = (events: { event: string; data: unknown }[]) => events.filter((e) => e.event === "end").map((e) => e.data);
 
   it.each([
@@ -120,9 +121,10 @@ describe("stream deployment logs", () => {
     const started = Date.now();
     const events = await readEvents(res);
     expect(Date.now() - started).toBeLessThan(1500);
-    expect(events.map((e) => e.event)).toEqual(["log", "log", "end"]);
-    expect(events.slice(0, 2).map((e) => (e.data as { line: string }).line)).toEqual(["first", "second"]);
-    for (const e of events.slice(0, 2)) expect(logLineSchema.safeParse(e.data).success).toBe(true);
+    expect(events.map((e) => e.event).filter(isLogOrEnd)).toEqual(["log", "log", "end"]);
+    const lines = events.filter((e) => e.event === "log");
+    expect(lines.map((e) => (e.data as { line: string }).line)).toEqual(["first", "second"]);
+    for (const e of lines) expect(logLineSchema.safeParse(e.data).success).toBe(true);
     expect(reasonOf(events)).toEqual([{ reason }]);
     expect(openLogFollowers()).toBe(0);
   });
@@ -143,6 +145,28 @@ describe("stream deployment logs", () => {
     expect(events.at(-1)).toEqual({ event: "end", data: { reason: "failed" } });
   });
 
+  it("sends step and status changes on the stream, a snapshot on connect and each change after", async () => {
+    const { row, tok } = await setup("building");
+    const { res } = await open(tok, row.id);
+    const pending = readEvents(res);
+    await new Promise((r) => setTimeout(r, 150));
+    const at = "2026-01-01T00:00:05.000Z";
+    const steps = row.steps.map((s, i) => (i === 0 ? { ...s, status: "succeeded" as const, startedAt: at, finishedAt: at } : s));
+    await t.db.update(deployment).set({ steps }).where(eq(deployment.id, row.id));
+    await new Promise((r) => setTimeout(r, 600));
+    await t.db.update(deployment).set({ status: "failed", finishedAt: new Date(at) }).where(eq(deployment.id, row.id));
+    const events = await pending;
+    const changes = events.filter((e) => e.event === "step" || e.event === "status").map((e) => [e.event, (e.data as { name?: string; status: string }).name ?? null, (e.data as { status: string }).status]);
+    expect(changes).toEqual([
+      ["status", null, "building"],
+      ["step", "build", "pending"], ["step", "start_container", "pending"], ["step", "health_check", "pending"], ["step", "switch_traffic", "pending"],
+      ["step", "build", "succeeded"],
+      ["status", null, "failed"],
+    ]);
+    expect(events.find((e) => e.event === "status" && (e.data as { status: string }).status === "failed")?.data).toEqual({ status: "failed", finishedAt: at });
+    expect(events.at(-1)).toEqual({ event: "end", data: { reason: "failed" } });
+  });
+
   it("ends a finished deployment whose job never closed the log (a failed build)", async () => {
     const { row, tok } = await setup("building");
     const { res } = await open(tok, row.id);
@@ -150,7 +174,7 @@ describe("stream deployment logs", () => {
     await add(row.id, "building");
     await setStatus(row.id, "failed");
     const events = await pending;
-    expect(events.map((e) => e.event)).toEqual(["log", "end"]);
+    expect(events.map((e) => e.event).filter(isLogOrEnd)).toEqual(["log", "end"]);
     expect(events.at(-1)?.data).toEqual({ reason: "failed" });
     expect(openLogFollowers()).toBe(0);
   });
@@ -173,7 +197,7 @@ describe("stream deployment logs", () => {
     const before = openLogFollowers();
     const { res, ctl } = await open(tok, row.id);
     const first = await readEvents(res, (e) => e.event === "log");
-    expect(first).toHaveLength(1);
+    expect(first.filter((e) => e.event === "log")).toHaveLength(1);
     expect(openLogFollowers()).toBe(before + 1);
     ctl.abort();
     await until(() => openLogFollowers() === before, "the follower to stop");

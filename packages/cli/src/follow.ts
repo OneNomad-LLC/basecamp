@@ -74,6 +74,7 @@ export async function followDeployment(opts: FollowOptions): Promise<FollowResul
       for await (const ev of client.deploymentsLogsStream({ params, ...(dedupe.newest && { query: { since: dedupe.newest } }), signal: stop })) {
         gotAnything = true;
         if (ev.event === "end") { sawEnd = true; break; }
+        if (ev.event !== "log") continue; // step and status changes: the deployment is read when the stream ends
         const line = ev.data;
         if (dedupe.isRepeat(line)) continue; // shown before the connection dropped
         onLine(line);

@@ -50,6 +50,9 @@ export async function checks() {
     assert<Equal<typeof e, StreamEvent<typeof import("@nomad-deploy/schema/routes/logs").deploymentsLogsStream>>>();
     if (e.event === "log") { const line: string = e.data.line; void line; }
     // `reason` is an open enum: the known values, or any other string.
+    // `step` is a whole step (so a client updates its list without a fetch); `status` is the deployment's new status.
+    else if (e.event === "step") { const name: string = e.data.name; const at: string | null = e.data.startedAt; void name; void at; }
+    else if (e.event === "status") { const status: string = e.data.status; void status; }
     else { const reason: string = e.data.reason; void reason; }
   }
 

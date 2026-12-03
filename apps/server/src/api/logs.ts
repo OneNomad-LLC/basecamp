@@ -56,11 +56,24 @@ export default (handle: Registrar) => {
     const target: LogTarget = { dataDir: config.dataDir, deploymentId: dep.id };
     if (await logExpired(target)) throw logRemoved(dep.id);
     const since = ctx.query.since ? new Date(ctx.query.since) : undefined;
-    const statusOf = async () => (await db.select({ status: deployment.status }).from(deployment).where(eq(deployment.id, dep.id)))[0]?.status;
+    const read = async () => (await db.select({ status: deployment.status, steps: deployment.steps, finishedAt: deployment.finishedAt }).from(deployment).where(eq(deployment.id, dep.id)))[0];
+    const statusOf = async () => (await read())?.status;
 
     const s = ctx.stream();
     followers++;
+    // What a client has been told about the deployment: a `step` event for each step that changed and a `status` event when the status did.
+    const told = new Map<string, string>();
+    const publish = async () => {
+      const now = await read();
+      if (!now) return;
+      const status = { status: now.status, finishedAt: now.finishedAt?.toISOString() ?? null };
+      if (told.get("") !== JSON.stringify(status)) { told.set("", JSON.stringify(status)); s.send("status", status); }
+      for (const step of now.steps) {
+        if (told.get(step.name) !== JSON.stringify(step)) { told.set(step.name, JSON.stringify(step)); s.send("step", step); }
+      }
+    };
     try {
+      await publish();
       // A deployment that already ended has a complete log: close it so the follow below delivers it and returns at once.
       // (A build that failed never reaches the deploy job, so nothing else closes its log.)
       if (isFinal(dep.status)) await closeLog(target);
@@ -70,6 +83,7 @@ export default (handle: Registrar) => {
       while (following && !s.signal.aborted) {
         await Promise.race([follow, sleep(POLL_MS, s.signal)]);
         if (!following || s.signal.aborted) break;
+        await publish();
         const status = await statusOf();
         if (status && isFinal(status)) {
           // The job that ended it normally closes the log a moment later; if it never does, we do.
@@ -79,6 +93,7 @@ export default (handle: Registrar) => {
       }
       await follow;
       if (s.signal.aborted) return; // the client left: nothing more to say
+      await publish();
       const final = await statusOf();
       if (final) s.send("end", { reason: endReason(final) });
     } finally {
