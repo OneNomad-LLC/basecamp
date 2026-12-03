@@ -155,6 +155,11 @@ describe("the install guide: running the CLI on a fresh server", () => {
     expect(guide).toContain("sha256sum -c -"); // checked before it is unpacked
   });
 
+  it("keeps the installer's output out of /tmp, where its names would be guessable and readable by every user", () => {
+    for (const line of shLines) expect(line, line).not.toMatch(/\/tmp\/nd-/);
+    expect(guide).toContain('mkdir -p -m 700 "$RUN_DIR"');
+  });
+
   it("pipes nothing from the network into a shell, and never points the saved login at another folder", () => {
     for (const line of shLines) {
       expect(line, line).not.toMatch(/curl[^|]*\|\s*(sudo\s+)?(sh|bash)\b/);

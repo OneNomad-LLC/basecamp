@@ -51,12 +51,16 @@ EX_START=22
 EX_NOT_READY=23
 EX_BUILDER=24
 EX_ADMIN=25
+EX_BUSY=26
 
 # ----------------------------------------------------------------------------------------------------------
 # Output
 # ----------------------------------------------------------------------------------------------------------
 DRY_RUN=0
 JSON=0
+REPORTED=0        # set once the run has said why it stopped (the JSON error and the message); on_exit says it if nothing did
+LOCK_DIR=""
+LOCK_HELD=0
 FAILS=""          # dry run only: failures found so far, one per line: name|exit|message|hint
 PLAN=""           # what would be done, one step per line
 
@@ -119,6 +123,7 @@ Exit codes:
   23  the server did not become healthy in time
   24  the automatic builder image could not be prepared
   25  could not install nd-admin or get the setup link
+  26  another run of this installer is already going (wait for it; only one runs at a time)
 
 What it does, in order: checks the machine; installs Docker from Docker's official apt repository if it is
 missing; creates the private networks and volumes; writes /opt/nomad/.env (readable by root only) and
@@ -137,6 +142,7 @@ EOF
 # Stop with an error. In a dry run a failed check is recorded and the run goes on, so one dry run
 # shows everything wrong with the server.
 fail_now() { # name exit message hint
+  REPORTED=1
   if [ "$JSON" = 1 ]; then
     printf '{"ok":false,"error":{"code":"%s","message":"%s","hint":"%s"}}\n' \
       "$(json_str "$1")" "$(json_str "$3")" "$(json_str "$4")"
@@ -156,6 +162,58 @@ check_fail() { # name exit message hint
   fi
 }
 ok() { say "ok    $*"; }
+
+# ----------------------------------------------------------------------------------------------------------
+# One run at a time, and what is said when a run stops without saying why
+# ----------------------------------------------------------------------------------------------------------
+# A real run takes a lock: a directory beside the install directory holding the process number (mkdir is atomic in
+# POSIX sh; flock is not POSIX). A lock whose process is gone is stale and is replaced. A dry run takes no lock: it
+# changes nothing, so it cannot collide with a real run, and it must be able to report while one is going; it says so
+# when it sees one. The lock is released by on_exit on every way out, signals included.
+lock_holder() { # prints the process number in the lock, when it is alive
+  h="$(cat "$LOCK_DIR/pid" 2>/dev/null || true)"
+  if [ -n "$h" ] && kill -0 "$h" 2>/dev/null; then printf '%s' "$h"; fi
+}
+take_lock() {
+  LOCK_DIR="${INSTALL_DIR}.lock"
+  mkdir -p "$(dirname "$LOCK_DIR")" 2>/dev/null || true
+  waited=0
+  while ! mkdir "$LOCK_DIR" 2>/dev/null; do
+    h="$(lock_holder)"
+    if [ -n "$h" ]; then
+      fail_now install_running $EX_BUSY "Another run of this installer is already going (process $h)." \
+        "Wait for it to finish (its output file shows how far it is), then run this again if you still need to. If you know nothing is running, remove the folder $LOCK_DIR and run this again."
+    fi
+    # No live holder: either its owner died (stale), or it has just made the folder and not written its number yet.
+    if [ -z "$(cat "$LOCK_DIR/pid" 2>/dev/null || true)" ] && [ "$waited" -lt 3 ]; then waited=$((waited + 1)); sleep 1; continue; fi
+    rm -rf "$LOCK_DIR"
+  done
+  printf '%s\n' "$$" > "$LOCK_DIR/pid"
+  LOCK_HELD=1
+}
+note_running_install() { # dry run: say so when a real run is going
+  LOCK_DIR="${INSTALL_DIR}.lock"
+  h="$(lock_holder)"
+  if [ -n "$h" ]; then warn "another run of this installer is going (process $h). This dry run may report a half-finished state."; fi
+  LOCK_DIR=""
+}
+on_exit() {
+  rc=$?
+  trap - EXIT
+  if [ "$LOCK_HELD" = 1 ]; then rm -rf "$LOCK_DIR"; LOCK_HELD=0; fi
+  if [ "$rc" -ne 0 ] && [ "$REPORTED" = 0 ]; then
+    # Something failed that no check expected (a command under set -e), or the run was interrupted.
+    if [ "$JSON" = 1 ]; then
+      printf '{"ok":false,"error":{"code":"unexpected","message":"The installer stopped unexpectedly (status %s).","hint":"Read the messages above it on stderr, fix the cause, and run it again: it is safe to repeat."}}\n' "$rc"
+    fi
+    say "error: the installer stopped unexpectedly (status $rc)."
+    say "  Read the messages above it, fix the cause, and run it again: it is safe to repeat. Nothing it had finished is undone, and it keeps the database password and the key."
+    exit 1
+  fi
+  if [ "$rc" -ne 0 ] && [ "$DRY_RUN" = 0 ] && [ -f "${ENV_FILE:-/nonexistent}" ]; then
+    say "The install stopped part way. Run it again with the same flags: it keeps what was made and does the rest."
+  fi
+}
 
 # ----------------------------------------------------------------------------------------------------------
 # Small helpers
@@ -628,6 +686,7 @@ dry_run_report() {
     names="$(printf '%s\n' "$FAILS" | sed 's/|.*//' | tr '\n' ' ' | sed -e 's/ $//' -e 's/ /, /g')"
     say "Dry run: $n check(s) failed ($names). Nothing would be done until they pass: fix them and run the dry run again."
     say "Nothing was changed. Exit code $code."
+    REPORTED=1
     exit "$code"
   fi
   say "Dry run: every check passed. Nothing was changed. This is what a real run would do:"
@@ -649,6 +708,10 @@ dry_run_report() {
 }
 
 main() {
+  trap on_exit EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  trap 'exit 129' HUP
   parse_args "$@"
   ENV_FILE="$INSTALL_DIR/.env"
   settle_saved_settings
@@ -657,6 +720,7 @@ main() {
 
   resolve_data_dir
   check_root
+  if [ "$DRY_RUN" = 1 ]; then note_running_install; else take_lock; fi
   check_os
   check_memory
   check_disk

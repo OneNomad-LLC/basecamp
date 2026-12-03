@@ -113,7 +113,7 @@ describe("install.sh --dry-run", () => {
     expect(run("ubuntu:24.04", ["--nope"]).code).toBe(2);
     const help = run("ubuntu:24.04", ["--help"]);
     expect(help.code).toBe(0);
-    for (const code of [0, 1, 2, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]) expect(help.out).toMatch(new RegExp(`^\\s+${code}  `, "m"));
+    for (const code of [0, 1, 2, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26]) expect(help.out).toMatch(new RegExp(`^\\s+${code}  `, "m"));
     for (const flag of ["--dry-run", "--json", "--public-url", "--image", "--build-from", "--data-dir"]) expect(help.out).toContain(flag);
   });
 
@@ -249,6 +249,55 @@ describe("install.sh, settings it saves in the env file", () => {
       expect(hint).toContain("down");
     });
   }
+});
+
+describe("install.sh, one run at a time (D4)", () => {
+  const real = ["--json", "--image", "example/x:1", "--public-url", "http://203.0.113.7"];
+  const env = { ND_INSTALL_DIR: "/tmp/t/opt" };
+  const lock = "/tmp/t/opt.lock";
+
+  it("a second real run while one is going exits 26 and leaves the first one's lock alone", () => {
+    const r = run("ubuntu:24.04", [], { env, shell: `mkdir -p ${lock} && echo 1 > ${lock}/pid && sh /install/install.sh ${real.join(" ")}; echo "after:$(cat ${lock}/pid)" >&2` });
+    expect(r.code).toBe(0); // the shell's own status: the echo
+    expect(r.json).toMatchObject({ ok: false, error: { code: "install_running" } });
+    expect(r.err).toContain("Another run of this installer is already going (process 1)");
+    expect(r.err).toContain("after:1");
+  });
+
+  it("exits 26 on the installer's own status", () => {
+    const r = run("ubuntu:24.04", [], { env, shell: `mkdir -p ${lock} && echo 1 > ${lock}/pid && exec sh /install/install.sh ${real.join(" ")}` });
+    expect(r.code).toBe(26);
+  });
+
+  it("a dry run does not take the lock, reports anyway, and says that a real run is going", () => {
+    const r = run("ubuntu:24.04", [], { env, shell: `mkdir -p ${lock} && echo 1 > ${lock}/pid && sh /install/install.sh --dry-run ${real.join(" ")}; test -d ${lock} && echo lock-left >&2` });
+    expect(r.json).toMatchObject({ ok: true, dryRun: true });
+    expect(r.err).toContain("another run of this installer is going (process 1)");
+    expect(r.err).toContain("lock-left");
+  });
+
+  it("replaces a stale lock, and releases its own on a failing exit", () => {
+    const r = run("ubuntu:24.04", [], { env: { ...env, ND_INSTALL_ARCH: "armv7l" }, shell: `mkdir -p ${lock} && echo 999999 > ${lock}/pid && sh /install/install.sh ${real.join(" ")}; test -e ${lock} && echo lock-left >&2 || echo lock-gone >&2` });
+    expect(r.json).toMatchObject({ ok: false, error: { code: "unsupported_arch" } });
+    expect(r.err).toContain("lock-gone");
+  });
+
+  it("releases the lock when it is stopped from outside", () => {
+    // Held up in the apt wait of a server that has apt but no network: a TERM must still clean up.
+    const r = run("ubuntu:24.04", [], { env, shell: `sh /install/install.sh ${real.join(" ")} >/dev/null 2>&1 & p=$!; sleep 3; test -d ${lock} && echo lock-held >&2; kill -TERM $p; wait $p; echo "status:$?" >&2; test -e ${lock} && echo lock-left >&2 || echo lock-gone >&2` });
+    expect(r.err).toContain("lock-held");
+    expect(r.err).toContain("status:1"); // "unexpected failure", the documented 1
+    expect(r.err).toContain("lock-gone");
+  });
+
+  it("says why, in JSON too, when something fails that no check expected", () => {
+    // A fake docker that passes every check, and a data directory that cannot be made: `mkdir` fails under set -e.
+    const fake = `mkdir /fake && printf '#!/bin/sh\\ncase "$1" in version) echo 29.0.0;; volume|network|image) exit 1;; *) exit 0;; esac\\n' > /fake/docker && chmod +x /fake/docker && PATH=/fake:$PATH`;
+    const r = run("ubuntu:24.04", [], { env, shell: `${fake} sh /install/install.sh ${real.join(" ")} --data-dir /etc/hostname/x; echo "status:$?" >&2; test -e ${lock} && echo lock-left >&2 || echo lock-gone >&2` });
+    expect(r.json).toMatchObject({ ok: false, error: { code: "unexpected" } });
+    expect(r.err).toContain("status:1");
+    expect(r.err).toContain("lock-gone");
+  });
 });
 
 describe("install.sh, rules for the real server that a container cannot show", () => {

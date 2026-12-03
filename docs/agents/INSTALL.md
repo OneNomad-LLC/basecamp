@@ -177,25 +177,27 @@ All of `install.sh`, `compose.yml`, `nd-admin` and `apps/server/Dockerfile` must
 
 ### 1.5 The installer's dry run
 
-The dry run runs every check the real install runs and prints what the install would do. It changes nothing and installs nothing. Set the address first. `<IPv4>` is the server's public address.
+The dry run runs every check the real install runs and prints what the install would do. It changes nothing and installs nothing. Set the address first: it is the server's public IPv4 address.
 
 ```sh
 # on the server
 export SERVER_IP="<the server's public IPv4 address>"
 export PUBLIC_URL="http://$SERVER_IP"
-RESULT="$(sudo sh "$CHECKOUT/install/install.sh" --dry-run --json --build-from "$CHECKOUT" --public-url "$PUBLIC_URL" 2>/tmp/nd-dry-run.log)"
+export RUN_DIR="$HOME/nd-install-run"
+mkdir -p -m 700 "$RUN_DIR"
+RESULT="$(sudo sh "$CHECKOUT/install/install.sh" --dry-run --json --build-from "$CHECKOUT" --public-url "$PUBLIC_URL" 2>"$RUN_DIR/dry-run.log")"
 echo "exit $?"
 printf '%s\n' "$RESULT"
 ```
 
-Stdout is exactly one JSON object. Progress goes to stderr, which the command above saves in `/tmp/nd-dry-run.log`. A passing run (this one was run in `ubuntu:24.04`, with Docker not installed, which is the normal state of a fresh server):
+`$RUN_DIR` is a folder only you can read (mode 700), in your home folder: the installer's output files go there, not to `/tmp`, where their names are guessable and other users could read them. Stdout is exactly one JSON object. Progress goes to stderr, which the command above saves in `$RUN_DIR/dry-run.log`. A dry run takes no lock, so it works while a real run is going (it says so on stderr). A passing run (this one was run in `ubuntu:24.04`, with Docker not installed, which is the normal state of a fresh server):
 
 ```text
 exit 0
 {"ok":true,"dryRun":true,"publicUrl":"http://203.0.113.7","setupUrl":null,"setupComplete":null,"keyFile":"/var/lib/nomad/secrets/secret.key","dataDir":"/var/lib/nomad","version":null,"plan":["install Docker Engine and the compose plugin from https://download.docker.com/linux/ubuntu (noble, stable) with apt","create the directories /var/lib/nomad/data and /var/lib/nomad/secrets (mode 700) and /opt/nomad","write /opt/nomad/.env (mode 600, with a new random database password that is never printed) and /opt/nomad/compose.yml","create the Docker network nomad-apps (Caddy, the server and the app containers join it; private networks and volumes are created by compose)","build the server image nomad-server:local from /src/apps/server/Dockerfile","start nomad-postgres (postgres:17.6-alpine, not published), nomad-server (migrations run on start), nomad-caddy (caddy:2.11.2-alpine, ports 80 and 443)","wait up to 180s for the server's health route (/v1/health)","route 203.0.113.7 to the server through Caddy (over the private admin network, which is the only address the server trusts forwarded headers from)","prepare the automatic builder image (downloads BuildKit and Railpack, once)","install nd-admin to /usr/local/bin/nd-admin","print the setup link (or say setup is complete)"]}
 ```
 
-(Your `--build-from` path is `/usr/local/src/nomad-deploy`, so the build line reads that path.) The log file, `cat /tmp/nd-dry-run.log` (the plan is printed last, and only when every check passed):
+(Your `--build-from` path is `/usr/local/src/nomad-deploy`, so the build line reads that path.) The log file, `cat "$RUN_DIR/dry-run.log"` (the plan is printed last, and only when every check passed):
 
 ```text
 ok    running as root
@@ -278,19 +280,43 @@ exit 13
 
 ## 2. Install
 
+The install takes 3 to 30 minutes, longer than a tool call or an SSH session can be trusted to last, so you start it in the background and poll it. It keeps running if your shell or your SSH connection ends. Start it once:
+
 ```sh
 # on the server
-RESULT="$(sudo sh "$CHECKOUT/install/install.sh" --json --build-from "$CHECKOUT" --public-url "$PUBLIC_URL" 2>/tmp/nd-install.log)"
-INSTALL_EXIT=$?
+export RUN_DIR="$HOME/nd-install-run"
+mkdir -p -m 700 "$RUN_DIR"
+rm -f "$RUN_DIR/exit" "$RUN_DIR/result.json" "$RUN_DIR/install.log"
+nohup sh -c 'sudo sh "$1/install/install.sh" --json --build-from "$1" --public-url "$2" >"$3/result.json" 2>"$3/install.log" </dev/null; echo $? >"$3/exit"' sh "$CHECKOUT" "$PUBLIC_URL" "$RUN_DIR" >/dev/null 2>&1 &
+```
+
+Then poll. Run this block again and again until it says `finished`; each run waits up to two minutes:
+
+```sh
+# on the server
+export RUN_DIR="$HOME/nd-install-run"
+n=0; while [ ! -f "$RUN_DIR/exit" ] && [ "$n" -lt 12 ]; do n=$((n+1)); sleep 10; done
+if [ -f "$RUN_DIR/exit" ]; then echo "finished: exit $(cat "$RUN_DIR/exit")"; else echo "still running"; fi
+tail -n 3 "$RUN_DIR/install.log"
+```
+
+- The files are in `$RUN_DIR`, a folder only you can read: `install.log` (progress and errors, safe to read), `result.json` (the one JSON object, which holds the setup link: never print it), and `exit` (the exit code, written when the run ends).
+- Start it once. It never asks a question and never reads input. A second run while the first is going is refused with exit 26 and changes nothing; the lock is released on every way out, so a crash does not leave one behind.
+- It takes about 3 to 10 minutes the first time. Most of that is building the server image and downloading the builder. UNVERIFIED on a real server; the droplet run (task 1.44) records real times. If Docker is missing it also installs Docker from Docker's own apt repository first, and waits up to 10 minutes for a new server's first updates to let go of apt.
+- Poll for up to 30 minutes. If `find "$RUN_DIR/install.log" -mmin +10` prints the file, nothing was written for 10 minutes: it is stuck. Read the last 40 lines (`tail -n 40 "$RUN_DIR/install.log"`), then treat it as exit 1.
+- If the polling block never prints `finished` because the file `exit` never appears and `pgrep -f install.sh` finds nothing, the run was killed (for example by a reboot): read `install.log`, then start it again. Running it again is safe.
+
+When it has finished, read the exit code and the result into variables (the result holds the setup link, so it is never printed):
+
+```sh
+# on the server
+export RUN_DIR="$HOME/nd-install-run"
+INSTALL_EXIT="$(cat "$RUN_DIR/exit")"
+RESULT="$(cat "$RUN_DIR/result.json")"
 echo "exit $INSTALL_EXIT"
 ```
 
-- Run it once, and wait for it to finish. It never asks a question and never reads input.
-- It takes about 3 to 10 minutes the first time. Most of that is building the server image and downloading the builder. UNVERIFIED on a real server; the droplet run (task 1.44) records real times. If Docker is missing it also installs Docker from Docker's own apt repository first.
-- Give the command up to 30 minutes. If `/tmp/nd-install.log` has not grown for 10 minutes, it is stuck: read the last 40 lines (`tail -n 40 /tmp/nd-install.log`), then treat it as exit 1.
-- The result is kept in `$RESULT`, not in a file, because it holds the setup link. Do not write `$RESULT` to a log or into the chat.
-
-The progress, from `/tmp/nd-install.log`, with the Docker build output left out (the build prints a few hundred lines of its own). In this capture the install used the name prefix `ndg7a1` and a data directory under `/tmp`, so it could run beside other work; on a normal server `ndg7a1` reads `nomad` and the paths read `/var/lib/nomad` and `/opt/nomad`:
+The progress, from `$RUN_DIR/install.log`, with the Docker build output left out (the build prints a few hundred lines of its own). In this capture the install used the name prefix `ndg7a1` and a data directory under `/tmp`, so it could run beside other work; on a normal server `ndg7a1` reads `nomad` and the paths read `/var/lib/nomad` and `/opt/nomad`:
 
 ```text
 ==> Checking this server
@@ -348,13 +374,16 @@ Take the fields you need out of `$RESULT` without printing the link:
 SETUP_URL="$(printf '%s' "$RESULT" | sed -n 's/.*"setupUrl":"\([^"]*\)".*/\1/p')"
 KEY_FILE="$(printf '%s' "$RESULT" | sed -n 's/.*"keyFile":"\([^"]*\)".*/\1/p')"
 [ -n "$SETUP_URL" ] && echo "setup link captured"
+rm -f "$RUN_DIR/result.json"
 ```
 
 ```text
 setup link captured
 ```
 
-If the exit code is not 0, read `$RESULT` (it holds `error.code`, `error.message` and `error.hint`), read `tail -n 40 /tmp/nd-install.log`, and go to section 9. Running the installer again is safe: it keeps the database password and the key and never recreates a volume.
+The last line deletes `result.json`, which holds the link. If you lose the variables before you have handed the link over, `sudo nd-admin setup-link --json` makes a new one (section 5).
+
+If the exit code is not 0, read `$RESULT` (it holds `error.code`, `error.message` and `error.hint`), read `tail -n 40 "$RUN_DIR/install.log"`, and go to section 9. Running the installer again is safe: it keeps the database password and the key and never recreates a volume.
 
 ## 3. The public address
 
@@ -889,6 +918,7 @@ Run the command, read the exit code, find the row. Where a row says "stop", chan
 | 23 | `not_ready` | the server was not healthy in 180 seconds | `sudo docker logs nomad-server --tail 50`. A bad setting or an unreachable database is the usual cause. Fix it and run again |
 | 24 | `builder` | the automatic builder image could not be prepared | it downloads from Docker Hub, ghcr.io and GitHub: check the server can reach them, then run again |
 | 25 | `admin` | `nd-admin` could not be installed or gave no setup link | run `sudo nd-admin status` by hand and read why |
+| 26 | `install_running` | another run of the installer is already going (only one real run at a time) | do not start another. Poll `$RUN_DIR/exit` as in section 2 and wait for the first. If you are sure nothing runs (`pgrep -f install.sh` finds nothing), remove the lock folder the message names, and run again |
 
 ### CLI exit codes
 
@@ -946,7 +976,7 @@ The server keeps an encryption key in the file named by `keyFile` in the install
 - Do not print secrets: the setup link (except once to the person), the token, the contents of the key file, or `/opt/nomad/.env`. Do not put them in logs, files you leave behind, command lines or the chat. Do not run `echo "$ND_TOKEN"`.
 - Do not delete Docker volumes, containers, networks or the key file to "fix" an install. `docker compose down -v` deletes the database.
 - Do not run the installer with a different `ND_INSTALL_NAME`, `ND_INSTALL_DIR` or `--data-dir` on a server that already has an install. Those are for testing. The installer refuses a different `ND_INSTALL_NAME`, port or `ND_INSTALL_ADMIN_NET` there with exit 2, and a different `ND_INSTALL_DIR` would start a second install beside the first.
-- Do not run the installer a second time while the first is still running.
+- Do not run the installer a second time while the first is still running (it refuses, exit 26). Do not remove its lock folder while it runs.
 - Do not use `--token` on the command line.
 - Do not create more tokens than you need. Each one stays valid until the owner revokes it.
 
