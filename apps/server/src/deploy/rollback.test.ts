@@ -111,7 +111,9 @@ async function seedStarting(s: Seeded, image: string): Promise<string> {
     id, organisationId: s.orgId, appId: s.appId, environmentId: s.envId, ref: `ref-${id.slice(-6)}`, image, status: "starting",
     steps: deploymentStepNames.map((name) => ({ name, status: name === "build" ? ("succeeded" as const) : ("pending" as const), startedAt: name === "build" ? at : null, finishedAt: name === "build" ? at : null })),
     configSnapshot: { port: 3000, healthCheckPath: "/", cpuLimit: 0.5, memoryLimitMb: 64, buildSettings: {} },
-    actorType: "user", actorUserId: s.userId, startedAt: new Date(),
+    // The app's clock, as the server's own rows carry (deploymentsCreate, rollback): "newer wins" compares created_at,
+    // and the database default is Postgres's clock, which on Docker Desktop is another machine's.
+    actorType: "user", actorUserId: s.userId, startedAt: new Date(), createdAt: new Date(),
   });
   return id;
 }
