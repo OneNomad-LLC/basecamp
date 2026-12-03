@@ -40,9 +40,10 @@ async function main() {
       },
     },
   };
-  // Each *.job.ts default export receives the deps and registers its job handler.
-  await loadJobFiles(fileURLToPath(new URL(".", import.meta.url)), deps);
   const app = await createServer(deps, { logger: { level: s.logLevel } });
+  // The jobs log through the same logger as requests. Each *.job.ts default export receives the deps and registers its handler.
+  deps.log = app.log;
+  await loadJobFiles(fileURLToPath(new URL(".", import.meta.url)), deps);
   if (!proxy.ready) app.log.warn(`Caddy is not reachable at ${s.caddyAdminUrl}. The server is starting anyway; health will say degraded until it answers.`);
 
   const stopWorker = new AbortController();

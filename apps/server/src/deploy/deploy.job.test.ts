@@ -6,7 +6,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { eq, sql } from "drizzle-orm";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { deploymentSchema } from "@nomad-deploy/schema/entities/deployment";
 import { idPrefixes, newId } from "@nomad-deploy/schema/ids";
 import { seedOrganisation, seedProject, seedServer, seedUser, withTestDb } from "../../test/db.ts";
@@ -20,7 +20,15 @@ import { resetHandlers } from "../jobs/queue.ts";
 import { readLogs } from "../logs/store.ts";
 import { ensureBaseConfig, getRoute } from "../proxy/caddy.ts";
 import { wasLive } from "./retention.ts";
+import { DockerError } from "../docker/errors.ts";
 import registerDeployJob, { containerName, DeployFailedError, defaultReach, recoverInterruptedWork, routeHostname, runDeploy, type DeployContext } from "./deploy.job.ts";
+
+// Lets one test make the Docker listing (which clean-up after a switch uses) fail; every other call passes through.
+const listing = vi.hoisted(() => ({ failWith: null as Error | null }));
+vi.mock("../docker/containers.ts", async (original) => {
+  const m = await original<typeof import("../docker/containers.ts")>();
+  return { ...m, listContainers: (...a: Parameters<typeof m.listContainers>) => (listing.failWith ? Promise.reject(listing.failWith) : m.listContainers(...a)) };
+});
 
 // Real Docker, real Caddy, real Postgres. Images are a few lines on busybox, built once.
 const CADDY_IMAGE = "caddy:2.11.2-alpine"; // keep in step with proxy/caddy.test.ts and the install script
@@ -256,6 +264,23 @@ describe("a first deploy", () => {
     expect(logs.map((l) => l.step)).toEqual(expect.arrayContaining(["start container", "health check", "switch traffic"]));
     expect(logs.every((l) => l.stream === "system")).toBe(true);
   }, 90_000);
+
+  it("logs clean-up that fails after the switch, with Docker's own reason and nothing from the app, and stays live", async () => {
+    const s = await seedApp();
+    const id = await seedDeployment(s, images.a);
+    const lines: { obj: Record<string, unknown>; msg: string }[] = [];
+    const log = { warn: (obj: Record<string, unknown>, msg: string) => { lines.push({ obj, msg }); }, error: () => undefined };
+    listing.failWith = new DockerError("docker_unavailable", "The Docker daemon did not answer.", { cause: new Error("token=hunter2") });
+    try {
+      await run(s, id, { log });
+    } finally {
+      listing.failWith = null;
+    }
+    expect((await row(id)).status).toBe("live");
+    expect(lines).toHaveLength(1);
+    expect(lines[0]!.obj).toEqual({ deploymentId: id, reason: "The Docker daemon did not answer." });
+    expect(JSON.stringify(lines)).not.toContain("hunter2");
+  }, 60_000);
 
   it("registers the handler for the deploy job type through the default export, once", () => {
     const deps = { db: t.db, config: { dataDir: "/x", caddyAdminUrl: adminUrl, appsNetwork: net } };

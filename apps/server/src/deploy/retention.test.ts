@@ -210,19 +210,29 @@ describe("failure handling", () => {
     expect((await row(good.id)).image).toBeNull();
   });
 
-  it("with no warn function it writes one JSON line to stderr and does not throw", async () => {
+  it("with a logger and no warn function, failures go to the logger (with a reason that leaves the error's internals out) and not to stderr", async () => {
     const s = await seedEnv();
     const bad = await seedRow(s, "failed");
+    const lines: { obj: Record<string, unknown>; msg: string }[] = [];
+    const log = { warn: (obj: Record<string, unknown>, msg: string) => { lines.push({ obj, msg }); }, error: () => undefined };
     const written: string[] = [];
     const original = process.stderr.write.bind(process.stderr);
     process.stderr.write = ((chunk: string | Uint8Array) => { written.push(String(chunk)); return true; }) as typeof process.stderr.write;
     try {
-      await applyRetention(t.db, { environmentId: s.envId }, { removeImage: async () => { throw new Error("nope"); } });
+      await applyRetention(t.db, { environmentId: s.envId }, { log, removeImage: async () => { throw new Error("secret-looking internals"); } });
     } finally {
       process.stderr.write = original;
     }
-    const line = JSON.parse(written.join("").trim().split("\n")[0]!) as Record<string, unknown>;
-    expect(line).toMatchObject({ level: "warn", component: "retention", image: bad.image });
+    expect(lines).toHaveLength(1);
+    expect(lines[0]!.obj).toMatchObject({ component: "retention", image: bad.image, reason: "unexpected error" });
+    expect(JSON.stringify(lines)).not.toContain("secret-looking internals");
+    expect(written.join("")).toBe("");
+  });
+
+  it("with neither, it does not throw and writes nothing", async () => {
+    const s = await seedEnv();
+    await seedRow(s, "failed");
+    await expect(applyRetention(t.db, { environmentId: s.envId }, { removeImage: async () => { throw new Error("nope"); } })).resolves.toBeDefined();
   });
 
   it("the start-up sweep covers every environment and skips ones with nothing to do", async () => {

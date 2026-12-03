@@ -1,4 +1,5 @@
 import type { Db } from "../db/client.ts";
+import type { Logger } from "../logger.ts";
 
 // Everything a handler needs, in one plain object. Nothing in the HTTP shell reads module-level state,
 // so tests build as many servers as they like.
@@ -28,6 +29,8 @@ export interface Deps {
   key: Buffer;
   config: Config;
   clock: () => Date;
+  /** The server's logger, for background work (jobs). main.ts sets it once the HTTP server exists; tests may leave it out. */
+  log?: Logger;
   /** Extra health checks (for example the proxy). The database check is built in. Must not throw. */
   healthChecks?: Record<string, () => Promise<CheckResult>>;
 }
