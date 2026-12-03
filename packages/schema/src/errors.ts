@@ -1,0 +1,148 @@
+import { z } from "zod";
+
+// One error shape for the API, SDK and CLI. Every error says what went wrong (code, message)
+// and what to do next (hint). Nothing here carries secrets, stack traces or file paths.
+
+type Detail = Record<string, z.core.util.JSONType>;
+type Defaults = { status: number; message: string; hint: string | ((detail: Detail) => string) };
+
+const str = (v: unknown, fallback: string): string => (typeof v === "string" && v ? v : fallback);
+
+const defaults = {
+  auth_required: {
+    status: 401,
+    message: "This request needs you to be signed in.",
+    hint: "Sign in with `nd login`, or send a token in the Authorization header as `Bearer <token>`.",
+  },
+  session_expired: {
+    status: 401,
+    message: "Your session has expired.",
+    hint: "Sign in again with `nd login` or from the dashboard.",
+  },
+  invalid_credentials: {
+    status: 401,
+    message: "The email or password is wrong.",
+    hint: "Check both and try again. If the owner forgot their password, reset it on the server.",
+  },
+  token_invalid: {
+    status: 401,
+    message: "The token is not valid. It may be mistyped, revoked or expired.",
+    hint: "Create a new token under Tokens in the dashboard or with `nd tokens create`, then use it instead.",
+  },
+  setup_link_invalid: {
+    status: 410,
+    message: "The setup link has already been used or has expired.",
+    hint: "Run the install script again on the server to print a fresh setup link.",
+  },
+  missing_scope: {
+    status: 403,
+    message: "The token does not have the scope this action needs.",
+    hint: (d) =>
+      `Ask the account owner to add the "${str(d.scope, "required")}" scope to this token, or use a token that has it. An agent should stop and report this rather than retry.`,
+  },
+  forbidden: {
+    status: 403,
+    message: "Your role does not allow this action.",
+    hint: "Ask a project admin or the owner to do it, or to change your role.",
+  },
+  not_found: {
+    status: 404,
+    message: "That item does not exist, or you do not have access to it.",
+    hint: "Check the ID or name. List the items with the matching `nd ... list` command to see what you can reach.",
+  },
+  validation_failed: {
+    status: 400,
+    message: "The request is not valid.",
+    hint: "Fix the fields named in `detail.issues` and send the request again.",
+  },
+  conflict: {
+    status: 409,
+    message: "This conflicts with the current state of the item.",
+    hint: "Fetch the item again to see its current state, then retry. Pick a different name if it is already taken.",
+  },
+  rate_limited: {
+    status: 429,
+    message: "Too many requests.",
+    hint: (d) =>
+      typeof d.retryAfterSeconds === "number"
+        ? `Wait ${d.retryAfterSeconds} seconds, then try again.`
+        : "Wait a minute, then try again.",
+  },
+  upload_too_large: {
+    status: 413,
+    message: "The upload is larger than the server allows.",
+    hint: "Leave out build output and dependencies (add them to your ignore file) and upload again.",
+  },
+  upload_unsafe: {
+    status: 422,
+    message: "The upload was rejected because the archive is unsafe.",
+    hint: "Pack the folder again with `nd deploy`. Archives with paths outside the folder, links or device files are refused.",
+  },
+  build_failed: {
+    status: 422,
+    message: "The build failed.",
+    hint: (d) =>
+      `Read the last lines in detail.logTail${d.step ? ` for the "${str(d.step, "")}" step` : ""}, fix the cause, and deploy again. The previous version is still serving.`,
+  },
+  health_check_failed: {
+    status: 422,
+    message: "The new version did not pass its health check, so it received no traffic.",
+    hint: "Make sure the app listens on the configured port and answers the health check path, then deploy again. The previous version is still serving.",
+  },
+  deploy_failed: {
+    status: 422,
+    message: "The deploy failed.",
+    hint: "Read detail.logTail for the failing step, fix the cause, and deploy again. The previous version is still serving.",
+  },
+  rollback_target_unusable: {
+    status: 409,
+    message: "That version cannot be rolled back to.",
+    hint: "Pick another recent deployment from `nd deployments list`. Traffic stays on the current version.",
+  },
+  internal: {
+    status: 500,
+    message: "Something went wrong on the server.",
+    hint: "Try again. If it keeps happening, check the server logs and report it with the time of the request.",
+  },
+} satisfies Record<string, Defaults>;
+
+export type ErrorCode = keyof typeof defaults;
+export const errorCodes = Object.keys(defaults) as [ErrorCode, ...ErrorCode[]];
+
+export const apiErrorSchema = z.object({
+  code: z.enum(errorCodes),
+  message: z.string(),
+  hint: z.string(),
+  docs: z.string().optional(),
+  status: z.number().int(),
+  detail: z.record(z.string(), z.json()).optional(),
+});
+export type ApiError = z.infer<typeof apiErrorSchema>;
+
+export function apiError(code: ErrorCode, detail?: Detail, overrides?: { message?: string; hint?: string }): ApiError {
+  const d: Defaults = defaults[code];
+  return {
+    code,
+    message: overrides?.message ?? d.message,
+    hint: overrides?.hint ?? (typeof d.hint === "function" ? d.hint(detail ?? {}) : d.hint),
+    docs: `/docs/errors/${code}`,
+    status: d.status,
+    ...(detail && { detail }),
+  };
+}
+
+export const isApiError = (value: unknown): value is ApiError => apiErrorSchema.safeParse(value).success;
+
+// Throwable wrapper so handlers can `throw new ApiException(apiError(...))`.
+export class ApiException extends Error {
+  readonly error: ApiError;
+  constructor(error: ApiError) {
+    super(error.message);
+    this.error = error;
+  }
+}
+
+// Anything that is not an ApiException becomes a bare `internal` error: the original message,
+// stack and paths never reach the wire. Log the original at the call site.
+export const toApiError = (thrown: unknown): ApiError =>
+  thrown instanceof ApiException ? thrown.error : apiError("internal");
