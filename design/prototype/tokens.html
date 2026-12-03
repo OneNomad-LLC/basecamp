@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tokens</title>
+<link rel="stylesheet" href="proto.css">
+</head>
+<body data-level="global" data-nav="Tokens" data-title="Tokens" data-states="default,new,created">
+<main class="content content-narrow">
+  <div class="page-head">
+    <div>
+      <h1 class="h1">Tokens</h1>
+      <p class="lede">A token lets an agent or a script act as you, within the scopes and projects you choose.</p>
+    </div>
+    <a class="btn btn-primary" href="?state=new">Create Token</a>
+  </div>
+
+  <section class="reveal" data-when="created" aria-labelledby="reveal-title">
+    <h2 class="reveal-title" id="reveal-title" data-icon="circle-check">Token created</h2>
+    <p>Copy <span class="mono">tidewater-deploy-laptop</span> now. It is shown once, and only its fingerprint is stored.</p>
+    <div class="cmd">
+      <code id="new-token">ndt_8Hq2vKx4mPz7Lw3Rt6Yb9Nc5Jd1Fs0GaUe</code>
+      <button class="btn btn-ghost" type="button" data-copy="#new-token" data-icon="copy"><span class="copy-label">Copy</span></button>
+    </div>
+    <p>Give it to your agent as <span class="mono">NOMAD_TOKEN</span>, or run <span class="mono">nd login --token</span>.</p>
+  </section>
+
+  <div class="toolbar">
+    <button class="btn btn-pill" type="button" data-icon="list-filter">Add Filter</button>
+  </div>
+
+  <div class="list">
+    <div class="list-row token-row list-head">
+      <div data-c="check"><input class="check" type="checkbox" aria-label="Select all tokens"></div>
+      <div>Token</div><div data-c="scopes">Scopes</div><div data-c="used">Last active</div><div></div>
+    </div>
+    <div data-render="tokens" style="border-top:1px solid var(--line)"></div>
+  </div>
+
+  <!-- new token dialog -->
+  <div class="scrim" data-when="new">
+    <form class="dialog" role="dialog" aria-modal="true" aria-labelledby="dlg-title" action="tokens.html" method="get">
+      <input type="hidden" name="state" value="created">
+      <div class="dialog-head">
+        <h2 class="dialog-title" id="dlg-title">Create Token</h2>
+        <p class="lede">Everything this token does is recorded under its name.</p>
+      </div>
+      <div class="dialog-body stack-6">
+        <div class="field">
+          <label class="label" for="token-name">Name</label>
+          <input class="input mono" id="token-name" autocomplete="off" placeholder="claude-code-laptop" value="tidewater-deploy-laptop">
+        </div>
+
+        <fieldset class="fieldset">
+          <legend>Projects</legend>
+          <label class="choice"><input class="radio" type="radio" name="projects"><span class="choice-text"><span class="choice-title">All projects</span><span class="help">Including projects created later.</span></span></label>
+          <label class="choice"><input class="radio" type="radio" name="projects" checked><span class="choice-text"><span class="choice-title">Only selected projects</span></span></label>
+          <div class="indent">
+            <label class="choice"><input class="check" type="checkbox" checked><span class="choice-text">Tidewater Bookings</span></label>
+            <label class="choice"><input class="check" type="checkbox"><span class="choice-text">Ledgerline</span></label>
+            <label class="choice"><input class="check" type="checkbox"><span class="choice-text">Marginalia Reading Club, staging and production</span></label>
+          </div>
+        </fieldset>
+
+        <fieldset class="fieldset">
+          <legend>Scopes</legend>
+          <label class="choice"><input class="check" type="checkbox" checked><span class="choice-text"><span class="choice-title">Deploy</span><span class="help">Build and release new versions, including previews.</span></span></label>
+          <label class="choice"><input class="check" type="checkbox" checked><span class="choice-text"><span class="choice-title">Read logs</span><span class="help">Read build output and runtime logs.</span></span></label>
+          <label class="choice"><input class="check" type="checkbox" checked><span class="choice-text"><span class="choice-title">Roll back</span><span class="help">Switch traffic back to an earlier version.</span></span></label>
+
+          <div class="well">
+            <div class="well-note" data-icon="triangle-alert" data-icon-class="icon-sm">These can remove data or expose secrets. Turn one on only when the task needs it.</div>
+            <label class="choice-row"><span class="choice-text"><span class="choice-title">Delete apps and data</span><span class="help">Remove apps, databases and buckets. This cannot be undone.</span></span><input class="switch" type="checkbox" role="switch"></label>
+            <label class="choice-row"><span class="choice-text"><span class="choice-title">Change domains</span><span class="help">Add, remove or repoint the addresses your apps answer on.</span></span><input class="switch" type="checkbox" role="switch"></label>
+            <label class="choice-row"><span class="choice-text"><span class="choice-title">Read secret values</span><span class="help">See secret environment variables and database passwords.</span></span><input class="switch" type="checkbox" role="switch" checked></label>
+          </div>
+        </fieldset>
+      </div>
+      <div class="dialog-foot">
+        <a class="btn" href="tokens.html">Cancel</a>
+        <button class="btn btn-primary" type="submit">Create Token</button>
+      </div>
+    </form>
+  </div>
+</main>
+<script src="icons.js"></script>
+<script src="shell.js"></script>
+</body>
+</html>

@@ -1,0 +1,133 @@
+/* Nomad Deploy design tokens, version 2.
+   Primitives first, then semantic tokens. Components use semantic tokens only.
+   Neutrals are true greys on a black canvas, after Vercel's dashboard. */
+
+:root {
+  color-scheme: light dark;
+
+  --accent-h: 255;   /* the one accent hue: links, selection, in progress */
+
+  /* Greys, light ramp */
+  --g-0: oklch(1 0 0);
+  --g-50: oklch(0.985 0 0);
+  --g-100: oklch(0.965 0 0);
+  --g-150: oklch(0.94 0 0);
+  --g-200: oklch(0.915 0 0);
+  --g-300: oklch(0.86 0 0);
+  --g-400: oklch(0.70 0 0);
+  --g-500: oklch(0.53 0 0);
+  --g-600: oklch(0.44 0 0);
+  --g-800: oklch(0.27 0 0);
+  --g-900: oklch(0.18 0 0);
+
+  /* Greys, dark surfaces: the ramp is too coarse near black */
+  --k-0: oklch(0 0 0);
+  --k-1: oklch(0.145 0 0);
+  --k-2: oklch(0.19 0 0);
+  --k-3: oklch(0.235 0 0);
+  --k-4: oklch(0.30 0 0);
+  --k-5: oklch(0.37 0 0);
+
+  /* Space, 4px base */
+  --space-1: 4px;  --space-2: 8px;  --space-3: 12px; --space-4: 16px; --space-5: 20px;
+  --space-6: 24px; --space-8: 32px; --space-10: 40px; --space-12: 48px; --space-16: 64px;
+
+  --radius-1: 4px; --radius-2: 6px; --radius-3: 8px; --radius-4: 12px; --radius-full: 999px;
+
+  /* Type: six steps for a dense tool */
+  --text-xs: 0.75rem;    --lh-xs: 1rem;      --tr-xs: 0;         /* 12 / 16 */
+  --text-sm: 0.8125rem;  --lh-sm: 1.25rem;   --tr-sm: 0;         /* 13 / 20 */
+  --text-base: 0.875rem; --lh-base: 1.25rem; --tr-base: 0;       /* 14 / 20 */
+  --text-md: 1rem;       --lh-md: 1.5rem;    --tr-md: -0.01em;   /* 16 / 24 */
+  --text-lg: 1.25rem;    --lh-lg: 1.75rem;   --tr-lg: -0.02em;   /* 20 / 28 */
+  --text-xl: 1.5rem;     --lh-xl: 2rem;      --tr-xl: -0.03em;   /* 24 / 32 */
+
+  --font-text: "Geist", system-ui, sans-serif;
+  --font-code: "Geist Mono", ui-monospace, monospace;
+  --weight-regular: 400; --weight-medium: 500; --weight-semibold: 600;
+
+  --control: 32px;       /* buttons, inputs */
+  --control-lg: 40px;    /* page-level search and primary fields */
+  --row: 40px;           /* list rows */
+  --nav-item: 36px;
+  --sidebar: 240px;
+  --topbar: 48px;
+  --content-max: 1200px;
+  --icon: 16px;
+
+  --dur-fast: 120ms; --dur-base: 200ms; --dur-slow: 320ms;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --motion-distance: 1;
+
+  --z-sticky: 10; --z-dropdown: 20; --z-overlay: 30; --z-modal: 40; --z-toast: 50;
+
+  /* The greys the dark theme is built from: a black canvas, after Vercel's dashboard. */
+  --d-bg: oklch(0 0 0);        --d-surface: oklch(0.13 0 0);  --d-surface-2: oklch(0.145 0 0);
+  --d-hover: oklch(0.19 0 0);  --d-active: oklch(0.215 0 0);
+  --d-line: oklch(0.235 0 0);  --d-line-2: oklch(0.30 0 0);   --d-line-3: oklch(0.37 0 0);
+  --d-fg: oklch(0.945 0 0);    --d-fg-2: oklch(0.83 0 0);     --d-fg-3: oklch(0.79 0 0);
+
+  /* ---------- semantic ---------- */
+  --bg:         light-dark(var(--g-50), var(--d-bg));          /* page canvas */
+  --surface:    light-dark(var(--g-0), var(--d-surface));      /* cards, lists, dialogs */
+  --surface-2:  light-dark(var(--g-50), var(--d-surface-2));          /* card footers, log wells */
+  --hover:      light-dark(var(--g-100), var(--d-hover));         /* hovered row or control */
+  --active:     light-dark(var(--g-150), var(--d-active));   /* selected nav item, pressed */
+
+  --fg:         light-dark(var(--g-900), var(--d-fg));
+  --fg-2:       light-dark(var(--g-600), var(--d-fg-2));
+  --fg-3:       light-dark(var(--g-500), var(--d-fg-3));
+  --fg-disabled: light-dark(var(--g-400), oklch(0.50 0 0));
+
+  --line:       light-dark(var(--g-200), var(--d-line));         /* hairlines */
+  --line-2:     light-dark(var(--g-300), var(--d-line-2));         /* control borders */
+  --line-3:     light-dark(var(--g-400), var(--d-line-3));         /* hovered control borders */
+
+  /* The primary action is ink, not a colour */
+  --action:        light-dark(var(--g-900), var(--d-fg));
+  --action-hover:  light-dark(var(--g-800), oklch(0.86 0 0));
+  --on-action:     light-dark(var(--g-0), oklch(0.13 0 0));
+
+  --accent:        light-dark(oklch(0.52 0.19 var(--accent-h)), oklch(0.54 0.2 var(--accent-h)));
+  --on-accent:     oklch(1 0 0);
+  --accent-fg:     light-dark(oklch(0.46 0.17 var(--accent-h)), oklch(0.81 0.11 var(--accent-h)));
+  --accent-subtle: light-dark(oklch(0.95 0.03 var(--accent-h)), color-mix(in oklab, oklch(0.54 0.2 var(--accent-h)) 26%, var(--d-surface)));
+  --focus-ring:    light-dark(oklch(0.55 0.19 var(--accent-h)), oklch(0.70 0.15 var(--accent-h)));
+
+  /* Status: solid (dot, icon), bg, fg (text on bg), border */
+  --ok:        light-dark(oklch(0.58 0.15 160), oklch(0.80 0.15 165));
+  --ok-bg:     light-dark(oklch(0.96 0.03 160), color-mix(in oklab, oklch(0.80 0.15 165) 12%, var(--d-surface)));
+  --ok-fg:     light-dark(oklch(0.40 0.10 160), oklch(0.86 0.11 165));
+  --ok-line:   light-dark(oklch(0.87 0.06 160), color-mix(in oklab, oklch(0.80 0.15 165) 30%, var(--d-surface)));
+
+  --warn:      light-dark(oklch(0.66 0.15 70), oklch(0.80 0.14 80));
+  --warn-bg:   light-dark(oklch(0.96 0.04 85), color-mix(in oklab, oklch(0.80 0.14 80) 12%, var(--d-surface)));
+  --warn-fg:   light-dark(oklch(0.42 0.10 65), oklch(0.86 0.11 85));
+  --warn-line: light-dark(oklch(0.87 0.08 85), color-mix(in oklab, oklch(0.80 0.14 80) 30%, var(--d-surface)));
+
+  --bad:       light-dark(oklch(0.58 0.21 25), oklch(0.68 0.19 25));
+  --bad-bg:    light-dark(oklch(0.965 0.02 25), color-mix(in oklab, oklch(0.68 0.19 25) 14%, var(--d-surface)));
+  --bad-fg:    light-dark(oklch(0.45 0.17 25), oklch(0.82 0.11 25));
+  --bad-line:  light-dark(oklch(0.88 0.06 25), color-mix(in oklab, oklch(0.68 0.19 25) 38%, var(--d-surface)));
+
+  --idle:      light-dark(var(--g-400), oklch(0.55 0 0));
+
+  --shadow-1: 0 1px 2px light-dark(oklch(0 0 0 / 0.06), oklch(0 0 0 / 0.4));
+  --shadow-2: 0 2px 4px light-dark(oklch(0 0 0 / 0.04), oklch(0 0 0 / 0.3)),
+              0 8px 16px light-dark(oklch(0 0 0 / 0.06), oklch(0 0 0 / 0.4));
+  --shadow-3: 0 4px 8px light-dark(oklch(0 0 0 / 0.04), oklch(0 0 0 / 0.4)),
+              0 24px 48px light-dark(oklch(0 0 0 / 0.14), oklch(0 0 0 / 0.6));
+}
+
+[data-theme="light"] { color-scheme: light; }
+[data-theme="dark"]  { color-scheme: dark; }
+
+/* Touch-sized controls on small screens */
+@media (max-width: 640px) {
+  :root { --control: 44px; --control-lg: 44px; --row: 52px; --nav-item: 44px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root { --motion-distance: 0; --dur-slow: var(--dur-base); }
+}

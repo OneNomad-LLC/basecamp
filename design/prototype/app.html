@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>web · Tidewater Bookings</title>
+<link rel="stylesheet" href="proto.css">
+</head>
+<body data-level="app" data-nav="Overview" data-title="Overview">
+<main class="content">
+
+  <section class="card" aria-labelledby="prod-title">
+    <div class="card-head">
+      <h1 class="card-title" id="prod-title">Production Deployment</h1>
+      <div class="card-actions">
+        <button class="btn" type="button" data-icon="rotate-ccw">Roll Back</button>
+        <div class="split">
+          <a class="btn btn-primary" href="#visit">Visit</a>
+          <button class="btn btn-primary" type="button" aria-label="Other addresses" data-icon="chevron-down"></button>
+        </div>
+        <button class="more" type="button" aria-label="More actions" data-icon="ellipsis"></button>
+      </div>
+    </div>
+    <div class="card-body">
+      <dl class="facts">
+        <div class="fact-span-2">
+          <dt class="fact-label">Deployment</dt>
+          <dd class="fact-value"><a class="mono ulink" href="deployment.html?state=live">dep_5hw3r8tc</a><span class="badge">Current</span></dd>
+        </div>
+        <div class="fact-span-2">
+          <dt class="fact-label">Domains</dt>
+          <dd class="fact-value"><a class="ulink actor" href="#visit" data-icon="arrow-up-right" data-icon-end data-icon-class="icon-sm">tidewater.example</a><a class="ulink actor" href="#visit" data-icon="arrow-up-right" data-icon-end data-icon-class="icon-sm">www.tidewater.example</a><span class="pill">+1</span></dd>
+        </div>
+        <div>
+          <dt class="fact-label">Status</dt>
+          <dd class="fact-value" data-render="status" data-s="live"></dd>
+        </div>
+        <div>
+          <dt class="fact-label">Created</dt>
+          <dd class="fact-value"><span class="fg-2">3h ago by</span><span data-render="actor" data-id="ines"></span></dd>
+        </div>
+        <div class="fact-span-2">
+          <dt class="fact-label">Source</dt>
+          <dd class="fact-lines">
+            <span class="gitref" data-icon="git-branch" data-icon-class="icon-sm"><span class="mono">main</span></span>
+            <span class="gitref" data-icon="git-commit-horizontal" data-icon-class="icon-sm"><span class="mono">91d0e7b</span><span class="truncate">Show local time zone on confirmation emails</span></span>
+          </dd>
+        </div>
+      </dl>
+    </div>
+    <div class="card-foot">
+      <span>To update production, push to <span class="mono">main</span> or run <span class="mono">nd deploy --prod</span>.</span>
+      <div class="card-actions">
+        <a class="btn" href="deployments.html" data-icon="list">Deployments</a>
+        <a class="btn" href="#logs" data-icon="scroll-text">Logs</a>
+      </div>
+    </div>
+  </section>
+
+  <div class="grid-3 mt-2">
+    <section class="card" aria-labelledby="usage-title">
+      <div class="card-head card-head-sm"><h2 class="card-title" id="usage-title">Usage <span class="fg-2" style="font-weight:var(--weight-regular)">1h</span></h2><a class="more" href="#usage" aria-label="Open usage" data-icon="chevron-right"></a></div>
+      <div class="card-body">
+        <div class="spark-row"><div><div class="spark-label">CPU</div><div class="spark-value num">4%</div></div><div data-render="spark" data-values="3,4,3,5,4,3,4,6,9,5,4,3,4,4,5,3,4,7,4,3,4,4,3,4"></div></div>
+        <div class="spark-row"><div><div class="spark-label">Memory</div><div class="spark-value num">212 MB</div></div><div data-render="spark" data-values="198,199,201,200,203,204,206,205,208,207,209,210,209,211,210,212,211,213,212,212,211,212,213,212"></div></div>
+        <div class="spark-row"><div><div class="spark-label">Network out</div><div class="spark-value num">38 MB</div></div><div data-render="spark" data-values="2,1,1,3,2,1,1,2,8,3,1,1,2,1,2,1,1,6,2,1,1,2,1,1"></div></div>
+      </div>
+    </section>
+
+    <section class="card" aria-labelledby="act-title">
+      <div class="card-head card-head-sm"><h2 class="card-title" id="act-title">Activity</h2><a class="more" href="#activity" aria-label="Open activity" data-icon="chevron-right"></a></div>
+      <div>
+        <div class="mini-row"><span data-render="actor" data-id="tidewater-deploy" class="grow"></span><span class="fg-2 nowrap">deployed, 12m ago</span></div>
+        <div class="mini-row"><span data-render="actor" data-id="ines" class="grow"></span><span class="fg-2 nowrap">changed 2 variables, 3h ago</span></div>
+        <div class="mini-row"><span data-render="actor" data-id="ines" class="grow"></span><span class="fg-2 nowrap">deployed, 3h ago</span></div>
+        <div class="mini-row"><span data-render="actor" data-id="deps-updater" class="grow"></span><span class="fg-2 nowrap">deployed, Nov 30</span></div>
+      </div>
+    </section>
+
+    <section class="card" aria-labelledby="res-title">
+      <div class="card-head card-head-sm"><h2 class="card-title" id="res-title">Connected</h2><a class="more" href="#storage" aria-label="Open storage and databases" data-icon="chevron-right"></a></div>
+      <div>
+        <div class="mini-row" data-icon="database"><span class="grow mono truncate">bookings-db</span><span class="fg-2 nowrap">Postgres 17, backed up 02:00</span></div>
+        <div class="mini-row" data-icon="database"><span class="grow mono truncate">sessions</span><span class="fg-2 nowrap">Redis</span></div>
+        <div class="mini-row" data-icon="hard-drive"><span class="grow mono truncate">uploads</span><span class="fg-2 nowrap">Bucket, 1.2 GB</span></div>
+        <div class="mini-row" data-icon="clock"><span class="grow mono truncate">/api/cron/reminders</span><span class="fg-2 nowrap">Daily at 18:00</span></div>
+      </div>
+    </section>
+  </div>
+
+  <section class="section" aria-labelledby="branches-title">
+    <div class="section-head"><h2 class="h2" id="branches-title">Active Branches</h2></div>
+    <div class="toolbar">
+      <div class="search grow" data-icon="search">
+        <input class="input" type="search" placeholder="Search branches" aria-label="Search branches">
+        <span class="kbd" aria-hidden="true">/</span>
+      </div>
+      <div class="select">
+        <select aria-label="Status">
+          <option>Any status</option><option>Live</option><option>Building</option><option>Failed</option>
+        </select>
+      </div>
+    </div>
+    <div class="list" data-render="branches"></div>
+  </section>
+</main>
+<script src="icons.js"></script>
+<script src="shell.js"></script>
+</body>
+</html>

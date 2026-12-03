@@ -1,0 +1,19 @@
+# dependencies and build output
+node_modules/
+dist/
+.turbo/
+coverage/
+
+# secrets and local settings
+.env
+.env.*
+!.env.example
+
+# design working files: renders are regenerated, taste shots are other companies' pages
+design/renders/
+design/taste/shots/
+design/taste/picks.draft.json
+
+# editor and OS
+.DS_Store
+Thumbs.db

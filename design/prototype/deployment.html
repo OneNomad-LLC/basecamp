@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>dep_7kq2m9xv · web</title>
+<link rel="stylesheet" href="proto.css">
+</head>
+<body data-level="app" data-nav="Deployments" data-states="failed,live,building"
+      data-crumbs="Deployments|deployments.html;dep_7kq2m9xv" data-subtabs="Deployment;Logs;Usage;Source">
+<main class="content stack-2">
+
+  <section class="card" aria-labelledby="details-title">
+    <div class="card-head">
+      <h1 class="card-title" id="details-title">Deployment Details</h1>
+      <div class="card-actions" data-when="failed">
+        <a class="btn" href="#logs" data-icon="scroll-text">Logs</a>
+        <button class="btn btn-primary" type="button" data-icon="refresh-cw">Redeploy</button>
+        <button class="more" type="button" aria-label="More actions" data-icon="ellipsis"></button>
+      </div>
+      <div class="card-actions" data-when="live">
+        <a class="btn" href="#logs" data-icon="scroll-text">Logs</a>
+        <button class="btn" type="button" data-icon="rotate-ccw">Roll Back</button>
+        <div class="split">
+          <a class="btn btn-primary" href="#visit">Visit</a>
+          <button class="btn btn-primary" type="button" aria-label="Other addresses" data-icon="chevron-down"></button>
+        </div>
+        <button class="more" type="button" aria-label="More actions" data-icon="ellipsis"></button>
+      </div>
+      <div class="card-actions" data-when="building">
+        <a class="btn" href="#logs" data-icon="scroll-text">Logs</a>
+        <button class="btn btn-danger" type="button">Cancel</button>
+        <button class="more" type="button" aria-label="More actions" data-icon="ellipsis"></button>
+      </div>
+    </div>
+    <div class="card-body">
+      <dl class="facts">
+        <div>
+          <dt class="fact-label">Created</dt>
+          <dd class="fact-value"><span data-render="actor" data-id="tidewater-deploy"></span><span class="fg-2">12m ago</span></dd>
+        </div>
+        <div>
+          <dt class="fact-label">Status</dt>
+          <dd class="fact-value">
+            <span data-when="failed" data-render="status" data-s="failed"></span>
+            <span data-when="live" data-render="status" data-s="live"></span><span data-when="live" class="fg-2">Latest</span>
+            <span data-when="building" data-render="status" data-s="building"></span>
+          </dd>
+        </div>
+        <div>
+          <dt class="fact-label">Duration</dt>
+          <dd class="fact-value num" data-icon="timer" data-icon-class="icon-sm">
+            <span data-when="failed">1m 17s</span><span data-when="live">1m 04s</span><span data-when="building">48s so far</span>
+          </dd>
+        </div>
+        <div>
+          <dt class="fact-label">Environment</dt>
+          <dd class="fact-value" data-icon="circle-arrow-up" data-icon-class="icon-sm">Production<span class="badge" data-when="live">Current</span></dd>
+        </div>
+        <div class="fact-span-2">
+          <dt class="fact-label">Triggered through</dt>
+          <dd class="fact-value">Agent token over MCP, acting for<span data-render="actor" data-id="ines"></span></dd>
+        </div>
+        <div class="fact-span-2">
+          <dt class="fact-label">Domains</dt>
+          <dd class="fact-value">
+            <span data-when="failed" class="fg-2">None. This version never received traffic.</span>
+            <span data-when="building" class="fg-2">Assigned when the health check passes.</span>
+            <a data-when="live" class="ulink actor" href="#visit" data-icon="arrow-up-right" data-icon-end data-icon-class="icon-sm">tidewater.example</a>
+            <span data-when="live" class="pill">+2</span>
+          </dd>
+        </div>
+        <div class="fact-span-2">
+          <dt class="fact-label">Source</dt>
+          <dd class="fact-lines">
+            <span class="gitref" data-icon="git-branch" data-icon-class="icon-sm"><span class="mono">main</span></span>
+            <span class="gitref" data-icon="git-commit-horizontal" data-icon-class="icon-sm"><span class="mono">a3f9c1e</span><span class="truncate">Fix slot overlap when a booking spans midnight</span></span>
+          </dd>
+        </div>
+      </dl>
+    </div>
+  </section>
+
+  <!-- failed: why, whether production is safe, and the fix -->
+  <section class="diag" data-when="failed" aria-labelledby="diag-title">
+    <div class="diag-main" data-icon="circle-x">
+      <div>
+        <h2 class="diag-title" id="diag-title">Health check failed</h2>
+        <p>The app started, but nothing answered on port 3000 within 60 seconds. Its own output shows it listening on port 8080.</p>
+        <p>Production is unaffected. <a class="mono ulink" href="?state=live">dep_5hw3r8tc</a> is still serving traffic.</p>
+      </div>
+    </div>
+    <div class="diag-fix">
+      <span class="fix-label">Set the port and deploy again</span>
+      <div class="cmd">
+        <code id="fix-cmd"><span class="prompt">$ </span>nd apps set web --port 8080 &amp;&amp; nd deploy --prod</code>
+        <button class="btn btn-ghost" type="button" data-copy="#fix-cmd" data-icon="copy"><span class="copy-label">Copy</span></button>
+      </div>
+    </div>
+  </section>
+
+  <div class="banner-ok" data-when="live" role="status" data-icon="circle-check">
+    <span>Live at <a class="ulink" href="#visit">tidewater.example</a> since 14:03 today. Traffic switched with no dropped requests.</span>
+  </div>
+
+  <!-- failed -->
+  <section class="card" data-when="failed" aria-label="Steps">
+    <div class="step" data-s="ok"><button class="step-head" type="button" data-icon="chevron-right"><span class="step-name">Build</span><span class="step-time num">1m 12s</span><span class="step-state" data-icon="check" data-icon-class="icon-xs"></span></button></div>
+    <div class="step" data-s="ok"><button class="step-head" type="button" data-icon="chevron-right"><span class="step-name">Start Container</span><span class="step-time num">3s</span><span class="step-state" data-icon="check" data-icon-class="icon-xs"></span></button></div>
+    <div class="step" data-s="failed" data-open>
+      <button class="step-head" type="button" data-icon="chevron-right"><span class="step-name">Health Check</span><span class="step-time num">60s</span><span class="step-state" data-icon="x" data-icon-class="icon-xs"></span></button>
+      <div class="step-panel">
+        <div class="log-bar">
+          <button class="more" type="button" aria-label="Copy these lines" data-icon="copy"></button><span class="num">8 lines</span>
+          <div class="search" data-icon="search"><input class="input input-sm" type="search" placeholder="Find in logs" aria-label="Find in logs"><span class="kbd" aria-hidden="true">Ctrl F</span></div>
+        </div>
+<pre class="log" tabindex="0" aria-label="Health check output"><span class="t">14:03:27.104  </span>&gt; tidewater-web@2.14.0 start
+<span class="t">14:03:27.105  </span>&gt; next start -p 8080
+<span class="t">14:03:28.412  </span>Next.js 16.2.1
+<span class="t">14:03:28.412  </span>Local: http://localhost:8080
+<span class="t">14:03:28.824  </span>Ready in 412ms
+<span class="t">14:03:29.001  </span><span class="err">health check GET :3000/api/health  connection refused</span>
+<span class="t">14:03:34.003  </span><span class="err">health check GET :3000/api/health  connection refused</span>
+<span class="t">14:04:29.010  </span><span class="err">gave up after 60s and 12 attempts</span></pre>
+      </div>
+    </div>
+    <div class="step" data-s="skipped"><button class="step-head" type="button" data-icon="chevron-right"><span class="step-name">Switch Traffic</span><span class="step-time">Skipped</span><span class="step-state" data-icon="minus"></span></button></div>
+  </section>
+
+  <!-- live -->
+  <section class="card" data-when="live" aria-label="Steps">
+    <div class="step" data-s="ok"><button class="step-head" type="button" data-icon="chevron-right"><span class="step-name">Build</span><span class="step-time num">58s</span><span class="step-state" data-icon="check" data-icon-class="icon-xs"></span></button></div>
+    <div class="step" data-s="ok"><button class="step-head" type="button" data-icon="chevron-right"><span class="step-name">Start Container</span><span class="step-time num">3s</span><span class="step-state" data-icon="check" data-icon-class="icon-xs"></span></button></div>
+    <div class="step" data-s="ok"><button class="step-head" type="button" data-icon="chevron-right"><span class="step-name">Health Check</span><span class="step-time num">2s</span><span class="step-state" data-icon="check" data-icon-class="icon-xs"></span></button></div>
+    <div class="step" data-s="ok"><button class="step-head" type="button" data-icon="chevron-right"><span class="step-name">Switch Traffic</span><span class="step-time num">Under 1s</span><span class="step-state" data-icon="check" data-icon-class="icon-xs"></span></button></div>
+  </section>
+
+  <!-- building -->
+  <section class="card" data-when="building" aria-label="Steps">
+    <div class="step" data-s="running" data-open>
+      <button class="step-head" type="button" data-icon="chevron-right"><span class="step-name">Build</span><span class="step-time num">46s so far</span><span class="step-state" data-icon="loader-circle"></span></button>
+      <div class="step-panel">
+        <div class="progress" role="progressbar" aria-label="Build in progress"></div>
+        <div class="log-bar" style="border-top:0">
+          <button class="more" type="button" aria-label="Copy these lines" data-icon="copy"></button><span class="num">7 lines, following</span>
+          <div class="search" data-icon="search"><input class="input input-sm" type="search" placeholder="Find in logs" aria-label="Find in logs"><span class="kbd" aria-hidden="true">Ctrl F</span></div>
+        </div>
+<pre class="log" tabindex="0" aria-label="Build output"><span class="t">14:02:13.220  </span>Detected Next.js 16.2.1 from package.json
+<span class="t">14:02:13.221  </span>Reusing build cache from dep_5hw3r8tc
+<span class="t">14:02:14.007  </span>npm ci
+<span class="t">14:02:31.540  </span>added 412 packages in 17s
+<span class="t">14:02:32.011  </span>next build
+<span class="t">14:02:58.332  </span><span class="ok">Compiled successfully</span>
+<span class="t">14:02:58.340  </span>Collecting page data ...</pre>
+      </div>
+    </div>
+    <div class="step" data-s="waiting"><button class="step-head" type="button" data-icon="chevron-right"><span class="step-name">Start Container</span><span class="step-time">Waiting</span><span class="step-state" data-icon="circle-dashed"></span></button></div>
+    <div class="step" data-s="waiting"><button class="step-head" type="button" data-icon="chevron-right"><span class="step-name">Health Check</span><span class="step-time">Waiting</span><span class="step-state" data-icon="circle-dashed"></span></button></div>
+    <div class="step" data-s="waiting"><button class="step-head" type="button" data-icon="chevron-right"><span class="step-name">Switch Traffic</span><span class="step-time">Waiting</span><span class="step-state" data-icon="circle-dashed"></span></button></div>
+  </section>
+
+  <div class="tiles">
+    <div class="tile-link"><a class="stretched" href="#logs"><b>Runtime Logs</b></a><span>View and search what the app prints</span></div>
+    <div class="tile-link"><a class="stretched" href="#usage"><b>Usage</b></a><span>CPU, memory and network for this version</span></div>
+    <div class="tile-link"><a class="stretched" href="?state=live"><b>Previous Version <span class="badge" data-when="failed building">Live</span></b></a><span class="mono">dep_5hw3r8tc</span></div>
+  </div>
+</main>
+<script src="icons.js"></script>
+<script src="shell.js"></script>
+</body>
+</html>

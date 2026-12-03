@@ -1,0 +1,130 @@
+[
+  {
+    "id": "linear",
+    "title": "Linear",
+    "url": "https://linear.app",
+    "scheme": "dark",
+    "why": "near-monochrome dark UI, tight small type, dense lists with one accent",
+    "category": "web-app",
+    "shots": {
+      "desktop": "shots/linear-desktop.png",
+      "phone": "shots/linear-phone.png"
+    }
+  },
+  {
+    "id": "vercel",
+    "title": "Vercel",
+    "url": "https://vercel.com",
+    "why": "black and white only, hairline borders, a geometric sans with mono details",
+    "category": "peer",
+    "shots": {
+      "desktop": "shots/vercel-desktop.png",
+      "phone": "shots/vercel-phone.png"
+    }
+  },
+  {
+    "id": "resend",
+    "title": "Resend",
+    "url": "https://resend.com",
+    "scheme": "dark",
+    "why": "dark-first, almost no colour, fine borders and soft glows on black",
+    "category": "web-app",
+    "shots": {
+      "desktop": "shots/resend-desktop.png",
+      "phone": "shots/resend-phone.png"
+    }
+  },
+  {
+    "id": "railway",
+    "title": "Railway",
+    "url": "https://railway.com",
+    "scheme": "dark",
+    "why": "expressive for the category: serif headline over a painted night sky, purple accent, product shown as a dark canvas",
+    "category": "peer",
+    "shots": {
+      "desktop": "shots/railway-desktop.png",
+      "phone": "shots/railway-phone.png"
+    }
+  },
+  {
+    "id": "coolify",
+    "title": "Coolify",
+    "url": "https://coolify.io",
+    "scheme": "dark",
+    "why": "direct self-hosted peer: dark with a purple accent, utilitarian forms and lists",
+    "category": "peer",
+    "shots": {
+      "desktop": "shots/coolify-desktop.png",
+      "phone": "shots/coolify-phone.png"
+    }
+  },
+  {
+    "id": "dokploy",
+    "title": "Dokploy",
+    "url": "https://dokploy.com",
+    "scheme": "dark",
+    "why": "direct self-hosted peer: pure black with a faint grid, large rounded sans, pill buttons, hand-drawn underline",
+    "category": "peer",
+    "shots": {
+      "desktop": "shots/dokploy-desktop.png",
+      "phone": "shots/dokploy-phone.png"
+    }
+  },
+  {
+    "id": "render",
+    "title": "Render",
+    "url": "https://render.com",
+    "why": "light and friendly, larger type, more spacing, coloured illustrations",
+    "category": "peer",
+    "shots": {
+      "desktop": "shots/render-desktop.png",
+      "phone": "shots/render-phone.png"
+    }
+  },
+  {
+    "id": "supabase",
+    "title": "Supabase",
+    "url": "https://supabase.com",
+    "scheme": "dark",
+    "why": "dark neutral with a single green accent, product shown through real UI panels",
+    "category": "web-app",
+    "shots": {
+      "desktop": "shots/supabase-desktop.png",
+      "phone": "shots/supabase-phone.png"
+    }
+  },
+  {
+    "id": "planetscale",
+    "title": "PlanetScale",
+    "url": "https://planetscale.com",
+    "why": "text-first and plain to the point of brutalist: almost no decoration, monospace feel",
+    "category": "web-app",
+    "shots": {
+      "desktop": "shots/planetscale-desktop.png",
+      "phone": "shots/planetscale-phone.png"
+    }
+  },
+  {
+    "id": "flyio",
+    "title": "Fly.io",
+    "url": "https://fly.io",
+    "why": "playful and illustrated, warm colour, personality over precision",
+    "category": "peer",
+    "shots": {
+      "desktop": "shots/flyio-desktop.png",
+      "phone": "shots/flyio-phone.png"
+    }
+  },
+  {
+    "id": "grafana",
+    "title": "Grafana (live demo)",
+    "url": "https://play.grafana.org",
+    "scheme": "dark",
+    "why": "dense utility: long sidebar, many panels and coloured bars at once, gradient banner with a mascot",
+    "category": "web-app",
+    "shots": {
+      "desktop": "shots/grafana-desktop.png",
+      "phone": "shots/grafana-phone.png"
+    }
+  }
+]

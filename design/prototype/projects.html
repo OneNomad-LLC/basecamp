@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Projects</title>
+<link rel="stylesheet" href="proto.css">
+</head>
+<body data-level="global" data-nav="Projects" data-title="Overview" data-states="default,empty">
+<main class="content">
+
+  <div data-when="default">
+    <div class="toolbar">
+      <div class="search grow" data-icon="search">
+        <input class="input" type="search" placeholder="Search projects" aria-label="Search projects">
+        <span class="kbd" aria-hidden="true">/</span>
+      </div>
+      <button class="btn btn-icon btn-lg" type="button" aria-label="Filter projects" data-icon="list-filter" style="width:var(--control-lg)"></button>
+      <div class="seg" role="group" aria-label="Layout">
+        <button type="button" aria-pressed="true" aria-label="Grid" data-icon="layout-grid"></button>
+        <button type="button" aria-pressed="false" aria-label="List" data-icon="list"></button>
+      </div>
+    </div>
+
+    <div class="cols mt-6">
+      <div>
+        <h2 class="eyebrow">Server</h2>
+        <div class="card">
+          <div class="card-body">
+            <div class="meter"><div class="meter-top"><span>CPU</span><span class="num">18% of 4 cores</span></div><div class="meter-bar" role="img" aria-label="18 percent"><span style="width:18%"></span></div></div>
+            <div class="meter"><div class="meter-top"><span>Memory</span><span class="num">5.1 GB of 8 GB</span></div><div class="meter-bar" role="img" aria-label="64 percent"><span style="width:64%"></span></div></div>
+            <div class="meter"><div class="meter-top"><span>Disk</span><span class="num">31 GB of 80 GB</span></div><div class="meter-bar" role="img" aria-label="39 percent"><span style="width:39%"></span></div></div>
+          </div>
+          <div class="card-foot"><span class="mono">203.0.113.24</span><a class="link tap" href="#server">Server</a></div>
+        </div>
+
+        <h2 class="eyebrow mt-6">Alerts</h2>
+        <div class="card">
+          <div class="alert-row" data-icon="circle-alert">
+            <div><div style="font-weight:var(--weight-medium)">A production deploy failed</div>
+            <div class="fg-2">web in Tidewater Bookings failed its health check 12 minutes ago. The previous version is still live. <a class="link" href="deployment.html?state=failed">See why</a></div></div>
+          </div>
+        </div>
+
+        <h2 class="eyebrow mt-6">Recent Activity</h2>
+        <div class="card" data-render="activity"></div>
+      </div>
+
+      <div>
+        <h2 class="eyebrow">Projects</h2>
+        <div class="proj-grid" data-render="projects"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- empty: first run -->
+  <div class="first-run" data-when="empty">
+    <h1 class="h1">Deploy your first app</h1>
+    <p class="lede">Your server is ready. Connect a repository or deploy a folder from your terminal, and the app will be live at its own address in a few minutes.</p>
+    <ol class="checklist">
+      <li data-done>
+        <span class="tick" data-icon="check" data-icon-class="icon-xs"></span>
+        <div><div class="item-title">Server installed</div><div class="item-body"><span class="mono">203.0.113.24</span>, Ubuntu 24.04, 8 GB memory</div></div>
+      </li>
+      <li data-done>
+        <span class="tick" data-icon="check" data-icon-class="icon-xs"></span>
+        <div><div class="item-title">Owner account created</div><div class="item-body">ines@tidewater.example</div></div>
+      </li>
+      <li>
+        <span class="tick" aria-hidden="true"></span>
+        <div>
+          <div class="item-title">Deploy an app</div>
+          <div class="paths">
+            <div>
+              <div class="label" style="margin-bottom:var(--space-2)">From a repository</div>
+              <button class="btn btn-primary btn-lg" type="button" data-icon="git-branch">Connect GitHub</button>
+            </div>
+            <div class="or">or</div>
+            <div>
+              <div class="label" style="margin-bottom:var(--space-2)">From a folder on your computer</div>
+              <div class="cmd cmd-multi">
+                <code id="cli-cmd">npm install -g nomad-deploy
+nd login 203.0.113.24
+nd deploy</code>
+                <button class="btn btn-ghost" type="button" data-copy="#cli-cmd" data-icon="copy"><span class="copy-label">Copy</span></button>
+              </div>
+            </div>
+          </div>
+          <p class="note">Working with an agent? <a class="link" href="tokens.html?state=new">Create a token</a> and it can deploy for you.</p>
+        </div>
+      </li>
+    </ol>
+  </div>
+</main>
+<script src="icons.js"></script>
+<script src="shell.js"></script>
+</body>
+</html>

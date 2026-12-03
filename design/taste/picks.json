@@ -1,0 +1,83 @@
+{
+  "submittedAt": "2026-12-03T04:18:13.263Z",
+  "picks": [
+    {
+      "id": "linear",
+      "title": "Linear",
+      "url": "https://linear.app",
+      "verdict": "like",
+      "note": ""
+    },
+    {
+      "id": "vercel",
+      "title": "Vercel",
+      "url": "https://vercel.com",
+      "verdict": "like",
+      "note": ""
+    },
+    {
+      "id": "resend",
+      "title": "Resend",
+      "url": "https://resend.com",
+      "verdict": "like",
+      "note": ""
+    },
+    {
+      "id": "railway",
+      "title": "Railway",
+      "url": "https://railway.com",
+      "verdict": "like",
+      "note": ""
+    },
+    {
+      "id": "coolify",
+      "title": "Coolify",
+      "url": "https://coolify.io",
+      "verdict": "dislike",
+      "note": ""
+    },
+    {
+      "id": "dokploy",
+      "title": "Dokploy",
+      "url": "https://dokploy.com",
+      "verdict": "like",
+      "note": ""
+    },
+    {
+      "id": "render",
+      "title": "Render",
+      "url": "https://render.com",
+      "verdict": "dislike",
+      "note": ""
+    },
+    {
+      "id": "supabase",
+      "title": "Supabase",
+      "url": "https://supabase.com",
+      "verdict": "like",
+      "note": ""
+    },
+    {
+      "id": "planetscale",
+      "title": "PlanetScale",
+      "url": "https://planetscale.com",
+      "verdict": "dislike",
+      "note": ""
+    },
+    {
+      "id": "flyio",
+      "title": "Fly.io",
+      "url": "https://fly.io",
+      "verdict": "dislike",
+      "note": ""
+    },
+    {
+      "id": "grafana",
+      "title": "Grafana (live demo)",
+      "url": "https://play.grafana.org",
+      "verdict": "dislike",
+      "note": ""
+    }
+  ],
+  "overall": ""
+}

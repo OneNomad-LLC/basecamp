@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Deployments · web</title>
+<link rel="stylesheet" href="proto.css">
+</head>
+<body data-level="app" data-nav="Deployments" data-title="Deployments">
+<main class="content">
+  <div class="page-head">
+    <h1 class="h1">Deployments</h1>
+    <button class="btn btn-icon" type="button" aria-label="More actions" data-icon="ellipsis"></button>
+  </div>
+  <div class="toolbar">
+    <button class="btn btn-pill" type="button" data-icon="list-filter">Add Filter</button>
+    <button class="pill pill-filter" type="button">Author <b>tidewater-deploy</b></button>
+    <button class="pill pill-filter" type="button">Environment <b>Production</b></button>
+    <button class="pill pill-filter" type="button">Status <b>Failed</b></button>
+  </div>
+  <div class="list" data-render="deployments"></div>
+  <button class="btn load-more" type="button">Load More</button>
+  <p class="foot-note"><span>The last ten successful deployments are kept ready for rollback. Older images are removed to save disk space.</span><a class="link tap" href="#retention">Change retention</a></p>
+</main>
+<script src="icons.js"></script>
+<script src="shell.js"></script>
+</body>
+</html>
