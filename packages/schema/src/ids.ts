@@ -21,6 +21,11 @@ export const idPrefixes = {
   usageSample: "use",
   backup: "bak",
   notificationTarget: "ntf",
+  // Internal records with no public entity schema.
+  session: "ses",
+  setupLink: "stp",
+  job: "job",
+  sourceUpload: "upl",
 } as const;
 
 export type IdPrefix = (typeof idPrefixes)[keyof typeof idPrefixes];

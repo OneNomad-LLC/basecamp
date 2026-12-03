@@ -1,0 +1,240 @@
+import { sql } from "drizzle-orm";
+import {
+  bigint,
+  boolean,
+  check,
+  doublePrecision,
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  primaryKey,
+  text,
+  timestamp,
+  uniqueIndex,
+} from "drizzle-orm/pg-core";
+import type { AppSource, BuildSettings } from "@nomad-deploy/schema/entities/app";
+import type { DeploymentFailure, DeploymentStatus, DeploymentStep } from "@nomad-deploy/schema/entities/deployment";
+import type { EnvironmentKind } from "@nomad-deploy/schema/entities/environment";
+import type { ProjectRole } from "@nomad-deploy/schema/entities/project-role";
+import type { ServerStatus } from "@nomad-deploy/schema/entities/server";
+import type { TokenScope } from "@nomad-deploy/schema/entities/token";
+
+// Conventions: ids are the text ids from newId(); every table carries organisation_id; timestamps are timestamptz.
+// shortcut: organisation_id is not tied to the parent's organisation by a composite key, so the service layer must
+// copy it from the parent. Upgrade when a second organisation can exist.
+// Organisation foreign keys use the default NO ACTION: an organisation is never deleted while it has data.
+
+const createdAt = () => timestamp("created_at", { withTimezone: true }).notNull().defaultNow();
+const tstz = (name: string) => timestamp(name, { withTimezone: true });
+const orgId = () => text("organisation_id").notNull().references(() => organisation.id);
+
+export const organisation = pgTable("organisation", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  createdAt: createdAt(),
+});
+
+export const server = pgTable("server", {
+  id: text("id").primaryKey(),
+  organisationId: orgId(),
+  address: text("address").notNull(),
+  wildcardDomain: text("wildcard_domain"),
+  status: text("status").$type<ServerStatus>().notNull().default("online"),
+  createdAt: createdAt(),
+}, (t) => [index("server_org_idx").on(t.organisationId)]);
+
+export const user = pgTable("user", {
+  id: text("id").primaryKey(),
+  organisationId: orgId(),
+  email: text("email").notNull(),
+  passwordHash: text("password_hash").notNull(), // argon2 hash, never the password
+  twoFactorSecret: text("two_factor_secret"), // encrypted at rest; null until set up
+  twoFactorEnabled: boolean("two_factor_enabled").notNull().default(false), // true once the first code is confirmed
+  isOwner: boolean("is_owner").notNull().default(false),
+  createdAt: createdAt(),
+}, (t) => [uniqueIndex("user_org_email_uq").on(t.organisationId, t.email)]);
+
+export const project = pgTable("project", {
+  id: text("id").primaryKey(),
+  organisationId: orgId(),
+  name: text("name").notNull(),
+  slug: text("slug").notNull(),
+  createdAt: createdAt(),
+}, (t) => [uniqueIndex("project_org_slug_uq").on(t.organisationId, t.slug)]);
+
+export const projectMember = pgTable("project_member", {
+  organisationId: orgId(),
+  projectId: text("project_id").notNull().references(() => project.id, { onDelete: "cascade" }),
+  userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+  role: text("role").$type<ProjectRole>().notNull(),
+  createdAt: createdAt(),
+}, (t) => [
+  primaryKey({ columns: [t.projectId, t.userId] }),
+  index("project_member_org_idx").on(t.organisationId),
+  index("project_member_user_idx").on(t.userId),
+]);
+
+export const app = pgTable("app", {
+  id: text("id").primaryKey(),
+  organisationId: orgId(),
+  projectId: text("project_id").notNull().references(() => project.id, { onDelete: "cascade" }),
+  serverId: text("server_id").notNull().references(() => server.id), // a server with apps cannot be deleted
+  name: text("name").notNull(),
+  slug: text("slug").notNull(), // not in the public App shape; the service derives it from the name
+  source: jsonb("source").$type<AppSource>().notNull(),
+  buildSettings: jsonb("build_settings").$type<BuildSettings>().notNull(),
+  port: integer("port").notNull().default(3000),
+  healthCheckPath: text("health_check_path").notNull().default("/"),
+  cpuLimit: doublePrecision("cpu_limit").notNull().default(1), // cores
+  memoryLimitMb: integer("memory_limit_mb").notNull().default(512),
+  createdAt: createdAt(),
+}, (t) => [
+  uniqueIndex("app_project_slug_uq").on(t.projectId, t.slug),
+  index("app_org_idx").on(t.organisationId),
+  index("app_server_idx").on(t.serverId),
+]);
+
+export const environment = pgTable("environment", {
+  id: text("id").primaryKey(),
+  organisationId: orgId(),
+  appId: text("app_id").notNull().references(() => app.id, { onDelete: "cascade" }),
+  kind: text("kind").$type<EnvironmentKind>().notNull(),
+  branch: text("branch"), // null for production of an upload-only app
+  createdAt: createdAt(),
+}, (t) => [
+  uniqueIndex("environment_app_kind_branch_uq").on(t.appId, t.kind, sql`coalesce(${t.branch}, '')`),
+  index("environment_org_idx").on(t.organisationId),
+]);
+
+export const token = pgTable("token", {
+  id: text("id").primaryKey(),
+  organisationId: orgId(),
+  userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  tokenHash: text("token_hash").notNull(), // hash of the secret; the secret itself is never stored
+  scopes: text("scopes").array().$type<TokenScope[]>().notNull(),
+  projectIds: text("project_ids").array(), // null means every project the user can reach
+  createdFrom: text("created_from").$type<"api" | "server">().notNull(),
+  createdAt: createdAt(),
+  lastUsedAt: tstz("last_used_at"),
+  expiresAt: tstz("expires_at"),
+  revokedAt: tstz("revoked_at"),
+}, (t) => [
+  uniqueIndex("token_hash_uq").on(t.tokenHash),
+  index("token_org_idx").on(t.organisationId),
+  index("token_user_idx").on(t.userId),
+]);
+
+export const session = pgTable("session", {
+  id: text("id").primaryKey(),
+  organisationId: orgId(),
+  userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+  tokenHash: text("token_hash").notNull(), // hash of the cookie value
+  createdAt: createdAt(),
+  expiresAt: tstz("expires_at").notNull(),
+  lastUsedAt: tstz("last_used_at"),
+  revokedAt: tstz("revoked_at"),
+}, (t) => [
+  uniqueIndex("session_token_hash_uq").on(t.tokenHash),
+  index("session_org_idx").on(t.organisationId),
+  index("session_user_idx").on(t.userId),
+]);
+
+// The organisation row must exist before a link is made (create it at install); completing setup renames it.
+export const setupLink = pgTable("setup_link", {
+  id: text("id").primaryKey(),
+  organisationId: orgId(),
+  tokenHash: text("token_hash").notNull(),
+  createdFrom: text("created_from").$type<"api" | "server">().notNull(),
+  createdAt: createdAt(),
+  expiresAt: tstz("expires_at").notNull(),
+  usedAt: tstz("used_at"), // set once; a link works once
+}, (t) => [
+  uniqueIndex("setup_link_token_hash_uq").on(t.tokenHash),
+  index("setup_link_org_idx").on(t.organisationId),
+]);
+
+export const sourceUpload = pgTable("source_upload", {
+  id: text("id").primaryKey(),
+  organisationId: orgId(),
+  appId: text("app_id").notNull().references(() => app.id, { onDelete: "cascade" }),
+  uploadedByUserId: text("uploaded_by_user_id").references(() => user.id, { onDelete: "set null" }),
+  uploadedByTokenId: text("uploaded_by_token_id").references(() => token.id, { onDelete: "set null" }),
+  storagePath: text("storage_path").notNull(), // where the archive or its unpacked tree lives on the server
+  sizeBytes: bigint("size_bytes", { mode: "number" }).notNull(),
+  sha256: text("sha256"),
+  createdAt: createdAt(),
+}, (t) => [index("source_upload_org_idx").on(t.organisationId), index("source_upload_app_idx").on(t.appId)]);
+
+export const deployment = pgTable("deployment", {
+  id: text("id").primaryKey(),
+  organisationId: orgId(),
+  appId: text("app_id").notNull().references(() => app.id, { onDelete: "cascade" }),
+  environmentId: text("environment_id").notNull().references(() => environment.id, { onDelete: "cascade" }),
+  ref: text("ref").notNull(), // commit SHA or upload reference
+  sourceUploadId: text("source_upload_id").references(() => sourceUpload.id, { onDelete: "set null" }),
+  image: text("image"), // image tag; set once the build produces one
+  status: text("status").$type<DeploymentStatus>().notNull(),
+  steps: jsonb("steps").$type<DeploymentStep[]>().notNull().default([]),
+  failure: jsonb("failure").$type<DeploymentFailure>(),
+  // What a rollback needs besides the image: the app settings (port, health path, limits, start command) at deploy time.
+  configSnapshot: jsonb("config_snapshot").$type<Record<string, unknown>>(),
+  actorType: text("actor_type").$type<"user" | "token">().notNull(),
+  actorUserId: text("actor_user_id").references(() => user.id, { onDelete: "set null" }),
+  actorTokenId: text("actor_token_id").references(() => token.id, { onDelete: "set null" }),
+  createdAt: createdAt(),
+  startedAt: tstz("started_at"),
+  finishedAt: tstz("finished_at"),
+}, (t) => [
+  index("deployment_env_created_idx").on(t.environmentId, t.createdAt.desc()),
+  index("deployment_app_idx").on(t.appId),
+  index("deployment_org_idx").on(t.organisationId),
+  // At most one live deployment per environment: mark the old one superseded before the new one live.
+  uniqueIndex("deployment_one_live_uq").on(t.environmentId).where(sql`${t.status} = 'live'`),
+]);
+
+// Append-only: a trigger (migration 0001) rejects delete, truncate and any update except nulling project_id.
+// No foreign keys on actor ids, so deleting a user or token neither blocks nor rewrites history.
+export const auditEvent = pgTable("audit_event", {
+  id: text("id").primaryKey(),
+  organisationId: orgId(),
+  projectId: text("project_id").references(() => project.id, { onDelete: "set null" }),
+  actorType: text("actor_type").$type<"user" | "token">().notNull(),
+  actorUserId: text("actor_user_id").notNull(),
+  actorTokenId: text("actor_token_id"),
+  origin: text("origin").$type<"api" | "server">().notNull(),
+  action: text("action").notNull(),
+  targetType: text("target_type"),
+  targetId: text("target_id"),
+  detail: jsonb("detail").$type<Record<string, unknown>>().notNull().default({}),
+  ip: text("ip"),
+  createdAt: createdAt(),
+}, (t) => [
+  index("audit_event_org_created_idx").on(t.organisationId, t.createdAt.desc()),
+  index("audit_event_project_created_idx").on(t.projectId, t.createdAt.desc()),
+  check("audit_event_actor_ck", sql`${t.actorType} = 'user' or (${t.actorType} = 'token' and ${t.actorTokenId} is not null)`),
+]);
+
+export const job = pgTable("job", {
+  id: text("id").primaryKey(),
+  organisationId: orgId(),
+  type: text("type").notNull(), // handler name: build, deploy, rollback
+  payload: jsonb("payload").$type<Record<string, unknown>>().notNull(),
+  status: text("status").$type<"queued" | "running" | "succeeded" | "failed">().notNull().default("queued"),
+  concurrencyGroup: text("concurrency_group"), // jobs in one group share a limit, for example "build"
+  attempts: integer("attempts").notNull().default(0),
+  maxAttempts: integer("max_attempts").notNull().default(1),
+  runAfter: tstz("run_after").notNull().defaultNow(), // for retry backoff
+  claimedBy: text("claimed_by"), // worker id
+  claimedAt: tstz("claimed_at"),
+  lastError: text("last_error"),
+  createdAt: createdAt(),
+  startedAt: tstz("started_at"),
+  finishedAt: tstz("finished_at"),
+}, (t) => [
+  // Claim with: select ... where status = 'queued' and run_after <= now() order by created_at for update skip locked limit 1.
+  index("job_status_run_after_idx").on(t.status, t.runAfter),
+  index("job_group_status_idx").on(t.concurrencyGroup, t.status),
+  index("job_org_idx").on(t.organisationId),
+]);
