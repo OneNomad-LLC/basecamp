@@ -136,14 +136,15 @@ describe("projectsList and projectsGet", () => {
 describe("projectsUpdate", () => {
   beforeEach(() => t.reset());
 
-  it("renames, keeps the slug, audits, and refuses a different slug", async () => {
+  it("renames, keeps the slug, audits, and refuses a slug in the input", async () => {
     const owner = await t.signedInOwner();
     const p = projectSchema.parse((await create(owner, { name: "Shop" })).json());
-    const res = await t.call(routes.projectsUpdate, { as: owner, params: { project: p.slug }, body: { name: "Store", slug: p.slug } });
+    const res = await t.call(routes.projectsUpdate, { as: owner, params: { project: p.slug }, body: { name: "Store" } });
     expect(projectSchema.parse(res.json())).toMatchObject({ id: p.id, name: "Store", slug: "shop" });
-    const bad = await t.call(routes.projectsUpdate, { as: owner, params: { project: p.slug }, body: { slug: "store" } });
+    const bad = await t.call(routes.projectsUpdate, { as: owner, params: { project: p.slug }, body: { slug: "store" } as never });
     expect(bad.statusCode).toBe(400);
-    expect(bad.json()).toMatchObject({ code: "validation_failed", detail: { field: "slug" } });
+    expect(bad.json()).toMatchObject({ code: "validation_failed" });
+    expect(JSON.stringify(bad.json().detail.issues)).toContain("slug");
     const audits = await t.db.select().from(auditEvent).where(eq(auditEvent.action, "project.update"));
     expect(audits).toHaveLength(1);
     expect(audits[0]).toMatchObject({ targetId: p.id, projectId: p.id });

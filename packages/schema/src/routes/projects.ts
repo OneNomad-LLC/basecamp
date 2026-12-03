@@ -41,7 +41,7 @@ export const update = defineRoute({
   operationId: "projectsUpdate",
   method: "PATCH",
   path: "/v1/projects/{project}",
-  summary: "Rename a project or change its slug.",
+  summary: "Rename a project. Its slug is stable and cannot change.",
   access: access.scope("deploy"),
   params: projectParams,
   body: updateProjectInputSchema,

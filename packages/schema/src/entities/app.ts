@@ -13,14 +13,26 @@ export const appSourceSchema = z.discriminatedUnion("type", [
 export type AppSource = z.infer<typeof appSourceSchema>;
 
 // Unset commands mean "use what the builder detected".
+const builder = z.enum(["auto", "dockerfile"]);
+const rootDirectory = z.string();
+const command = z.string().min(1).nullable();
 export const buildSettingsSchema = z.object({
-  builder: z.enum(["auto", "dockerfile"]).default("auto"),
-  rootDirectory: z.string().default("."),
-  installCommand: z.string().min(1).nullable().default(null),
-  buildCommand: z.string().min(1).nullable().default(null),
-  startCommand: z.string().min(1).nullable().default(null),
+  builder: builder.default("auto"),
+  rootDirectory: rootDirectory.default("."),
+  installCommand: command.default(null),
+  buildCommand: command.default(null),
+  startCommand: command.default(null),
 });
 export type BuildSettings = z.infer<typeof buildSettingsSchema>;
+// Not `buildSettingsSchema.partial()`: that still fills each missing field with its default, which would reset
+// what an update left out. Here a field that is not sent stays undefined.
+export const updateBuildSettingsSchema = z.object({
+  builder: builder.optional(),
+  rootDirectory: rootDirectory.optional(),
+  installCommand: command.optional(),
+  buildCommand: command.optional(),
+  startCommand: command.optional(),
+});
 
 const port = z.number().int().min(1).max(65535);
 const healthCheckPath = z.string().startsWith("/");
@@ -61,10 +73,19 @@ export type CreateAppInput = z.infer<typeof createAppInputSchema>;
 // No defaults here: an update must not reset fields the caller left out.
 export const updateAppInputSchema = z.object({
   name: appSchema.shape.name.optional(),
-  buildSettings: buildSettingsSchema.partial().optional(),
+  buildSettings: updateBuildSettingsSchema.optional(),
   port: port.optional(),
   healthCheckPath: healthCheckPath.optional(),
   cpuLimit: cpuLimit.optional(),
   memoryLimitMb: memoryLimitMb.optional(),
 });
 export type UpdateAppInput = z.infer<typeof updateAppInputSchema>;
+
+// What an update answers: the app as it is now, and whether the change reaches the running app. Only a new
+// deployment picks up port, health check, limits and build settings; a rename is immediate. `note` is the sentence
+// to show, null when there is nothing to say.
+export const appUpdatedSchema = appSchema.extend({
+  appliesOnNextDeploy: z.boolean(),
+  note: z.string().nullable(),
+});
+export type AppUpdated = z.infer<typeof appUpdatedSchema>;

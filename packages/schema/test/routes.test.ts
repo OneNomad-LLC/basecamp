@@ -103,6 +103,9 @@ describe("route shapes", () => {
     expect(routes.authSetup.body.safeParse({ setupToken: "x", email: "a@b.co", password: "short" }).success).toBe(false);
     expect(routes.deploymentsCreate.body.parse({ uploadId: newId("upl") }).environment).toBe("production");
     expect(routes.deploymentsCreate.body.safeParse({ uploadId: newId("dep") }).success).toBe(false);
+    // an update applies no defaults: what is not sent stays not sent
+    expect(routes.appsUpdate.body.parse({ buildSettings: { startCommand: "node x.js" } })).toEqual({ buildSettings: { startCommand: "node x.js" } });
+    expect(routes.projectsUpdate.body.safeParse({ slug: "x" }).success).toBe(false);
   });
 
   it("parses paging and log queries from strings", () => {

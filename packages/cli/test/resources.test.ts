@@ -18,6 +18,8 @@ const nd = brand.cliCommand;
 const TOKEN = `${brand.tokenPrefix}logintokenforthecli00000001`;
 const SECRET = `${brand.tokenPrefix}thesecretshownonlyoncexxxx02`;
 const org = newId(idPrefixes.organisation);
+// What the API answers to an update that waits for a deploy.
+const later = { appliesOnNextDeploy: true, note: "A change to the settings takes effect on the next deploy. The running version is not touched." };
 const stamp = "2026-01-01T00:00:00.000Z";
 
 const project = (name: string, slug: string) => ({ id: newId(idPrefixes.project), organisationId: org, name, slug, createdAt: stamp });
@@ -196,7 +198,7 @@ describe("apps and which project", () => {
     "GET /v1/projects/my-site/apps": () => page([web]),
     "GET /v1/projects/my-site/apps/web": () => [200, web],
     "POST /v1/projects/my-site/apps": (c) => c.query.get("dryRun") ? [200, plan("Would create the app.")] : [201, appOf(site.id, { name: (c.body as { name: string }).name, slug: "api", port: (c.body as { port?: number }).port ?? 3000 })],
-    "PATCH /v1/projects/my-site/apps/web": (c) => [200, c.query.get("dryRun") ? plan("Would change web.") : { ...web, ...(c.body as object) }],
+    "PATCH /v1/projects/my-site/apps/web": (c) => [200, c.query.get("dryRun") ? plan("Would change web.") : { ...web, ...(c.body as object), ...later }],
     "DELETE /v1/projects/my-site/apps/web": (c) => [200, c.query.get("dryRun") ? plan("Would stop web and remove 3 deployments.") : { id: web.id, deleted: true }],
   });
 
@@ -283,10 +285,10 @@ describe("apps and which project", () => {
         port: 8080, healthCheckPath: "/health", cpuLimit: 0.5, memoryLimitMb: 256,
         buildSettings: { builder: "auto", rootDirectory: "app", installCommand: "npm ci", buildCommand: "npm run build", startCommand: "node server.js" },
       });
-      expect(r.stdout).toContain(`take effect on the next deploy: \`${nd} deploy --prod\``);
+      expect(r.stdout).toContain(`${later.note}\nNext: \`${nd} deploy --prod\`.`);
       const json = await s.cli(["apps", "set", "web", "--project", "my-site", "--port", "9000", "--json"]);
       expect(s.calls[1]!.body).toEqual({ port: 9000 });
-      expect(json.json<{ takesEffect: string; changed: unknown; next: string }>()).toMatchObject({ takesEffect: "on the next deploy", changed: { port: 9000 }, next: `${nd} deploy --prod` });
+      expect(json.json<{ appliesOnNextDeploy: boolean; changed: unknown; next: string }>()).toMatchObject({ appliesOnNextDeploy: true, changed: { port: 9000 }, next: `${nd} deploy --prod` });
     });
 
     it("an empty command goes back to the detected one, and --name renames", async () => {
@@ -487,7 +489,7 @@ describe("the commands the failure diagnosis prints", () => {
 
   it("accepts each printed command (a <placeholder> filled in) and sends the right body", async () => {
     const site = project("My site", "my-site");
-    const s = await fake({ "GET /v1/projects": () => page([site]), [`GET /v1/projects/${site.id}/apps`]: () => page([]), [`PATCH /v1/projects/${site.id}/apps/web`]: (c) => [200, appOf(site.id, c.body as Record<string, unknown>)] });
+    const s = await fake({ "GET /v1/projects": () => page([site]), [`GET /v1/projects/${site.id}/apps`]: () => page([]), [`PATCH /v1/projects/${site.id}/apps/web`]: (c) => [200, { ...appOf(site.id, c.body as Record<string, unknown>), ...later }] });
     const expected: Record<string, unknown> = { "--port": { port: 8080 }, "--memory": { memoryLimitMb: 1024 }, "--health-path": { healthCheckPath: "/" } };
     const commands = printed();
     expect(commands.length).toBeGreaterThanOrEqual(4);
