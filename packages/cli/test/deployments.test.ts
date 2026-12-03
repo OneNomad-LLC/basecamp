@@ -1,4 +1,5 @@
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { PassThrough } from "node:stream";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
@@ -9,7 +10,7 @@ import { idPrefixes, newId } from "@nomad-deploy/schema/ids";
 import { diagnose, type DiagnoseFacts } from "../../../apps/server/src/deploy/diagnose.ts";
 import { NomadTimeoutError } from "@nomad-deploy/sdk/errors";
 import { exitCodes } from "../src/errors.ts";
-import { cleanTempDirs, runCli, sendJson, startFakeServer, type Result } from "../src/testing.ts";
+import { cleanTempDirs, makeTempDir, runCli, sendJson, startFakeServer, type Result } from "../src/testing.ts";
 
 // `deployments`, `logs` and `rollback`, through the real SDK against a fake server that records every request.
 
@@ -298,7 +299,7 @@ describe("deployments cancel", () => {
     const conflict = apiError("conflict", { status: "live" }, { message: `Deployment ${id} is live: only a queued, building or starting deployment can be cancelled.`, hint: `Roll back instead: \`${nd} rollback\`.` });
     const s = await fake({ [`POST /v1/deployments/${id}/cancel`]: failure(conflict) });
     const text = await s.cli(["deployments", "cancel", id]);
-    expect(text.code).toBe(exitCodes.validation);
+    expect(text.code).toBe(exitCodes.conflict);
     expect(text.stderr).toContain(conflict.message);
     expect(text.stderr).toContain(`next:  ${conflict.hint}`);
     const json = await s.cli(["deployments", "cancel", id, "--json"]);
@@ -307,7 +308,8 @@ describe("deployments cancel", () => {
 });
 
 describe("logs", () => {
-  const depId = newId(idPrefixes.deployment);
+  const webApp = appRow("web");
+const depId = newId(idPrefixes.deployment);
 
   it("prints a deployment's stored log with time and source, needs no project or app, and exits", async () => {
     const s = await fake({
@@ -325,8 +327,32 @@ describe("logs", () => {
     expect(s.calls[0]!.query.get("since")).toBeNull();
   });
 
+  it("C23: `logs <app> --deployment <id>` checks that the deployment is that app's, and says so when it is not", async () => {
+    const other = appRow("api");
+    const s = await fake({
+      [`GET /v1/deployments/${depId}/logs`]: [200, { lines: [logLine(1, "one")] }],
+      [`GET /v1/deployments/${depId}`]: [200, dep({ id: depId, appId: webApp.id })],
+      "GET /v1/projects/my-site/apps/web": [200, webApp],
+      "GET /v1/projects/my-site/apps/api": [200, other],
+      "GET /v1/projects/my-site/apps/nothere": failure(apiError("not_found")),
+    });
+    expect((await s.cli(["logs", "web", "--deployment", depId])).code).toBe(0);
+    expect((await s.cli(["logs", "--deployment", depId])).code).toBe(0); // no app named: nothing to check
+    const wrong = await s.cli(["logs", "api", "--deployment", depId]);
+    expect(wrong.code).toBe(exitCodes.usage);
+    expect(wrong.stderr).toContain(`Deployment ${depId} does not belong to app api`);
+    expect(wrong.stderr).toContain(`${nd} logs --deployment ${depId}`);
+    expect(wrong.stdout).toBe("");
+    expect((await s.cli(["logs", "api", "--deployment", depId, "--follow"])).code).toBe(exitCodes.usage);
+    expect((await s.cli(["logs", "nothere", "--deployment", depId])).code).toBe(exitCodes.notFound);
+  });
+
   it("--raw prints only the lines, and JSON is one object per line with a final end event", async () => {
-    const s = await fake({ [`GET /v1/deployments/${depId}/logs`]: [200, { lines: [logLine(1, "one"), logLine(2, "two", "stderr")] }] });
+    const s = await fake({
+      [`GET /v1/deployments/${depId}/logs`]: [200, { lines: [logLine(1, "one"), logLine(2, "two", "stderr")] }],
+      [`GET /v1/deployments/${depId}`]: [200, dep({ id: depId, appId: webApp.id })],
+      "GET /v1/projects/my-site/apps/web": [200, webApp],
+    });
     expect((await s.cli(["logs", "web", "--deployment", depId, "--raw"])).stdout).toBe("one\ntwo\n");
     const json = await s.cli(["logs", "--deployment", depId, "--json"]);
     expect(json.stderr).toBe("");
@@ -373,7 +399,7 @@ describe("logs", () => {
     const s = await fake({ [`GET ${appPath}/logs`]: failure(none), [`GET ${appPath}/logs/stream`]: failure(none) });
     for (const argv of [["logs", "web"], ["logs", "web", "--follow"]]) {
       const r = await s.cli(argv);
-      expect(r.code, argv.join(" ")).toBe(exitCodes.validation);
+      expect(r.code, argv.join(" ")).toBe(exitCodes.conflict);
       expect(r.stderr).toContain(none.message);
       expect(r.stderr).toContain(`next:  ${none.hint}`);
       const j = await s.cli([...argv, "--json"]);
@@ -447,6 +473,44 @@ describe("logs", () => {
     expect(s.calls).toHaveLength(6);
   });
 
+  it("C14: a stream the server closes because access was withdrawn stops the follow and says so, with no reconnect (exit 4)", async () => {
+    for (const argv of [["logs", "--deployment", depId, "--follow"], ["logs", "web", "--follow"]]) {
+      const revoke: Reply = (_q, res) => { res.writeHead(200, { "content-type": "text/event-stream" }); res.write(": connected\n\n"); res.write(`event: log\ndata: ${JSON.stringify(logLine(1, "last line"))}\n\n`); res.write(": access revoked\n\n"); res.end(); };
+      const s = await fake({ [`GET /v1/deployments/${depId}/logs/stream`]: revoke, [`GET ${appPath}/logs/stream`]: revoke });
+      const r = await s.cli(argv);
+      expect(r.code, argv.join(" ")).toBe(exitCodes.forbidden);
+      expect(r.stderr).toMatch(/access_lost/);
+      expect(r.stderr).toMatch(/withdrawn/);
+      expect(r.stderr).toContain(`${nd} whoami`);
+      expect(r.stderr).not.toContain("Reconnecting");
+      expect(s.calls).toHaveLength(1);
+      const j = await s.cli([...argv, "--json"]);
+      expect(j.lines<{ event: string; data: { error?: { code: string } } }>().at(-1)).toMatchObject({ event: "end", data: { ok: false, error: { code: "access_lost" } } });
+    }
+  });
+
+  it("C14: if the closing comment never arrives (a proxy ate it), the reconnect is refused with 401 and the follow stops there, not for ever", async () => {
+    let n = 0;
+    const s = await fake({
+      [`GET ${appPath}/logs/stream`]: (_q, res) => {
+        n++;
+        if (n === 1) { sse(res, [log(1, "line")]); res.end(); } else { const e = apiError("token_invalid"); sendJson(res, e.status, e); }
+      },
+    });
+    const r = await s.cli(["logs", "web", "--follow"]);
+    expect(r.code).toBe(exitCodes.notSignedIn);
+    expect(s.calls).toHaveLength(2);
+  });
+
+  it("C14: a stream that closes with no end and no comment is still a drop that is reopened (the existing reconnect)", async () => {
+    let n = 0;
+    const s = await fake({ [`GET ${appPath}/logs/stream`]: (_q, res) => { n++; sse(res, n === 1 ? [] : [log(1, "back"), ["end", { reason: "finished" }]]); res.end(); } });
+    const r = await s.cli(["logs", "web", "--follow", "--raw"]);
+    expect(r.code, r.stderr).toBe(0);
+    expect(r.stdout).toBe("back\n");
+    expect(r.stderr).toContain("Reconnecting (1 of 5)");
+  });
+
   it("does not retry a server that cannot be reached", async () => {
     const r = await runCli(["logs", "--deployment", depId, "--follow"], { env: { ND_SERVER: "http://127.0.0.1:1", ND_TOKEN: TOKEN } });
     expect(r.code).toBe(exitCodes.unreachable);
@@ -502,11 +566,39 @@ describe("rollback", () => {
     expect(plain.stdout).not.toContain("Note:");
   });
 
-  it("sends --to, and uses the only app when none is named", async () => {
+  it("C19: with no terminal or with --json and no app named, no link, it is a usage error that lists the apps and changes nothing", async () => {
+    const [a, b] = [appRow("web"), appRow("api")];
+    for (const apps of [[a], [a, b]]) {
+      const s = await fake({ "GET /v1/projects/my-site/apps": page(apps), [`POST /v1/projects/my-site/apps/${a.id}/rollback`]: [200, rolledBack()] });
+      for (const argv of [["rollback"], ["rollback", "--json"], ["rollback", "--yes", "--dry-run"]]) {
+        const r = await s.cli(argv);
+        expect(r.code, `${apps.length} apps: ${argv.join(" ")}`).toBe(exitCodes.usage);
+        expect(r.stderr + r.stdout).toContain(apps.map((x) => x.slug).join(", "));
+        expect(r.stderr + r.stdout).toMatch(/does not guess/);
+      }
+      expect(s.calls.filter((c) => c.method === "POST")).toEqual([]);
+    }
+  });
+
+  it("C19: a folder link or a named app proceeds with no terminal; at a terminal the only app is still used, and it says so", async () => {
+    const only = appRow("web");
+    const s = await fake({ "GET /v1/projects/my-site/apps": page([only]), [`POST /v1/projects/my-site/apps/${only.id}/rollback`]: [200, rolledBack()], [`POST ${appPath}/rollback`]: [200, rolledBack()], [`POST /v1/projects/${prj.id}/apps/${only.id}/rollback`]: [200, rolledBack()] });
+    const dir = makeTempDir("nd-link-");
+    mkdirSync(join(dir, ".nd"));
+    writeFileSync(join(dir, ".nd", "link.json"), JSON.stringify({ version: 1, server: s.url, project: prj.id, projectSlug: "my-site", app: only.id, appSlug: "web" }));
+    const linked = await runCli(["rollback", "--json"], { cwd: dir, env: { ND_SERVER: s.url, ND_TOKEN: TOKEN, ND_PROJECT: "my-site" } });
+    expect(linked.code, linked.stderr).toBe(0);
+    expect((await s.cli(["rollback", "web", "--json"])).code).toBe(0);
+    const terminal = await s.cli(["rollback", "--yes"], { tty: true, stdin: asked("") });
+    expect(terminal.code, terminal.stderr).toBe(0);
+    expect(terminal.stderr).toContain("Using app web, the only one in this project");
+  });
+
+  it("sends --to, and uses the only app when none is named (at a terminal)", async () => {
     const only = appRow("web");
     const d = rolledBack();
     const s = await fake({ "GET /v1/projects/my-site/apps": page([only]), [`POST /v1/projects/my-site/apps/${only.id}/rollback`]: [200, d] });
-    const r = await s.cli(["rollback", "--to", target]);
+    const r = await s.cli(["rollback", "--to", target, "--yes"], { tty: true, stdin: asked("") });
     expect(r.code, r.stderr).toBe(0);
     expect(s.calls.at(-1)!.body).toEqual({ deploymentId: target });
     expect(r.stderr).toContain("Using app web");
@@ -609,7 +701,7 @@ describe("rollback", () => {
     expect(j.json<{ error: { detail: typeof detail } }>().error.detail).toEqual(detail);
   });
 
-  it("maps the conflicts to exit 6, and a rollback still running tells the reader not to retry and how to check", async () => {
+  it("maps the conflicts to exit 11, and a rollback still running tells the reader not to retry and how to check", async () => {
     const running = newId(idPrefixes.deployment);
     const cases: Array<[string, ReturnType<typeof apiError>]> = [
       ["already live", apiError("conflict", { deploymentId: target, liveDeploymentId: target }, { message: `Deployment ${target} is the one live now.`, hint: `There is nothing to roll back to. Pick another from \`${nd} deployments list\`.` })],
@@ -619,7 +711,7 @@ describe("rollback", () => {
     for (const [name, e] of cases) {
       const s = await fake({ [`POST ${appPath}/rollback`]: failure(e) });
       const r = await s.cli(["rollback", "web"]);
-      expect(r.code, name).toBe(exitCodes.validation);
+      expect(r.code, name).toBe(exitCodes.conflict);
       expect(r.stderr, name).toContain(e.message);
       expect(r.stderr, name).toContain(`next:  ${e.hint}`);
     }
@@ -644,7 +736,7 @@ describe("rollback", () => {
     };
     const r = await runCli(["rollback", "web"], { client, env: { ND_SERVER: "http://x.test", ND_TOKEN: TOKEN, ND_PROJECT: "my-site" } });
     expect(asked?.timeoutMs).toBe(120_000);
-    expect(r.code).toBe(exitCodes.operationFailed);
+    expect(r.code).toBe(exitCodes.timedOut);
     expect(r.stderr).toContain("did not answer within 120 seconds");
     expect(r.stderr).toContain(`${nd} deployments list`);
   });
@@ -725,9 +817,10 @@ describe("the commands the server prints", () => {
       const s = await fake({
         "GET /v1/projects": page([prj]),
         [`GET /v1/projects/${prj.id}/apps`]: page([only]),
-        [`GET /v1/projects/${prj.id}/apps/${slug}/deployments`]: page([dep({ id })]),
-        [`GET /v1/projects/${prj.id}/apps/${only.id}/deployments`]: page([dep({ id })]),
-        [`GET /v1/deployments/${id}`]: [200, dep({ id })],
+        [`GET /v1/projects/${prj.id}/apps/${slug}`]: [200, only],
+        [`GET /v1/projects/${prj.id}/apps/${slug}/deployments`]: page([dep({ id, appId: only.id })]),
+        [`GET /v1/projects/${prj.id}/apps/${only.id}/deployments`]: page([dep({ id, appId: only.id })]),
+        [`GET /v1/deployments/${id}`]: [200, dep({ id, appId: only.id })],
         [`GET /v1/deployments/${id}/logs`]: [200, { lines: [logLine(1, "build output")] }],
       });
       const r = await runCli(argv, { env: { ND_SERVER: s.url, ND_TOKEN: TOKEN }, now: () => NOW });

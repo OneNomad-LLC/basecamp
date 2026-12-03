@@ -178,6 +178,50 @@ describe("errors and exit codes", () => {
     expect(err.detail.url).toBe(url);
   });
 
+  it("C9: a server that never answers ends the call with exit 10 and timed_out, not 'could not be reached' (exit 8)", async () => {
+    const stalled = await startFakeServer(() => {}); // takes the request and never answers
+    closers.push(stalled.close);
+    const commands = commandsDir(`await ctx.client().projectsList();`);
+    const started = Date.now();
+    const r = await runCli(["probe", "--json"], { commandsDir: commands, env: { ND_SERVER: stalled.url, ND_TOKEN: SECRET }, limits: { requestTimeoutMs: 300 } });
+    expect(Date.now() - started).toBeLessThan(5000);
+    expect(r.code).toBe(exitCodes.timedOut);
+    expect(r.json<{ error: { code: string; message: string; hint: string } }>().error).toMatchObject({ code: "timed_out", message: expect.stringContaining("not known whether"), hint: expect.stringContaining("before running it again") });
+  });
+
+  it("C9: the default limits are 30 s for a call and 120 s idle for an upload", async () => {
+    const seen: Array<Record<string, unknown>> = [];
+    const commands = commandsDir(`ctx.client({ anonymous: true }); ctx.client();`);
+    await runCli(["probe"], { commandsDir: commands, env: { ND_SERVER: "http://x.test", ND_TOKEN: SECRET }, createClient: (o) => { seen.push(o as unknown as Record<string, unknown>); return {} as never; } });
+    expect(seen.length).toBe(2);
+    for (const o of seen) expect(o).toMatchObject({ timeoutMs: 30_000, uploadIdleTimeoutMs: 120_000 });
+  });
+
+  it("C24: every request names the CLI and its version in the user agent", async () => {
+    let agent = "";
+    const server = await startFakeServer((req, res) => { agent = String(req.headers["user-agent"]); sendJson(res, 200, { status: "ok", version: "9", checks: {} }); });
+    closers.push(server.close);
+    await runCli(["version"], { env: { ND_SERVER: server.url } });
+    expect(agent).toMatch(new RegExp(`^${brand.cliCommand}-cli/\\d+\\.\\d+\\.\\d+`));
+  });
+
+  it("C24: Ctrl-C ends `version` at once with 130, instead of waiting out the server", async () => {
+    const stalled = await startFakeServer(() => {});
+    closers.push(stalled.close);
+    const started = Date.now();
+    const r = await runCli(["version"], { env: { ND_SERVER: stalled.url }, signal: AbortSignal.timeout(150) });
+    expect(Date.now() - started).toBeLessThan(3000);
+    expect(r.code).toBe(130);
+  });
+
+  it("C8: a conflict has its own exit code (11), a timeout is 10 and a failed operation stays 7", () => {
+    expect(exitCodeForApiError("conflict")).toBe(exitCodes.conflict);
+    expect(exitCodes.conflict).toBe(11);
+    expect(exitCodes.timedOut).toBe(10);
+    expect(exitCodeForApiError("rollback_target_unusable")).toBe(exitCodes.operationFailed);
+    expect(exitCodeForApiError("validation_failed")).toBe(exitCodes.validation);
+  });
+
   it("says the CLI and server versions may differ for contract and unexpected-response errors", async () => {
     const commands = commandsDir(`await ctx.client().projectsList();`);
     const html = await startFakeServer((_req, res) => { res.writeHead(502, { "content-type": "text/html" }); res.end("<html>Bad gateway</html>"); });

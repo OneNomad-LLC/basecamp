@@ -8,6 +8,7 @@ import { apiError } from "@nomad-deploy/schema/errors";
 import { idPrefixes, newId } from "@nomad-deploy/schema/ids";
 import { diagnose } from "../../../apps/server/src/deploy/diagnose.ts";
 import { extractUpload } from "../../../apps/server/src/build/upload.ts";
+import { createConfigStore } from "../src/config.ts";
 import { exitCodes } from "../src/errors.ts";
 import { cleanTempDirs, runCli, sendJson, startFakeServer, type Result } from "../src/testing.ts";
 
@@ -206,10 +207,11 @@ describe("a good deploy", () => {
     const dir = site();
     const r = await w.cli(["deploy", dir]);
     expect(r.code).toBe(0);
-    const lines = r.stdout.split("\n").filter(Boolean);
-    expect(lines.slice(0, 3)).toEqual(["Step 1/3 : install", "Step 2/3 : build", "Starting the app"]);
-    expect(lines.at(-1)).toBe(URL_OF);
-    expect(lines.at(-2)).toMatch(/^Deployed dep_\w+ to production \(app web\)\.$/);
+    // C7: the result is the URL line, alone on stdout, so `url=$(nd deploy)` works. The build log and the status line are on stderr.
+    expect(r.stdout).toBe(`${URL_OF}\n`);
+    const err = r.stderr.split("\n");
+    expect(err.filter((l) => /^(Step \d|Starting the app)/.test(l))).toEqual(["Step 1/3 : install", "Step 2/3 : build", "Starting the app"]);
+    expect(err.find((l) => l.startsWith("Deployed "))).toMatch(/^Deployed dep_\w+ to production \(app web\)\.$/);
     expect(r.stderr).toMatch(/Using app web, the only one in this project/);
     expect(r.stderr).toMatch(/does NOT cancel the deployment/);
 
@@ -274,7 +276,7 @@ describe("a good deploy", () => {
     const dir = site({ "app.js": "a", ".env": "SECRET=1", ".gitignore": "*.log\n", "x.log": "l", ".nd/link.json": "{}", "node_modules/m/i.js": "m" });
     const r = await w.cli(["deploy", dir, "--app", "web"]);
     expect(r.code).toBe(0);
-    expect(r.stderr).toMatch(/Did not upload 1 env file \(\.env\).*leaked secret.*--include-env/);
+    expect(r.stderr).toMatch(/Did not upload 1 file that may hold secrets \(\.env\).*leaked secret.*--include-secrets/);
     const data = mkdtempSync(join(tmpdir(), "nd-deploy-data-"));
     folders.push(data);
     const uploadId = newId(idPrefixes.sourceUpload);
@@ -283,6 +285,25 @@ describe("a good deploy", () => {
     mkdirSync(join(data, "out"));
     await extractUpload({ dataDir: data, uploadId, destDir: join(data, "out") });
     expect(readdirSync(join(data, "out")).sort()).toEqual([".gitignore", "app.js"]);
+  });
+
+  it("C12: a config folder inside the app is never sent, and the dry run and the deploy say which files were left out as secrets", async () => {
+    const w = await world({ stream: goodRun });
+    const dir = site({ "app.js": "a", ".npmrc": "//r.test/:_authToken=abc\n", ".env": "S=1" });
+    const cfg = join(dir, "my-config");
+    createConfigStore(cfg).saveServer(w.url, TOKEN);
+    const env = { ND_CONFIG_DIR: cfg };
+    const dry = await w.cli(["deploy", dir, "--app", "web", "--dry-run", "--json"], { env });
+    const files = dry.json<{ files: { list: string[]; secrets: { path: string }[] } }>().files;
+    expect(files.list).toEqual(["app.js"]);
+    expect(files.secrets.map((s) => s.path).sort()).toEqual([".env", ".npmrc"]);
+    const text = await w.cli(["deploy", dir, "--app", "web", "--dry-run"], { env });
+    expect(text.stdout).toMatch(/Left out as possible secrets \(2\).*--include-secrets/s);
+    const real = await w.cli(["deploy", dir, "--app", "web"], { env });
+    expect(real.stderr).toMatch(/Did not upload 2 files that may hold secrets \(\.env, \.npmrc\).*--include-secrets/);
+    const sent = await w.cli(["deploy", dir, "--app", "web", "--include-secrets"], { env });
+    expect(sent.stderr).not.toMatch(/may hold secrets/);
+    expect(JSON.stringify([...w.uploads.map((u) => u.toString("latin1"))])).not.toContain("my-config");
   });
 
   it("--json: JSON lines with the same shapes login uses, a final deployed event and an end line, and no secret", async () => {
@@ -325,8 +346,8 @@ describe("a deploy that does not end well", () => {
     expect(r.stderr).toMatch(/Example app listening on port 8080/);
     expect(r.stderr).toContain(`Production is unaffected: deployment ${SERVING} is still serving`);
     expect(r.stderr).toMatch(/next:\s+The app listens on 8080/);
-    expect(r.stdout).not.toContain(URL_OF);
-    expect(r.stdout.split("\n").filter(Boolean)).toEqual(["building", "boom"]);
+    expect(r.stdout).toBe(""); // no result, so nothing for `url=$(...)` to capture; the log is on stderr
+    expect(r.stderr).toMatch(/^building\nboom$/m);
   });
 
   it("failed with --json: the whole failure object unchanged, and the deployment id, in the failed event and in the end line", async () => {
@@ -366,7 +387,8 @@ describe("a deploy that does not end well", () => {
     const w = await world(failing(failure({ kind: "cancelled", step: "build", reason: "Cancelled by ann@example.com.", nextAction: "Nothing to fix. To try again, run `nd deploy --prod`.", command: "nd deploy --prod" }), "cancelled"));
     const r = await w.cli(["deploy", site()]);
     expect(r.code).toBe(7);
-    expect(r.stdout).toMatch(/was cancelled: Cancelled by ann@example\.com\. It is not an error to fix\. Production is unaffected/);
+    expect(r.stdout).toBe("");
+    expect(r.stderr).toMatch(/was cancelled: Cancelled by ann@example\.com\. It is not an error to fix\. Production is unaffected/);
     expect(r.stderr).not.toMatch(/error:/);
     const j = await w.cli(["deploy", site(), "--json"]);
     expect(j.lines<{ event: string; data: { ok?: boolean; reason?: string } }>().map((l) => l.event)).toEqual(["created", "log", "log", "cancelled", "end"]);
@@ -385,7 +407,8 @@ describe("a deploy that does not end well", () => {
     expect(r.code).toBe(7);
     expect(r.stderr).toContain(`was replaced by a newer deployment (${NEWER}, live) before it went live`);
     expect(r.stderr).toContain(URL_OF); // the newer one's address, in the hint
-    expect(r.stdout.trim().split("\n").at(-1)).toBe("built");
+    expect(r.stdout).toBe("");
+    expect(r.stderr).toMatch(/^built$/m);
     const j = await w.cli(["deploy", site(), "--json"]);
     const ev = j.lines<{ event: string; data: Record<string, any> }>().find((l) => l.event === "superseded")!; // eslint-disable-line @typescript-eslint/no-explicit-any
     expect(ev.data).toMatchObject({ wasLive: false, newer: { id: NEWER, status: "live", url: URL_OF } });
@@ -395,7 +418,7 @@ describe("a deploy that does not end well", () => {
     const w = await world({ stream: async (c) => { await new Promise((r) => setTimeout(r, 400)); goodRun(c); } });
     const r = await w.cli(["deploy", site()]);
     expect(r.code).toBe(0);
-    expect(r.stdout.trim().split("\n").at(-1)).toBe(URL_OF);
+    expect(r.stdout).toBe(`${URL_OF}\n`);
   });
 
   it("a stream that drops resumes with `since`, shows each line once, and judges by the deployment afterwards", async () => {
@@ -419,7 +442,8 @@ describe("a deploy that does not end well", () => {
     const r = await w.cli(["deploy", site()]);
     expect(r.code).toBe(0);
     expect(w.connections()).toBe(2);
-    expect(r.stdout.split("\n").filter(Boolean)).toEqual(["one", "two", "two", "three", expect.stringMatching(/^Deployed /), URL_OF]);
+    expect(r.stdout).toBe(`${URL_OF}\n`);
+    expect(r.stderr.split("\n").filter((l) => ["one", "two", "three"].includes(l))).toEqual(["one", "two", "two", "three"]);
   });
 
   it("gives up after --timeout: exit 10, says it was NOT cancelled and how to look at it or cancel it", async () => {
@@ -445,6 +469,15 @@ describe("a deploy that does not end well", () => {
     expect(r.stderr).toMatch(/kept dropping/);
     expect(w.connections()).toBeGreaterThan(2);
   }, 60_000);
+
+  it("C14: access withdrawn mid-follow: exit 4, access_lost, no reconnect, and the deployment is named as not cancelled", async () => {
+    const w = await world({ stream: ({ res }) => { res.writeHead(200, { "content-type": "text/event-stream" }); res.write(": connected\n\n: access revoked\n\n"); res.end(); return false; } });
+    const r = await w.cli(["deploy", site()]);
+    expect(r.code).toBe(4);
+    expect(r.stderr).toMatch(/access_lost/);
+    expect(r.stderr).toMatch(/was created and is NOT cancelled/);
+    expect(w.connections()).toBe(1);
+  });
 
   it("a token that cannot read logs: exit 4, and the deployment that was created is named as not cancelled", async () => {
     const w = await world({ stream: ({ res }) => { res.writeHead(403, { "content-type": "application/json" }); res.end(JSON.stringify(apiError("missing_scope"))); return false; } });
@@ -663,7 +696,7 @@ describe("arguments", () => {
   it("--help says what --prod means today, why .env is left out, the exit codes and the JSON events", async () => {
     const r = await runCli(["deploy", "--help"]);
     expect(r.code).toBe(0);
-    for (const text of ["--prod", "Only production exists today", "leaked secret", "secrets management arrive", ".ndignore", "--no-wait", "--timeout", "--create", "--dry-run", "NOT cancelled", `"event":"deployed"`, "Exit codes", "10  gave up waiting", "no --message"]) {
+    for (const text of ["--prod", "Only production exists today", "leaked secret", "secrets management arrive", ".ndignore", "--no-wait", "--timeout", "--create", "--dry-run", "NOT cancelled", `"event":"deployed"`, "Exit codes", "10  timed out", "no --message"]) {
       expect(r.stdout, text).toContain(text);
     }
   });

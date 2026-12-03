@@ -1,5 +1,6 @@
 import { errorCodes, type ErrorCode } from "@nomad-deploy/schema/errors";
 import { brand } from "@nomad-deploy/schema/brand";
+import { isNomadApiError, isNomadNetworkError, isNomadUnexpectedResponseError } from "@nomad-deploy/sdk/errors";
 
 // Exit codes: a small, stable table. Scripts and agents branch on these, so never renumber.
 // Shown in `--help`. Add new codes at the end only.
@@ -15,6 +16,7 @@ export const exitCodes = {
   unreachable: 8,
   rateLimited: 9,
   timedOut: 10,
+  conflict: 11,
 } as const;
 export type ExitCode = (typeof exitCodes)[keyof typeof exitCodes];
 
@@ -25,11 +27,12 @@ export const exitCodeMeanings: Record<ExitCode, string> = {
   3: "not signed in, or the token or session is not accepted",
   4: "refused: the token lacks a scope or your role does not allow it",
   5: "not found",
-  6: "validation: the request is not valid, or conflicts with current state",
-  7: "the operation failed (a build, deploy or rollback did not succeed)",
+  6: "validation: the request is not valid; fix the input and run it again",
+  7: "the operation failed: a build, deploy or rollback did not succeed. A deploy that failed, was cancelled or was replaced all exit 7; the final event or `failure` tells which",
   8: "the server could not be reached",
   9: "rate limited: wait, then try again",
-  10: "gave up waiting: the work was not cancelled and may still be running (a deploy that did not finish in time)",
+  10: "timed out: no answer in time, or a deploy that did not finish in time. The outcome is unknown, the work was not cancelled and may still be running: look at the state before repeating it",
+  11: "conflict: the request clashes with the current state (already live, a newer deployment won, nothing running). Read the state, then decide; repeating it unchanged will not help",
 };
 
 // Every API error code maps to an exit code on purpose. The `Record` type makes adding a code to the
@@ -44,7 +47,7 @@ const apiExitCodes: Record<ErrorCode, ExitCode> = {
   forbidden: exitCodes.forbidden,
   not_found: exitCodes.notFound,
   validation_failed: exitCodes.validation,
-  conflict: exitCodes.validation,
+  conflict: exitCodes.conflict,
   rate_limited: exitCodes.rateLimited,
   upload_too_large: exitCodes.validation,
   upload_unsafe: exitCodes.validation,
@@ -67,6 +70,8 @@ export type CliErrorCode =
   | "version_mismatch"
   | "operation_failed"
   | "timed_out"
+  | "access_lost"
+  | "redirected"
   | "config_invalid"
   | "unexpected_error";
 
@@ -109,5 +114,20 @@ export const noServer = () =>
     hint: `Run \`${nd} login --server <url>\`, pass --server <url>, or set ${brand.envPrefix}SERVER.`,
     exitCode: exitCodes.notSignedIn,
   });
+/** A stream was closed by the server on purpose because the caller's access was withdrawn (a revoked token, a lost scope or project). */
+export const accessLost = (what: string) =>
+  new CliError({
+    code: "access_lost",
+    message: `Access to ${what} was withdrawn while following it: the server closed the stream on purpose, and following stopped.`,
+    hint: `Your token may have been revoked or may have lost the scope or project it needed. Check it with \`${nd} whoami\`, sign in again if needed, then run the command again. Nothing was cancelled.`,
+    exitCode: exitCodes.forbidden,
+  });
+/**
+ * A failure of the connection rather than an answer: the network, a stream that closed, a proxy answering in its own way,
+ * a 5xx. Worth reopening a stream for. What the server says on purpose (a 4xx, a changed contract) is not, nor is anything unexpected.
+ */
+export const isTransient = (e: unknown): boolean =>
+  isNomadNetworkError(e) || ((isNomadApiError(e) || isNomadUnexpectedResponseError(e)) && e.status >= 500);
+
 export const operationFailed = (message: string, hint: string, detail?: Record<string, unknown>) =>
   new CliError({ code: "operation_failed", message, hint, exitCode: exitCodes.operationFailed, detail });

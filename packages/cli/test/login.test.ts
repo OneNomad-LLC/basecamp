@@ -6,7 +6,7 @@ import { brand } from "@nomad-deploy/schema/brand";
 import { idPrefixes, newId } from "@nomad-deploy/schema/ids";
 import { canOpenBrowser } from "../src/commands/login.ts";
 import { createConfigStore } from "../src/config.ts";
-import { parseServerInput } from "../src/server-url.ts";
+import { parseServerInput, sendsTokenInClear } from "../src/server-url.ts";
 import { cleanTempDirs, makeTempDir, runCli, sendJson, startFakeServer, type Result } from "../src/testing.ts";
 
 // The opener is mocked so no test ever opens a real browser.
@@ -249,6 +249,18 @@ describe("choosing and checking the server", () => {
     const r = await runCli(["login", s.url.replace("http://", ""), "--no-browser"]);
     expect(r.code).toBe(0);
     expect(r.stderr).toContain("using http");
+  });
+
+  it("C20: warns once, on stderr, when the token would go over plain http to another machine, and not for this machine or https", async () => {
+    expect(sendsTokenInClear("http://203.0.113.7")).toBe(true);
+    expect(sendsTokenInClear("http://deploy.example.com:8080")).toBe(true);
+    expect(sendsTokenInClear("https://203.0.113.7")).toBe(false);
+    for (const local of ["http://127.0.0.1:3000", "http://localhost", "http://app.localhost", "http://[::1]:3000", "http://127.1.2.3"]) expect(sendsTokenInClear(local), local).toBe(false);
+    const r = await runCli(["login", "http://192.0.2.1:9", "--token-stdin"], { stdinText: "nd_sometoken0123456789", signal: AbortSignal.timeout(400) });
+    expect(r.stderr.match(/sent in clear text/g)).toHaveLength(1);
+    expect(r.stdout).not.toContain("sometoken0123456789");
+    const s = await fakeServer(["approved"]);
+    expect((await runCli(["login", s.url, "--no-browser"])).stderr).not.toContain("clear text");
   });
 
   it("says plainly when nothing answers", async () => {

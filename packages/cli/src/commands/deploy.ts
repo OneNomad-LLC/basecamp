@@ -1,29 +1,27 @@
+import { redeployCommand } from "@nomad-deploy/schema/brand";
 import { createReadStream, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import type { App } from "@nomad-deploy/schema/entities/app";
-import type { Deployment, DeploymentFailure } from "@nomad-deploy/schema/entities/deployment";
+import type { Deployment } from "@nomad-deploy/schema/entities/deployment";
 import type { DryRunPlan } from "@nomad-deploy/schema/routes/define";
 import { isNomadApiError } from "@nomad-deploy/sdk/errors";
 import type { Command } from "commander";
 import { envNames, normalizeServerUrl } from "../config.ts";
-import { CliError, exitCodes, operationFailed, usageError } from "../errors.ts";
-import { followDeployment } from "../follow.ts";
-import { printLog } from "../log-stream.ts";
+import { parseDurationMs } from "../duration.ts";
+import { CliError, exitCodes, usageError } from "../errors.ts";
+import { brief, cancelIt, followToOutcome, showState } from "../deploy-outcome.ts";
 import { linkApplies as linkAppliesTo, linkPath, readLink, usableLink, type Link } from "../folder-link.ts";
 import { helpAfter, nd } from "../help.ts";
 import { describeError, type Context } from "../main.ts";
-import { assertFits, ignoreFileNames, planPack, size, toolFolder, writeArchive, type PackPlan } from "../pack.ts";
+import { assertFits, ignoreFileNames, planPack, secretsFlag, size, toolFolder, writeArchive, type PackPlan } from "../pack.ts";
 import { resolveProject } from "../resolve.ts";
 
 // `nd deploy`: from a folder to a live URL, for a person or an agent with nobody watching.
 // resolve the app -> pack the folder -> upload -> create the deployment -> follow it to its end -> print the URL.
 
-/** The command a failed deploy's diagnosis tells people to run (apps/server/src/deploy/diagnose.ts `redeploy`). Keep the three the same. */
-const deployCommand = `${nd} deploy --prod`;
-const showState = (id: string) => `${nd} deployments get ${id}`;
-const cancelIt = (id: string) => `${nd} deployments cancel ${id}`;
+const deployCommand = redeployCommand; // the one string the server's diagnosis prints too
 
 const DEFAULT_TIMEOUT = "15m";
 const LIST_FIRST = 20;
@@ -32,19 +30,13 @@ const LIST_FIRST = 20;
 
 /** `90`, `90s`, `15m`, `2h` as milliseconds. */
 export function parseDuration(raw: string): number {
-  const m = /^(\d+)\s*([smh]?)$/.exec(raw.trim());
-  const n = m ? Number(m[1]) * ({ "": 1, s: 1, m: 60, h: 3600 }[m[2] as "" | "s" | "m" | "h"]) : 0;
-  if (!m || n < 1 || n > 24 * 3600) {
+  const ms = parseDurationMs(raw, "smh", true);
+  if (ms === null || ms < 1000 || ms > 24 * 3_600_000) {
     throw usageError(`--timeout must be a duration from 1s to 24h such as 90s, 15m or 2h, not "${raw}".`, `For example --timeout 30m. The default is ${DEFAULT_TIMEOUT}.`);
   }
-  return n * 1000;
+  return ms;
 }
-const minutes = (ms: number) => (ms % 3_600_000 === 0 ? `${ms / 3_600_000}h` : ms % 60_000 === 0 ? `${ms / 60_000}m` : `${Math.round(ms / 1000)}s`);
 
-const brief = (d: Deployment) => ({ id: d.id, status: d.status, url: d.url });
-
-const servingText = (id: string | null) =>
-  id ? `Production is unaffected: deployment ${id} is still serving.` : "No earlier deployment is recorded as serving, so nothing in production changed.";
 
 // --- which app -----------------------------------------------------------------------------------------------------
 
@@ -54,7 +46,7 @@ interface Flags {
   prod?: boolean;
   wait: boolean;
   timeout: string;
-  includeEnv?: boolean;
+  includeSecrets?: boolean;
   verbose?: boolean;
 }
 
@@ -129,9 +121,14 @@ async function resolveTarget(ctx: Context, dir: string, flags: Flags, link: Link
 
 /** Say, on stderr, what the packer left out that a person might not expect. */
 function reportPlan(ctx: Context, plan: PackPlan): void {
-  const env = plan.leftOut.filter((l) => l.rule.startsWith("env file"));
-  if (env.length) {
-    ctx.out.info(`Did not upload ${env.length} env file${env.length === 1 ? "" : "s"} (${env.map((l) => l.path).join(", ")}): an uploaded .env is a leaked secret. Secrets management arrives in a later version; --include-env sends them anyway.`);
+  const secrets = plan.leftOut.filter((l) => l.secret);
+  if (secrets.length) {
+    const names = secrets.slice(0, 8).map((l) => l.path).join(", ");
+    ctx.out.info(`Did not upload ${secrets.length} file${secrets.length === 1 ? "" : "s"} that may hold secrets (${names}${secrets.length > 8 ? ", ..." : ""}): an uploaded secret is a leaked secret. ${secretsFlag} sends them anyway; \`${nd} deploy --dry-run --verbose\` says why each was left out. A build that needs one (a private registry login in .npmrc) needs ${secretsFlag}.`);
+  }
+  const logins = plan.leftOut.filter((l) => !l.secret && l.rule.includes("saved login"));
+  if (logins.length) {
+    ctx.out.warn(`Did not upload ${logins.map((l) => l.path).join(", ")}: it holds a saved login of ${nd}, and that is never uploaded. Keep the config folder (${envNames.configDir}) outside the app folder.`);
   }
   if (plan.skipped.length) {
     const names = plan.skipped.slice(0, 5).map((s) => s.path).join(", ");
@@ -144,6 +141,8 @@ const filesDocument = (plan: PackPlan, verbose: boolean) => ({
   totalBytes: plan.totalBytes,
   list: plan.files.map((f) => f.path),
   leftOutCount: plan.leftOut.length,
+  /** Left out because they may hold secrets, with the rule: always listed, `--include-secrets` sends them. */
+  secrets: plan.leftOut.filter((l) => l.secret).map(({ path, rule }) => ({ path, rule })),
   ...(verbose && { leftOut: plan.leftOut }),
   skipped: plan.skipped,
   ignoreFilesRead: plan.ignoreFilesRead,
@@ -197,7 +196,10 @@ async function dryRun(ctx: Context, dir: string, flags: Flags, plan: PackPlan, l
     ...plan.files.slice(0, LIST_FIRST).map((f) => `  ${f.path}  ${size(f.size)}`),
     ...(plan.files.length > LIST_FIRST ? [`  ... and ${plan.files.length - LIST_FIRST} more (--json lists them all)`] : []),
     "",
-    `Left out: ${plan.leftOut.length} (.git, node_modules, ${toolFolder}, env files and what ${ignoreFileNames.join(" / ")} ignore). ${flags.verbose ? "" : "Add --verbose to see each one and its rule."}`.trimEnd(),
+    `Left out: ${plan.leftOut.length} (.git, node_modules, ${toolFolder}, files that may hold secrets and what ${ignoreFileNames.join(" / ")} ignore). ${flags.verbose ? "" : "Add --verbose to see each one and its rule."}`.trimEnd(),
+    ...(plan.leftOut.some((l) => l.secret)
+      ? [`Left out as possible secrets (${plan.leftOut.filter((l) => l.secret).length}): ${plan.leftOut.filter((l) => l.secret).map((l) => l.path).join(", ")}. ${secretsFlag} sends them.`]
+      : []),
     ...(flags.verbose ? plan.leftOut.map((l) => `  ${l.path}${l.kind === "directory" ? "/" : ""}  <- ${l.rule}`) : []),
     ...(plan.skipped.length ? ["", `Skipped: ${plan.skipped.length}`, ...plan.skipped.map((s) => `  ${s.path}  <- ${s.why}`)] : []),
     "",
@@ -222,7 +224,7 @@ export default function register(program: Command, ctx: Context): void {
     .option("--prod", "deploy to production: the default, and the only environment today (accepted so the command printed after a failure works as written)")
     .option("--no-wait", "return as soon as the deployment is created; print its id and how to check on it")
     .option("--timeout <duration>", `stop waiting for the deployment after this long: 90s, 15m, 2h; the deployment itself carries on`, DEFAULT_TIMEOUT)
-    .option("--include-env", "also upload .env and .env.* files (left out by default: an uploaded .env is a leaked secret)")
+    .option("--include-secrets", "also upload the files that may hold secrets: .env files, .npmrc with a login, private keys and the like (left out by default; --dry-run lists them)")
     .option("--verbose", "with --dry-run: list every file that was left out and the rule that left it out");
   ctx.supportsDryRun(command);
 
@@ -239,7 +241,7 @@ export default function register(program: Command, ctx: Context): void {
     const stored = readLink(dir);
     const link = usableLink(ctx, dir, stored);
 
-    const plan = await planPack(dir, { includeEnv: Boolean(flags.includeEnv) });
+    const plan = await planPack(dir, { includeSecrets: Boolean(flags.includeSecrets), configDir: dirname(ctx.store.path), signal: ctx.signal });
     if (ctx.dryRun) return dryRun(ctx, dir, flags, plan, link);
 
     // Ask the server before the long part: a wrong token or app name should not cost a pack and an upload.
@@ -258,7 +260,7 @@ export default function register(program: Command, ctx: Context): void {
     let deployment: Deployment;
     let archiveBytes: number;
     try {
-      ({ sizeBytes: archiveBytes } = await writeArchive(plan, join(work, "source.tar.gz")));
+      ({ sizeBytes: archiveBytes } = await writeArchive(plan, join(work, "source.tar.gz"), ctx.signal));
       ctx.out.info(`Uploading ${size(archiveBytes)} ...`);
       upload = await client.uploadsCreate({
         params: { project, app: app.id },
@@ -309,80 +311,7 @@ export default function register(program: Command, ctx: Context): void {
     stream.event("created", created);
     ctx.out.info(`Deployment ${deployment.id} created: following the build. Ctrl-C stops watching; it does NOT cancel the deployment.`);
 
-    let result;
-    try {
-      result = await followDeployment({
-        client, deploymentId: deployment.id, signal: ctx.signal, timeoutMs,
-        onLine: (line) => printLog(stream, line, "build", true),
-      });
-    } catch (e) {
-      // For example a token without `logs:read`: the deployment exists and carries on, so say how to reach it.
-      if (!ctx.signal.aborted) ctx.out.warn(`Deployment ${deployment.id} was created and is NOT cancelled, but following it failed. Check it with \`${showState(deployment.id)}\`; cancel it with \`${cancelIt(deployment.id)}\`.`);
-      throw e;
-    }
-
-    if (result.kind === "interrupted") {
-      const now = result.deployment ?? deployment;
-      stream.event("interrupted", { deployment: brief(now), cancelled: false, next: created.next });
-      ctx.out.warn(`Stopped watching. Deployment ${deployment.id} was NOT cancelled: it keeps going on the server. Check it with \`${showState(deployment.id)}\`; cancel it with \`${cancelIt(deployment.id)}\`.`);
-      throw ctx.signal.reason ?? new Error("interrupted");
-    }
-
-    if (result.kind === "gave_up") {
-      const now = result.deployment ?? deployment;
-      const why = result.why === "time" ? `It was still ${now.status} after ${minutes(timeoutMs)}.` : "The connection to the server's log kept dropping.";
-      stream.event("timeout", { deployment: brief(now), why: result.why, cancelled: false, next: created.next });
-      throw new CliError({
-        code: "timed_out",
-        message: `${why} Stopped waiting. Deployment ${deployment.id} was NOT cancelled and may still finish.`,
-        hint: `Check it with \`${showState(deployment.id)}\`; cancel it with \`${cancelIt(deployment.id)}\`.${result.why === "time" ? ` To wait longer next time, pass --timeout (now ${minutes(timeoutMs)}).` : ""}`,
-        exitCode: exitCodes.timedOut,
-        detail: { deploymentId: deployment.id, status: now.status, why: result.why, next: created.next },
-      });
-    }
-
-    // Judged by the deployment's status, never by how the stream ended.
-    const final = result.deployment;
-    const failure = final.failure;
-    switch (final.status) {
-      case "live": {
-        const url = final.url;
-        if (!url) ctx.out.warn(`Deployment ${final.id} is live but the server gave no address for it. \`${nd} apps get ${app.slug}\` shows it.`);
-        stream.event("deployed", { deployment: final, url }, `Deployed ${final.id} to production (app ${app.slug}).`);
-        return stream.end("finished", url ?? undefined);
-      }
-      case "cancelled": {
-        const serving = failure?.servingDeploymentId ?? null;
-        stream.event("cancelled", { deployment: final, failure, servingDeploymentId: serving });
-        return stream.end("cancelled", `Deployment ${final.id} was cancelled${failure?.reason ? `: ${failure.reason}` : "."} It is not an error to fix. ${servingText(serving)}`);
-      }
-      case "superseded": {
-        const newer = (await client.deploymentsList({ params: { project, app: app.id }, query: { limit: 5 }, signal: ctx.signal }).catch(() => null))?.items.find((d) => d.id !== final.id) ?? null;
-        const wasLive = final.steps.some((s) => s.name === "switch traffic" && s.status === "succeeded");
-        stream.event("superseded", { deployment: final, wasLive, newer: newer && { id: newer.id, status: newer.status, url: newer.url } });
-        throw operationFailed(
-          `Deployment ${final.id} was replaced by a newer deployment${newer ? ` (${newer.id}, ${newer.status})` : ""} ${wasLive ? "after it went live" : "before it went live"}.`,
-          newer?.url ? `Production now serves ${newer.id} at ${newer.url}. If you meant this version to win, run \`${deployCommand}\` again once the other deployment is done.` : `Look at \`${nd} deployments list\` to see what is serving, then run \`${deployCommand}\` again if needed.`,
-          { deploymentId: final.id, status: final.status, wasLive, newer: newer && { id: newer.id, status: newer.status, url: newer.url } },
-        );
-      }
-      default: {
-        // failed (and, defensively, anything else that is not live)
-        const f: DeploymentFailure | null = failure;
-        const serving = f?.servingDeploymentId ?? null;
-        stream.event("failed", { deployment: final, failure: f, servingDeploymentId: serving });
-        const last = (f?.lastLines ?? []).slice(-10);
-        throw operationFailed(
-          [
-            f ? `Deployment ${final.id} failed at the "${f.step}" step: ${f.reason}` : `Deployment ${final.id} ${final.status}, and the server recorded no reason.`,
-            ...(last.length ? ["Last log lines:", ...last.map((l) => `  ${l}`)] : []),
-            servingText(serving),
-          ].join("\n"),
-          f ? `${f.nextAction}${f.command && !f.nextAction.includes(f.command) ? ` Command: \`${f.command}\`` : ""}` : `Look at the log with \`${showState(final.id)}\`.`,
-          { deploymentId: final.id, status: final.status, failure: f, servingDeploymentId: serving },
-        );
-      }
-    }
+    await followToOutcome(ctx, { client, project, app, deployment, timeoutMs, created, stream });
   });
 
   helpAfter(
@@ -396,12 +325,13 @@ export default function register(program: Command, ctx: Context): void {
       `# An agent with no person present (token in ND_TOKEN, server in ND_SERVER):`,
       `${nd} deploy ./site --app web --create --json   # exit 0: the last line is {"event":"end","data":{"ok":true}}`,
     ],
-    [exitCodes.usage, exitCodes.forbidden, exitCodes.notFound, exitCodes.validation, exitCodes.operationFailed, exitCodes.timedOut],
+    [exitCodes.usage, exitCodes.forbidden, exitCodes.notFound, exitCodes.validation, exitCodes.operationFailed, exitCodes.timedOut, exitCodes.conflict],
     [
       "WHAT IT DOES",
       "  Packs the folder into a .tar.gz, uploads it, creates a deployment, follows the build log to the end, and prints the URL.",
-      "  Text mode: build lines on stdout, then \"Deployed <id> ...\", and the URL as the LAST line, so `url=$(nd deploy)` works.",
-      "  Progress and hints go to stderr. A deploy that fails, is cancelled or times out prints no URL.",
+      "  Text mode: the RESULT is the URL, alone on stdout, so `url=$(nd deploy)` works. The build log (one line each, as it arrives), \"Deployed <id> ...\",",
+      "  progress and hints all go to stderr. A deploy that fails, is cancelled or times out prints no URL: stdout stays empty.",
+      "  (`nd logs` is the other way round: there the log IS the result and is on stdout.)",
       "  Needs a token with the `deploy` scope (and `logs:read` to follow the build; without it use --no-wait).",
       "",
       "WHICH APP",
@@ -412,11 +342,18 @@ export default function register(program: Command, ctx: Context): void {
       "  It is ignored when it is for another server. Add .nd/ to .gitignore if you do not want it in git.",
       "",
       "WHAT IS SENT",
-      "  Every regular file in the folder except: .git, node_modules and .nd at any depth; .env and .env.* (but .env.example, .env.sample,",
-      "  .env.template, .env.dist are sent) unless --include-env; anything matched by .gitignore or .ndignore files in the folder and its",
+      "  Every regular file in the folder except: .git, node_modules and .nd at any depth; files that may hold secrets unless --include-secrets (below);",
+      "  this tool's own saved login, never (the config folder wherever it is, and any small .json file shaped like the config file); anything matched by .gitignore or .ndignore files in the folder and its",
       "  sub-folders (git's rules: deeper files override, .ndignore overrides .gitignore, `!pattern` re-includes; .git/info/exclude and the",
       "  global git ignore are not read). Symbolic links, sockets and devices are skipped with a warning (links are never followed out of the folder).",
-      "  Why .env is left out: an uploaded .env is a leaked secret. Environment variables and secrets management arrive in a later version.",
+      "  Inside a repository, the ignore files of the folders above (up to the repository root) apply too, as in git: deploying ./apps/web honours the root .gitignore.",
+      "  Patterns are case-sensitive on Linux and not on Windows and macOS, as in git. An ignore file that cannot be read (a symbolic link, say) stops the deploy (exit 6).",
+      "  Files sent from Windows have no executable bit (Windows has none): start the app with a command that does not rely on it, for example `sh ./start.sh`.",
+      "  Possible secrets, left out by default because an uploaded secret is a leaked secret (the dry run and the deploy list which ones and why): .env and .env.* (but .env.example, .env.sample,",
+      "  .env.template, .env.dist are sent), .envrc, .pypirc, .netrc, .pgpass, .git-credentials, .dockercfg, .htpasswd, *.key, *.p12, *.pfx, *.jks, *.keystore, *.ppk,",
+      "  id_rsa*, id_dsa*, id_ecdsa*, id_ed25519* (not *.pub), credentials.json, secrets.json/.yml/.yaml, service-account*.json, client_secret*.json, terraform.tfstate,",
+      "  the folders .aws, .ssh, .gnupg, .kube, .docker and .azure, a .npmrc that holds a registry login (one with only settings is sent), and a .pem unless it is a plain certificate.",
+      "  --include-secrets sends all of them: a build that needs a private registry login in .npmrc needs it. Environment variables and secrets management arrive in a later version.",
       "  Limits the server enforces, checked here first (exit 6): 50,000 files, 256 MB per file, 2 GB unpacked. The upload size limit is a server",
       "  setting; if it is exceeded the server's own error is shown.",
       "",

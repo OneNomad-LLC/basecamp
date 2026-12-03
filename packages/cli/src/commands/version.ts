@@ -12,9 +12,10 @@ export default function register(program: Command, ctx: Context): void {
         const url = ctx.config.server;
         try {
           // health is public, so no login is needed; a short timeout keeps `version` quick when the server is down.
-          const health = await ctx.client({ anonymous: true }).health({ signal: AbortSignal.timeout(5000) });
+          const health = await ctx.client({ anonymous: true }).health({ signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(5000)]) });
           server = { url, reachable: true, version: health.version, status: health.status };
         } catch (e) {
+          if (ctx.signal.aborted) throw e; // Ctrl-C ends the command, it is not "the server is down"
           ctx.out.info(`Could not read the server's version from ${url}.`);
           server = { url, reachable: false, version: null, status: null, reason: e instanceof Error ? ctx.out.redact(e.message) : "unknown" };
         }

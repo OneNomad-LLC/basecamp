@@ -1,6 +1,7 @@
 import { tokenScopes, tokenScopeSchema, type TokenListItem, type TokenScope } from "@nomad-deploy/schema/entities/token";
 import { idPrefixes, isId, type Id } from "@nomad-deploy/schema/ids";
 import type { Command } from "commander";
+import { parseDurationMs } from "../duration.ts";
 import { envNames } from "../config.ts";
 import { exitCodes, usageError } from "../errors.ts";
 import { helpAfter, nd } from "../help.ts";
@@ -11,12 +12,10 @@ import type { Context } from "../main.ts";
 const sessionOnly =
   "Today the server accepts this only from a signed-in browser session, so a CLI token gets a `forbidden` error that says what to do instead (use the dashboard, or the server's admin command); this command works as soon as the server allows tokens to manage tokens.";
 
-const units: Record<string, number> = { m: 60_000, h: 3_600_000, d: 86_400_000, w: 604_800_000 };
-
 /** `30d`, `12h`, `2w` or `90m` counted from now, or a date such as 2027-03-01 or 2027-03-01T12:00:00Z. Returns an ISO timestamp. */
 export function parseExpiry(raw: string, now: Date): string {
-  const duration = /^(\d+)([mhdw])$/.exec(raw.trim());
-  const at = duration ? new Date(now.getTime() + Number(duration[1]) * units[duration[2]!]!) : new Date(raw.trim());
+  const ahead = parseDurationMs(raw, "mhdw");
+  const at = ahead !== null ? new Date(now.getTime() + ahead) : new Date(raw.trim());
   if (Number.isNaN(at.getTime())) {
     throw usageError(`--expires "${raw}" is not a date or a duration.`, "Use a duration such as 30d, 12h or 2w, or a date such as 2027-03-01 (UTC).");
   }

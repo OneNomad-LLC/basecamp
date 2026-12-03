@@ -84,7 +84,7 @@ export default function register(program: Command, ctx: Context): void {
   helpAfter(
     cancel,
     [`${nd} deployments cancel dep_...`, `${nd} deployments cancel dep_... --dry-run`],
-    [exitCodes.usage, exitCodes.forbidden, exitCodes.notFound, exitCodes.validation],
-    `Needs the \`deploy\` scope. A deployment that already ended (live, failed, superseded or cancelled) cannot be cancelled: the server answers with its state and the command exits 6.`,
+    [exitCodes.usage, exitCodes.forbidden, exitCodes.notFound, exitCodes.validation, exitCodes.conflict],
+    `Needs the \`deploy\` scope. A deployment that already ended (live, failed, superseded or cancelled) cannot be cancelled: the server answers with its state and the command exits 11.`,
   );
 }

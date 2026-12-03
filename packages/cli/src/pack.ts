@@ -1,9 +1,11 @@
 import { createReadStream } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { lstat, readdir, readFile, stat } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { brand } from "@nomad-deploy/schema/brand";
 import ignore, { type Ignore } from "ignore";
 import { create, WriteEntry } from "tar";
+import { configFileSchema } from "./config.ts";
 import { CliError, exitCodes } from "./errors.ts";
 
 // Packs a folder into the archive the server accepts (apps/server/src/build/upload.ts): a gzipped tar of
@@ -15,13 +17,18 @@ import { CliError, exitCodes } from "./errors.ts";
 //
 // The rules, in the order they are applied to each entry (first match wins):
 //   1. Always left out: any entry named `.git`, `node_modules` or the tool's own folder (`.nd`), at any depth.
-//   2. Env files: `.env` and `.env.<anything>` (an uploaded .env is a leaked secret) unless `includeEnv`;
-//      `.env.example`, `.env.sample`, `.env.template` and `.env.dist` are allowed, because they hold no values by convention.
-//   3. Ignore files: `.gitignore` and `.ndignore` in the root and in every sub-folder that is not itself left out. A file
+//   2. This tool's own saved login, NEVER sent (not even with --include-secrets): the config folder wherever it is
+//      (`configDir`), and any small .json file with the shape of the tool's config file (`isSavedLogin`).
+//   3. Files that may hold secrets (`secretByName`, `secretByContent`) unless `includeSecrets`: an uploaded secret is a leaked
+//      secret. `.env.example`, `.env.sample`, `.env.template` and `.env.dist` are allowed, because they hold no values by convention.
+//   4. Ignore files: `.gitignore` and `.ndignore` in the root and in every sub-folder that is not itself left out. A file
 //      applies to its own folder and below, deeper files override shallower ones, `.ndignore` overrides `.gitignore` in
-//      the same folder (so it can re-include with `!pattern`), and patterns follow git's rules (the `ignore` package).
+//      the same folder (so it can re-include with `!pattern`), and patterns follow git's rules (the `ignore` package),
+//      case-sensitively on Linux and not on Windows and macOS, as git's defaults are. When the folder is inside a repository
+//      (a `.git` above it), the ignore files of the folders from the repository root down to its parent apply first, as in git;
+//      a rule that ignores the folder itself is not applied to what is inside it (naming the folder says you want it).
 //      Not read: `.git/info/exclude` and the global git ignore file.
-//   4. Anything that is not a regular file or a folder is skipped: symbolic links (never followed, never sent), sockets,
+//   5. Anything that is not a regular file or a folder is skipped: symbolic links (never followed, never sent), sockets,
 //      FIFOs, devices. Skipped entries are reported, never an error.
 // Empty folders are not sent (git does not keep them either).
 
@@ -37,8 +44,79 @@ const alwaysLeftOut: ReadonlyMap<string, string> = new Map([
   [toolFolder, `built in: ${toolFolder} is this tool's own folder`],
 ]);
 const envExamples = new Set([".env.example", ".env.sample", ".env.template", ".env.dist"]);
-const envRule = "env file: not uploaded because it may hold secrets (--include-env sends it)";
+export const secretsFlag = "--include-secrets";
+const secretRule = (why: string) => `possible secret (${why}): not uploaded (${secretsFlag} sends it)`;
 const isEnvName = (name: string) => name === ".env" || (name.startsWith(".env.") && !envExamples.has(name));
+
+// Names that hold secrets by convention, each with the reason shown to the person. Matched on the lower-cased name.
+const secretFileNames: ReadonlyMap<string, string> = new Map([
+  [".envrc", "direnv file: it exports environment variables, usually secrets"],
+  [".pypirc", "Python package index login"],
+  [".netrc", "login for command line tools"],
+  ["_netrc", "login for command line tools (the Windows name of .netrc)"],
+  [".pgpass", "Postgres passwords"],
+  [".git-credentials", "git passwords"],
+  [".dockercfg", "container registry login"],
+  [".htpasswd", "web server passwords"],
+  ["credentials.json", "a credentials file"],
+  ["secrets.json", "a secrets file"],
+  ["secrets.yml", "a secrets file"],
+  ["secrets.yaml", "a secrets file"],
+  ["serviceaccountkey.json", "a cloud service account key"],
+  ["terraform.tfstate", "Terraform state: it holds resource secrets in clear"],
+  ["terraform.tfstate.backup", "Terraform state: it holds resource secrets in clear"],
+]);
+/** Folders that hold logins or keys, left out whole at any depth. */
+const secretFolderNames: ReadonlyMap<string, string> = new Map([
+  [".aws", "AWS credentials"],
+  [".ssh", "SSH keys"],
+  [".gnupg", "GPG keys"],
+  [".kube", "cluster credentials"],
+  [".docker", "container registry login"],
+  [".azure", "Azure login"],
+]);
+const secretFilePatterns: ReadonlyArray<readonly [RegExp, string]> = [
+  [/\.(key|p12|pfx|jks|keystore|ppk)$/i, "private key or key store"],
+  [/^id_(rsa|dsa|ecdsa|ed25519)(?!.*\.pub$)/i, "SSH private key"],
+  [/^(service-account|client_secret).*\.json$/i, "a cloud service account or OAuth secret"],
+];
+const secretByName = (name: string, isDir: boolean): string | null => {
+  const lower = name.toLowerCase();
+  if (isDir) return secretFolderNames.get(lower) ?? null;
+  if (isEnvName(name)) return "env file: it may hold secrets";
+  return secretFileNames.get(lower) ?? secretFilePatterns.find(([re]) => re.test(name))?.[1] ?? null;
+};
+
+/** The most a file is read for a content check. A larger one is not a settings file or a certificate, so it counts as secret. */
+const CHECK_BYTES = 64 * 1024;
+// A registry login in .npmrc: `_auth`, `_authToken` or `_password`, bare or for one registry. A value that is only `${VARIABLE}` holds nothing.
+const npmrcCredential = /^\s*(?:\/\/[^=\s]*:)?_(?:auth|authToken|password)\s*=\s*(?!\$\{[^}]*\}\s*$)\S/im;
+
+/**
+ * Files whose name alone does not decide. `.npmrc` is often only registry settings that a build needs, so it is sent unless it
+ * holds a credential. A `.pem` is a certificate (public, often needed) or a private key: sent only when it says it is a certificate.
+ */
+async function secretByContent(abs: string, name: string, size: number): Promise<string | null> {
+  const lower = name.toLowerCase();
+  if (lower !== ".npmrc" && !lower.endsWith(".pem")) return null;
+  if (size > CHECK_BYTES) return `${lower === ".npmrc" ? "an .npmrc" : "a .pem"} too large to check`;
+  const text = await readFile(abs, "utf8").catch(() => "");
+  if (lower === ".npmrc") return npmrcCredential.test(text) ? "an .npmrc that holds a registry credential" : null;
+  return /BEGIN (CERTIFICATE|PUBLIC KEY)/.test(text) && !/PRIVATE KEY/.test(text) ? null : "a .pem that is not a plain certificate (a private key, or unreadable)";
+}
+
+/** A small .json file with the shape of this tool's own config file: a saved login, whatever it is called or wherever it was copied. */
+async function isSavedLogin(abs: string, name: string, size: number): Promise<boolean> {
+  if (size > CHECK_BYTES || !(/\.json$/i.test(name) || name.startsWith("config.json"))) return false;
+  try {
+    const text = await readFile(abs, "utf8");
+    return text.includes('"servers"') && configFileSchema.safeParse(JSON.parse(text)).success;
+  } catch {
+    return false;
+  }
+}
+const loginRule = (what: string) => `${what} holds a saved login of this tool: never uploaded, with or without ${secretsFlag}`;
+const sameFolder = (a: string, b: string) => (process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b);
 
 /**
  * What the server refuses to unpack. These are the server's fixed defaults (`defaultUnpackLimits` in
@@ -58,6 +136,8 @@ export interface LeftOut {
   /** Why, in words: a built-in rule, or `<ignore file>: <pattern>`. */
   rule: string;
   kind: "file" | "directory";
+  /** Left out because it may hold a secret: `--include-secrets` sends it. (A saved login is never sent and is not marked.) */
+  secret?: boolean;
 }
 export interface Skipped {
   path: string;
@@ -76,13 +156,22 @@ export interface PackPlan {
 }
 
 interface Layer {
-  /** The folder the ignore files sit in, relative to the root ("" for the root). Patterns are relative to it. */
-  base: string;
+  /** A path relative to the packed root, as the path relative to the folder this layer's ignore files sit in (patterns are relative to it). */
+  local(rel: string): string;
   /** .gitignore then .ndignore of that folder, as one rule list, so a later rule overrides an earlier one (`!pattern` re-includes). */
   ig: Ignore;
 }
 
-const byName = (a: { name: string }, b: { name: string }) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+const unreadableIgnoreFile = (file: string, why: string) =>
+  new CliError({
+    code: "validation_failed",
+    message: `The ignore file ${file} cannot be used: ${why}. Nothing was uploaded, because what it lists would be sent.`,
+    hint: `Make ${file} a regular file the current user can read (or remove it), then run it again.`,
+    exitCode: exitCodes.validation,
+    detail: { file },
+  });
+
+const byName =(a: { name: string }, b: { name: string }) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
 
 /**
  * The verdict of the layered ignore files for one path, as `<ignore file>: <pattern>`, or null when none of them ignores it.
@@ -93,7 +182,7 @@ const byName = (a: { name: string }, b: { name: string }) => (a.name < b.name ? 
 function ignoredBy(layers: readonly Layer[], rel: string, isDir: boolean): string | null {
   let rule: string | null = null;
   for (const layer of layers) {
-    const local = layer.base ? rel.slice(layer.base.length + 1) : rel;
+    const local = layer.local(rel);
     const r = layer.ig.test(isDir ? `${local}/` : local);
     if (r.ignored) rule = `${r.rule?.mark ?? "ignore file"}: ${r.rule?.pattern ?? "(a parent folder is ignored)"}`;
     else if (r.unignored) rule = null;
@@ -102,36 +191,81 @@ function ignoredBy(layers: readonly Layer[], rel: string, isDir: boolean): strin
 }
 
 export interface PlanOptions {
-  /** Send env files too. */
-  includeEnv?: boolean;
+  /** Send the files that may hold secrets too. Never the tool's own saved login. */
+  includeSecrets?: boolean;
+  /** The folder this tool keeps its saved login in. Never sent, wherever it is. */
+  configDir?: string;
+  /** Match ignore patterns case-insensitively. Default: as git's defaults are, yes on Windows and macOS, no elsewhere. */
+  ignoreCase?: boolean;
+  /** Ctrl-C: the walk stops (the promise rejects with the signal's reason). */
+  signal?: AbortSignal;
+}
+
+/** The repository root above `root` (the nearest folder with a `.git`), or null when there is none or `root` is itself the root. */
+function repositoryAbove(root: string): string | null {
+  const start = resolve(root);
+  for (let dir = start; ; ) {
+    if (existsSync(join(dir, ".git"))) return dir === start ? null : dir;
+    const up = dirname(dir);
+    if (up === dir) return null;
+    dir = up;
+  }
 }
 
 export async function planPack(root: string, options: PlanOptions = {}): Promise<PackPlan> {
   const plan: PackPlan = { root, files: [], leftOut: [], skipped: [], totalBytes: 0, ignoreFilesRead: [], problems: [] };
+  const configFolders = new Set<string>();
+  if (options.configDir) {
+    configFolders.add(resolve(options.configDir));
+    try { configFolders.add(realpathSync(options.configDir)); } catch { /* the folder does not exist, so nothing is in it */ }
+  }
+  const isConfigFolder = (abs: string) => [...configFolders].some((c) => sameFolder(resolve(abs), c));
 
-  async function walk(abs: string, rel: string, inherited: readonly Layer[]): Promise<void> {
-    const ig = ignore();
+  const ignoreCase = options.ignoreCase ?? (process.platform === "win32" || process.platform === "darwin");
+
+  /** The ignore files of one folder as one rule list, or null when it has none. `label` names a file in the plan (its path relative to the packed root). */
+  async function readIgnoreFiles(abs: string, label: (name: string) => string): Promise<{ ig: Ignore; rules: Array<{ pattern: string; mark: string }> } | null> {
+    const rules: Array<{ pattern: string; mark: string }> = [];
     let read = false;
     for (const name of ignoreFileNames) {
-      const file = rel ? `${rel}/${name}` : name;
+      const file = label(name);
+      // Only "there is no such file" means nothing to apply. Anything else would silently upload what the file lists, so it is an error.
+      let st;
       try {
-        if (!(await lstat(join(abs, name))).isFile()) continue;
-        ig.add((await readFile(join(abs, name), "utf8")).split(/\r?\n/).map((pattern) => ({ pattern, mark: file })));
-        plan.ignoreFilesRead.push(file);
-        read = true;
-      } catch {
-        // No such ignore file here (or unreadable): nothing to apply.
+        st = await lstat(join(abs, name));
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === "ENOENT") continue;
+        throw unreadableIgnoreFile(file, e instanceof Error ? e.message : String(e));
       }
+      if (!st.isFile()) throw unreadableIgnoreFile(file, st.isSymbolicLink() ? "it is a symbolic link, which git does not follow either" : "it is not a regular file");
+      let text: string;
+      try {
+        text = await readFile(join(abs, name), "utf8");
+      } catch (e) {
+        throw unreadableIgnoreFile(file, e instanceof Error ? e.message : String(e));
+      }
+      // A byte-order mark is not part of a pattern (git skips it). The `ignore` package strips one only at the start of a whole list.
+      rules.push(...text.replace(/^\uFEFF/, "").split(/\r?\n/).map((pattern) => ({ pattern, mark: file })));
+      plan.ignoreFilesRead.push(file);
+      read = true;
     }
-    const layers = read ? [...inherited, { base: rel, ig }] : inherited;
+    return read ? { ig: ignore({ ignorecase: ignoreCase }).add(rules), rules } : null;
+  }
+
+  async function walk(abs: string, rel: string, inherited: readonly Layer[]): Promise<void> {
+    const read = await readIgnoreFiles(abs, (name) => (rel ? `${rel}/${name}` : name));
+    const layers = read ? [...inherited, { local: (p: string) => (rel ? p.slice(rel.length + 1) : p), ig: read.ig }] : inherited;
 
     for (const ent of (await readdir(abs, { withFileTypes: true })).sort(byName)) {
+      options.signal?.throwIfAborted();
       const path = rel ? `${rel}/${ent.name}` : ent.name;
       const isDir = ent.isDirectory();
       const kind = isDir ? "directory" : "file";
 
-      const builtIn = alwaysLeftOut.get(ent.name) ?? (!options.includeEnv && isEnvName(ent.name) ? envRule : null);
+      const builtIn = alwaysLeftOut.get(ent.name) ?? (isDir && isConfigFolder(join(abs, ent.name)) ? loginRule("this folder") : null);
       if (builtIn) { plan.leftOut.push({ path, rule: builtIn, kind }); continue; }
+      const why = options.includeSecrets ? null : secretByName(ent.name, isDir);
+      if (why) { plan.leftOut.push({ path, rule: secretRule(why), kind, secret: true }); continue; }
       const rule = ignoredBy(layers, path, isDir);
       if (rule) { plan.leftOut.push({ path, rule, kind }); continue; }
 
@@ -141,6 +275,9 @@ export async function planPack(root: string, options: PlanOptions = {}): Promise
       if (ent.name.includes("\\")) { plan.skipped.push({ path, why: "the name contains a backslash, which the server refuses" }); continue; }
 
       const st = await lstat(join(abs, ent.name));
+      if (await isSavedLogin(join(abs, ent.name), ent.name, st.size)) { plan.leftOut.push({ path, rule: loginRule("this file"), kind }); continue; }
+      const content = options.includeSecrets ? null : await secretByContent(join(abs, ent.name), ent.name, st.size);
+      if (content) { plan.leftOut.push({ path, rule: secretRule(content), kind, secret: true }); continue; }
       plan.files.push({ path, size: st.size, executable: (st.mode & 0o111) !== 0 });
       plan.totalBytes += st.size;
       if (st.size > packLimits.maxFileBytes) {
@@ -149,7 +286,26 @@ export async function planPack(root: string, options: PlanOptions = {}): Promise
     }
   }
 
-  await walk(root, "", []);
+  // The folders above, when this folder is inside a repository: root-most first, so a deeper file overrides a shallower one.
+  const above: Layer[] = [];
+  const top = repositoryAbove(root);
+  if (top) {
+    const chain: string[] = [];
+    for (let dir = dirname(resolve(root)); ; dir = dirname(dir)) {
+      chain.unshift(dir);
+      if (dir === top) break;
+    }
+    for (const dir of chain) {
+      const toRoot = relative(dir, resolve(root)).split(sep).join("/");
+      const read = await readIgnoreFiles(dir, (name) => relative(resolve(root), join(dir, name)).split(sep).join("/"));
+      if (!read) continue;
+      // A rule that ignores the packed folder itself (`dist/` when you deploy ./dist) is left out; the rest of the file still applies.
+      const self = read.ig.test(`${toRoot}/`);
+      const ig = self.ignored && self.rule ? ignore({ ignorecase: ignoreCase }).add(read.rules.filter((r) => r.pattern !== self.rule!.pattern || r.mark !== self.rule!.mark)) : read.ig;
+      above.push({ local: (p) => `${toRoot}/${p}`, ig });
+    }
+  }
+  await walk(root, "", above);
   if (plan.files.length > packLimits.maxFiles) {
     plan.problems.push(`${plan.files.length} files; the server refuses more than ${packLimits.maxFiles}. Add folders such as build output or caches to ${ignoreFileNames[1]}.`);
   }
@@ -194,15 +350,17 @@ export function assertFits(plan: PackPlan): void {
 const archiveTime = new Date("2020-01-01T00:00:00Z");
 
 /** Stream the planned files into a gzipped tar at `dest`. Files are read one at a time; nothing is buffered whole. */
-export async function writeArchive(plan: PackPlan, dest: string): Promise<{ sizeBytes: number }> {
+export async function writeArchive(plan: PackPlan, dest: string, signal?: AbortSignal): Promise<{ sizeBytes: number }> {
   async function* entries() {
     for (const f of plan.files) {
+      signal?.throwIfAborted();
       yield new WriteEntry({ path: f.path, mode: f.executable ? 0o755 : 0o644, mtime: archiveTime, size: f.size }, createReadStream(join(plan.root, f.path)));
     }
   }
   try {
     await create({ file: dest, gzip: true, portable: true }, [entries()]);
   } catch (e) {
+    if (signal?.aborted) throw e; // Ctrl-C, not a pack failure
     throw new CliError({
       code: "operation_failed",
       message: `The folder could not be packed: ${e instanceof Error ? e.message : String(e)}`,

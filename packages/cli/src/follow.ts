@@ -1,7 +1,9 @@
 import type { Deployment, DeploymentStatus } from "@nomad-deploy/schema/entities/deployment";
 import type { LogLine } from "@nomad-deploy/schema/routes/logs";
 import type { Client } from "@nomad-deploy/sdk/client";
-import { isNomadApiError, isNomadContractError } from "@nomad-deploy/sdk/errors";
+import { isNomadStreamClosedError } from "@nomad-deploy/sdk/errors";
+import { accessLost, isTransient } from "./errors.ts";
+import { sleep } from "./sleep.ts";
 import { createLogDedupe } from "./log-stream.ts";
 
 // Follow one deployment to its end. Not in `commands/`: the loader treats every file there as a command.
@@ -41,17 +43,6 @@ export type FollowResult =
   /** The person pressed Ctrl-C. The deployment goes on without us. */
   | { kind: "interrupted"; deployment: Deployment | null };
 
-const sleep = (ms: number, signal: AbortSignal) =>
-  new Promise<void>((resolve) => {
-    if (signal.aborted) return resolve();
-    const done = () => { clearTimeout(timer); signal.removeEventListener("abort", done); resolve(); };
-    const timer = setTimeout(done, ms);
-    signal.addEventListener("abort", done, { once: true });
-  });
-
-/** A failure worth a reconnect: the network, a proxy answering in its own way, a 5xx. Anything the server says on purpose (4xx, a changed contract) is not. */
-const retryable = (e: unknown): boolean => !(isNomadContractError(e) || (isNomadApiError(e) && e.status < 500));
-
 export async function followDeployment(opts: FollowOptions): Promise<FollowResult> {
   const { client, deploymentId, onLine } = opts;
   const maxReconnects = opts.maxReconnects ?? 5;
@@ -68,7 +59,7 @@ export async function followDeployment(opts: FollowOptions): Promise<FollowResul
     try {
       return await client.deploymentsGet({ params, signal: opts.signal });
     } catch (e) {
-      if (!opts.signal.aborted && !retryable(e)) throw e;
+      if (!opts.signal.aborted && !isTransient(e)) throw e;
       return null;
     }
   };
@@ -87,7 +78,8 @@ export async function followDeployment(opts: FollowOptions): Promise<FollowResul
         onLine(line);
       }
     } catch (e) {
-      if (!stop.aborted && !retryable(e)) throw e;
+      if (isNomadStreamClosedError(e) && e.reason === "access_revoked") throw accessLost(`deployment ${deploymentId}`); // reopening would only be refused
+      if (!stop.aborted && !isTransient(e)) throw e;
       // Dropped, or stopped on purpose: either way look at the deployment next.
     }
     if (opts.signal.aborted) return { kind: "interrupted", deployment: await read() };

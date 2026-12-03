@@ -71,6 +71,7 @@ button {
 button.primary { border-color: var(--action); background: var(--action); color: var(--on-action); }
 button:disabled { opacity: 0.6; cursor: not-allowed; }
 
+.cmd { margin: 0 0 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); font: 0.9375rem/1.4 var(--mono); overflow-wrap: anywhere; }
 .code {
   margin: 0 0 16px; padding: 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface);
   font: 600 1.5rem/2rem var(--mono); letter-spacing: 0.08em; text-align: center; overflow-wrap: anywhere;

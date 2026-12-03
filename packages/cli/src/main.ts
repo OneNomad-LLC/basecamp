@@ -5,7 +5,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { brand } from "@nomad-deploy/schema/brand";
 import { createClient, type Client, type ClientOptions } from "@nomad-deploy/sdk/client";
 import {
-  isNomadApiError, isNomadContractError, isNomadNetworkError, isNomadUnexpectedResponseError,
+  isNomadApiError, isNomadContractError, isNomadInvalidTokenError, isNomadInvalidUrlError, isNomadNetworkError, isNomadRedirectError, isNomadTimeoutError, isNomadUnexpectedResponseError,
 } from "@nomad-deploy/sdk/errors";
 import { Command, CommanderError } from "commander";
 import {
@@ -16,7 +16,7 @@ import {
 } from "./errors.ts";
 import { createOutput, type ErrorReport, type Io, type Output } from "./output.ts";
 
-// The shell: global flags, command loading, error printing and exit codes. `run` never calls process.exit;
+// The shell: global flags, command loading, error printing and exit codes. `run` returns the exit code and never calls process.exit, except that a closed output pipe ends the process quietly (see endQuietlyWhenClosed);
 // bin/nd.js passes its return value to the operating system. Everything it touches is injected, so tests run
 // the whole CLI in-process.
 //
@@ -69,6 +69,8 @@ export interface Context {
   readonly out: Output;
   readonly io: Io;
   readonly cliVersion: string;
+  /** The operating system, as the injected one (tests pass their own), not `process.platform`. */
+  readonly platform: NodeJS.Platform;
   /** The folder commands treat as "here". */
   readonly cwd: string;
   /** Aborted when the person presses Ctrl-C. Pass it to SDK calls and streams. */
@@ -105,7 +107,13 @@ export interface RunDeps {
   signal?: AbortSignal;
   /** The folder commands treat as "here" (the folder link is read from it). Defaults to the process's. */
   cwd?: string;
+  /** Request limits, for tests. Defaults: `requestTimeoutMs` 30 s for an ordinary call; `uploadIdleMs` 120 s without a byte moving for an upload. */
+  limits?: { requestTimeoutMs?: number; uploadIdleMs?: number };
 }
+
+/** An ordinary call gets 30 seconds; an upload is limited by how long nothing moves, never by its total time (a slow link with a big folder). */
+export const defaultRequestTimeoutMs = 30_000;
+export const defaultUploadIdleMs = 120_000;
 
 export const defaultCommandsDir = fileURLToPath(new URL("./commands/", import.meta.url));
 
@@ -165,6 +173,40 @@ export function describeError(e: unknown): { report: ErrorReport; exitCode: Exit
     return {
       exitCode: exitCodeForApiError(e.code),
       report: { code: e.code, message: e.message, hint: e.hint, status: e.status, detail: (e.detail as Record<string, unknown> | undefined) ?? null, requestId: e.requestId ?? null },
+    };
+  }
+  if (isNomadInvalidTokenError(e)) {
+    return {
+      exitCode: exitCodes.notSignedIn,
+      report: { ...base, code: "token_invalid", message: e.message, hint: `Check ${envNames.token} or --token, or paste the token again. An agent needs a token made on the server: \`${brand.adminCommand} token create --name <name>\`.`, detail: { problem: e.problem } },
+    };
+  }
+  if (isNomadRedirectError(e)) {
+    return {
+      exitCode: exitCodes.unreachable,
+      report: {
+        ...base, status: e.status, code: "redirected", message: e.message,
+        hint: `Use the address it points to (--server or ${envNames.server}). The usual cause is an http:// address for a server that answers on https://.`,
+        detail: { status: e.status, location: e.location },
+      },
+    };
+  }
+  if (isNomadInvalidUrlError(e)) {
+    return { exitCode: exitCodes.usage, report: { ...base, code: "usage_error", message: e.message, hint: `Check --server or ${envNames.server}.` } };
+  }
+  if (isNomadTimeoutError(e)) {
+    // Checked before the network branch: a timeout is not "could not be reached". The server may well have acted on the request.
+    return {
+      exitCode: exitCodes.timedOut,
+      report: {
+        ...base,
+        code: "timed_out",
+        message: e.idle
+          ? `The upload to ${e.url} stalled: nothing was sent or answered for ${Math.round(e.timeoutMs / 1000)} seconds, so it is not known whether the server received it.`
+          : `The server at ${e.url} did not answer within ${Math.round(e.timeoutMs / 1000)} seconds, so it is not known whether it acted on the request.`,
+        hint: `If the command changes something (deploy, rollback, delete), look at the current state before running it again, for example \`${nd} deployments list\`. If the server is only slow, try again later.`,
+        detail: { url: e.url, timeoutMs: e.timeoutMs },
+      },
     };
   }
   if (isNomadNetworkError(e)) {
@@ -286,6 +328,7 @@ export async function run(argv: readonly string[], deps: RunDeps = {}): Promise<
     out,
     io,
     cliVersion,
+    platform: deps.platform ?? process.platform,
     cwd: deps.cwd ?? process.cwd(),
     signal,
     now: io.now,
@@ -293,9 +336,10 @@ export async function run(argv: readonly string[], deps: RunDeps = {}): Promise<
       const c = config();
       const baseUrl = options.baseUrl ?? c.server;
       if (!baseUrl) throw noServer();
-      if (options.anonymous || options.baseUrl) return makeClient({ baseUrl, fetch: debugFetch });
+      const limits = { userAgent: `${nd}-cli/${cliVersion}`, timeoutMs: deps.limits?.requestTimeoutMs ?? defaultRequestTimeoutMs, uploadIdleTimeoutMs: deps.limits?.uploadIdleMs ?? defaultUploadIdleMs };
+      if (options.anonymous || options.baseUrl) return makeClient({ baseUrl, fetch: debugFetch, ...limits });
       if (!c.token) throw notSignedIn(c.server);
-      return (client ??= makeClient({ baseUrl, token: c.token, fetch: debugFetch }));
+      return (client ??= makeClient({ baseUrl, token: c.token, fetch: debugFetch, ...limits }));
     },
     supportsDryRun: (command) => void dryRunCommands.add(command),
   };

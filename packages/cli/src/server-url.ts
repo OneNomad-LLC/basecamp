@@ -12,6 +12,14 @@ export interface ParsedServerInput {
   assumed: { scheme: "http" | "https"; why: string } | undefined;
 }
 
+/** True for `http://` to anything but this machine: the token would cross the network in clear text on every command. */
+export function sendsTokenInClear(url: string): boolean {
+  const u = new URL(url);
+  if (u.protocol !== "http:") return false;
+  const host = u.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  return !(host === "localhost" || host.endsWith(".localhost") || host === "::1" || /^127(\.\d{1,3}){3}$/.test(host));
+}
+
 const hasScheme = (s: string) => /^[a-z][a-z0-9+.-]*:\/\//i.test(s);
 
 export function parseServerInput(raw: string): ParsedServerInput {

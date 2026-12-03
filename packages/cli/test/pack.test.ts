@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { createReadStream, createWriteStream, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, createReadStream, createWriteStream, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pipeline } from "node:stream/promises";
@@ -7,6 +7,7 @@ import { Readable } from "node:stream";
 import { afterEach, describe, expect, it } from "vitest";
 import { idPrefixes, newId } from "@nomad-deploy/schema/ids";
 import { defaultUnpackLimits, extractUpload } from "../../../apps/server/src/build/upload.ts";
+import { createConfigStore } from "../src/config.ts";
 import { assertFits, packLimits, planPack, writeArchive, type PackPlan } from "../src/pack.ts";
 
 // The packer against real folders, and the archive against the SERVER's own unpacker.
@@ -103,7 +104,7 @@ describe("what is always left out", () => {
     expect(leftOut(plan)[".git"]).toMatch(/built in/);
   });
 
-  it("leaves out .env and .env.* (a leaked secret) but keeps the example files, and --include-env sends them", async () => {
+  it("leaves out .env and .env.* (a leaked secret) but keeps the example files, and --include-secrets sends them", async () => {
     const root = folder({
       ".env": "SECRET=1", ".env.local": "S=2", ".env.production": "S=3", "api/.env": "S=4",
       ".env.example": "S=", ".env.sample": "S=", ".env.template": "S=", ".environment": "not an env file", "app.js": "x",
@@ -111,8 +112,8 @@ describe("what is always left out", () => {
     const plan = await planPack(root);
     expect(paths(plan)).toEqual([".env.example", ".env.sample", ".env.template", ".environment", "app.js"]);
     expect(Object.keys(leftOut(plan)).sort()).toEqual([".env", ".env.local", ".env.production", "api/.env"]);
-    expect(leftOut(plan)[".env"]).toMatch(/--include-env/);
-    const sent = await planPack(root, { includeEnv: true });
+    expect(leftOut(plan)[".env"]).toMatch(/--include-secrets/);
+    const sent = await planPack(root, { includeSecrets: true });
     expect(paths(sent)).toContain(".env");
     expect(paths(sent)).toContain("api/.env");
     expect(sent.leftOut).toEqual([]);
@@ -121,6 +122,76 @@ describe("what is always left out", () => {
   it("does not let an ignore file re-include a built-in exclusion", async () => {
     const root = folder({ ".gitignore": "!.env\n!node_modules\n", ".env": "S=1", "node_modules/a.js": "a", "ok.txt": "ok" });
     expect(paths(await planPack(root))).toEqual([".gitignore", "ok.txt"]);
+  });
+});
+
+describe("secret files (C12)", () => {
+  const secretNames = {
+    ".envrc": "export T=1", ".pypirc": "[pypi]\npassword = p", ".netrc": "machine x password y", "_netrc": "machine x password y",
+    "deploy.pem": "-----BEGIN RSA PRIVATE KEY-----\nx", "tls/server.key": "k", "id_rsa": "k", "keys/id_ed25519": "k", "id_ecdsa": "k", "id_rsa_work": "k",
+    ".aws/credentials": "[default]", ".ssh/config": "Host x", "sub/.ssh/known_hosts": "h", "credentials.json": "{}", "secrets.json": "{}",
+    "store.p12": "p", "store.jks": "j", ".git-credentials": "https://u:p@h", ".pgpass": "h:1:d:u:p", "terraform.tfstate": "{}", ".docker/config.json": "{}",
+    ".npmrc": "//registry.npmjs.org/:_authToken=npm_abcdef\n",
+  };
+  const harmless = { "id_rsa.pub": "ssh-rsa AAA", "keyboard.js": "k", "monkey.txt": "m", "app.js": "a", "ca.pem": "-----BEGIN CERTIFICATE-----\nx" };
+  const dirs = [".aws", ".ssh", "sub/.ssh", ".docker"];
+
+  it("leaves out common secret files and folders by default, each with a rule that names the flag; look-alikes are sent", async () => {
+    const root = folder({ ...secretNames, ...harmless });
+    const plan = await planPack(root);
+    const expected = [...Object.keys(secretNames).filter((p) => !dirs.some((d) => p.startsWith(`${d}/`))), ...dirs].sort();
+    expect(Object.keys(leftOut(plan)).sort()).toEqual(expected);
+    expect(paths(plan)).toEqual(Object.keys(harmless).sort());
+    for (const l of plan.leftOut) { expect(l.secret, l.path).toBe(true); expect(l.rule, l.path).toMatch(/--include-secrets/); }
+  });
+
+  it("--include-secrets sends them all", async () => {
+    const sent = await planPack(folder({ ...secretNames, ...harmless }), { includeSecrets: true });
+    expect(sent.leftOut).toEqual([]);
+    expect(paths(sent)).toEqual(expect.arrayContaining([".npmrc", ".aws/credentials", "id_rsa"]));
+  });
+
+  it(".npmrc: registry settings are sent (a build needs them); one that holds a credential is left out; an environment reference is not a credential", async () => {
+    expect(paths(await planPack(folder({ ".npmrc": "registry=https://registry.example.test/\nsave-exact=true\n", "a.js": "a" })))).toEqual([".npmrc", "a.js"]);
+    expect(paths(await planPack(folder({ ".npmrc": "//registry.example.test/:_authToken=${NPM_TOKEN}\n", "a.js": "a" })))).toEqual([".npmrc", "a.js"]);
+    for (const text of ["//r.test/:_authToken=abc\n", "_auth=dXNlcjpwYXNz\n", "//r.test/:_password=cGFzcw==\n", "always-auth=true\n_authToken = abc"]) {
+      const plan = await planPack(folder({ ".npmrc": text, "a.js": "a" }));
+      expect(paths(plan), text).toEqual(["a.js"]);
+      expect(leftOut(plan)[".npmrc"]).toMatch(/credential.*--include-secrets/);
+    }
+  });
+
+  it(".pem: a certificate is sent, a private key (or anything unreadable as a certificate) is not", async () => {
+    const plan = await planPack(folder({ "ca.pem": "-----BEGIN CERTIFICATE-----\nx", "k.pem": "-----BEGIN PRIVATE KEY-----\nx", "odd.pem": "" }));
+    expect(paths(plan)).toEqual(["ca.pem"]);
+    expect(Object.keys(leftOut(plan)).sort()).toEqual(["k.pem", "odd.pem"]);
+  });
+
+  it("never sends the CLI's own config folder, wherever it is, even with --include-secrets", async () => {
+    const root = folder({ "app.js": "a", "state/other.txt": "o" });
+    const dir = join(root, "state", "nd-config");
+    createConfigStore(dir).saveServer("https://deploy.example.test", "tokensecretvalue123456789");
+    for (const includeSecrets of [false, true]) {
+      const plan = await planPack(root, { includeSecrets, configDir: dir });
+      expect(paths(plan)).toEqual(["app.js", "state/other.txt"]);
+      expect(leftOut(plan)["state/nd-config"]).toMatch(/saved login/);
+    }
+  });
+
+  it("never sends a file that is a saved login of this CLI, whatever its name or place, even with --include-secrets", async () => {
+    const root = folder({ "app.js": "a", "data.json": '{"hello":"world"}' });
+    const saved = join(root, "backup");
+    createConfigStore(saved).saveServer("https://deploy.example.test", "tokensecretvalue123456789");
+    const copy = readFileSync(join(saved, "config.json"), "utf8");
+    rmSync(saved, { recursive: true });
+    writeFileSync(join(root, "notes.json"), copy);
+    writeFileSync(join(root, "config.json.123.456.tmp"), copy);
+    for (const includeSecrets of [false, true]) {
+      const plan = await planPack(root, { includeSecrets }); // no config folder known at all
+      expect(paths(plan)).toEqual(["app.js", "data.json"]);
+      expect(leftOut(plan)["notes.json"]).toMatch(/saved login/);
+      expect(leftOut(plan)["config.json.123.456.tmp"]).toMatch(/saved login/);
+    }
   });
 });
 
@@ -166,6 +237,85 @@ describe("ignore files", () => {
     expect(leftOut(plan)["large-assets"]).toBe(".ndignore: large-assets/");
     expect(leftOut(plan)["dist/app.js.map"]).toBe(".gitignore: *.map");
     expect(plan.ignoreFilesRead).toEqual([".gitignore", ".ndignore"]);
+  });
+});
+
+describe("where the packer differs from git, each verified (C21)", () => {
+  it("case: matches the way git does on the platform (git on Linux is case-sensitive; on Windows and macOS it is not); both can be asked for", async () => {
+    const root = folder({ ".gitignore": "Build/\n*.LOG\n", "build/x.js": "x", "a.log": "l", "keep.js": "k" });
+    expect(paths(await planPack(root, { ignoreCase: false }))).toEqual([".gitignore", "a.log", "build/x.js", "keep.js"]);
+    expect(paths(await planPack(root, { ignoreCase: true }))).toEqual([".gitignore", "keep.js"]);
+    const byPlatform = paths(await planPack(root));
+    expect(byPlatform).toEqual(process.platform === "win32" || process.platform === "darwin" ? [".gitignore", "keep.js"] : [".gitignore", "a.log", "build/x.js", "keep.js"]);
+  });
+
+  it("a UTF-8 byte-order mark at the start of an ignore file does not break its first pattern (git skips it)", async () => {
+    const root = folder({ ".gitignore": "\uFEFFdist/\nnotes.txt\n", ".ndignore": "\uFEFFextra.txt\n", "dist/a.js": "a", "notes.txt": "n", "extra.txt": "e", "keep.js": "k" });
+    expect(paths(await planPack(root))).toEqual([".gitignore", ".ndignore", "keep.js"]);
+  });
+
+  describe("ignore files in the folders above, when the folder is inside a repository", () => {
+    const repo = (extra: Record<string, string> = {}) =>
+      folder({ ".git/HEAD": "ref: x", ".gitignore": "*.log\ndist/\n/apps/web/generated/\n", "apps/.gitignore": "*.tmp\n", "apps/web/src/x.js": "x", "apps/web/a.log": "l", "apps/web/b.tmp": "t", "apps/web/generated/g.js": "g", "apps/web/dist/o.js": "o", "apps/other/a.log": "outside", ...extra });
+
+    it("applies them from the repository root down to the packed folder, anchored at the folder each file is in", async () => {
+      const root = repo();
+      const plan = await planPack(join(root, "apps", "web"));
+      expect(paths(plan)).toEqual(["src/x.js"]);
+      expect(leftOut(plan)["a.log"]).toBe("../../.gitignore: *.log");
+      expect(leftOut(plan)["b.tmp"]).toBe("../.gitignore: *.tmp");
+      expect(leftOut(plan)["generated"]).toBe("../../.gitignore: /apps/web/generated/");
+      expect(plan.ignoreFilesRead).toEqual(["../../.gitignore", "../.gitignore"]);
+    });
+
+    it("lets the packed folder's own ignore file override them, as a deeper file does in git", async () => {
+      const root = repo({ "apps/web/.gitignore": "!a.log\n" });
+      expect(paths(await planPack(join(root, "apps", "web")))).toEqual([".gitignore", "a.log", "src/x.js"]);
+    });
+
+    it("does nothing when there is no repository above (the same as before)", async () => {
+      const root = repo();
+      rmSync(join(root, ".git"), { recursive: true });
+      expect(paths(await planPack(join(root, "apps", "web"))).sort()).toEqual(["a.log", "b.tmp", "dist/o.js", "generated/g.js", "src/x.js"]);
+    });
+
+    it("still packs a folder that a parent ignore file ignores (you chose it by naming it), and uses the rest of that file", async () => {
+      const root = repo({ "dist/a.js": "a", "dist/b.log": "l", "dist/keep.js": "k" });
+      expect(paths(await planPack(join(root, "dist"))).sort()).toEqual(["a.js", "keep.js"]);
+    });
+
+    it("an unreadable ignore file above is an error too", async () => {
+      const root = repo();
+      rmSync(join(root, "apps", ".gitignore"));
+      mkdirSync(join(root, "apps", ".gitignore"));
+      await expect(planPack(join(root, "apps", "web"))).rejects.toMatchObject({ code: "validation_failed" });
+    });
+  });
+
+  it("the executable bit: kept where the file system has one; Windows has none, so nothing is executable there (documented in the help)", async () => {
+    const root = folder({ "run.sh": "#!/bin/sh\n", "plain.txt": "p" });
+    chmodSync(join(root, "run.sh"), 0o755);
+    const plan = await planPack(root);
+    expect(plan.files.find((f) => f.path === "run.sh")!.executable).toBe(process.platform !== "win32");
+    expect(plan.files.find((f) => f.path === "plain.txt")!.executable).toBe(false);
+  });
+});
+
+describe("an ignore file that cannot be read (C10)", () => {
+  it("is an error that names the file, not a silent drop that uploads everything it listed", async () => {
+    const root = folder({ "app.js": "a", "sub/x.js": "x" });
+    mkdirSync(join(root, "sub", ".gitignore")); // present, but not a file we can read as patterns
+    await expect(planPack(root)).rejects.toMatchObject({ code: "validation_failed", exitCode: 6, message: expect.stringContaining("sub/.gitignore") });
+  });
+
+  it.skipIf(!(() => { const d = temp(); try { symlinkSync("x", join(d, "l")); return true; } catch { return false; } })())("refuses a symbolic link, as git does", async () => {
+    const root = folder({ "real-ignore": "secret.txt\n", "secret.txt": "s" });
+    symlinkSync(join(root, "real-ignore"), join(root, ".gitignore"));
+    await expect(planPack(root)).rejects.toMatchObject({ code: "validation_failed", message: expect.stringMatching(/\.gitignore.*symbolic link/) });
+  });
+
+  it("still treats a missing ignore file as nothing to apply", async () => {
+    expect(paths(await planPack(folder({ "a.txt": "a" })))).toEqual(["a.txt"]);
   });
 });
 

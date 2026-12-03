@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, it } from "vitest";
 import { brand } from "@nomad-deploy/schema/brand";
 import { defaultTokenScopes, elevatedTokenScopes } from "@nomad-deploy/schema/entities/token";
@@ -157,6 +158,22 @@ describe("GET /", () => {
     expect(res.statusCode).toBe(200);
     expect(res.body).toContain('id="signout"');
     expect(res.body).not.toContain("@");
+  });
+  it("tells a new owner what to do next: the two ways in, with the command name from brand and the server's address filled in by the script", async () => {
+    const owner = await t.signedInOwner();
+    const res = await get("/", { cookie: owner.cookie });
+    const nd = brand.cliCommand;
+    expect(res.body).toContain(`${nd} login`);
+    expect(res.body).toContain(`${nd} deploy`);
+    expect(res.body).toContain(`${nd} projects create`);
+    expect(res.body).toContain(`data-prefix="${nd} login "`); // the script appends the address it was loaded from
+    expect(res.body).not.toContain("<style");
+    expect(res.body).not.toMatch(/<script(?![^>]*\bsrc=)/); // only external scripts
+    expect(res.body).not.toMatch(/\bon\w+=|\bstyle=/);
+    const home = readFileSync(new URL("../src/http/pages/static/home.js", import.meta.url), "utf8");
+    expect(home).toContain("location.origin");
+    expect(home).toContain('$("cmd-login").textContent');
+    expect(home).not.toMatch(/innerHTML|insertAdjacentHTML|document\.write/);
   });
   it("treats a bad cookie as signed out", async () => {
     await t.signedInOwner();

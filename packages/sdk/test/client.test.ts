@@ -4,7 +4,8 @@ import { idPrefixes, newId } from "@nomad-deploy/schema/ids";
 import { routeList } from "@nomad-deploy/schema/routes/registry";
 import { createClient } from "../src/client.ts";
 import {
-  isNomadApiError, isNomadContractError, isNomadNetworkError, isNomadTimeoutError, isNomadUnexpectedResponseError, NomadApiError, type NomadTimeoutError,
+  isNomadApiError, isNomadContractError, isNomadNetworkError, isNomadRedirectError, isNomadStreamClosedError, isNomadTimeoutError, isNomadUnexpectedResponseError,
+  NomadApiError, NomadInvalidUrlError, type NomadRedirectError, type NomadStreamClosedError, type NomadTimeoutError,
 } from "../src/errors.ts";
 import type { UploadSource } from "../src/multipart.ts";
 import { parseSse } from "../src/sse.ts";
@@ -261,10 +262,139 @@ describe("streams", () => {
     expect(events).toEqual([]);
   });
 
+  const drain = async (it: AsyncIterable<{ event: string }>) => { const out: string[] = []; for await (const e of it) out.push(e.event); return out; };
+  const depParams = () => ({ deploymentId: newId(idPrefixes.deployment) });
+
+  it("C14: a stream that closes without its end event is an error, not a quiet finish", async () => {
+    const { client } = await setup((_req, res) => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.write(`event: log\ndata: ${JSON.stringify(logLine("one"))}\n\n`);
+      res.end();
+    });
+    const seen: string[] = [];
+    const thrown = await (async () => { for await (const e of client.deploymentLogStream({ params: depParams() })) seen.push(e.event); })().catch((e: unknown) => e);
+    expect(seen).toEqual(["log"]);
+    expect(isNomadStreamClosedError(thrown)).toBe(true);
+    expect(isNomadNetworkError(thrown)).toBe(true); // so a client that reconnects on a dropped connection reconnects on this
+    expect((thrown as NomadStreamClosedError).reason).toBe("closed");
+  });
+
+  it("C14: a stream closed with the comment ': access revoked' says so", async () => {
+    const { client } = await setup((_req, res) => { res.writeHead(200, { "content-type": "text/event-stream" }); res.write(": connected\n\n: access revoked\n\n"); res.end(); });
+    const thrown = await drain(client.runtimeLogStream({ params: { project: "shop", app: "web" } })).catch((e: unknown) => e);
+    expect(isNomadStreamClosedError(thrown)).toBe(true);
+    expect((thrown as NomadStreamClosedError).reason).toBe("access_revoked");
+  });
+
+  it("C14: gives up on a stream that goes silent (heartbeats count as sound), and ends it", async () => {
+    const quiet = await setup((_req, res) => { res.writeHead(200, { "content-type": "text/event-stream" }); res.write(": connected\n\n"); }, { streamIdleTimeoutMs: 150 });
+    const started = Date.now();
+    const thrown = await drain(quiet.client.deploymentLogStream({ params: depParams() })).catch((e: unknown) => e);
+    expect(Date.now() - started).toBeLessThan(3000);
+    expect(isNomadStreamClosedError(thrown)).toBe(true);
+    expect((thrown as NomadStreamClosedError).reason).toBe("silent");
+
+    const beating = await setup(async (_req, res) => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      for (let i = 0; i < 8; i++) { res.write(": ping\n\n"); await sleep(50); }
+      res.write(`event: end\ndata: ${JSON.stringify({ reason: "finished" })}\n\n`);
+    }, { streamIdleTimeoutMs: 150 });
+    expect(await drain(beating.client.deploymentLogStream({ params: depParams() }))).toEqual(["end"]); // 400 ms in all, never 150 ms of silence
+  });
+
+  it("C14: an abort ends the stream quietly at every stage, including while connecting", async () => {
+    const { client } = await setup(() => {}); // never answers
+    const ac = new AbortController();
+    setTimeout(() => ac.abort(), 50);
+    expect(await drain(client.deploymentLogStream({ params: depParams(), signal: ac.signal }))).toEqual([]);
+    const already = AbortSignal.abort();
+    expect(await drain(client.deploymentLogStream({ params: depParams(), signal: already }))).toEqual([]);
+  });
+
+  it("C14: an event name that is only on Object.prototype is not an event", async () => {
+    const { client } = await setup((_req, res) => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.write('event: constructor\ndata: {"x":1}\n\nevent: toString\ndata: 1\n\nevent: __proto__\ndata: {}\n\n');
+      res.write(`event: end\ndata: ${JSON.stringify({ reason: "finished" })}\n\n`);
+    });
+    expect(await drain(client.deploymentLogStream({ params: depParams() }))).toEqual(["end"]);
+  });
+
   it("throws the typed error when the stream request is refused", async () => {
     const { client } = await setup((_req, res) => json(res, 403, apiError("missing_scope", { scope: "logs:read" })));
     await expect((async () => { for await (const e of client.runtimeLogStream({ params: { project: "shop", app: "web" } })) void e; })())
       .rejects.toMatchObject({ code: "missing_scope" });
+  });
+});
+
+describe("errors (C15)", () => {
+  it("status is the HTTP status, not what the body says", async () => {
+    const { client } = await setup((_req, res) => json(res, 409, { ...apiError("conflict"), status: 200 }));
+    const e = await client.projectsList().catch((x: unknown) => x);
+    expect(isNomadApiError(e)).toBe(true);
+    expect((e as NomadApiError).status).toBe(409);
+    expect((e as NomadApiError).code).toBe("conflict");
+  });
+
+  it("keeps a long non-conforming error body (a proxy's page) well beyond 200 characters", async () => {
+    const page = `<html><body>${"Bad gateway because of a long and informative reason. ".repeat(20)}END-OF-PAGE</body></html>`;
+    const { client } = await setup((_req, res) => { res.writeHead(502, { "content-type": "text/html" }); res.end(page); });
+    const e = await client.health().catch((x: unknown) => x);
+    expect(isNomadUnexpectedResponseError(e)).toBe(true);
+    expect((e as { excerpt: string }).excerpt).toContain("END-OF-PAGE");
+  });
+
+  it("an invalid base URL is a named error when the client is made, without quoting credentials", () => {
+    for (const bad of ["not a url", "", "ftp://example.test", "//host"]) {
+      expect(() => createClient({ baseUrl: bad }), bad).toThrow(NomadInvalidUrlError);
+    }
+    const e = (() => { try { createClient({ baseUrl: "ftp://user:hunter2@example.test" }); } catch (x) { return x as Error; } })();
+    expect(e?.message).not.toContain("hunter2");
+  });
+
+  it("does not follow a redirect (a POST would become a GET); it is a named error that says where to", async () => {
+    const { client, wire } = await setup((req, res) => {
+      if (req.url.startsWith("/v1/projects")) { res.writeHead(308, { location: "https://elsewhere.example.test/v1/projects?secret=1" }); res.end(); return; }
+      json(res, 200, {});
+    });
+    const e = await client.projectsCreate({ body: { name: "Shop" } }).catch((x: unknown) => x);
+    expect(isNomadRedirectError(e)).toBe(true);
+    expect((e as NomadRedirectError).status).toBe(308);
+    expect((e as NomadRedirectError).location).toBe("https://elsewhere.example.test/v1/projects");
+    expect((e as Error).message).not.toContain("secret=1");
+    expect(wire.seen).toHaveLength(1);
+  });
+});
+
+describe("upload idle limit (C9)", () => {
+  const slowChunks = (count: number, gapMs: number, stallAfter = Infinity) =>
+    (async function* () {
+      for (let i = 0; i < count; i++) {
+        if (i === stallAfter) await new Promise((r) => setTimeout(r, 2000));
+        await new Promise((r) => setTimeout(r, gapMs));
+        yield new Uint8Array(1024);
+      }
+    })();
+  const accept = (_req: unknown, res: Parameters<Handler>[1]) => json(res, 201, { ok: true });
+  const params = { project: "p", app: "a" };
+
+  it("never cuts off an upload while bytes keep moving, however long it takes in all", async () => {
+    const { client } = await setup(accept, { uploadIdleTimeoutMs: 150, timeoutMs: 100, validate: false });
+    const started = Date.now();
+    await client.uploadsCreate({ params, body: { file: slowChunks(12, 40), filename: "a.tar.gz" } });
+    expect(Date.now() - started).toBeGreaterThan(400); // much longer than either limit
+  });
+
+  it("gives up when the upload stalls, with a timeout error that says it was the idle limit", async () => {
+    const { client } = await setup(accept, { uploadIdleTimeoutMs: 150, validate: false });
+    const e = await client.uploadsCreate({ params, body: { file: slowChunks(5, 10, 2), filename: "a.tar.gz" } }).catch((x: unknown) => x);
+    expect(isNomadTimeoutError(e)).toBe(true);
+    expect((e as NomadTimeoutError).idle).toBe(true);
+  });
+
+  it("ordinary calls keep the total limit", async () => {
+    const { client } = await setup(() => {}, { timeoutMs: 100, uploadIdleTimeoutMs: 5000 });
+    expect(isNomadTimeoutError(await client.projectsList().catch((x: unknown) => x))).toBe(true);
   });
 });
 
