@@ -35,7 +35,7 @@ describe("route registry", () => {
       if (r.access.kind === "public") continue;
       if (r.access.kind === "scope") expect(tokenScopes).toContain(r.access.scope);
       else if (r.access.kind === "authenticated") expect(r.method, r.operationId).toBe("GET");
-      else expect(r.access.kind).toBe("session");
+      else expect(["session", "token"]).toContain(r.access.kind);
     }
   });
 
@@ -67,12 +67,11 @@ describe("route registry", () => {
         "appsCreate", "appsDelete", "appsGet", "appsList", "appsUpdate",
         "authMe", "authSetup", "authSignIn", "authSignOut",
         "cliLoginApprove", "cliLoginLookup", "cliLoginPoll", "cliLoginStart",
-        "deploymentLogStream", "deploymentLogs",
-        "deploymentsCancel", "deploymentsCreate", "deploymentsGet", "deploymentsList",
-        "health",
+        "deploymentsCancel", "deploymentsCreate", "deploymentsGet", "deploymentsList", "deploymentsLogs", "deploymentsLogsStream",
+        "healthGet",
         "projectsCreate", "projectsDelete", "projectsGet", "projectsList", "projectsUpdate",
-        "rollback", "runtimeLogStream", "runtimeLogs",
-        "tokensCreate", "tokensList", "tokensRevoke",
+        "appsRollback", "appsLogs", "appsLogsStream",
+        "tokensCreate", "tokensList", "tokensRevoke", "tokensRevokeCurrent",
         "uploadsCreate",
       ].sort(),
     );
@@ -93,7 +92,48 @@ describe("route registry", () => {
   });
 
   it("marks the log streams as server-sent events and nothing else", () => {
-    expect(routeList.filter((r) => r.stream).map((r) => r.operationId).sort()).toEqual(["deploymentLogStream", "runtimeLogStream"]);
+    expect(routeList.filter((r) => r.stream).map((r) => r.operationId).sort()).toEqual(["appsLogsStream", "deploymentsLogsStream"]);
+  });
+});
+
+describe("one naming scheme", () => {
+  const resources = ["health", "auth", "cli", "tokens", "projects", "apps", "uploads", "deployments"];
+
+  it("names operations <resource><Action> in camelCase, from a resource the path is about", () => {
+    for (const r of routeList) {
+      const words = r.operationId.match(/[a-z]+|[A-Z][a-z]*/g)!;
+      expect(r.operationId, r.operationId).toMatch(/^[a-z]+(?:[A-Z][a-z]+)+$/);
+      expect(resources, r.operationId).toContain(words[0]);
+      // the resource is a segment of the path (the CLI login is under /auth/cli-login)
+      expect(r.path.split("/").some((seg) => seg === words[0] || seg.replace("-", "") === words.slice(0, 2).join("").toLowerCase()), r.operationId).toBe(true);
+    }
+  });
+
+  it("names path parameters after the thing they name: project, app, deployment, token (never ...Id)", () => {
+    const seen = new Set<string>();
+    for (const r of routeList) for (const name of Object.keys(r.params.shape)) seen.add(name);
+    expect([...seen].sort()).toEqual(["app", "deployment", "project", "token"]);
+    for (const r of routeList) for (const m of r.path.matchAll(/{(w+)}/g)) expect(Object.keys(r.params.shape), r.operationId).toContain(m[1]);
+  });
+
+  it("types every id in a response as an id (no plain-string ids)", () => {
+    expect(routes.projectsDelete.response.safeParse({ id: "anything", deleted: true }).success).toBe(false);
+    expect(routes.projectsDelete.response.safeParse({ id: newId("prj"), deleted: true }).success).toBe(true);
+    expect(routes.appsDelete.response.safeParse({ id: newId("prj"), deleted: true }).success).toBe(false);
+    const me = routes.authMe.response;
+    const user = { id: newId("usr"), organisationId: newId("org"), email: "a@b.co", isOwner: true, twoFactorEnabled: false, createdAt: "2026-12-03T10:00:00.000Z" };
+    expect(me.safeParse({ user, token: { id: "tok_nope", scopes: ["deploy"] } }).success).toBe(false);
+    expect(me.safeParse({ user, token: { id: newId("tok"), scopes: ["deploy"] } }).success).toBe(true);
+  });
+
+  it("takes a boolean query as a boolean from callers and as a string from a query string", () => {
+    const q = routes.tokensList.query;
+    expect(q.parse({ everyone: "true" })).toMatchObject({ everyone: true });
+    expect(q.parse({ everyone: "false" })).toMatchObject({ everyone: false });
+    expect(q.parse({ everyone: true })).toMatchObject({ everyone: true });
+    expect(q.safeParse({ everyone: "maybe" }).success).toBe(false);
+    expect(routes.projectsDelete.query.parse({ dryRun: "true" })).toMatchObject({ dryRun: true });
+    expect(routes.projectsDelete.query.parse({ dryRun: true })).toMatchObject({ dryRun: true });
   });
 });
 
@@ -101,7 +141,10 @@ describe("route shapes", () => {
   it("validates request bodies and applies defaults", () => {
     expect(routes.appsCreate.body.parse({ name: "web" })).toMatchObject({ name: "web", port: 3000 });
     expect(routes.authSetup.body.safeParse({ setupToken: "x", email: "a@b.co", password: "short" }).success).toBe(false);
-    expect(routes.deploymentsCreate.body.parse({ uploadId: newId("upl") }).environment).toBe("production");
+    // only production exists, so a deploy does not name an environment (it would be a field the server can only refuse)
+    expect(routes.deploymentsCreate.body.safeParse({ uploadId: newId("upl"), environment: "preview" }).success).toBe(false); // refused, not ignored into a production deploy
+    expect(routes.deploymentsCreate.body.safeParse({ uploadId: newId("upl") }).success).toBe(true);
+    expect(Object.keys(routes.deploymentsCreate.body.shape)).toEqual(["uploadId"]);
     expect(routes.deploymentsCreate.body.safeParse({ uploadId: newId("dep") }).success).toBe(false);
     // an update applies no defaults: what is not sent stays not sent
     expect(routes.appsUpdate.body.parse({ buildSettings: { startCommand: "node x.js" } })).toEqual({ buildSettings: { startCommand: "node x.js" } });
@@ -110,13 +153,13 @@ describe("route shapes", () => {
 
   it("parses paging and log queries from strings", () => {
     expect(routes.projectsList.query.parse({ limit: "10" })).toEqual({ limit: 10 });
-    expect(routes.runtimeLogs.query.parse({ tail: "5" })).toEqual({ tail: 5 });
-    expect(routes.runtimeLogs.query.parse({})).toEqual({ tail: 200 });
+    expect(routes.appsLogs.query.parse({ tail: "5" })).toEqual({ tail: 5 });
+    expect(routes.appsLogs.query.parse({})).toEqual({ tail: 200 });
   });
 
   it("carries the failure diagnosis on a deployment response", () => {
     const dep = {
-      id: newId("dep"), organisationId: newId("org"), appId: newId("app"), environmentId: newId("env"),
+      id: newId("dep"), organisationId: newId("org"), appId: newId("app"), environmentId: newId("env"), environmentKind: "production",
       ref: "upl", image: null, status: "failed", url: null, rolledBackFrom: null,
       steps: [{ name: "build", status: "failed", startedAt: null, finishedAt: null }],
       failure: { step: "build", reason: "npm ci failed", lastLines: ["error"], nextAction: "Fix package-lock.json" },
@@ -167,7 +210,7 @@ describe("generateOpenApi", () => {
 
   it("documents streams as text/event-stream with their events, and uploads as multipart with the file field", () => {
     const paths = doc.paths as Record<string, Record<string, { responses: Record<string, { content?: Record<string, unknown> }>; requestBody?: { content: Record<string, { schema: { properties: Record<string, { format: string }> } }> } }>>;
-    const stream = paths["/v1/deployments/{deploymentId}/logs/stream"]!.get!;
+    const stream = paths["/v1/deployments/{deployment}/logs/stream"]!.get!;
     expect(Object.keys(stream.responses["200"]!.content!)).toEqual(["text/event-stream"]);
     expect(JSON.stringify(stream.responses["200"])).toContain("cancelled");
     const upload = paths["/v1/projects/{project}/apps/{app}/uploads"]!.post!;
@@ -177,7 +220,7 @@ describe("generateOpenApi", () => {
   it("renders ids as strings with their pattern", () => {
     const json = JSON.stringify(doc);
     expect(json).toContain('"pattern":"^dep_[0-9a-hjkmnp-tv-z]{26}$"');
-    const dep = (doc.paths!["/v1/deployments/{deploymentId}"] as { get: { parameters: { schema: { type: string } }[] } }).get;
+    const dep = (doc.paths!["/v1/deployments/{deployment}"] as { get: { parameters: { schema: { type: string } }[] } }).get;
     expect(dep.parameters[0]!.schema.type).toBe("string");
   });
 

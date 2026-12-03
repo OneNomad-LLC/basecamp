@@ -381,14 +381,14 @@ describe("logout", () => {
     noSecrets(r);
 
     const named = await runCli(["logout", "127.0.0.1:4001", "--json"], { env: { ND_CONFIG_DIR: dir } });
-    expect(named.json()).toEqual({ server: "http://127.0.0.1:4001", removed: true, revoked: false });
+    expect(named.json()).toEqual({ server: "http://127.0.0.1:4001", removed: true, revoked: false, revocation: "not_revoked" });
     expect(store.read().servers).toEqual({});
   });
 
   it("is safe when not signed in", async () => {
     const none = await runCli(["logout", "--json"]);
     expect(none.code).toBe(0);
-    expect(none.json()).toEqual({ server: null, removed: false, revoked: false });
+    expect(none.json()).toEqual({ server: null, removed: false, revoked: false, revocation: "not_attempted" });
     const other = await runCli(["logout", "http://127.0.0.1:4009"]);
     expect(other.code).toBe(0);
     expect(other.stdout).toContain("Not signed in");

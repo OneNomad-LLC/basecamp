@@ -1,5 +1,5 @@
 import { and, count, desc, eq, inArray, like } from "drizzle-orm";
-import { idPrefixes, newId } from "@nomad-deploy/schema/ids";
+import { idPrefixes, newId, type Id } from "@nomad-deploy/schema/ids";
 import { routes } from "@nomad-deploy/schema/routes/registry";
 import { routeAuditAction, recordAudit } from "../audit.ts";
 import { filterVisibleProjectIds, loadMemberProjectIds } from "../auth/authorize.ts";
@@ -120,6 +120,6 @@ export default (handle: Registrar) => {
       // The audit row cannot point at the project any more (and the foreign key would null it): the id is in `target`.
       await recordAudit(tx, { by: principal, action: routeAuditAction.projectsDelete, target: { type: "project", id: row.id }, organisationId: row.organisationId, projectId: null, detail: { name: row.name, slug: row.slug, apps: apps.map((a) => a.slug) }, ip: ctx.ip });
     });
-    return { id: row.id, deleted: true as const };
+    return { id: row.id as Id<typeof idPrefixes.project>, deleted: true as const };
   });
 };

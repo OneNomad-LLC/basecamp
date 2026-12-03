@@ -1,7 +1,10 @@
 import { z } from "zod";
-import { tokenCreatedSchema, tokenScopeSchema, defaultTokenScopes } from "../entities/token.ts";
+import { tokenCreatedSchema, tokenScopeSchema, tokenScopes, defaultTokenScopes } from "../entities/token.ts";
 import { userSchema } from "../entities/user.ts";
 import { timestamp } from "../entities/common.ts";
+import { openEnum } from "../open-enum.ts";
+import { idSchema } from "../entities/common.ts";
+import { idPrefixes } from "../ids.ts";
 import { access, defineRoute } from "./define.ts";
 
 // The one source of these limits: the server's password policy (apps/server/src/auth/password.ts) reads them from here.
@@ -12,7 +15,7 @@ export const EMAIL_MAX_LENGTH = 254;
 const password = z.string().min(PASSWORD_MIN_LENGTH).max(PASSWORD_MAX_LENGTH);
 const email = z.email().max(EMAIL_MAX_LENGTH);
 
-export const userResultSchema = z.object({ user: userSchema });
+export const userResultSchema = z.object({ user: userSchema }).meta({ id: "UserResult" });
 
 export const setup = defineRoute({
   operationId: "authSetup",
@@ -60,8 +63,8 @@ export const me = defineRoute({
   response: z.object({
     user: userSchema,
     // null for a browser session, which carries the user's full permissions.
-    token: z.object({ id: z.string(), scopes: z.array(tokenScopeSchema) }).nullable(),
-  }),
+    token: z.object({ id: idSchema(idPrefixes.token), scopes: z.array(openEnum(tokenScopes)) }).nullable(),
+  }).meta({ id: "Me" }),
 });
 
 // Device-style login for `nd login`: the CLI starts, the person approves in a browser (on any machine),
@@ -82,7 +85,7 @@ export const cliLoginStart = defineRoute({
     verificationUrl: z.string().describe("Page where a signed-in person approves. Includes the code."),
     expiresInSeconds: z.number().int().positive(),
     intervalSeconds: z.number().int().positive().describe("Minimum gap between polls."),
-  }),
+  }).meta({ id: "CliLoginStarted" }),
 });
 
 export const cliLoginLookup = defineRoute({
@@ -95,7 +98,7 @@ export const cliLoginLookup = defineRoute({
   response: z.object({
     clientName: z.string().describe("What the program calls itself. Unverified."),
     expiresAt: timestamp,
-  }),
+  }).meta({ id: "CliLoginPending" }),
   // A code that is unknown, already answered or expired is not_found. Guessing is rate limited like cliLoginApprove.
   errors: ["not_found", "rate_limited"],
 });
@@ -111,9 +114,22 @@ export const cliLoginApprove = defineRoute({
     scopes: z.array(tokenScopeSchema).min(1).default([...defaultTokenScopes]),
     deny: z.boolean().default(false),
   }),
-  response: z.object({ status: z.enum(["approved", "denied"]) }),
+  response: z.object({ status: openEnum(["approved", "denied"]) }).meta({ id: "CliLoginDecision" }),
   errors: ["not_found", "rate_limited"],
 });
+
+// A tagged union is open like an enum: the last member takes any other status a newer server may add (treat it as not approved).
+const approvedLoginSchema = z.object({ status: z.literal("approved"), token: tokenCreatedSchema });
+export const cliLoginPollSchema = z.union([
+  z.object({ status: z.literal("pending") }),
+  approvedLoginSchema,
+  z.object({ status: z.literal("denied") }),
+  z.object({ status: z.literal("expired") }),
+  z.looseObject({ status: z.string().min(1).refine((s) => !["pending", "approved", "denied", "expired"].includes(s)) }),
+]).meta({ id: "CliLoginPoll" });
+export type CliLoginPoll = z.infer<typeof cliLoginPollSchema>;
+/** Narrows a poll answer to the approved one, the only one that carries a token. */
+export const isApprovedLogin = (r: CliLoginPoll): r is z.infer<typeof approvedLoginSchema> => r.status === "approved" && "token" in r;
 
 export const cliLoginPoll = defineRoute({
   operationId: "cliLoginPoll",
@@ -122,10 +138,5 @@ export const cliLoginPoll = defineRoute({
   summary: "Poll for the result of a CLI login. The token is returned once, on the first poll after approval.",
   access: access.public,
   body: z.object({ deviceCode: z.string().min(1) }),
-  response: z.discriminatedUnion("status", [
-    z.object({ status: z.literal("pending") }),
-    z.object({ status: z.literal("approved"), token: tokenCreatedSchema }),
-    z.object({ status: z.literal("denied") }),
-    z.object({ status: z.literal("expired") }),
-  ]),
+  response: cliLoginPollSchema,
 });

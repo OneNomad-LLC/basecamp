@@ -82,7 +82,7 @@ class Fail extends Error {
   constructor(code: number, error: ApiError) { super(error.message); this.code = code; this.error = error; }
 }
 const usageError = (message: string, hint = `Run \`${cmd} --help\`.`) =>
-  new Fail(exitCodes.usage, apiError("validation_failed", undefined, { message, hint }));
+  new Fail(exitCodes.usage, apiError("validation_failed", { reason: "invalid_request" }, { message, hint }));
 
 async function findOwner(db: Db) {
   const [org] = await db.select().from(organisation).orderBy(asc(organisation.createdAt), asc(organisation.id)).limit(1);
@@ -117,11 +117,11 @@ async function tokenCreateCommand(db: Db, p: Parsed) {
   if (rawExpires) {
     expiresAt = new Date(rawExpires);
     if (Number.isNaN(expiresAt.getTime())) throw usageError(`--expires "${rawExpires}" is not a date.`, "Use an ISO date such as 2027-01-31 or 2027-01-31T12:00:00Z.");
-    if (expiresAt.getTime() <= Date.now()) throw new Fail(exitCodes.refused, apiError("validation_failed", undefined, { message: "--expires is in the past.", hint: "Pick a future date." }));
+    if (expiresAt.getTime() <= Date.now()) throw new Fail(exitCodes.refused, apiError("validation_failed", { reason: "invalid_request" }, { message: "--expires is in the past.", hint: "Pick a future date." }));
   }
   const found = await findOwner(db);
   if (!found) {
-    throw new Fail(exitCodes.setupNotComplete, apiError("conflict", undefined, {
+    throw new Fail(exitCodes.setupNotComplete, apiError("conflict", { reason: "setup_not_complete" }, {
       message: "Setup is not complete: there is no owner yet, and a token must belong to a user.",
       hint: `Run \`${cmd} setup-link\`, have the person open the link and create the owner account, then run this again.`,
     }));
@@ -134,7 +134,7 @@ async function tokenCreateCommand(db: Db, p: Parsed) {
       .where(and(eq(project.organisationId, org.id), or(...refs.flatMap((r) => [eq(project.id, r), eq(project.slug, r)]))));
     const missing = refs.filter((r) => !rows.some((x) => x.id === r || x.slug === r));
     if (missing.length) {
-      throw new Fail(exitCodes.refused, apiError("not_found", { missing }, {
+      throw new Fail(exitCodes.refused, apiError("not_found", { reason: "projects_missing", missing }, {
         message: `No project matches: ${missing.join(", ")}.`, hint: "Use a project ID or slug that exists on this server.",
       }));
     }

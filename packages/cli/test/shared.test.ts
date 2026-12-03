@@ -62,7 +62,7 @@ describe("nits", () => {
     const stdin = Object.assign(new PassThrough(), { isTTY: true }); // never answers
     const r = await runCli(["rollback", "web"], {
       tty: true, stdin, signal: AbortSignal.timeout(200),
-      client: { rollback: async () => ({ dryRun: true, summary: "Would roll back.", wouldDo: [], warnings: [] }) },
+      client: { appsRollback: async () => ({ dryRun: true, summary: "Would roll back.", wouldDo: [], warnings: [] }) },
       env: { ND_SERVER: "http://x.test", ND_TOKEN: "ndt_aaaaaaaaaaaaaaaaaaaaaaaa", ND_PROJECT: "p" },
     });
     expect(r.code).toBe(130);

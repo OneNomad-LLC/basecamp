@@ -1,6 +1,6 @@
 import { redeployCommand } from "@nomad-deploy/schema/brand";
 import {
-  buildMemoryLimitBounds, buildTimeoutBounds, defaultBuildMemoryLimitMb, defaultBuildTimeoutMinutes,
+  appLimits, buildMemoryLimitBounds, buildTimeoutBounds, defaultBuildMemoryLimitMb, defaultBuildTimeoutMinutes, healthCheckPathProblem, rootDirectoryProblem,
   type App, type UpdateAppInput,
 } from "@nomad-deploy/schema/entities/app";
 import type { Command } from "commander";
@@ -46,15 +46,15 @@ const whole = (flag: string, raw: string, min: number, max: number, unit = ""): 
 /** The settings flags every app command shares. Each is its own flag; only the ones given are sent. */
 function addSettingFlags(cmd: Command): Command {
   return cmd
-    .option("--port <n>", "the port the app listens on (1 to 65535, default 3000). The app is given it as PORT")
-    .option("--health-path <path>", "the path the health check requests; it must answer 200 (starts with /, default /)")
-    .option("--cpu <cores>", "CPU limit in cores, for example 0.5 or 2 (default 1)")
-    .option("--memory <mb>", "memory limit in MB (at least 64, default 512)")
+    .option("--port <n>", `the port the app listens on (${appLimits.port.min} to ${appLimits.port.max}, default 3000). The app is given it as PORT`)
+    .option("--health-path <path>", `the path the health check requests; it must answer 200 (starts with /, at most ${appLimits.healthCheckPathMaxLength} characters, default /)`)
+    .option("--cpu <cores>", `CPU limit in cores, for example 0.5 or 2 (${appLimits.cpuLimit.min} to ${appLimits.cpuLimit.max}, default 1)`)
+    .option("--memory <mb>", `memory limit in MB (${appLimits.memoryLimitMb.min} to ${appLimits.memoryLimitMb.max}, default 512)`)
     .option("--builder <auto|dockerfile>", "how to build: detect the project, or use its Dockerfile")
-    .option("--root-dir <path>", "the folder, inside what you deploy, that holds the app (default .)")
-    .option("--install-command <cmd>", "install command; an empty string goes back to the detected one")
-    .option("--build-command <cmd>", "build command; an empty string goes back to the detected one")
-    .option("--start-command <cmd>", "start command; an empty string goes back to the detected one")
+    .option("--root-dir <path>", "the folder, inside what you deploy, that holds the app: relative, with / between folders, no .. (default .)")
+    .option("--install-command <cmd>", `install command, at most ${appLimits.commandMaxLength} characters; an empty string goes back to the detected one`)
+    .option("--build-command <cmd>", `build command, at most ${appLimits.commandMaxLength} characters; an empty string goes back to the detected one`)
+    .option("--start-command <cmd>", `start command, at most ${appLimits.commandMaxLength} characters; an empty string goes back to the detected one`)
     .option("--build-memory <mb>", `memory limit for building, in MB (${buildMemoryLimitBounds.min} to ${buildMemoryLimitBounds.max}, default ${defaultBuildMemoryLimitMb}); separate from --memory. An empty string goes back to the default`)
     .option("--build-timeout <minutes>", `a build still running after this many minutes is stopped (${buildTimeoutBounds.min} to ${buildTimeoutBounds.max}, default ${defaultBuildTimeoutMinutes}). An empty string goes back to the default`);
 }
@@ -62,26 +62,35 @@ function addSettingFlags(cmd: Command): Command {
 /** Turn the flags into the update body, with exactly the settings the person gave. */
 function settingsBody(opts: SettingFlags): UpdateAppInput {
   const body: UpdateAppInput = {};
-  if (opts.port !== undefined) body.port = whole("--port", opts.port, 1, 65535);
+  if (opts.port !== undefined) body.port = whole("--port", opts.port, appLimits.port.min, appLimits.port.max);
   if (opts.healthPath !== undefined) {
-    if (!opts.healthPath.startsWith("/")) throw usageError(`--health-path must start with /, not "${opts.healthPath}".`, `For example --health-path /health, or --health-path / for the home page.`);
+    const problem = healthCheckPathProblem(opts.healthPath);
+    if (problem) throw usageError(`--health-path "${opts.healthPath}" is not usable. ${problem}`, `For example --health-path /health, or --health-path / for the home page.`);
     body.healthCheckPath = opts.healthPath;
   }
   if (opts.cpu !== undefined) {
     const n = Number(opts.cpu);
-    if (!opts.cpu.trim() || !Number.isFinite(n) || n <= 0 || n > 256) throw usageError(`--cpu must be a number of cores above 0 and at most 256, not "${opts.cpu}".`, "For example --cpu 0.5 or --cpu 2.");
+    if (!opts.cpu.trim() || !Number.isFinite(n) || n < appLimits.cpuLimit.min || n > appLimits.cpuLimit.max) {
+      throw usageError(`--cpu must be a number of cores from ${appLimits.cpuLimit.min} to ${appLimits.cpuLimit.max}, not "${opts.cpu}".`, "For example --cpu 0.5 or --cpu 2.");
+    }
     body.cpuLimit = n;
   }
-  if (opts.memory !== undefined) body.memoryLimitMb = whole("--memory", opts.memory, 64, Number.MAX_SAFE_INTEGER, " (MB)");
+  if (opts.memory !== undefined) body.memoryLimitMb = whole("--memory", opts.memory, appLimits.memoryLimitMb.min, appLimits.memoryLimitMb.max, " (MB)");
   const build: NonNullable<UpdateAppInput["buildSettings"]> = {};
   if (opts.builder !== undefined) {
     if (opts.builder !== "auto" && opts.builder !== "dockerfile") throw usageError(`--builder must be auto or dockerfile, not "${opts.builder}".`, "auto detects the project; dockerfile builds the Dockerfile in the app's root directory.");
     build.builder = opts.builder;
   }
-  if (opts.rootDir !== undefined) build.rootDirectory = opts.rootDir;
-  if (opts.installCommand !== undefined) build.installCommand = opts.installCommand || null;
-  if (opts.buildCommand !== undefined) build.buildCommand = opts.buildCommand || null;
-  if (opts.startCommand !== undefined) build.startCommand = opts.startCommand || null;
+  if (opts.rootDir !== undefined) {
+    const problem = rootDirectoryProblem(opts.rootDir);
+    if (problem) throw usageError(`--root-dir "${opts.rootDir}" is not usable. ${problem}`, "For example --root-dir apps/web, or --root-dir . for the top folder.");
+    build.rootDirectory = opts.rootDir;
+  }
+  for (const [flag, value, key] of [["--install-command", opts.installCommand, "installCommand"], ["--build-command", opts.buildCommand, "buildCommand"], ["--start-command", opts.startCommand, "startCommand"]] as const) {
+    if (value === undefined) continue;
+    if (value.length > appLimits.commandMaxLength) throw usageError(`${flag} is ${value.length} characters long; the limit is ${appLimits.commandMaxLength}.`, "Put the steps in a script in the app and run that.");
+    build[key] = value || null;
+  }
   if (opts.buildMemory !== undefined) build.buildMemoryLimitMb = opts.buildMemory === "" ? null : whole("--build-memory", opts.buildMemory, buildMemoryLimitBounds.min, buildMemoryLimitBounds.max, " (MB)");
   if (opts.buildTimeout !== undefined) build.buildTimeoutMinutes = opts.buildTimeout === "" ? null : whole("--build-timeout", opts.buildTimeout, buildTimeoutBounds.min, buildTimeoutBounds.max, " (minutes)");
   if (Object.keys(build).length) body.buildSettings = build;

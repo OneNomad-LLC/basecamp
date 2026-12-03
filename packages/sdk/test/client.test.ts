@@ -33,6 +33,24 @@ describe("the client surface", () => {
 
 });
 
+describe("typed error details", () => {
+  it("gives the detail of the code you expect in its registered shape, and nothing for another code", async () => {
+    const { client } = await setup((_req, res) => json(res, 429, apiError("rate_limited", { retryAfterSeconds: 12 })));
+    const e = await client.healthGet().catch((x: unknown) => x);
+    expect(isNomadApiError(e)).toBe(true);
+    if (!isNomadApiError(e)) return;
+    expect(e.detailFor("rate_limited")?.retryAfterSeconds).toBe(12);
+    expect(e.detailFor("conflict")).toBeUndefined();
+  });
+
+  it("reads a reason from a newer server as the string it is", async () => {
+    const { client } = await setup((_req, res) => json(res, 409, { ...apiError("conflict", { reason: "slug_taken" }), detail: { reason: "quota_hit", slug: "x" } }));
+    const e = await client.healthGet().catch((x: unknown) => x);
+    if (!isNomadApiError(e)) throw e;
+    expect(e.detailFor("conflict")?.reason).toBe("quota_hit");
+  });
+});
+
 describe("JSON calls", () => {
   it("sends params, query, body, token and user agent, and returns the validated response", async () => {
     const created = project();
@@ -57,7 +75,7 @@ describe("JSON calls", () => {
   it("takes a custom user agent and trims a trailing slash on the base url", async () => {
     const { wire } = await setup((_req, res) => json(res, 200, { status: "ok", version: "1", checks: {} }));
     const client = createClient({ baseUrl: `${wire.url}/`, userAgent: "nd-cli/1" });
-    await client.health();
+    await client.healthGet();
     expect(wire.seen[0]?.url).toBe("/v1/health");
     expect(wire.seen[0]?.headers["user-agent"]).toBe("nd-cli/1");
     expect(wire.seen[0]?.headers.authorization).toBeUndefined();
@@ -89,7 +107,7 @@ describe("errors", () => {
 
   it("throws a NomadUnexpectedResponseError for HTML from a proxy", async () => {
     const { client } = await setup((_req, res) => { res.writeHead(502, { "content-type": "text/html" }); res.end("<html><body>Bad Gateway</body></html>"); });
-    const thrown = await client.health().catch((e: unknown) => e);
+    const thrown = await client.healthGet().catch((e: unknown) => e);
     expect(isNomadUnexpectedResponseError(thrown)).toBe(true);
     expect(isNomadApiError(thrown)).toBe(false);
     expect(thrown).toMatchObject({ status: 502 });
@@ -98,7 +116,7 @@ describe("errors", () => {
 
   it("throws a NomadUnexpectedResponseError for invalid JSON on success", async () => {
     const { client } = await setup((_req, res) => { res.writeHead(200); res.end("{not json"); });
-    const thrown = await client.health().catch((e: unknown) => e);
+    const thrown = await client.healthGet().catch((e: unknown) => e);
     expect(isNomadUnexpectedResponseError(thrown)).toBe(true);
   });
 
@@ -106,7 +124,7 @@ describe("errors", () => {
     const wire = await startWire(() => {});
     const url = wire.url;
     await wire.close();
-    const thrown = await createClient({ baseUrl: url }).health().catch((e: unknown) => e);
+    const thrown = await createClient({ baseUrl: url }).healthGet().catch((e: unknown) => e);
     expect(isNomadNetworkError(thrown)).toBe(true);
     expect(thrown).not.toBeInstanceOf(TypeError);
     expect((thrown as Error).message).toContain(url);
@@ -118,7 +136,7 @@ describe("errors", () => {
     it("a per-call timeoutMs ends a request nothing answers, with a NomadTimeoutError (a NomadNetworkError) that says so", async () => {
       const { client } = await setup(never);
       const started = Date.now();
-      const thrown = await client.health({ timeoutMs: 100 }).catch((e: unknown) => e);
+      const thrown = await client.healthGet({ timeoutMs: 100 }).catch((e: unknown) => e);
       expect(Date.now() - started).toBeLessThan(3000);
       expect(isNomadTimeoutError(thrown)).toBe(true);
       expect(isNomadNetworkError(thrown)).toBe(true);
@@ -128,8 +146,8 @@ describe("errors", () => {
 
     it("the client-wide default applies, and a call's own value wins", async () => {
       const { client, wire } = await setup(never, { timeoutMs: 100 });
-      expect(isNomadTimeoutError(await client.health().catch((e: unknown) => e))).toBe(true);
-      const slow = client.health({ timeoutMs: 700 }).catch((e: unknown) => e);
+      expect(isNomadTimeoutError(await client.healthGet().catch((e: unknown) => e))).toBe(true);
+      const slow = client.healthGet({ timeoutMs: 700 }).catch((e: unknown) => e);
       await new Promise((r) => setTimeout(r, 300));
       expect(wire.seen.length).toBe(2); // still waiting at 300 ms: the default did not cut it short
       expect(isNomadTimeoutError(await slow)).toBe(true);
@@ -140,14 +158,14 @@ describe("errors", () => {
         if (req.url.endsWith("/health")) { res.writeHead(200, { "content-type": "application/json" }); res.write('{"status":'); return; }
         json(res, 200, project());
       });
-      expect(isNomadTimeoutError(await client.health({ timeoutMs: 150 }).catch((e: unknown) => e))).toBe(true);
+      expect(isNomadTimeoutError(await client.healthGet({ timeoutMs: 150 }).catch((e: unknown) => e))).toBe(true);
       expect(await client.projectsList({ timeoutMs: 5000 }).catch((e: unknown) => e)).not.toSatisfy(isNomadTimeoutError);
     });
 
     it("an abort by the caller is still the caller's abort, not a timeout", async () => {
       const { client } = await setup(never);
       const ac = new AbortController();
-      const pending = client.health({ timeoutMs: 5000, signal: ac.signal }).catch((e: unknown) => e);
+      const pending = client.healthGet({ timeoutMs: 5000, signal: ac.signal }).catch((e: unknown) => e);
       setTimeout(() => ac.abort(), 50);
       expect(isNomadTimeoutError(await pending)).toBe(false);
     });
@@ -160,21 +178,21 @@ describe("errors", () => {
         res.end();
       }, { timeoutMs: 100 });
       const events = [];
-      for await (const e of client.deploymentLogStream({ params: { deploymentId: newId(idPrefixes.deployment) } })) events.push(e.event);
+      for await (const e of client.deploymentsLogsStream({ params: { deployment: newId(idPrefixes.deployment) } })) events.push(e.event);
       expect(events).toEqual(["end"]);
     });
   });
 
   it("fails loudly when the response does not match the contract, and validation can be switched off", async () => {
     const { client, wire } = await setup((_req, res) => json(res, 200, { status: "fine" }, { "x-request-id": "r9" }));
-    const thrown = await client.health().catch((e: unknown) => e);
+    const thrown = await client.healthGet().catch((e: unknown) => e);
     expect(isNomadContractError(thrown)).toBe(true);
     expect((thrown as Error).message).toContain("health");
     expect(thrown).toMatchObject({ requestId: "r9" });
 
     const lax = createClient({ baseUrl: wire.url, validate: false });
-    expect(await lax.health()).toEqual({ status: "fine" });
-    expect(await client.health({ validate: false })).toEqual({ status: "fine" });
+    expect(await lax.healthGet()).toEqual({ status: "fine" });
+    expect(await client.healthGet({ validate: false })).toEqual({ status: "fine" });
   });
 });
 
@@ -232,7 +250,7 @@ describe("streams", () => {
     });
     const started = Date.now();
     const events = [];
-    for await (const e of client.deploymentLogStream({ params: { deploymentId: newId(idPrefixes.deployment) }, query: { since: "2026-01-01T00:00:00.000Z" } })) events.push(e);
+    for await (const e of client.deploymentsLogsStream({ params: { deployment: newId(idPrefixes.deployment) }, query: { since: "2026-01-01T00:00:00.000Z" } })) events.push(e);
     expect(Date.now() - started).toBeLessThan(4000);
     expect(events.map((e) => (e.event === "log" ? e.data.line : e.data.reason))).toEqual(["one", "two", "finished"]);
     expect(wire.seen[0]?.headers.accept).toBe("text/event-stream");
@@ -246,7 +264,7 @@ describe("streams", () => {
     });
     const ac = new AbortController();
     const lines: string[] = [];
-    for await (const e of client.runtimeLogStream({ params: { project: "shop", app: "web" }, signal: ac.signal })) {
+    for await (const e of client.appsLogsStream({ params: { project: "shop", app: "web" }, signal: ac.signal })) {
       if (e.event === "log") lines.push(e.data.line);
       ac.abort();
     }
@@ -258,12 +276,12 @@ describe("streams", () => {
     const ac = new AbortController();
     setTimeout(() => ac.abort(), 50);
     const events = [];
-    for await (const e of client.runtimeLogStream({ params: { project: "shop", app: "web" }, signal: ac.signal })) events.push(e);
+    for await (const e of client.appsLogsStream({ params: { project: "shop", app: "web" }, signal: ac.signal })) events.push(e);
     expect(events).toEqual([]);
   });
 
   const drain = async (it: AsyncIterable<{ event: string }>) => { const out: string[] = []; for await (const e of it) out.push(e.event); return out; };
-  const depParams = () => ({ deploymentId: newId(idPrefixes.deployment) });
+  const depParams = () => ({ deployment: newId(idPrefixes.deployment) });
 
   it("C14: a stream that closes without its end event is an error, not a quiet finish", async () => {
     const { client } = await setup((_req, res) => {
@@ -272,7 +290,7 @@ describe("streams", () => {
       res.end();
     });
     const seen: string[] = [];
-    const thrown = await (async () => { for await (const e of client.deploymentLogStream({ params: depParams() })) seen.push(e.event); })().catch((e: unknown) => e);
+    const thrown = await (async () => { for await (const e of client.deploymentsLogsStream({ params: depParams() })) seen.push(e.event); })().catch((e: unknown) => e);
     expect(seen).toEqual(["log"]);
     expect(isNomadStreamClosedError(thrown)).toBe(true);
     expect(isNomadNetworkError(thrown)).toBe(true); // so a client that reconnects on a dropped connection reconnects on this
@@ -281,7 +299,7 @@ describe("streams", () => {
 
   it("C14: a stream closed with the comment ': access revoked' says so", async () => {
     const { client } = await setup((_req, res) => { res.writeHead(200, { "content-type": "text/event-stream" }); res.write(": connected\n\n: access revoked\n\n"); res.end(); });
-    const thrown = await drain(client.runtimeLogStream({ params: { project: "shop", app: "web" } })).catch((e: unknown) => e);
+    const thrown = await drain(client.appsLogsStream({ params: { project: "shop", app: "web" } })).catch((e: unknown) => e);
     expect(isNomadStreamClosedError(thrown)).toBe(true);
     expect((thrown as NomadStreamClosedError).reason).toBe("access_revoked");
   });
@@ -289,7 +307,7 @@ describe("streams", () => {
   it("C14: gives up on a stream that goes silent (heartbeats count as sound), and ends it", async () => {
     const quiet = await setup((_req, res) => { res.writeHead(200, { "content-type": "text/event-stream" }); res.write(": connected\n\n"); }, { streamIdleTimeoutMs: 150 });
     const started = Date.now();
-    const thrown = await drain(quiet.client.deploymentLogStream({ params: depParams() })).catch((e: unknown) => e);
+    const thrown = await drain(quiet.client.deploymentsLogsStream({ params: depParams() })).catch((e: unknown) => e);
     expect(Date.now() - started).toBeLessThan(3000);
     expect(isNomadStreamClosedError(thrown)).toBe(true);
     expect((thrown as NomadStreamClosedError).reason).toBe("silent");
@@ -299,16 +317,16 @@ describe("streams", () => {
       for (let i = 0; i < 8; i++) { res.write(": ping\n\n"); await sleep(50); }
       res.write(`event: end\ndata: ${JSON.stringify({ reason: "finished" })}\n\n`);
     }, { streamIdleTimeoutMs: 150 });
-    expect(await drain(beating.client.deploymentLogStream({ params: depParams() }))).toEqual(["end"]); // 400 ms in all, never 150 ms of silence
+    expect(await drain(beating.client.deploymentsLogsStream({ params: depParams() }))).toEqual(["end"]); // 400 ms in all, never 150 ms of silence
   });
 
   it("C14: an abort ends the stream quietly at every stage, including while connecting", async () => {
     const { client } = await setup(() => {}); // never answers
     const ac = new AbortController();
     setTimeout(() => ac.abort(), 50);
-    expect(await drain(client.deploymentLogStream({ params: depParams(), signal: ac.signal }))).toEqual([]);
+    expect(await drain(client.deploymentsLogsStream({ params: depParams(), signal: ac.signal }))).toEqual([]);
     const already = AbortSignal.abort();
-    expect(await drain(client.deploymentLogStream({ params: depParams(), signal: already }))).toEqual([]);
+    expect(await drain(client.deploymentsLogsStream({ params: depParams(), signal: already }))).toEqual([]);
   });
 
   it("C14: an event name that is only on Object.prototype is not an event", async () => {
@@ -317,19 +335,19 @@ describe("streams", () => {
       res.write('event: constructor\ndata: {"x":1}\n\nevent: toString\ndata: 1\n\nevent: __proto__\ndata: {}\n\n');
       res.write(`event: end\ndata: ${JSON.stringify({ reason: "finished" })}\n\n`);
     });
-    expect(await drain(client.deploymentLogStream({ params: depParams() }))).toEqual(["end"]);
+    expect(await drain(client.deploymentsLogsStream({ params: depParams() }))).toEqual(["end"]);
   });
 
   it("throws the typed error when the stream request is refused", async () => {
     const { client } = await setup((_req, res) => json(res, 403, apiError("missing_scope", { scope: "logs:read" })));
-    await expect((async () => { for await (const e of client.runtimeLogStream({ params: { project: "shop", app: "web" } })) void e; })())
+    await expect((async () => { for await (const e of client.appsLogsStream({ params: { project: "shop", app: "web" } })) void e; })())
       .rejects.toMatchObject({ code: "missing_scope" });
   });
 });
 
 describe("errors (C15)", () => {
   it("status is the HTTP status, not what the body says", async () => {
-    const { client } = await setup((_req, res) => json(res, 409, { ...apiError("conflict"), status: 200 }));
+    const { client } = await setup((_req, res) => json(res, 409, { ...apiError("conflict", { reason: "slug_taken" }), status: 200 }));
     const e = await client.projectsList().catch((x: unknown) => x);
     expect(isNomadApiError(e)).toBe(true);
     expect((e as NomadApiError).status).toBe(409);
@@ -339,7 +357,7 @@ describe("errors (C15)", () => {
   it("keeps a long non-conforming error body (a proxy's page) well beyond 200 characters", async () => {
     const page = `<html><body>${"Bad gateway because of a long and informative reason. ".repeat(20)}END-OF-PAGE</body></html>`;
     const { client } = await setup((_req, res) => { res.writeHead(502, { "content-type": "text/html" }); res.end(page); });
-    const e = await client.health().catch((x: unknown) => x);
+    const e = await client.healthGet().catch((x: unknown) => x);
     expect(isNomadUnexpectedResponseError(e)).toBe(true);
     expect((e as { excerpt: string }).excerpt).toContain("END-OF-PAGE");
   });

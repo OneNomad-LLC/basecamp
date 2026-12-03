@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { createProjectInputSchema, projectSchema, updateProjectInputSchema } from "../entities/project.ts";
-import { access, defineRoute, deletedSchema, pageOf, pageQueryShape } from "./define.ts";
+import { idPrefixes } from "../ids.ts";
+import { access, defineRoute, deleted, pageOf, pageQueryShape } from "./define.ts";
 
 /** A project's id or slug. */
 export const projectParams = z.object({ project: z.string().min(1).max(100).describe("Project id or slug.") });
@@ -24,7 +25,7 @@ export const list = defineRoute({
   summary: "List the projects you can reach.",
   access: access.authenticated,
   query: z.object(pageQueryShape),
-  response: pageOf(projectSchema),
+  response: pageOf(projectSchema, "ProjectPage"),
 });
 
 export const get = defineRoute({
@@ -56,5 +57,5 @@ export const remove = defineRoute({
   summary: "Delete a project and everything in it.",
   access: access.scope("delete"),
   params: projectParams,
-  response: deletedSchema,
+  response: deleted(idPrefixes.project, "DeletedProject"),
 });

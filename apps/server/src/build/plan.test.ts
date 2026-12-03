@@ -3,13 +3,12 @@ import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { ApiException } from "@nomad-deploy/schema/errors";
 import { docker } from "../docker/client.ts";
 import { inspectContainer, removeContainer, runContainer } from "../docker/containers.ts";
 import { removeImage } from "../docker/images.ts";
 import { ensureNetwork, removeNetwork } from "../docker/networks.ts";
 import { BUILDER_PIDS_LIMIT, builderHostConfig, ensureBuilderImage, RailpackFailure, runRailpack } from "./railpack.ts";
-import { type BuildPlan, BuildStepError, executePlan, planBuild } from "./plan.ts";
+import { type BuildPlan, BuildPlanError, BuildStepError, executePlan, planBuild } from "./plan.ts";
 import { slowIt } from "../../test/slow.ts";
 
 const fixtures = resolve(import.meta.dirname, "../../../../e2e/fixtures");
@@ -121,20 +120,19 @@ describe("planBuild", () => {
     try {
       await writeFile(join(dir, "notes.txt"), "hello");
       const err = await planBuild(dir).catch((e: unknown) => e);
-      expect(err).toBeInstanceOf(ApiException);
-      const { error } = err as ApiException;
-      expect(error.code).toBe("build_failed");
-      expect(error.hint).toMatch(/Dockerfile/);
-      expect(error.hint).toMatch(/package.json/);
+      expect(err).toBeInstanceOf(BuildPlanError);
+      const { hint } = err as BuildPlanError;
+      expect(hint).toMatch(/Dockerfile/);
+      expect(hint).toMatch(/package.json/);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
   });
 
   it("refuses a forced Dockerfile build with no Dockerfile, and a root directory outside the upload", async () => {
-    await expect(planBuild(fx("node-api"), { builder: "dockerfile" })).rejects.toMatchObject({ error: { code: "build_failed" } });
-    await expect(planBuild(fx("node-api"), { rootDirectory: "../x" })).rejects.toMatchObject({ error: { code: "build_failed" } });
-    await expect(planBuild(fx("node-api"), { rootDirectory: "nope" })).rejects.toMatchObject({ error: { code: "build_failed" } });
+    await expect(planBuild(fx("node-api"), { builder: "dockerfile" })).rejects.toBeInstanceOf(BuildPlanError);
+    await expect(planBuild(fx("node-api"), { rootDirectory: "../x" })).rejects.toBeInstanceOf(BuildPlanError);
+    await expect(planBuild(fx("node-api"), { rootDirectory: "nope" })).rejects.toBeInstanceOf(BuildPlanError);
   });
 });
 

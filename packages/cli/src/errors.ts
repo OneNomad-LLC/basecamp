@@ -1,4 +1,5 @@
 import { errorCodes, type ErrorCode } from "@nomad-deploy/schema/errors";
+import { isKnown } from "@nomad-deploy/schema/open-enum";
 import { brand } from "@nomad-deploy/schema/brand";
 import { isNomadApiError, isNomadNetworkError, isNomadUnexpectedResponseError } from "@nomad-deploy/sdk/errors";
 
@@ -51,14 +52,24 @@ const apiExitCodes: Record<ErrorCode, ExitCode> = {
   rate_limited: exitCodes.rateLimited,
   upload_too_large: exitCodes.validation,
   upload_unsafe: exitCodes.validation,
-  build_failed: exitCodes.operationFailed,
-  health_check_failed: exitCodes.operationFailed,
-  deploy_failed: exitCodes.operationFailed,
   rollback_target_unusable: exitCodes.operationFailed,
   internal: exitCodes.unexpected,
 };
 
-export const exitCodeForApiError = (code: ErrorCode): ExitCode => apiExitCodes[code];
+/**
+ * The exit code for an error answer. A code in the contract has its own; a code a newer server has added is told apart by the HTTP
+ * status alone (the server's message and hint are still printed): 401 not signed in, 403 refused, 404 not found, 409 conflict,
+ * 429 rate limited, 5xx unexpected and any other 4xx a request to fix.
+ */
+export function exitCodeForApiError(code: string, status = 500): ExitCode {
+  if (isKnown(errorCodes, code)) return apiExitCodes[code];
+  if (status === 401) return exitCodes.notSignedIn;
+  if (status === 403) return exitCodes.forbidden;
+  if (status === 404) return exitCodes.notFound;
+  if (status === 409) return exitCodes.conflict;
+  if (status === 429) return exitCodes.rateLimited;
+  return status >= 500 ? exitCodes.unexpected : exitCodes.validation;
+}
 export const allApiErrorCodes: readonly ErrorCode[] = errorCodes;
 
 /** Error codes that only the CLI produces (the server's are in @nomad-deploy/schema/errors). */

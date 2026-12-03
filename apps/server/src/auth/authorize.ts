@@ -1,9 +1,9 @@
 import { and, eq } from "drizzle-orm";
-import { brand } from "@nomad-deploy/schema/brand";
+import type { ForbiddenReason } from "@nomad-deploy/schema/error-details";
 import { ApiException, apiError, type ApiError } from "@nomad-deploy/schema/errors";
 import type { ProjectRole } from "@nomad-deploy/schema/entities/project-role";
 import type { TokenScope } from "@nomad-deploy/schema/entities/token";
-import type { AnyRoute, OperationId } from "@nomad-deploy/schema/routes/registry";
+import { routes, type AnyRoute, type OperationId } from "@nomad-deploy/schema/routes/registry";
 import type { DbOrTx } from "../db/client.ts";
 import { projectMember } from "../db/schema.ts";
 import type { SessionWithUser } from "./sessions.ts";
@@ -53,7 +53,7 @@ const roleRank: Record<ProjectRole, number> = { viewer: 1, developer: 2, admin: 
 // Typed over every operation id, so a route added to the registry without a line here fails typecheck;
 // the tests fail it too.
 export const routeRoles: Record<OperationId, NeededRole | null> = {
-  health: null,
+  healthGet: null,
   authSetup: null,
   authSignIn: null,
   authSignOut: null,
@@ -65,6 +65,7 @@ export const routeRoles: Record<OperationId, NeededRole | null> = {
   tokensCreate: null, // own tokens only; the endpoint filters by user. The token itself is capped by its user.
   tokensList: null,
   tokensRevoke: null,
+  tokensRevokeCurrent: null,
   projectsCreate: "owner", // a project has no admin before it exists
   projectsList: null, // the endpoint filters with filterVisibleProjectIds
   projectsGet: "viewer",
@@ -80,11 +81,11 @@ export const routeRoles: Record<OperationId, NeededRole | null> = {
   deploymentsList: "viewer",
   deploymentsGet: "viewer",
   deploymentsCancel: "developer",
-  deploymentLogs: "viewer",
-  deploymentLogStream: "viewer",
-  runtimeLogs: "viewer",
-  runtimeLogStream: "viewer",
-  rollback: "developer",
+  deploymentsLogs: "viewer",
+  deploymentsLogsStream: "viewer",
+  appsLogs: "viewer",
+  appsLogsStream: "viewer",
+  appsRollback: "developer",
 };
 
 // Elevated scopes also raise the role floor, so a policy line cannot accidentally let a developer
@@ -94,7 +95,7 @@ const scopeRoleFloor: Partial<Record<TokenScope, NeededRole>> = { delete: "admin
 export type Denial =
   | { code: "auth_required" }
   | { code: "not_found" }
-  | { code: "forbidden"; needs: NeededRole | "person" | "project" | "unlimited_token" }
+  | { code: "forbidden"; needs: NeededRole | "person" | "token" | "project" | "unlimited_token" }
   | { code: "missing_scope"; scope: TokenScope };
 export type Decision = { ok: true } | { ok: false; denial: Denial };
 
@@ -118,6 +119,8 @@ export function decide(principal: Principal | null, route: RouteAction, target: 
   if (!principal) return deny({ code: "auth_required" });
   if (target.organisationId !== principal.organisationId) return deny({ code: "not_found" });
   if (access.kind === "session") return principal.kind === "session" ? ok : deny({ code: "forbidden", needs: "person" });
+  // A route that acts on the calling token itself: any token may call it (it can only end its own access), a session may not.
+  if (access.kind === "token") return principal.kind === "token" ? ok : deny({ code: "forbidden", needs: "token" });
 
   // The person behind the principal must be allowed first.
   let needed = routeRoles[route.operationId];
@@ -147,13 +150,10 @@ export function decide(principal: Principal | null, route: RouteAction, target: 
 export const can = (principal: Principal | null, route: RouteAction, target: Target, memberRole: ProjectRole | null): boolean =>
   decide(principal, route, target, memberRole).ok;
 
-const hints = {
-  owner: "Only the owner can do this. Ask the owner to do it.",
-  person: `This needs a person signed in to the dashboard. Tokens cannot do it. To make a token on the server itself, run "${brand.adminCommand} token create --name <name>".`,
-  project: "This token is limited to other projects. Create a token that includes this project.",
-  // No project exists yet when one is being created, so "this project" would point at nothing.
-  unlimited_token: "A token limited to certain projects cannot create new projects. Use a token made without a project limit.",
-} as const;
+/** What the denial means, for clients that branch on it. A project role is the default: `role_too_low`. */
+const forbiddenReasonFor: Partial<Record<string, ForbiddenReason>> = {
+  owner: "owner_only", person: "person_only", token: "token_only", project: "token_project_limit", unlimited_token: "token_needs_all_projects",
+};
 
 export function denialToError(d: Denial): ApiError {
   switch (d.code) {
@@ -161,10 +161,22 @@ export function denialToError(d: Denial): ApiError {
     case "not_found": return apiError("not_found");
     case "missing_scope": return apiError("missing_scope", { scope: d.scope });
     case "forbidden": {
-      const hint = d.needs in hints ? hints[d.needs as keyof typeof hints]
-        : `This needs the ${d.needs} role on the project or higher. Ask a project admin or the owner to change your role.`;
-      return apiError("forbidden", { needs: d.needs }, { hint });
+      return apiError("forbidden", { reason: forbiddenReasonFor[d.needs] ?? "role_too_low", needs: d.needs });
     }
+  }
+}
+
+/**
+ * Whether this caller may read the logs of what `target` names: the same decision as the log routes make (a member of the project, any role, or a
+ * token with `logs:read`). Anything that carries log content in another route's answer (a failure's log tail) asks this before including it.
+ */
+export async function canReadLogs(db: DbOrTx, principal: Principal, target: Target): Promise<boolean> {
+  try {
+    await authorize(db, principal, routes.deploymentsLogs, target);
+    return true;
+  } catch (e) {
+    if (e instanceof ApiException) return false;
+    throw e;
   }
 }
 

@@ -366,7 +366,7 @@ describe("apps and which project", () => {
 
 describe("tokens", () => {
   const created = tokenOf({ name: "agent" });
-  const refusal = apiError("forbidden", { needs: "person" }, {
+  const refusal = apiError("forbidden", { reason: "person_only", needs: "person" }, {
     hint: `This needs a person signed in to the dashboard. Tokens cannot do it. To make a token on the server itself, run "nd-admin token create --name <name>".`,
   });
 
@@ -480,7 +480,7 @@ describe("tokens", () => {
 });
 
 describe("the commands the failure diagnosis prints", () => {
-  const base: DiagnoseFacts = { step: "health check", deploymentId: "dep_new", appSlug: "web", port: 3000, memoryLimitMb: 512, lastLines: [], liveDeploymentId: "dep_old" };
+  const base: DiagnoseFacts = { step: "health_check", deploymentId: "dep_new", appSlug: "web", port: 3000, memoryLimitMb: 512, lastLines: [], liveDeploymentId: "dep_old" };
   const running = { exited: false, exitCode: null, oomKilled: false };
   const cases: DiagnoseFacts[] = [
     { ...base, container: running, check: { port: 3000, path: "/", saw: "refused" }, lastLines: ["Example app listening on port 8080"] },

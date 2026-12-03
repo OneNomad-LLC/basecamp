@@ -28,7 +28,7 @@ export type AuditAction = (typeof auditActions)[number];
  * failed attempt of `authSignIn` (one route, two outcomes): the sign-in handler records it.
  */
 export const routeAuditAction = {
-  health: null,
+  healthGet: null,
   authSetup: "auth.setup",
   authSignIn: "auth.sign_in",
   authSignOut: "auth.sign_out",
@@ -40,6 +40,7 @@ export const routeAuditAction = {
   tokensCreate: "token.create",
   tokensList: null,
   tokensRevoke: "token.revoke",
+  tokensRevokeCurrent: "token.revoke",
   projectsCreate: "project.create",
   projectsList: null,
   projectsGet: null,
@@ -55,11 +56,11 @@ export const routeAuditAction = {
   deploymentsList: null,
   deploymentsGet: null,
   deploymentsCancel: "deployment.cancel",
-  deploymentLogs: null,
-  deploymentLogStream: null,
-  runtimeLogs: null,
-  runtimeLogStream: null,
-  rollback: "deployment.rollback",
+  deploymentsLogs: null,
+  deploymentsLogsStream: null,
+  appsLogs: null,
+  appsLogsStream: null,
+  appsRollback: "deployment.rollback",
 } as const satisfies Record<OperationId, AuditAction | null>;
 
 /** The server-only admin command: no session or token, so it names the organisation's owner. Recorded with origin "server". */

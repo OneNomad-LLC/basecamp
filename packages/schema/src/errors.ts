@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { brand } from "./brand.ts";
+import { detailRequiredCodes, errorDetailSchemas, type ErrorDetail, type ErrorDetailInput, type ErrorDetailSchemas } from "./error-details.ts";
+import { openEnum } from "./open-enum.ts";
 
 // One error shape for the API, SDK and CLI. Every error says what went wrong (code, message)
 // and what to do next (hint). Nothing here carries secrets, stack traces or file paths.
@@ -9,6 +11,19 @@ type Defaults = { status: number; message: string; hint: string | ((detail: Deta
 
 const nd = brand.cliCommand;
 const str = (v: unknown, fallback: string): string => (typeof v === "string" && v ? v : fallback);
+
+const forbiddenHints: Record<string, (d: Detail) => string> = {
+  owner_only: () => "Only the owner can do this. Ask the owner to do it.",
+  person_only: () =>
+    `This needs a person signed in to the dashboard. Tokens cannot do it. To make a token on the server itself, run "${brand.adminCommand} token create --name <name>".`,
+  token_only: () => `This ends the token that makes the request, so it needs a token and you are signed in with a browser session. To end the session, sign out: POST /v1/auth/sign-out, or Sign out in the dashboard.`,
+  token_project_limit: () => "This token is limited to other projects. Create a token that includes this project.",
+  // No project exists yet when one is being created, so "this project" would point at nothing.
+  token_needs_all_projects: () => "A token limited to certain projects cannot create new projects. Use a token made without a project limit.",
+  role_too_low: (d) => `This needs the ${str(d.needs, "required")} role on the project or higher. Ask a project admin or the owner to change your role.`,
+  cross_site: () => "Make the request from the dashboard, or use a token in the Authorization header.",
+  elevated_scope: () => "Ask for the default scopes only, or ask the owner to do it.",
+};
 
 const defaults = {
   auth_required: {
@@ -45,7 +60,8 @@ const defaults = {
   forbidden: {
     status: 403,
     message: "Your role does not allow this action.",
-    hint: "Ask a project admin or the owner to do it, or to change your role.",
+    // The words follow the reason (error-details.ts), so a refusal never sends a token to "ask a project admin" when the real answer is "a person must do it".
+    hint: (d) => forbiddenHints[str(d.reason, "")]?.(d) ?? "Ask a project admin or the owner to do it, or to change your role.",
   },
   not_found: {
     status: 404,
@@ -80,22 +96,6 @@ const defaults = {
     message: "The upload was rejected because the archive is unsafe.",
     hint: `Pack the folder again with \`${nd} deploy\`. Archives with paths outside the folder, links or device files are refused.`,
   },
-  build_failed: {
-    status: 422,
-    message: "The build failed.",
-    hint: (d) =>
-      `Read the last lines in detail.logTail${d.step ? ` for the "${str(d.step, "")}" step` : ""}, fix the cause, and deploy again. The previous version is still serving.`,
-  },
-  health_check_failed: {
-    status: 422,
-    message: "The new version did not pass its health check, so it received no traffic.",
-    hint: "Make sure the app listens on the configured port and answers the health check path, then deploy again. The previous version is still serving.",
-  },
-  deploy_failed: {
-    status: 422,
-    message: "The deploy failed.",
-    hint: "Read detail.logTail for the failing step, fix the cause, and deploy again. The previous version is still serving.",
-  },
   rollback_target_unusable: {
     status: 409,
     message: "That version cannot be rolled back to.",
@@ -109,26 +109,36 @@ const defaults = {
 } satisfies Record<string, Defaults>;
 
 export type ErrorCode = keyof typeof defaults;
+/** The HTTP status a code is sent with. */
+export const errorStatus = (code: ErrorCode): number => defaults[code].status;
 export const errorCodes = Object.keys(defaults) as [ErrorCode, ...ErrorCode[]];
 
 export const apiErrorSchema = z.object({
-  code: z.enum(errorCodes),
+  // A string, not a closed list: a server that adds a code must not break clients built earlier. `errorCodes` lists the known ones.
+  code: openEnum(errorCodes),
   message: z.string(),
   hint: z.string(),
-  docs: z.string().optional(),
   status: z.number().int(),
   // z.json() is recursive, which OpenAPI generation cannot expand: say "any JSON object" explicitly.
-  detail: z.record(z.string(), z.json()).meta({ type: "object", additionalProperties: true }).optional(),
-});
+  detail: z.record(z.string(), z.json()).meta({ type: "object", additionalProperties: true, description: "Shaped by `code`: see the Detail components and `x-error-details` in the OpenAPI document." }).optional(),
+}).meta({ id: "ApiError" });
 export type ApiError = z.infer<typeof apiErrorSchema>;
 
-export function apiError(code: ErrorCode, detail?: Detail, overrides?: { message?: string; hint?: string }): ApiError {
+type Overrides = { message?: string; hint?: string };
+type RequiredDetail = (typeof detailRequiredCodes)[number];
+/** The arguments after the code: a detail shaped by the registry in error-details.ts (required where the server always sends one), then the words to override. */
+type Args<C extends ErrorCode> = C extends keyof ErrorDetailSchemas
+  ? C extends RequiredDetail ? [detail: ErrorDetailInput<C>, overrides?: Overrides] : [detail?: ErrorDetailInput<C>, overrides?: Overrides]
+  : [detail?: undefined, overrides?: Overrides];
+
+export function apiError<C extends ErrorCode>(code: C, ...args: Args<C>): ApiError {
+  const detail = args[0] as Detail | undefined;
+  const overrides = args[1] as Overrides | undefined;
   const d: Defaults = defaults[code];
   return {
     code,
     message: overrides?.message ?? d.message,
     hint: overrides?.hint ?? (typeof d.hint === "function" ? d.hint(detail ?? {}) : d.hint),
-    docs: `/docs/errors/${code}`,
     status: d.status,
     ...(detail && { detail }),
   };
@@ -149,3 +159,13 @@ export class ApiException extends Error {
 // stack and paths never reach the wire. Log the original at the call site.
 export const toApiError = (thrown: unknown): ApiError =>
   thrown instanceof ApiException ? thrown.error : apiError("internal");
+
+/**
+ * The typed detail of an error, or undefined when it is not that code's or does not have the registered shape.
+ * Reads leniently: an unknown reason or a missing optional field is fine, a wrong type is not.
+ */
+export function detailOf<C extends keyof ErrorDetailSchemas>(error: Pick<ApiError, "code" | "detail">, code: C): ErrorDetail<C> | undefined {
+  if (error.code !== code || !error.detail) return undefined;
+  const r = errorDetailSchemas[code].safeParse(error.detail);
+  return r.success ? (r.data as ErrorDetail<C>) : undefined;
+}

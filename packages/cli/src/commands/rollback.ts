@@ -13,13 +13,13 @@ export const ROLLBACK_TIMEOUT_MS = 120_000;
 
 /** For a target that did not start: what the server found, laid out like a failed deployment. Text mode only; JSON carries `detail`. */
 function didNotStart(ctx: Context, e: unknown): void {
-  if (ctx.json || !isNomadApiError(e) || e.code !== "rollback_target_unusable") return;
-  const d = (e.detail ?? {}) as Record<string, unknown>;
-  if (d["reason"] !== "did_not_start") return;
+  if (ctx.json || !isNomadApiError(e)) return;
+  const d = e.detailFor("rollback_target_unusable");
+  if (d?.reason !== "did_not_start") return;
   const failure = deploymentFailureSchema.safeParse({
-    step: d["step"], kind: d["kind"], reason: d["failureReason"], lastLines: d["lastLines"], nextAction: d["nextAction"], command: d["command"], servingDeploymentId: d["servingDeploymentId"],
+    step: d.step, kind: d.kind, reason: d.failureReason, lastLines: d.lastLines, nextAction: d.nextAction, command: d.command, servingDeploymentId: d.servingDeploymentId,
   });
-  if (failure.success) ctx.out.warn([`Deployment ${String(d["targetDeploymentId"])} did not start, so nothing changed.`, ...describeFailure(failure.data)].join("\n"));
+  if (failure.success) ctx.out.warn([`Deployment ${d.targetDeploymentId ?? "?"} did not start, so nothing changed.`, ...describeFailure(failure.data)].join("\n"));
 }
 
 export default function register(program: Command, ctx: Context): void {
@@ -36,12 +36,12 @@ export default function register(program: Command, ctx: Context): void {
       const params = { project, app };
       const body = opts.to === undefined ? {} : { deploymentId: deploymentIdArg(opts.to, "--to") };
 
-      if (ctx.dryRun) return ctx.out.plan(await client.rollback({ params, body, dryRun: true, signal: ctx.signal }));
+      if (ctx.dryRun) return ctx.out.plan(await client.appsRollback({ params, body, dryRun: true, signal: ctx.signal }));
 
       // A rollback changes what visitors get, so a person at a terminal sees what it will do and says yes. An agent or a
       // script (no terminal, or --json) is never asked and needs no --yes: rolling back is what a default token is for.
       if (!opts.yes && canPrompt(ctx)) {
-        const plan = await client.rollback({ params, body, dryRun: true, signal: ctx.signal });
+        const plan = await client.appsRollback({ params, body, dryRun: true, signal: ctx.signal });
         try {
           await confirmByName(ctx, {
             prompt: [plan.summary, ...plan.warnings.map((w) => `Warning: ${w}`), "This changes what visitors get now. Type yes to roll back:"].join("\n"),
@@ -55,7 +55,7 @@ export default function register(program: Command, ctx: Context): void {
 
       let live;
       try {
-        live = await client.rollback({ params, body, signal: ctx.signal, timeoutMs: ROLLBACK_TIMEOUT_MS });
+        live = await client.appsRollback({ params, body, signal: ctx.signal, timeoutMs: ROLLBACK_TIMEOUT_MS });
       } catch (e) {
         if (isNomadTimeoutError(e)) {
           throw new CliError({

@@ -1,0 +1,167 @@
+import { z } from "zod";
+import { tokenScopes } from "./entities/token.ts";
+import { diagnosisKinds, deploymentStepNames } from "./entities/deployment.ts";
+import { projectRoles } from "./entities/project-role.ts";
+import { openEnum } from "./open-enum.ts";
+
+// What an error's `detail` holds, per code. A client that branches on a detail reads it through these shapes, not by
+// guessing keys. The server builds every detail through `apiError`, which only accepts a `reason` listed here, so a
+// reason cannot be emitted without being published. A `reason` is an open enum: a newer server may add one.
+//
+// Where a code stands for several situations (conflict, forbidden, not_found, rollback_target_unusable, upload_unsafe,
+// validation_failed) the `reason` tells them apart; the `message` and `hint` stay the words to show a person.
+
+const str = z.string();
+const id = z.string().describe("An id, for example dep_...");
+
+export const forbiddenReasons = [
+  "cross_site", // a cookie request that did not come from the server's own pages
+  "two_factor_unsupported", // the account has two-factor on, which this version cannot check
+  "role_too_low", // the person's role on the project is below what the action needs (`needs` is the role)
+  "owner_only", // only the owner may do it
+  "person_only", // a token was used on a route for signed-in people (`needs` is "person")
+  "token_only", // a browser session was used on a route that ends the calling token (`needs` is "token")
+  "token_project_limit", // the token is limited to other projects
+  "token_needs_all_projects", // a project-limited token cannot do an organisation-wide action
+  "elevated_scope", // the scopes asked for are above what the person may hand out (`scopes`; `needs` is who may)
+] as const;
+export type ForbiddenReason = (typeof forbiddenReasons)[number];
+/** Who or what the action needed: a project role, `owner`, `person` (a signed-in human), or the token limits above. */
+export const forbiddenNeeds = [...projectRoles, "owner", "person", "token", "project", "unlimited_token"] as const;
+
+export const conflictReasons = [
+  "slug_taken", // a project or app with that slug exists (`slug`)
+  "setup_finished", // the server already has an owner
+  "setup_not_complete", // the server has no owner yet (the server-only command)
+  "no_server", // the organisation has no server to run the app on
+  "no_environment", // the app has no environment of the kind asked for (`environment`)
+  "no_running_version", // the app has nothing running to read logs from
+  "deployment_ended", // the deployment already ended, so it cannot be cancelled (`status`)
+  "already_live", // a rollback to the deployment that is live now
+  "same_image", // a rollback to a deployment whose image the live one already runs
+  "rollback_running", // the rollback is still starting (`status`): do not retry
+  "rollback_not_switched", // the rollback ended without going live, for example because a newer deployment won (`status`)
+] as const;
+export type ConflictReason = (typeof conflictReasons)[number];
+
+export const notFoundReasons = [
+  "log_removed", // retention removed this deployment's log; the deployment stays
+  "upload_not_found", // no such upload for this app (`uploadId`)
+  "no_login_waiting", // no CLI login is waiting under that code
+  "projects_missing", // the server-only command was given projects that do not exist (`missing`)
+] as const;
+export type NotFoundReason = (typeof notFoundReasons)[number];
+
+export const validationReasons = [
+  "invalid_request", // the usual one: fields of the request are wrong, listed in `issues`
+  "password_policy", // the password is too short or too long (`field`)
+  "bad_cursor", // the paging cursor is not one this server made (`field`)
+  "bad_id", // an id in the path is not an id of that kind (`field`)
+  "server_address", // the server's address is a name, not an IP, so no automatic address can be made (`serverIp`)
+] as const;
+export type ValidationReason = (typeof validationReasons)[number];
+
+export const rollbackReasons = [
+  "no_environment", // the app has no production environment
+  "not_in_this_app", // the deployment is not one of this app's production deployments (`deploymentId`)
+  "never_live", // it never served traffic (`deploymentId`, `status`)
+  "image_removed", // retention removed its image (`deploymentId`)
+  "image_missing", // its image is no longer on the server (`deploymentId`)
+  "no_previous", // there is no earlier deployment with a kept image
+  "did_not_start", // the old version started and failed its check; carries the diagnosis
+] as const;
+export type RollbackReason = (typeof rollbackReasons)[number];
+
+export const uploadUnsafeReasons = [
+  "not_gzip", // the file is not a gzip-compressed tar
+  "empty", // the upload has no bytes
+  "corrupt_archive", // the archive is damaged or cut short
+  "too_many_entries", // more entries than allowed (`maxEntries`)
+  "file_too_large", // one file is larger than allowed (`path`, `maxFileBytes`)
+  "unpacked_too_large", // everything unpacked is larger than allowed (`maxTotalBytes`)
+  "bad_name", // an entry name holds a NUL byte, or a file or link has no name (`path`)
+  "backslash", // an entry path contains a backslash
+  "absolute_path", // an entry path is absolute
+  "parent_path", // an entry path escapes the folder with `..`
+  "escapes_folder", // an entry would land outside the folder
+  "duplicate_path", // the same path twice
+  "link_outside", // a symbolic link points outside the folder (`path`, `target`)
+  "hard_link", // a hard link
+  "special_entry", // a device file, FIFO or similar
+] as const;
+export type UploadUnsafeReason = (typeof uploadUnsafeReasons)[number];
+
+const issue = z.object({
+  in: openEnum(["params", "query", "body"]).optional(),
+  path: str.describe('Where in the request, as dotted keys; "" is the whole body.'),
+  message: str,
+  scope: str.optional().describe("For a scope that cannot be given."),
+});
+
+/** The shape of `detail` for each error code that has one. Codes not listed carry no detail. */
+export const errorDetailSchemas = {
+  missing_scope: z.object({ scope: openEnum(tokenScopes).describe("The scope the action needs.") }),
+  forbidden: z.object({
+    reason: openEnum(forbiddenReasons),
+    needs: openEnum(forbiddenNeeds).optional(),
+    scopes: z.array(str).optional().describe("For `elevated_scope`: the scopes that cannot be given."),
+  }),
+  not_found: z.object({
+    reason: openEnum(notFoundReasons),
+    uploadId: id.optional(),
+    missing: z.array(str).optional(),
+  }),
+  validation_failed: z.object({
+    reason: openEnum(validationReasons),
+    issues: z.array(issue).optional(),
+    field: str.optional(),
+    serverIp: str.optional(),
+  }),
+  conflict: z.object({
+    reason: openEnum(conflictReasons),
+    slug: str.optional(),
+    status: str.optional().describe("The deployment's status now."),
+    environment: str.optional(),
+    deploymentId: id.optional(),
+    liveDeploymentId: id.nullable().optional(),
+    targetDeploymentId: id.optional(),
+  }),
+  rate_limited: z.object({ retryAfterSeconds: z.number().int().positive() }),
+  upload_unsafe: z.object({
+    reason: openEnum(uploadUnsafeReasons),
+    path: str.optional(),
+    target: str.optional(),
+    maxEntries: z.number().int().optional(),
+    maxFileBytes: z.number().int().optional(),
+    maxTotalBytes: z.number().int().optional(),
+    cause: str.optional(),
+  }),
+  rollback_target_unusable: z.object({
+    reason: openEnum(rollbackReasons),
+    deploymentId: id.optional(),
+    status: str.optional(),
+    // For `did_not_start`: why the old version failed. `lastLines` is log output: empty, with `logsHidden` true, for a caller who may not read logs.
+    targetDeploymentId: id.optional(),
+    servingDeploymentId: id.nullable().optional(),
+    step: openEnum(deploymentStepNames).optional(),
+    kind: openEnum(diagnosisKinds).optional(),
+    failureReason: str.optional(),
+    nextAction: str.optional(),
+    command: str.nullable().optional(),
+    lastLines: z.array(str).optional(),
+    logsHidden: z.boolean().optional(),
+  }),
+  internal: z.object({ cause: str.optional().describe("A short code for what failed, for example a Docker error code. Never a message or a path.") }),
+} as const;
+
+export type ErrorDetailSchemas = typeof errorDetailSchemas;
+/** Codes whose `detail` is always sent: `apiError` requires it for them. */
+export const detailRequiredCodes = ["missing_scope", "forbidden", "validation_failed", "conflict", "rate_limited", "upload_unsafe", "rollback_target_unusable"] as const;
+
+/** What a client reads: the detail of a code, with open enums. */
+export type ErrorDetail<C extends keyof ErrorDetailSchemas> = z.output<ErrorDetailSchemas[C]>;
+/** What a server writes: the same shape, but every enumerated field is one of the listed values. */
+export type ErrorDetailInput<C extends keyof ErrorDetailSchemas> = { [K in keyof ErrorDetail<C>]: Strip<ErrorDetail<C>[K]> };
+type Same<A, B> = (<X>() => X extends A ? 1 : 2) extends <X>() => X extends B ? 1 : 2 ? true : false;
+/** Takes the "any other string" member out of an open enum, and leaves a plain string alone. */
+type Strip<T> = T extends string ? (Same<T, string> extends true ? T : string extends T ? never : T) : T;

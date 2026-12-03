@@ -328,7 +328,7 @@ console.log(r.status);`)).toBe("200");
     // A second deployment whose container dies before it answers: it fails at the health check, and the first still serves.
     const secondDeployment = startDeployment(appId, upload(cookie, await sourceArchive(crashes)));
     expect(await finished(secondDeployment)).toBe("failed");
-    expect(sql(`select failure->>'step' from deployment where id = '${secondDeployment}'`)).toBe("health check");
+    expect(sql(`select failure->>'step' from deployment where id = '${secondDeployment}'`)).toBe("health_check");
     expect(statusOf(firstDeployment)).toBe("live");
     expect(docker(["ps", "-aq", "--filter", `name=nd-${secondDeployment}`]).stdout.trim()).toBe(""); // its container is gone
     const still = viaCaddy("/", { host: appHost });

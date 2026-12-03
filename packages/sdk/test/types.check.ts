@@ -40,12 +40,17 @@ export async function checks() {
   void next;
   // @ts-expect-error not a deployment status
   await client.deploymentsList({ params: { project: "shop", app: "web" }, query: { status: "nope" } });
-  await client.health();
-  const events = client.deploymentLogStream({ params: { deploymentId: newId(idPrefixes.deployment) } });
+  await client.healthGet();
+  // A boolean query is a boolean for the caller (it is the text true or false on the wire).
+  await client.tokensList({ query: { everyone: true } });
+  // @ts-expect-error not text
+  await client.tokensList({ query: { everyone: "true" } });
+  const events = client.deploymentsLogsStream({ params: { deployment: newId(idPrefixes.deployment) } });
   for await (const e of events) {
-    assert<Equal<typeof e, StreamEvent<typeof import("@nomad-deploy/schema/routes/logs").deploymentLogStream>>>();
+    assert<Equal<typeof e, StreamEvent<typeof import("@nomad-deploy/schema/routes/logs").deploymentsLogsStream>>>();
     if (e.event === "log") { const line: string = e.data.line; void line; }
-    else { const reason: "finished" | "failed" | "cancelled" = e.data.reason; void reason; }
+    // `reason` is an open enum: the known values, or any other string.
+    else { const reason: string = e.data.reason; void reason; }
   }
 
   // @ts-expect-error there is no such operation

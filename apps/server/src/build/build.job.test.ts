@@ -76,7 +76,7 @@ const run = (s: Seeded, id: string, signal = new AbortController().signal) =>
 /** The row as the API would show it: it must satisfy the public entity. */
 function expectValidEntity(r: Awaited<ReturnType<typeof row>>) {
   const parsed = deploymentSchema.safeParse({
-    id: r.id, organisationId: r.organisationId, appId: r.appId, environmentId: r.environmentId, ref: r.ref, image: r.image,
+    id: r.id, organisationId: r.organisationId, appId: r.appId, environmentId: r.environmentId, environmentKind: "production", ref: r.ref, image: r.image,
     status: r.status, url: null, rolledBackFrom: null, steps: r.steps, failure: r.failure, createdBy: { type: "user", userId: r.actorUserId },
     createdAt: r.createdAt.toISOString(), startedAt: r.startedAt?.toISOString() ?? null, finishedAt: r.finishedAt?.toISOString() ?? null,
   });

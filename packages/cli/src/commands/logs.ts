@@ -39,7 +39,7 @@ export default function register(program: Command, ctx: Context): void {
       let recent: (query: { tail: number; since?: string }) => Promise<{ lines: LogLine[] }>;
       let open: (from: string | undefined, signal: AbortSignal) => AsyncIterable<LogEvent>;
       if (opts.deployment !== undefined) {
-        const params = { deploymentId: deploymentIdArg(opts.deployment, "--deployment") };
+        const params = { deployment: deploymentIdArg(opts.deployment, "--deployment") };
         if (appArg !== undefined) {
           // The form the help shows (`logs web --deployment dep_...`) names an app, so it has to be that app's deployment.
           const named = await resolveApp(ctx, appArg);
@@ -49,21 +49,21 @@ export default function register(program: Command, ctx: Context): void {
           ]);
           if (found.appId !== row.id) {
             throw usageError(
-              `Deployment ${params.deploymentId} does not belong to app ${row.slug}.`,
-              `Leave the app name out (\`${nd} logs --deployment ${params.deploymentId}\`), or name the app it belongs to. \`${nd} deployments list ${row.slug}\` shows the deployments of ${row.slug}.`,
-              { deploymentId: params.deploymentId, app: row.slug },
+              `Deployment ${params.deployment} does not belong to app ${row.slug}.`,
+              `Leave the app name out (\`${nd} logs --deployment ${params.deployment}\`), or name the app it belongs to. \`${nd} deployments list ${row.slug}\` shows the deployments of ${row.slug}.`,
+              { deploymentId: params.deployment, app: row.slug },
             );
           }
         }
         source = "build";
-        recent = (query) => client.deploymentLogs({ params, query, signal: ctx.signal });
-        open = (from, signal) => client.deploymentLogStream({ params, query: from ? { since: from } : {}, signal });
+        recent = (query) => client.deploymentsLogs({ params, query, signal: ctx.signal });
+        open = (from, signal) => client.deploymentsLogsStream({ params, query: from ? { since: from } : {}, signal });
       } else {
         const { project, app } = await resolveAppOrOnly(ctx, appArg);
         const params = { project, app };
         source = "runtime";
-        recent = (query) => client.runtimeLogs({ params, query, signal: ctx.signal });
-        open = (from, signal) => client.runtimeLogStream({ params, query: from ? { since: from } : {}, signal });
+        recent = (query) => client.appsLogs({ params, query, signal: ctx.signal });
+        open = (from, signal) => client.appsLogsStream({ params, query: from ? { since: from } : {}, signal });
       }
 
       if (!opts.follow) {

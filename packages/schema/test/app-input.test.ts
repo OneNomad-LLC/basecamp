@@ -1,0 +1,80 @@
+import { describe, expect, it } from "vitest";
+import { createAppInputSchema, updateAppInputSchema, appLimits, rootDirectoryProblem } from "@nomad-deploy/schema/entities/app";
+import { createProjectInputSchema } from "@nomad-deploy/schema/entities/project";
+
+// C17: what the API accepts for an app is what the server can honour.
+
+const create = (over: Record<string, unknown>) => createAppInputSchema.safeParse({ name: "web", ...over });
+const update = (over: Record<string, unknown>) => updateAppInputSchema.safeParse(over);
+const messages = (r: { success: boolean; error?: { issues: { message: string }[] } }) => (r.success ? [] : r.error!.issues.map((i) => i.message));
+
+describe("root directory", () => {
+  it.each([".", "apps/web", "./apps/web", "a b/c", "src"])("accepts %s", (dir) => {
+    expect(create({ buildSettings: { rootDirectory: dir } }).success).toBe(true);
+    expect(rootDirectoryProblem(dir)).toBeNull();
+  });
+
+  it.each([
+    ["..", ".."], ["../x", ".."], ["a/../b", ".."], ["a/..", ".."], ["/abs", "relative"], ["C:\\x", "relative"], ["C:/x", "relative"], ["a\\b", "backslash"], ["", "empty"], ["a\0b", "control"], ["x".repeat(300), "at most"],
+  ])("refuses %j with a reason that says why", (dir, word) => {
+    const r = create({ buildSettings: { rootDirectory: dir } });
+    expect(r.success).toBe(false);
+    expect(rootDirectoryProblem(dir)).toMatch(new RegExp(word, "i"));
+    expect(update({ buildSettings: { rootDirectory: dir } }).success).toBe(false);
+  });
+});
+
+describe("limits", () => {
+  it("bounds the memory and the CPU", () => {
+    expect(create({ memoryLimitMb: appLimits.memoryLimitMb.min }).success).toBe(true);
+    expect(create({ memoryLimitMb: appLimits.memoryLimitMb.min - 1 }).success).toBe(false);
+    expect(create({ memoryLimitMb: appLimits.memoryLimitMb.max }).success).toBe(true);
+    expect(create({ memoryLimitMb: appLimits.memoryLimitMb.max + 1 }).success).toBe(false);
+    expect(create({ memoryLimitMb: 512.5 }).success).toBe(false);
+    expect(create({ cpuLimit: appLimits.cpuLimit.min }).success).toBe(true);
+    expect(create({ cpuLimit: appLimits.cpuLimit.min / 2 }).success).toBe(false);
+    expect(create({ cpuLimit: appLimits.cpuLimit.max + 1 }).success).toBe(false);
+    expect(update({ memoryLimitMb: 99_999_999_999 }).success).toBe(false);
+    expect(create({ port: 0 }).success).toBe(false);
+    expect(create({ port: 65536 }).success).toBe(false);
+  });
+
+  it("limits the health path in length and form: it starts with / and holds no space or control character", () => {
+    expect(create({ healthCheckPath: "/" }).success).toBe(true);
+    expect(create({ healthCheckPath: "/health?ready=1" }).success).toBe(true);
+    for (const bad of ["health", "", "/a b", "/a\nb", "/a\0b", `/${"x".repeat(appLimits.healthCheckPathMaxLength)}`]) {
+      expect(create({ healthCheckPath: bad }).success, JSON.stringify(bad.slice(0, 20))).toBe(false);
+      expect(update({ healthCheckPath: bad }).success).toBe(false);
+    }
+  });
+
+  it("limits the length of each command and refuses a NUL byte", () => {
+    const long = "x".repeat(appLimits.commandMaxLength + 1);
+    for (const key of ["installCommand", "buildCommand", "startCommand"]) {
+      expect(create({ buildSettings: { [key]: "npm run build" } }).success).toBe(true);
+      expect(create({ buildSettings: { [key]: long } }).success, key).toBe(false);
+      expect(create({ buildSettings: { [key]: "a\0b" } }).success, key).toBe(false);
+      expect(update({ buildSettings: { [key]: long } }).success, key).toBe(false);
+    }
+  });
+});
+
+describe("names", () => {
+  it("are trimmed, and cannot be only spaces", () => {
+    expect(create({ name: "  web  " }).data?.name).toBe("web");
+    expect(update({ name: "\tapi " }).data?.name).toBe("api");
+    expect(create({ name: "   " }).success).toBe(false);
+    expect(createProjectInputSchema.parse({ name: " Shop " }).name).toBe("Shop");
+  });
+});
+
+describe("source", () => {
+  it("is upload: a github source is refused with a message that says it comes later", () => {
+    expect(create({}).data?.source).toEqual({ type: "upload" });
+    expect(create({ source: { type: "upload" } }).success).toBe(true);
+    const r = create({ source: { type: "github", repo: "acme/web" } });
+    expect(r.success).toBe(false);
+    expect(messages(r).join(" ")).toMatch(/later version/);
+    expect(messages(r).join(" ")).toContain("nd deploy");
+  });
+});

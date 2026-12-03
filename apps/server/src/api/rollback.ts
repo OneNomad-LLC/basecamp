@@ -1,18 +1,20 @@
 import { eq } from "drizzle-orm";
 import { routes } from "@nomad-deploy/schema/routes/registry";
+import { canReadLogs } from "../auth/authorize.ts";
 import { app } from "../db/schema.ts";
 import { deployContextFor } from "../deploy/deploy.job.ts";
 import { planRollback, rollBack, savedSettingsNote } from "../deploy/rollback.ts";
 import type { Registrar } from "../http/handle.ts";
 import { deploymentUrl } from "../projects/address.ts";
 import { findProjectAndApp } from "../projects/lookup.ts";
-import { toDeployment } from "./deployments.ts";
+import { environmentKinds, toDeployment } from "./deployments.ts";
 
 export default (handle: Registrar) => {
-  handle(routes.rollback, async (ctx) => {
+  handle(routes.appsRollback, async (ctx) => {
     const { db, config, clock } = ctx.deps;
     const found = await findProjectAndApp(db, ctx.principal!.organisationId, ctx.params.project, ctx.params.app);
     const principal = await ctx.authorize({ organisationId: found.app.organisationId, projectId: found.project.id });
+    const logs = await canReadLogs(db, principal, { organisationId: found.app.organisationId, projectId: found.project.id });
     const where = `${found.project.slug}/${found.app.slug}`;
 
     if (ctx.dryRun) {
@@ -33,9 +35,10 @@ export default (handle: Registrar) => {
       });
     }
 
-    const row = await rollBack(deployContextFor(ctx.deps), { principal, project: found.project, app: found.app, deploymentId: ctx.body.deploymentId, ip: ctx.ip, now: clock() });
+    const row = await rollBack(deployContextFor(ctx.deps), { principal, project: found.project, app: found.app, deploymentId: ctx.body.deploymentId, ip: ctx.ip, now: clock(), showLogs: logs });
     // The saved settings are read again: they may have changed while the rollback was running.
     const [saved] = await db.select().from(app).where(eq(app.id, found.app.id));
-    return { ...toDeployment(row, await deploymentUrl(db, config, row)), note: saved ? savedSettingsNote(row.configSnapshot, saved) : null };
+    const kind = (await environmentKinds(db, found.app.id)).get(row.environmentId) ?? "production";
+    return { ...toDeployment(row, { url: await deploymentUrl(db, config, row), logs, environmentKind: kind }), note: saved ? savedSettingsNote(row.configSnapshot, saved) : null };
   });
 };

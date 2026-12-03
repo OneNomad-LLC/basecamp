@@ -20,10 +20,10 @@ const call: typeof t.call = async (route, req) => {
   seen.push(res.body);
   return res;
 };
-const create = (as: Credentials, body: Record<string, unknown>, query: { dryRun?: string } = {}) =>
+const create = (as: Credentials, body: Record<string, unknown>, query: { dryRun?: boolean } = {}) =>
   call(routes.tokensCreate, { as, body: { name: "agent", ...body } as never, query });
-const revoke = (as: Credentials, tokenId: string, query: { dryRun?: string } = {}) =>
-  call(routes.tokensRevoke, { as, params: { tokenId } as never, query });
+const revoke = (as: Credentials, tokenId: string, query: { dryRun?: boolean } = {}) =>
+  call(routes.tokensRevoke, { as, params: { token: tokenId } as never, query });
 
 /** A person in the owner's organisation, with a role on each given project. */
 async function person(owner: SignedIn, memberships: [string, ProjectRole][] = []): Promise<SignedIn> {
@@ -125,14 +125,14 @@ describe("tokensCreate", () => {
 
   it("a dry run returns a plan and changes nothing", async () => {
     const owner = await t.signedInOwner();
-    const res = await create(owner, { scopes: ["deploy"] }, { dryRun: "true" });
+    const res = await create(owner, { scopes: ["deploy"] }, { dryRun: true });
     expect(res.statusCode).toBe(200);
     expect(dryRunPlanSchema.parse(res.json()).wouldDo.length).toBe(1);
     expect(res.body).not.toContain(brand.tokenPrefix);
     expect(await counts()).toEqual({ tokens: 0, audit: 0 });
     // A dry run is refused the same way a real request would be.
     const viewer = await person(owner);
-    expect((await create(viewer, { scopes: ["delete"] }, { dryRun: "true" })).statusCode).toBe(403);
+    expect((await create(viewer, { scopes: ["delete"] }, { dryRun: true })).statusCode).toBe(403);
   });
 });
 
@@ -167,14 +167,14 @@ describe("tokensList", () => {
     const elsewhere = await t.signedInOwner(); // another organisation: never in the list
     await create(elsewhere, { name: "foreign" });
 
-    const all = page.parse((await call(routes.tokensList, { as: owner, query: { everyone: "true" } as never })).json());
+    const all = page.parse((await call(routes.tokensList, { as: owner, query: { everyone: true } as never })).json());
     expect(all.items.map((i) => [i.name, i.owner.id])).toEqual([["theirs", other.userId], ["mine", owner.userId]]);
     expect(all.items.every((i) => /@/.test(i.owner.email))).toBe(true);
     // the owner's plain list is still only their own
     expect(page.parse((await call(routes.tokensList, { as: owner })).json()).items.map((i) => i.name)).toEqual(["mine"]);
     expect(page.parse((await call(routes.tokensList, { as: owner, query: { everyone: "false" } as never })).json()).items).toHaveLength(1);
 
-    const refused = await call(routes.tokensList, { as: other, query: { everyone: "true" } as never });
+    const refused = await call(routes.tokensList, { as: other, query: { everyone: true } as never });
     expect(refused.statusCode).toBe(403);
     expect(refused.json()).toMatchObject({ code: "forbidden", detail: { needs: "owner" }, hint: expect.stringContaining("everyone") });
   });
@@ -252,7 +252,7 @@ describe("tokensRevoke", () => {
     const owner = await t.signedInOwner();
     const made = tokenCreatedSchema.parse((await create(owner, {})).json());
     const before = await counts();
-    const res = await revoke(owner, made.id, { dryRun: "true" });
+    const res = await revoke(owner, made.id, { dryRun: true });
     expect(res.statusCode).toBe(200);
     dryRunPlanSchema.parse(res.json());
     expect(await counts()).toEqual(before);
@@ -279,9 +279,9 @@ describe("session-only", () => {
     const before = await counts();
     const results = [
       await call(routes.tokensCreate, { as: made, body: { name: "x" } as never }),
-      await call(routes.tokensCreate, { as: made, body: { name: "x" } as never, query: { dryRun: "true" } }),
+      await call(routes.tokensCreate, { as: made, body: { name: "x" } as never, query: { dryRun: true } }),
       await call(routes.tokensList, { as: made }),
-      await call(routes.tokensRevoke, { as: made, params: { tokenId: target.id } as never }),
+      await call(routes.tokensRevoke, { as: made, params: { token: target.id } as never }),
     ];
     for (const res of results) {
       expect(res.statusCode).toBe(403);
@@ -298,7 +298,7 @@ describe("session-only", () => {
     const made = tokenCreatedSchema.parse((await create(owner, {})).json());
     await call(routes.tokensList, { as: owner });
     await revoke(owner, made.id);
-    await create(owner, {}, { dryRun: "true" });
+    await create(owner, {}, { dryRun: true });
     const hashes = (await t.db.select().from(token)).map((r) => r.tokenHash);
     expect(hashes.length).toBeGreaterThan(0);
     for (const body of seen) for (const h of hashes) expect(body).not.toContain(h);

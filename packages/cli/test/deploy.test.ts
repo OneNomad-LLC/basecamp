@@ -35,11 +35,11 @@ const appOf = (name: string, over: Record<string, unknown> = {}) => ({
   source: { type: "upload" }, buildSettings: { builder: "auto", rootDirectory: ".", installCommand: null, buildCommand: null, startCommand: null },
   port: 3000, healthCheckPath: "/", cpuLimit: 1, memoryLimitMb: 512, url: null, createdAt: stamp, ...over,
 });
-const stepsOf = (state: "pending" | "done" | "failed") => ["build", "start container", "health check", "switch traffic"].map((name) => ({
+const stepsOf = (state: "pending" | "done" | "failed") => ["build", "start_container", "health_check", "switch_traffic"].map((name) => ({
   name, status: state === "done" ? "succeeded" : state === "failed" ? (name === "build" ? "failed" : "skipped") : "pending", startedAt: null, finishedAt: null,
 }));
 const depOf = (appId: string, id: string, status: string, over: Record<string, unknown> = {}) => ({
-  id, organisationId: org, appId, environmentId: newId(idPrefixes.environment), ref: newId(idPrefixes.sourceUpload), image: null, status,
+  id, organisationId: org, appId, environmentId: newId(idPrefixes.environment), environmentKind: "production", ref: newId(idPrefixes.sourceUpload), image: null, status,
   url: status === "live" ? URL_OF : null, rolledBackFrom: null, steps: stepsOf(status === "live" ? "done" : status === "failed" ? "failed" : "pending"), failure: null,
   createdBy: { type: "token", tokenId: newId(idPrefixes.token), userId: newId(idPrefixes.user) }, createdAt: stamp, startedAt: null, finishedAt: null, ...over,
 });
@@ -325,9 +325,9 @@ describe("a good deploy", () => {
 describe("a deploy that does not end well", () => {
   const SERVING = newId(idPrefixes.deployment);
   const failure = (over: Record<string, unknown> = {}) => ({
-    step: "health check", kind: "wrong_port", reason: "The app did not answer on port 3000 within 60 seconds.", lastLines: ["Example app listening on port 8080", "second line"],
+    step: "health_check", kind: "wrong_port", reason: "The app did not answer on port 3000 within 60 seconds.", lastLines: ["Example app listening on port 8080", "second line"],
     nextAction: "The app listens on 8080 but is set to 3000. Run `nd apps set web --port 8080 && nd deploy --prod`.", command: "nd apps set web --port 8080 && nd deploy --prod",
-    servingDeploymentId: SERVING, ...over,
+    servingDeploymentId: SERVING, logsHidden: false, ...over,
   });
   const failing = (f: Record<string, unknown>, status = "failed") => ({
     stream: ({ send }: { send: (e: string, d: unknown) => void }) => {
@@ -342,7 +342,7 @@ describe("a deploy that does not end well", () => {
     const w = await world(failing(failure()));
     const r = await w.cli(["deploy", site()]);
     expect(r.code).toBe(exitCodes.operationFailed);
-    expect(r.stderr).toMatch(/failed at the "health check" step: The app did not answer on port 3000/);
+    expect(r.stderr).toMatch(/failed at the "health_check" step: The app did not answer on port 3000/);
     expect(r.stderr).toMatch(/Example app listening on port 8080/);
     expect(r.stderr).toContain(`Production is unaffected: deployment ${SERVING} is still serving`);
     expect(r.stderr).toMatch(/next:\s+The app listens on 8080/);
@@ -367,7 +367,7 @@ describe("a deploy that does not end well", () => {
   });
 
   it("prints a real diagnosis from the server's own diagnose, command included", async () => {
-    const d = diagnose({ step: "health check", deploymentId: newId(idPrefixes.deployment), appSlug: "web", port: 3000, memoryLimitMb: 512, lastLines: ["x"], liveDeploymentId: newId(idPrefixes.deployment), container: { exited: false, exitCode: null, oomKilled: false }, check: { port: 3000, path: "/", saw: "refused" } });
+    const d = diagnose({ step: "health_check", deploymentId: newId(idPrefixes.deployment), appSlug: "web", port: 3000, memoryLimitMb: 512, lastLines: ["x"], liveDeploymentId: newId(idPrefixes.deployment), container: { exited: false, exitCode: null, oomKilled: false }, check: { port: 3000, path: "/", saw: "refused" } });
     const w = await world(failing(d));
     const r = await w.cli(["deploy", site()]);
     expect(r.code).toBe(7);
@@ -480,7 +480,7 @@ describe("a deploy that does not end well", () => {
   });
 
   it("a token that cannot read logs: exit 4, and the deployment that was created is named as not cancelled", async () => {
-    const w = await world({ stream: ({ res }) => { res.writeHead(403, { "content-type": "application/json" }); res.end(JSON.stringify(apiError("missing_scope"))); return false; } });
+    const w = await world({ stream: ({ res }) => { res.writeHead(403, { "content-type": "application/json" }); res.end(JSON.stringify(apiError("missing_scope", { scope: "deploy" }))); return false; } });
     const r = await w.cli(["deploy", site()]);
     expect(r.code).toBe(exitCodes.forbidden);
     expect(r.stderr).toMatch(/Deployment dep_\w+ was created and is NOT cancelled, but following it failed/);
@@ -679,7 +679,7 @@ describe("arguments", () => {
   });
 
   it("accepts the exact commands the product prints: the diagnosis's and the one `apps create` prints", async () => {
-    const d = diagnose({ step: "health check", deploymentId: "dep_new", appSlug: "web", port: 3000, memoryLimitMb: 512, lastLines: [], liveDeploymentId: "dep_old", cancelled: true, cancelledBy: "ann" });
+    const d = diagnose({ step: "health_check", deploymentId: "dep_new", appSlug: "web", port: 3000, memoryLimitMb: 512, lastLines: [], liveDeploymentId: "dep_old", cancelled: true, cancelledBy: "ann" });
     expect(d.command).toBe(`${nd} deploy --prod`);
     const w = await world({ stream: goodRun });
     const dir = site();

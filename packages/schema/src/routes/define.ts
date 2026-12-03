@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { errorCodes, type ErrorCode } from "../errors.ts";
+import { idSchema } from "../entities/common.ts";
+import type { IdPrefix } from "../ids.ts";
 import type { TokenScope } from "../entities/token.ts";
 
 // The contract's building block. A route is plain data: the server registers it, the SDK calls it,
@@ -10,17 +12,20 @@ export type HttpMethod = "GET" | "POST" | "PATCH" | "DELETE";
 // Who may call a route.
 //  public         nobody needs to be signed in
 //  session        a signed-in person only; tokens are refused (missing_scope is not the right error: use forbidden)
+//  token          a token only, any token, whatever its scopes or projects: a route that acts on the calling token itself; a browser session is refused
 //  scope          a session, or a token carrying this scope
 //  authenticated  a session or any valid token; reads only, row-level access still applies
 export type RouteAccess =
   | { kind: "public" }
   | { kind: "session" }
+  | { kind: "token" }
   | { kind: "scope"; scope: TokenScope }
   | { kind: "authenticated" };
 
 export const access = {
   public: { kind: "public" } as RouteAccess,
   session: { kind: "session" } as RouteAccess,
+  token: { kind: "token" } as RouteAccess,
   authenticated: { kind: "authenticated" } as RouteAccess,
   scope: (scope: TokenScope): RouteAccess => ({ kind: "scope", scope }),
 };
@@ -30,30 +35,43 @@ type EmptyObject = typeof emptyObject;
 
 // `?dryRun=true` on every state-changing route (F20). The server answers 200 with a dryRunPlanSchema
 // body and changes nothing. Built into defineRoute so no route can forget or reinvent it.
-export const dryRunQueryShape = { dryRun: z.stringbool().optional().meta({ type: "boolean", description: "Say what would happen and change nothing." }) };
+/**
+ * A boolean in a query string. A caller passes a real boolean (`z.input` is `boolean`, so the SDK's types say so); on the wire it is the text
+ * `true` or `false`, and that is what the server parses. Anything else is a validation error.
+ */
+export const queryBoolean = (description: string): z.ZodType<boolean, boolean> =>
+  z
+    .preprocess((v) => (v === "true" ? true : v === "false" ? false : v), z.boolean())
+    .meta({ type: "boolean", description }) as unknown as z.ZodType<boolean, boolean>;
+
+export const dryRunQueryShape = { dryRun: queryBoolean("Say what would happen and change nothing.").optional() };
 
 export const dryRunActionSchema = z.object({
   action: z.string().describe("What would be done, for example `create app` or `start container`."),
   target: z.string().describe("What it would be done to: a name, id or path."),
   detail: z.record(z.string(), z.json()).meta({ type: "object", additionalProperties: true }).optional(),
-});
+}).meta({ id: "DryRunAction" });
 export const dryRunPlanSchema = z.object({
   dryRun: z.literal(true),
   summary: z.string(),
   wouldDo: z.array(dryRunActionSchema),
   warnings: z.array(z.string()),
-});
+}).meta({ id: "DryRunPlan", description: "What a request with `?dryRun=true` answers with, status 200, instead of doing anything. `dryRun` is always true: no normal answer has it." });
 export type DryRunPlan = z.infer<typeof dryRunPlanSchema>;
 
 // Lists share one paging shape. Pass nextCursor back as `cursor` to get the next page; null means the end.
 export const pageQueryShape = {
-  limit: z.coerce.number().int().min(1).max(100).default(50),
-  cursor: z.string().min(1).optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(50).describe("How many items to return, 1 to 100."),
+  cursor: z.string().min(1).optional().describe("Opaque. Pass the previous page's `nextCursor` to get the next page; leave it out for the first."),
 };
-export const pageOf = <T extends z.ZodType>(item: T) =>
-  z.object({ items: z.array(item), nextCursor: z.string().nullable() });
+/** A page of items, newest first. `name` is the component's name in the OpenAPI document (for example `ProjectPage`). */
+export const pageOf = <T extends z.ZodType>(item: T, name?: string) => {
+  const page = z.object({ items: z.array(item), nextCursor: z.string().nullable().describe("Pass it as `cursor` to get the next page; null means this was the last.") });
+  return name ? page.meta({ id: name }) : page;
+};
 
-export const deletedSchema = z.object({ id: z.string(), deleted: z.literal(true) });
+/** What a delete answers: the id of what was deleted, typed by its prefix. */
+export const deleted = <P extends IdPrefix>(prefix: P, name: string) => z.object({ id: idSchema(prefix), deleted: z.literal(true) }).meta({ id: name });
 
 export const methodsThatChangeState = ["POST", "PATCH", "DELETE"] as const;
 
@@ -153,7 +171,9 @@ export function defineRoute<
     errors.add("session_expired");
   }
   if (spec.access.kind === "scope") errors.add("missing_scope");
-  if (spec.access.kind === "session") errors.add("forbidden");
+  // forbidden can come from a role, from a token that is not allowed here, and (on any request that carries a cookie and changes
+  // something) from the cross-site check: so every route that needs a sign-in or changes state declares it. Sign-in has it too (two-factor).
+  if (spec.access.kind !== "public" || stateChanging) errors.add("forbidden");
   if (spec.params || spec.body || spec.query || spec.upload) errors.add("validation_failed");
   if (spec.params && spec.access.kind !== "public") errors.add("not_found");
   if (spec.access.kind === "public" && stateChanging) errors.add("rate_limited");

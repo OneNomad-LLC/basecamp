@@ -132,7 +132,7 @@ async function seedHistoric(s: Seeded, image: string | null, status: "superseded
   const at = new Date();
   await t.db.insert(deployment).values({
     id, organisationId: s.orgId, appId: opts.appId ?? s.appId, environmentId: opts.envId ?? s.envId, ref: `ref-${id.slice(-6)}`, image, status,
-    steps: deploymentStepNames.map((name) => ({ name, status: name === "switch traffic" && !(opts.wentLive ?? status === "superseded") ? ("skipped" as const) : ("succeeded" as const), startedAt: at.toISOString(), finishedAt: at.toISOString() })),
+    steps: deploymentStepNames.map((name) => ({ name, status: name === "switch_traffic" && !(opts.wentLive ?? status === "superseded") ? ("skipped" as const) : ("succeeded" as const), startedAt: at.toISOString(), finishedAt: at.toISOString() })),
     configSnapshot: { port: 3000, healthCheckPath: "/", cpuLimit: 0.5, memoryLimitMb: 64, buildSettings: {} },
     actorType: "user", actorUserId: s.userId, startedAt: at, finishedAt: at,
   });
@@ -147,8 +147,8 @@ const containersOf = (id: string, appId: string) => listContainers({ appId, depl
 const isClosed = (id: string) => existsSync(join(t.deps.config.dataDir, "logs", `${id}.closed`));
 const auditOf = (action: string) => t.db.select().from(auditEvent).where(eq(auditEvent.action, action));
 
-const rollbackReq = (s: Seeded, body: { deploymentId?: string } = {}, as: Credentials = s.owner, query?: { dryRun: "true" }) =>
-  t.call(routes.rollback, { as, params: { project: "proj", app: s.slug }, body: body as never, ...(query ? { query } : {}) });
+const rollbackReq = (s: Seeded, body: { deploymentId?: string } = {}, as: Credentials = s.owner, query?: { dryRun: true }) =>
+  t.call(routes.appsRollback, { as, params: { project: "proj", app: s.slug }, body: body as never, ...(query ? { query } : {}) });
 
 // fetch cannot set the Host header, and the proxy routes on it.
 const get = (hostname: string) =>
@@ -290,7 +290,7 @@ describe("rolling back", () => {
     expect(body.id).not.toBe(v1);
     expect(body).toMatchObject({ status: "live", ref: before.ref, image: before.image, appId: s.appId, environmentId: s.envId, createdBy: { type: "user", userId: s.userId } });
     expect(body.url).toBe(urlFor(t.deps.config, host)); // the live address, as every deployment response carries it
-    expect(body.steps.map((x) => [x.name, x.status])).toEqual([["build", "skipped"], ["start container", "succeeded"], ["health check", "succeeded"], ["switch traffic", "succeeded"]]);
+    expect(body.steps.map((x) => [x.name, x.status])).toEqual([["build", "skipped"], ["start_container", "succeeded"], ["health_check", "succeeded"], ["switch_traffic", "succeeded"]]);
     expect(body.failure).toBeNull();
     expect(await liveIds(s.envId)).toEqual([body.id]);
     expect(await answer(host, "A")).toMatchObject({ status: 200, body: "A" });
@@ -334,7 +334,7 @@ describe("rolling back", () => {
 
     // The app's saved settings move on after v1 was deployed: the rollback answers with a note that names the difference.
     await t.db.update(app).set({ memoryLimitMb: 640 }).where(eq(app.id, s.appId));
-    const res = await t.call(routes.rollback, { as: token, params: { project: s.projectId, app: s.slug }, body: { deploymentId: v1 as never } });
+    const res = await t.call(routes.appsRollback, { as: token, params: { project: s.projectId, app: s.slug }, body: { deploymentId: v1 as never } });
     expect(res.statusCode, res.body).toBe(200);
     expect((res.json() as { note: string }).note).toMatch(/memoryLimitMb \d+ \(saved: 640\)/);
     expect((res.json() as { note: string }).note).not.toContain("port ");
@@ -402,7 +402,7 @@ describe("rolling back", () => {
     const r = await row(created.row.id);
     expect(r.status).toBe("superseded");
     expect(r.failure).toBeNull();
-    expect(r.steps.find((x) => x.name === "switch traffic")!.status).toBe("skipped");
+    expect(r.steps.find((x) => x.name === "switch_traffic")!.status).toBe("skipped");
     expect(await liveIds(s.envId)).toEqual([newer]);
     expect((await row(v1)).status).toBe("superseded");
     expect(await answer(host, "A")).toMatchObject({ body: "A" });
@@ -427,7 +427,7 @@ describe("when the old image will not start", () => {
     const err = res.json() as { code: string; message: string; hint: string; detail: Record<string, unknown> };
     expect(err.code).toBe("rollback_target_unusable");
     expect(err.message).toContain(`traffic stays where it was (deployment ${good})`);
-    expect(err.detail).toMatchObject({ reason: "did_not_start", targetDeploymentId: bad, servingDeploymentId: good, kind: "exited_early", step: "health check" });
+    expect(err.detail).toMatchObject({ reason: "did_not_start", targetDeploymentId: bad, servingDeploymentId: good, kind: "exited_early", step: "health_check" });
     expect(String(err.detail.failureReason)).toContain("exited with code 3");
     expect(err.hint).toBe(err.detail.nextAction);
     expect(err.detail.lastLines).toEqual(expect.arrayContaining([expect.stringContaining("cannot read config file")]));
@@ -444,7 +444,7 @@ describe("when the old image will not start", () => {
     // The failed attempt is its own row with the whole diagnosis; the target's row is untouched.
     const failed = (await rowsOf(s.envId)).find((r) => r.id !== bad && r.id !== good)!;
     expect(failed.status).toBe("failed");
-    expect(failed.failure).toMatchObject({ kind: "exited_early", step: "health check", servingDeploymentId: good });
+    expect(failed.failure).toMatchObject({ kind: "exited_early", step: "health_check", servingDeploymentId: good });
     expect(failed.steps.map((x) => x.status)).toEqual(["skipped", "succeeded", "failed", "skipped"]);
     expect((await row(bad)).status).toBe("superseded");
     expect(await containersOf(failed.id, s.appId)).toHaveLength(0);
@@ -545,7 +545,7 @@ describe("dry run", () => {
     const { s, v1, v2, host } = await aThenB();
     const slow = await seedStarting(s, await tagOf("b"));
     const rowsBefore = await rowsOf(s.envId);
-    const res = await rollbackReq(s, {}, s.owner, { dryRun: "true" });
+    const res = await rollbackReq(s, {}, s.owner, { dryRun: true });
     expect(res.statusCode, res.body).toBe(200);
     const plan = res.json() as { summary: string; wouldDo: { action: string; target: string; detail?: Record<string, unknown> }[]; warnings: string[] };
     const target = await row(v1);
@@ -563,7 +563,7 @@ describe("dry run", () => {
     expect(await answer(host, "B")).toMatchObject({ body: "B" });
 
     // A dry run is refused for the same reasons as the real thing.
-    const refused = await rollbackReq(s, { deploymentId: v2 }, s.owner, { dryRun: "true" });
+    const refused = await rollbackReq(s, { deploymentId: v2 }, s.owner, { dryRun: true });
     expect(refused.statusCode).toBe(409);
   }, 120_000);
 });
@@ -580,7 +580,7 @@ describe("permissions", () => {
     const rowsBefore = (await rowsOf(s.envId)).length;
 
     expect((await rollbackReq(s, {}, viewer)).statusCode).toBe(403);
-    expect((await rollbackReq(s, {}, viewer, { dryRun: "true" })).statusCode).toBe(403); // no plan for someone who may not act
+    expect((await rollbackReq(s, {}, viewer, { dryRun: true })).statusCode).toBe(403); // no plan for someone who may not act
     const scope = await rollbackReq(s, {}, noScope);
     expect(scope.statusCode).toBe(403);
     expect((scope.json() as { code: string }).code).toBe("missing_scope");

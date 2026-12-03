@@ -20,7 +20,7 @@ export const isUniqueViolation = (e: unknown): boolean => {
 };
 
 export const slugConflict = (what: "project" | "app", slug: string) =>
-  new ApiException(apiError("conflict", { slug }, {
+  new ApiException(apiError("conflict", { reason: "slug_taken", slug }, {
     message: `A ${what} with the slug "${slug}" already exists.`,
     hint: `Pick a different ${what === "app" ? "name" : "name or slug"} and try again.`,
   }));

@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { idPrefixes } from "../ids.ts";
+import { openEnum } from "../open-enum.ts";
+import { environmentKinds } from "./environment.ts";
 import { actorSchema } from "./actor.ts";
 import { idSchema, timestamp } from "./common.ts";
 
@@ -16,16 +18,20 @@ export const deploymentStatuses = [
 export const deploymentStatusSchema = z.enum(deploymentStatuses);
 export type DeploymentStatus = z.infer<typeof deploymentStatusSchema>;
 
-export const deploymentStepNames = ["build", "start container", "health check", "switch traffic"] as const;
+export const deploymentStepNames = ["build", "start_container", "health_check", "switch_traffic"] as const;
 export const deploymentStepNameSchema = z.enum(deploymentStepNames);
 export type DeploymentStepName = z.infer<typeof deploymentStepNameSchema>;
 
+/** Strict, for requests and for code that switches on a step. Responses carry `openEnum(deploymentStepStatuses)`: a newer server may add one. */
+export const deploymentStepStatuses = ["pending", "running", "succeeded", "failed", "skipped"] as const;
+export type DeploymentStepStatus = (typeof deploymentStepStatuses)[number];
+
 export const deploymentStepSchema = z.object({
-  name: deploymentStepNameSchema,
-  status: z.enum(["pending", "running", "succeeded", "failed", "skipped"]),
+  name: openEnum(deploymentStepNames),
+  status: openEnum(deploymentStepStatuses),
   startedAt: timestamp.nullable(),
   finishedAt: timestamp.nullable(),
-});
+}).meta({ id: "DeploymentStep" });
 export type DeploymentStep = z.infer<typeof deploymentStepSchema>;
 
 // A stable name for why a deployment failed, for programs to branch on. The words in `reason` can change; these do not.
@@ -69,26 +75,42 @@ export type DiagnosisKind = z.infer<typeof diagnosisKindSchema>;
 // What an agent needs to diagnose a failed deploy (F13). `kind`, `command` and `servingDeploymentId` default when
 // absent, because failures stored before they existed (a server upgraded in place) lack them.
 export const deploymentFailureSchema = z.object({
-  step: deploymentStepNameSchema,
-  kind: diagnosisKindSchema.default("unrecognised"),
+  step: openEnum(deploymentStepNames),
+  kind: openEnum(diagnosisKinds).default("unrecognised"),
   reason: z.string(),
-  lastLines: z.array(z.string()),
+  lastLines: z.array(z.string()).describe("The last lines of the failing step's log. Log content: empty (and `logsHidden` true) unless the caller may read logs: a member of the project, or a token with `logs:read`."),
   nextAction: z.string(),
   /** One command that fixes it, when a single command would; null otherwise. */
   command: z.string().min(1).nullable().default(null),
   /** The deployment still serving traffic that this failure left untouched; null if none (or not recorded). */
   servingDeploymentId: idSchema(idPrefixes.deployment).nullable().default(null),
-});
+  /**
+   * True when the caller may not read this deployment's logs (a token without `logs:read`), so `lastLines` is empty and `reason` has the quoted log line
+   * left out. False means `lastLines` is the whole tail: an empty one then means there were no lines.
+   */
+  logsHidden: z.boolean().default(false),
+}).meta({ id: "DeploymentFailure" });
 export type DeploymentFailure = z.infer<typeof deploymentFailureSchema>;
+
+/** What the server itself writes and stores: every enumerated field is one of the known values (clients must not assume that of what they read). */
+export type StoredStep = Omit<DeploymentStep, "name" | "status"> & { name: DeploymentStepName; status: DeploymentStepStatus };
+export type StoredFailure = Omit<DeploymentFailure, "step" | "kind" | "logsHidden"> & {
+  step: DeploymentStepName;
+  kind: DiagnosisKind;
+  /** `reason` with every quoted log line left out, for a caller who may not read logs. Stored beside it; never sent as a field. */
+  reasonWithoutLog?: string;
+};
 
 export const deploymentSchema = z.object({
   id: idSchema(idPrefixes.deployment),
   organisationId: idSchema(idPrefixes.organisation),
   appId: idSchema(idPrefixes.app),
   environmentId: idSchema(idPrefixes.environment),
+  /** What kind of environment this deployed to, so a client need not look the id up. Only `production` exists in this version. */
+  environmentKind: openEnum(environmentKinds),
   ref: z.string().min(1), // commit SHA or upload reference
   image: z.string().nullable(), // set once the build produces one
-  status: deploymentStatusSchema,
+  status: openEnum(deploymentStatuses),
   // Where the app answers: a full URL, set while this deployment is live and null otherwise. Fetch it as it is.
   url: z.url().nullable(),
   // The deployment whose image this one reuses, when it is a rollback; null for one that was built.
@@ -99,7 +121,7 @@ export const deploymentSchema = z.object({
   createdAt: timestamp,
   startedAt: timestamp.nullable(),
   finishedAt: timestamp.nullable(),
-});
+}).meta({ id: "Deployment" });
 export type Deployment = z.infer<typeof deploymentSchema>;
 
 // What a rollback answers: the deployment now live, and a sentence for the one thing that surprises (the same pattern
@@ -107,5 +129,5 @@ export type Deployment = z.infer<typeof deploymentSchema>;
 export const rolledBackDeploymentSchema = deploymentSchema.extend({
   /** Set when the app's saved settings differ from the ones the rolled-back version runs with; null otherwise. */
   note: z.string().nullable(),
-});
+}).meta({ id: "RolledBackDeployment" });
 export type RolledBackDeployment = z.infer<typeof rolledBackDeploymentSchema>;

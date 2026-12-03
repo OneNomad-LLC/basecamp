@@ -6,7 +6,7 @@ import { logError } from "../logger.ts";
 export type Issue = { in: "params" | "query" | "body"; path: string; message: string };
 
 export const validationFailed = (issues: Issue[]): ApiException =>
-  new ApiException(apiError("validation_failed", { issues }));
+  new ApiException(apiError("validation_failed", { reason: "invalid_request", issues }));
 
 export const issuesOf = (where: Issue["in"], e: ZodError): Issue[] =>
   e.issues.map((i) => ({ in: where, path: i.path.join("."), message: i.message }));

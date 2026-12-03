@@ -6,7 +6,7 @@ import type { LogLine } from "@nomad-deploy/schema/routes/logs";
 import { MAX_LINE_CHARS } from "../docker/lines.ts";
 import { type LogEntry as DockerLogEntry, streamLogs } from "../docker/logs.ts";
 
-export type LogStep = "build" | "start container" | "health check" | "switch traffic" | "runtime";
+export type LogStep = "build" | "start_container" | "health_check" | "switch_traffic" | "runtime";
 
 /** One stored line. `timestamp` is ISO 8601 UTC. `text` is the line without its newline. */
 export interface LogRecord {
@@ -74,7 +74,7 @@ const states = new Map<string, FileState>();
 function paths(target: LogTarget): { dir: string; file: string; marker: string; removed: string } {
   if (!isId(target.deploymentId, idPrefixes.deployment)) {
     throw new ApiException(
-      apiError("validation_failed", { field: "deploymentId" }, { message: "That is not a deployment id.", hint: "Use an id that starts with dep_." }),
+      apiError("validation_failed", { reason: "bad_id", field: "deploymentId" }, { message: "That is not a deployment id.", hint: "Use an id that starts with dep_." }),
     );
   }
   const dir = join(target.dataDir, "logs");

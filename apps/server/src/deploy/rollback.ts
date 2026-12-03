@@ -3,6 +3,7 @@ import { and, desc, eq } from "drizzle-orm";
 import { brand } from "@nomad-deploy/schema/brand";
 import { buildSettingsSchema } from "@nomad-deploy/schema/entities/app";
 import { deploymentStepNames } from "@nomad-deploy/schema/entities/deployment";
+import type { ErrorDetailInput, RollbackReason } from "@nomad-deploy/schema/error-details";
 import { ApiException, apiError } from "@nomad-deploy/schema/errors";
 import { idPrefixes, newId } from "@nomad-deploy/schema/ids";
 import { routeAuditAction, recordAudit } from "../audit.ts";
@@ -14,6 +15,7 @@ import { inspectImage } from "../docker/images.ts";
 import { appendLog, type LogTarget } from "../logs/store.ts";
 import type { AppRow, ProjectRow } from "../projects/lookup.ts";
 import { runDeploy, type DeployContext } from "./deploy.job.ts";
+import { failureView } from "./failure-view.ts";
 import { byWentLive, wasLive } from "./retention.ts";
 import { isInProgress } from "./statuses.ts";
 
@@ -58,7 +60,7 @@ export const rollbacksInFlight = new Set<Promise<void>>();
 
 // ---- choosing the target -----------------------------------------------------------------------------------------
 
-const unusable = (reason: string, message: string, hint: string, extra: Record<string, string | null> = {}) =>
+const unusable = (reason: RollbackReason, message: string, hint: string, extra: Omit<ErrorDetailInput<"rollback_target_unusable">, "reason"> = {}) =>
   new ApiException(apiError("rollback_target_unusable", { reason, ...extra }, { message, hint }));
 const SEE_LIST = `Pick one from \`${nd} deployments list\`: only a deployment that went live and still has its image can be rolled back to. Traffic stays on the current version.`;
 
@@ -105,7 +107,7 @@ export async function chooseTarget(db: DbOrTx, theApp: AppRow, deploymentId: str
   const rows = await db.select().from(deployment).where(eq(deployment.environmentId, env.id)).orderBy(desc(deployment.createdAt));
   const current = rows.find((r) => r.status === "live") ?? null;
   const inProgress = rows.filter((r) => isInProgress(r.status)).map((r) => r.id);
-  const already = (r: DeploymentRow) => new ApiException(apiError("conflict", { deploymentId: r.id, liveDeploymentId: current?.id ?? null }, {
+  const already = (r: DeploymentRow) => new ApiException(apiError("conflict", { reason: r.id === current?.id ? "already_live" : "same_image", deploymentId: r.id, liveDeploymentId: current?.id ?? null }, {
     message: r.id === current?.id ? `Deployment ${r.id} is the one live now.` : `The version live now (deployment ${current?.id}) already runs deployment ${r.id}'s image.`,
     hint: `There is nothing to roll back to. To go to an earlier version, pick another deployment from \`${nd} deployments list\`, or leave the deployment out to use the one that was live before this.`,
   }));
@@ -147,10 +149,12 @@ export interface RollbackRequest {
   deploymentId?: string;
   ip: string;
   now: Date;
+  /** Whether the caller may read logs: if not, the failure that is reported has no log tail and no quoted log line (failure-view.ts). */
+  showLogs: boolean;
 }
 
 /** Creates the rollback row (`starting`, image and snapshot of the target, build skipped) and its audit event. Does not start it. */
-export async function createRollbackRow(db: Db, req: RollbackRequest): Promise<{ row: DeploymentRow; choice: RollbackChoice }> {
+export async function createRollbackRow(db: Db, req: Omit<RollbackRequest, "showLogs">): Promise<{ row: DeploymentRow; choice: RollbackChoice }> {
   const { principal, app: theApp, project: proj } = req;
   return await db.transaction(async (tx) => {
     // The same lock the traffic switch and image retention take: what is checked here is still true when the row exists.
@@ -174,7 +178,7 @@ export async function createRollbackRow(db: Db, req: RollbackRequest): Promise<{
       createdAt: req.now, startedAt: req.now,
     }).returning();
     await recordAudit(tx, {
-      by: principal, action: routeAuditAction.rollback, target: { type: "deployment", id: row!.id },
+      by: principal, action: routeAuditAction.appsRollback, target: { type: "deployment", id: row!.id },
       organisationId: theApp.organisationId, projectId: proj.id, ip: req.ip,
       detail: { fromDeploymentId: current?.id ?? null, toDeploymentId: target.id, ref: target.ref, startedAt: at },
     });
@@ -202,7 +206,7 @@ export async function waitForEnd(db: DbOrTx, id: string, waitMs: number): Promis
 export async function rollBack(ctx: RollbackContext, req: RollbackRequest): Promise<DeploymentRow> {
   const { row, choice } = await createRollbackRow(ctx.db, req);
   const target: LogTarget = { dataDir: ctx.dataDir, deploymentId: row.id };
-  const line = (step: "build" | "start container", text: string) => appendLog(target, { stream: "system", step, text }).catch(() => undefined);
+  const line = (step: "build" | "start_container", text: string) => appendLog(target, { stream: "system", step, text }).catch(() => undefined);
   await line("build", `Rolled back to deployment ${choice.target.id} (${row.ref})${choice.current ? ` from deployment ${choice.current.id}` : ""}, by ${req.principal.kind === "token" ? `token ${req.principal.tokenId}` : `user ${req.principal.userId}`}. Nothing is built: this reuses the image ${row.image}.`);
 
   const run = runDeploy(ctx, { payload: { deploymentId: row.id } }, new AbortController().signal)
@@ -215,21 +219,22 @@ export async function rollBack(ctx: RollbackContext, req: RollbackRequest): Prom
   if (end.status === "live") return end;
   if (end.status === "failed" && end.failure) {
     const f = end.failure; // written by this version's diagnose, so kind and command are present
+    const view = failureView(f, req.showLogs);
     throw new ApiException(apiError("rollback_target_unusable", {
       reason: "did_not_start", deploymentId: end.id, targetDeploymentId: choice.target.id, servingDeploymentId: serving,
-      step: f.step, failureReason: f.reason, nextAction: f.nextAction, kind: f.kind, command: f.command, lastLines: f.lastLines,
+      step: f.step, failureReason: view.reason, nextAction: f.nextAction, kind: f.kind, command: f.command, lastLines: view.lastLines, logsHidden: view.logsHidden,
     }, {
-      message: `Deployment ${choice.target.id} did not start healthy, so traffic stays where it was${serving ? ` (deployment ${serving})` : ""}. ${f.reason}`,
+      message: `Deployment ${choice.target.id} did not start healthy, so traffic stays where it was${serving ? ` (deployment ${serving})` : ""}. ${view.reason}`,
       hint: f.nextAction,
     }));
   }
   if (!ended) {
-    throw new ApiException(apiError("conflict", { deploymentId: end.id, status: end.status, targetDeploymentId: choice.target.id }, {
+    throw new ApiException(apiError("conflict", { reason: "rollback_running", deploymentId: end.id, status: end.status, targetDeploymentId: choice.target.id }, {
       message: `The rollback is still running (deployment ${end.id} is ${end.status}) after ${Math.round((ctx.waitMs ?? ROLLBACK_WAIT_MS) / 1000)} seconds.`,
       hint: `It carries on by itself and ends live or failed. Check it with \`${nd} deployments get ${end.id}\`; traffic stays on the current version until it is live. Do not start another rollback meanwhile.`,
     }));
   }
-  throw new ApiException(apiError("conflict", { deploymentId: end.id, status: end.status, targetDeploymentId: choice.target.id }, {
+  throw new ApiException(apiError("conflict", { reason: "rollback_not_switched", deploymentId: end.id, status: end.status, targetDeploymentId: choice.target.id }, {
     message: end.status === "superseded"
       ? `A newer deployment went live while this rollback was starting, so it was not switched in.`
       : `The rollback was ${end.status} before it went live.`,

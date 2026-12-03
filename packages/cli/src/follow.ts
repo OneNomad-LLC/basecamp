@@ -1,4 +1,5 @@
-import type { Deployment, DeploymentStatus } from "@nomad-deploy/schema/entities/deployment";
+import { deploymentStatuses, type Deployment } from "@nomad-deploy/schema/entities/deployment";
+import { isKnown } from "@nomad-deploy/schema/open-enum";
 import type { LogLine } from "@nomad-deploy/schema/routes/logs";
 import type { Client } from "@nomad-deploy/sdk/client";
 import { isNomadStreamClosedError } from "@nomad-deploy/sdk/errors";
@@ -9,16 +10,16 @@ import { createLogDedupe } from "./log-stream.ts";
 // Follow one deployment to its end. Not in `commands/`: the loader treats every file there as a command.
 // Used by `deploy`; any command that waits for a deployment (rollback, a "watch" command) can reuse it.
 //
-//   1. Read `deploymentLogStream` and hand each new line to `onLine`, until the stream's `end` event.
+//   1. Read `deploymentsLogsStream` and hand each new line to `onLine`, until the stream's `end` event.
 //   2. Then read the deployment ONCE and judge by its `status`. The end reason is never the verdict:
 //      "finished" also covers a deployment that was replaced by a newer one.
 //   3. If the stream drops without `end`, read the deployment; when it is not final, reconnect with `since` set to the
 //      last line's time (the server sends that line again: it is dropped here). Reconnects are capped and so is the total time.
 //   4. A deployment can sit `queued` behind another build of the same app with no log lines at all: that is just waiting.
 
-const finalStatuses: readonly DeploymentStatus[] = ["live", "failed", "cancelled", "superseded"];
+const finalStatuses: readonly string[] = ["live", "failed", "cancelled", "superseded"];
 /** True when the deployment will not change any more (superseded can still be the newest-but-one, but it is over). */
-export const isFinal = (status: DeploymentStatus): boolean => finalStatuses.includes(status);
+export const isFinal = (status: string): boolean => finalStatuses.includes(status);
 
 export interface FollowOptions {
   client: Client;
@@ -49,7 +50,7 @@ export async function followDeployment(opts: FollowOptions): Promise<FollowResul
   let delay = opts.retryDelayMs ?? 250;
   const timer = AbortSignal.timeout(opts.timeoutMs);
   const stop = AbortSignal.any([opts.signal, timer]);
-  const params = { deploymentId };
+  const params = { deployment: deploymentId };
 
   // The server resends the lines at the `since` time; the dedupe drops those already shown.
   const dedupe = createLogDedupe();
@@ -70,7 +71,7 @@ export async function followDeployment(opts: FollowOptions): Promise<FollowResul
     let gotAnything = false;
     dedupe.reopened();
     try {
-      for await (const ev of client.deploymentLogStream({ params, ...(dedupe.newest && { query: { since: dedupe.newest } }), signal: stop })) {
+      for await (const ev of client.deploymentsLogsStream({ params, ...(dedupe.newest && { query: { since: dedupe.newest } }), signal: stop })) {
         gotAnything = true;
         if (ev.event === "end") { sawEnd = true; break; }
         const line = ev.data;
@@ -86,7 +87,8 @@ export async function followDeployment(opts: FollowOptions): Promise<FollowResul
     if (timer.aborted) return { kind: "gave_up", why: "time", deployment: await read() };
 
     const deployment = await read();
-    if (deployment && isFinal(deployment.status)) return { kind: "settled", deployment };
+    // A status this version has never heard of, read after the stream said `end`, is over too: it cannot be waited for (and is not `live`).
+    if (deployment && (isFinal(deployment.status) || (sawEnd && !isKnown(deploymentStatuses, deployment.status)))) return { kind: "settled", deployment };
 
     // Not over: the stream dropped, or it ended and the deployment has not caught up. Look again after a pause.
     failures = gotAnything && !sawEnd ? 0 : failures + 1;

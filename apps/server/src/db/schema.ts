@@ -14,7 +14,7 @@ import {
   uniqueIndex,
 } from "drizzle-orm/pg-core";
 import type { AppSource, StoredBuildSettings } from "@nomad-deploy/schema/entities/app";
-import type { DeploymentFailure, DeploymentStatus, DeploymentStep } from "@nomad-deploy/schema/entities/deployment";
+import type { StoredFailure, DeploymentStatus, StoredStep } from "@nomad-deploy/schema/entities/deployment";
 import type { EnvironmentKind } from "@nomad-deploy/schema/entities/environment";
 import type { ProjectRole } from "@nomad-deploy/schema/entities/project-role";
 import type { ServerStatus } from "@nomad-deploy/schema/entities/server";
@@ -177,8 +177,8 @@ export const deployment = pgTable("deployment", {
   sourceUploadId: text("source_upload_id").references(() => sourceUpload.id, { onDelete: "set null" }),
   image: text("image"), // image tag; set once the build produces one
   status: text("status").$type<DeploymentStatus>().notNull(),
-  steps: jsonb("steps").$type<DeploymentStep[]>().notNull().default([]),
-  failure: jsonb("failure").$type<DeploymentFailure>(),
+  steps: jsonb("steps").$type<StoredStep[]>().notNull().default([]),
+  failure: jsonb("failure").$type<StoredFailure>(),
   // What a rollback needs besides the image: the app settings (port, health path, limits, start command) at deploy time.
   configSnapshot: jsonb("config_snapshot").$type<Record<string, unknown>>(),
   actorType: text("actor_type").$type<"user" | "token">().notNull(),

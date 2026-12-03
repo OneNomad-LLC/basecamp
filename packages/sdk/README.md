@@ -17,7 +17,7 @@ Needs Node 24 or newer.
 import { createClient } from "@nomad-deploy/sdk/client";
 
 const nd = createClient({ baseUrl: "https://deploy.example.com", token: process.env.ND_TOKEN });
-const health = await nd.health();
+const health = await nd.healthGet();
 console.log(health.version, health.status);
 ```
 

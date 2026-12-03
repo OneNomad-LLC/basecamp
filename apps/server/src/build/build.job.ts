@@ -1,7 +1,7 @@
 import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { and, eq, sql } from "drizzle-orm";
-import type { DeploymentStep } from "@nomad-deploy/schema/entities/deployment";
+import type { StoredStep } from "@nomad-deploy/schema/entities/deployment";
 import { deploymentStepNames } from "@nomad-deploy/schema/entities/deployment";
 import { ApiException } from "@nomad-deploy/schema/errors";
 import type { Db, DbOrTx } from "../db/client.ts";
@@ -13,7 +13,7 @@ import { buildLimitsFor, loadBaseFacts } from "../deploy/facts.ts";
 import { enqueue, registerHandler, type JobInfo } from "../jobs/queue.ts";
 import { appendLog, closeLog, lastLines, type LogTarget } from "../logs/store.ts";
 import { sleep } from "../sleep.ts";
-import { BuildStepError, executePlan, planBuild } from "./plan.ts";
+import { BuildPlanError, BuildStepError, executePlan, planBuild } from "./plan.ts";
 import { extractUpload } from "./upload.ts";
 
 export const BUILD_JOB_TYPE = "build";
@@ -47,7 +47,7 @@ export default function registerBuildJob(deps: Pick<Deps, "db"> & { config: Pick
 
 const iso = (d = new Date()) => d.toISOString();
 
-function stepsWith(build: Partial<DeploymentStep> & Pick<DeploymentStep, "status">, others: DeploymentStep["status"]): DeploymentStep[] {
+function stepsWith(build: Partial<StoredStep> & Pick<StoredStep, "status">, others: StoredStep["status"]): StoredStep[] {
   return deploymentStepNames.map((name) =>
     name === "build"
       ? { name, startedAt: null, finishedAt: null, ...build }
@@ -106,7 +106,7 @@ async function lockApp(db: Db, appId: string, signal: AbortSignal): Promise<AppL
 /** What the diagnosis calls the failing build step: the builder's own step, "detect" when the folder was not recognised, nothing for anything else. */
 function buildStepOf(err: unknown): string | undefined {
   if (err instanceof BuildStepError) return err.step;
-  if (err instanceof ApiException && err.error.code === "build_failed") return "detect";
+  if (err instanceof BuildPlanError) return "detect";
   return undefined;
 }
 
@@ -115,6 +115,7 @@ function explain(err: unknown): string | null {
   // The automatic builder's output is already in the log. A Dockerfile build's failing line (with the exit code, 137 when
   // a step was killed for memory) is only in the error, so the log gets it.
   if (err instanceof BuildStepError) return err.method === "dockerfile" ? err.message : null;
+  if (err instanceof BuildPlanError) return `${err.message} ${err.hint}`;
   if (err instanceof ApiException) return `${err.error.message} ${err.error.hint}`;
   return "The server hit an unexpected error while building. Check the server logs, then deploy again.";
 }

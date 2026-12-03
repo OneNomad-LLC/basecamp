@@ -89,7 +89,7 @@ export async function followToOutcome(ctx: Context, input: OutcomeInput): Promis
       }
       case "superseded": {
         const newer = (await client.deploymentsList({ params: { project, app: app.id }, query: { limit: 5 }, signal: ctx.signal }).catch(() => null))?.items.find((d) => d.id !== final.id) ?? null;
-        const wasLive = final.steps.some((s) => s.name === "switch traffic" && s.status === "succeeded");
+        const wasLive = final.steps.some((s) => s.name === "switch_traffic" && s.status === "succeeded");
         stream.event("superseded", { deployment: final, wasLive, newer: newer && { id: newer.id, status: newer.status, url: newer.url } });
         throw operationFailed(
           `Deployment ${final.id} was replaced by a newer deployment${newer ? ` (${newer.id}, ${newer.status})` : ""} ${wasLive ? "after it went live" : "before it went live"}.`,
@@ -105,8 +105,8 @@ export async function followToOutcome(ctx: Context, input: OutcomeInput): Promis
         const last = (f?.lastLines ?? []).slice(-10);
         throw operationFailed(
           [
-            f ? `Deployment ${final.id} failed at the "${f.step}" step: ${f.reason}` : `Deployment ${final.id} ${final.status}, and the server recorded no reason.`,
-            ...(last.length ? ["Last log lines:", ...last.map((l) => `  ${l}`)] : []),
+            f ? `Deployment ${final.id} failed at the "${f.step}" step: ${f.reason}` : final.status === "failed" ? `Deployment ${final.id} failed, and the server recorded no reason.` : `Deployment ${final.id} ended with the status "${final.status}", which this version of ${nd} does not know. It is not live, so the deploy is treated as failed.`,
+            ...(f?.logsHidden ? ["The last log lines are hidden: a token needs the logs:read scope to read logs."] : last.length ? ["Last log lines:", ...last.map((l) => `  ${l}`)] : []),
             servingText(serving),
           ].join("\n"),
           f ? `${f.nextAction}${f.command && !f.nextAction.includes(f.command) ? ` Command: \`${f.command}\`` : ""}` : `Look at the log with \`${showState(final.id)}\`.`,

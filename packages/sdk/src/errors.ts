@@ -1,4 +1,5 @@
-import type { ApiError } from "@nomad-deploy/schema/errors";
+import type { ErrorDetail, ErrorDetailSchemas } from "@nomad-deploy/schema/error-details";
+import { detailOf, type ApiError } from "@nomad-deploy/schema/errors";
 
 /** Base of everything the SDK throws on purpose. */
 export class NomadError extends Error {
@@ -19,9 +20,16 @@ export class NomadApiError extends NomadError {
     this.requestId = requestId;
     this.status = httpStatus;
   }
+  /** One of the known codes (`errorCodes`) or any other string a newer server sent. */
   get code(): ApiError["code"] { return this.error.code; }
   get hint(): string { return this.error.hint; }
   get detail(): ApiError["detail"] { return this.error.detail; }
+  /**
+   * The detail in its registered shape (`@nomad-deploy/schema/error-details`), for the code you expect: `e.detailFor("rate_limited")?.retryAfterSeconds`.
+   * Undefined when this error is another code, has no detail, or its detail is not the shape that code promises.
+   * `reason` and the other enumerated fields are open: compare them, and keep going on a value you do not know.
+   */
+  detailFor<C extends keyof ErrorDetailSchemas>(code: C): ErrorDetail<C> | undefined { return detailOf(this.error, code); }
 }
 
 /** An answer that is not the error model: HTML from a proxy, invalid JSON, an empty body. */

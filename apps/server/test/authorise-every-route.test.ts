@@ -29,7 +29,7 @@ vi.mock("../src/auth/authorize.ts", async (importOriginal) => {
 const t = withTestApp();
 
 interface Seeded { owner: SignedIn; stranger: SignedIn; s: Deployable; deploymentId: string; tokenId: string }
-type Req = { params: Record<string, string>; query?: Record<string, string>; body?: unknown };
+type Req = { params: Record<string, string>; query?: Record<string, string | boolean>; body?: unknown };
 const appParams = (x: Seeded) => ({ project: x.s.project.slug, app: x.s.app.slug });
 
 // One entry per route with path parameters. Typed over the registry so a stale key does not compile.
@@ -41,18 +41,18 @@ const requests: Partial<Record<keyof typeof routes, (x: Seeded) => Req>> = {
   appsDelete: (x) => ({ params: appParams(x) }),
   deploymentsCreate: (x) => ({ params: appParams(x), body: { uploadId: "upl_aaaaaaaaaaaaaaaaaaaaaaaaaa" } satisfies RouteBody<typeof routes.deploymentsCreate> }),
   deploymentsList: (x) => ({ params: appParams(x) }),
-  deploymentsGet: (x) => ({ params: { deploymentId: x.deploymentId } }),
-  deploymentsCancel: (x) => ({ params: { deploymentId: x.deploymentId } }),
-  deploymentLogs: (x) => ({ params: { deploymentId: x.deploymentId } }),
-  deploymentLogStream: (x) => ({ params: { deploymentId: x.deploymentId } }),
-  runtimeLogs: (x) => ({ params: appParams(x) }),
-  runtimeLogStream: (x) => ({ params: appParams(x) }),
+  deploymentsGet: (x) => ({ params: { deployment: x.deploymentId } }),
+  deploymentsCancel: (x) => ({ params: { deployment: x.deploymentId } }),
+  deploymentsLogs: (x) => ({ params: { deployment: x.deploymentId } }),
+  deploymentsLogsStream: (x) => ({ params: { deployment: x.deploymentId } }),
+  appsLogs: (x) => ({ params: appParams(x) }),
+  appsLogsStream: (x) => ({ params: appParams(x) }),
   projectsGet: (x) => ({ params: { project: x.s.project.slug } }),
   projectsUpdate: (x) => ({ params: { project: x.s.project.slug }, body: { name: "Renamed" } satisfies Partial<RouteBody<typeof routes.projectsUpdate>> }),
   projectsDelete: (x) => ({ params: { project: x.s.project.slug } }),
-  rollback: (x) => ({ params: appParams(x), body: {} }),
+  appsRollback: (x) => ({ params: appParams(x), body: {} }),
   uploadsCreate: (x) => ({ params: appParams(x) }),
-  tokensRevoke: (x) => ({ params: { tokenId: x.tokenId } }),
+  tokensRevoke: (x) => ({ params: { token: x.tokenId } }),
 };
 void ({} as RouteParams<Route> & RouteQuery<Route>);
 
@@ -71,7 +71,7 @@ beforeAll(async () => {
 
 const call = (route: Route, as: SignedIn, req: Req, dryRun: boolean) => t.call(route as never, {
   as, params: req.params as never, body: req.body as never,
-  query: { ...req.query, ...(dryRun && route.method !== "GET" ? { dryRun: "true" } : {}) } as never,
+  query: { ...req.query, ...(dryRun && route.method !== "GET" ? { dryRun: true } : {}) } as never,
 });
 
 const watched = ["project", "app", "environment", "deployment", "token", "audit_event", "job", "source_upload", "project_member"];

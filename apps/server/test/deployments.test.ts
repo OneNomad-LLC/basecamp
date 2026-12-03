@@ -21,10 +21,10 @@ vi.mock("../src/build/build.job.ts", async (original) => {
 const t = withTestApp();
 beforeEach(async () => { queue.down = false; await t.reset(); });
 
-const create = (as: Credentials, s: Deployable, body: { uploadId: `upl_${string}`; environment?: "production" | "preview" }, query: { dryRun?: "true" } = {}) =>
+const create = (as: Credentials, s: Deployable, body: { uploadId: `upl_${string}`; environment?: string }, query: { dryRun?: true } = {}) =>
   t.call(routes.deploymentsCreate, { as, params: { project: s.project.slug, app: s.app.slug }, body, query });
-const get = (as: Credentials, id: string) => t.call(routes.deploymentsGet, { as, params: { deploymentId: id as never } });
-const cancel = (as: Credentials, id: string, query: { dryRun?: "true" } = {}) => t.call(routes.deploymentsCancel, { as, params: { deploymentId: id as never }, query });
+const get = (as: Credentials, id: string) => t.call(routes.deploymentsGet, { as, params: { deployment: id as never } });
+const cancel = (as: Credentials, id: string, query: { dryRun?: true } = {}) => t.call(routes.deploymentsCancel, { as, params: { deployment: id as never }, query });
 const list = (as: Credentials, s: Deployable, query: Record<string, string | number> = {}) =>
   t.call(routes.deploymentsList, { as, params: { project: s.project.slug, app: s.app.slug }, query: query as never });
 const valid = (body: unknown) => { const r = deploymentSchema.safeParse(body); expect(r.error?.issues).toBeUndefined(); };
@@ -44,11 +44,11 @@ describe("create", () => {
     const body = res.json();
     valid(body);
     expect(body).toMatchObject({
-      status: "queued", image: null, failure: null, startedAt: null, finishedAt: null, ref: up.id, appId: s.app.id, environmentId: s.env.id,
+      status: "queued", image: null, failure: null, startedAt: null, finishedAt: null, ref: up.id, appId: s.app.id, environmentId: s.env.id, environmentKind: "production",
       createdBy: { type: "user", userId: owner.userId },
     });
     expect(body.steps.map((x: { name: string; status: string }) => [x.name, x.status])).toEqual([
-      ["build", "pending"], ["start container", "pending"], ["health check", "pending"], ["switch traffic", "pending"],
+      ["build", "pending"], ["start_container", "pending"], ["health_check", "pending"], ["switch_traffic", "pending"],
     ]);
     const jobs = await t.db.select().from(job);
     expect(jobs).toHaveLength(1);
@@ -92,12 +92,13 @@ describe("create", () => {
     expect(await t.db.select().from(deployment)).toEqual([]);
   });
 
-  it("explains that only production can be deployed to", async () => {
+  it("refuses an `environment` (only production exists, so a deploy does not name one) instead of deploying to production", async () => {
     const { owner, s } = await setup();
     const up = await seedUploadRow(t.db, s);
     const res = await create(owner, s, { uploadId: up.id, environment: "preview" });
     expect(res.statusCode).toBe(400);
     expect(res.json().code).toBe("validation_failed");
+    expect(JSON.stringify(res.json().detail)).toContain("environment");
     expect(await t.db.select().from(deployment)).toEqual([]);
   });
 
@@ -110,14 +111,14 @@ describe("create", () => {
     expect([a.statusCode, b.statusCode]).toEqual([202, 202]);
     expect([a.json().status, b.json().status]).toEqual(["queued", "queued"]);
     expect(await t.db.select().from(job)).toHaveLength(2);
-    const plan = await create(owner, s, { uploadId: up.id }, { dryRun: "true" });
+    const plan = await create(owner, s, { uploadId: up.id }, { dryRun: true });
     expect(plan.json().warnings[0]).toMatch(/waits for it/);
   });
 
   it("a dry run says what would be built and where it would go live, and writes nothing", async () => {
     const { owner, s } = await setup();
     const up = await seedUploadRow(t.db, s);
-    const res = await create(owner, s, { uploadId: up.id }, { dryRun: "true" });
+    const res = await create(owner, s, { uploadId: up.id }, { dryRun: true });
     expect(res.statusCode).toBe(200);
     expect(dryRunPlanSchema.safeParse(res.json()).success).toBe(true);
     expect(res.json().summary).toContain(up.id);
@@ -152,7 +153,7 @@ describe("create", () => {
 
 describe("get", () => {
   const facts = (id: string) => ({
-    step: "health check", deploymentId: id, appSlug: "web", port: 3000, memoryLimitMb: 512, liveDeploymentId: null,
+    step: "health_check", deploymentId: id, appSlug: "web", port: 3000, memoryLimitMb: 512, liveDeploymentId: null,
     lastLines: ["Server listening on port 4000"], check: { port: 3000, path: "/", saw: "refused", waitedSeconds: 60 },
     container: { exited: false, exitCode: null, oomKilled: false },
   } as const);
@@ -189,7 +190,7 @@ describe("get", () => {
     const res = await get(owner, row.id);
     valid(res.json());
     const { failure } = res.json();
-    expect(failure).toMatchObject({ step: "health check", lastLines: ["Server listening on port 4000"] });
+    expect(failure).toMatchObject({ step: "health_check", lastLines: ["Server listening on port 4000"] });
     expect(failure.reason).toBeTruthy();
     expect(failure.nextAction).toBeTruthy();
     expect(failure).toMatchObject({ kind: "wrong_port", servingDeploymentId: null });
@@ -205,7 +206,7 @@ describe("get", () => {
     const res = await get(owner, row.id);
     expect(res.statusCode).toBe(200);
     valid(res.json());
-    expect(res.json().failure).toMatchObject({ step: "health check", kind: "unrecognised", command: null, servingDeploymentId: null });
+    expect(res.json().failure).toMatchObject({ step: "health_check", kind: "unrecognised", command: null, servingDeploymentId: null });
   });
 
   it("is not found for another organisation, and for a non-member; forbidden shapes follow the role", async () => {
@@ -220,7 +221,7 @@ describe("get", () => {
     const elsewhere = await seedDeployable(t.db, owner.organisationId, { projectSlug: "elsewhere", appSlug: "x" });
     const limited = await t.tokenFor(owner, { projectIds: [elsewhere.project.id] });
     expect((await get(limited, row.id)).statusCode).toBe(403);
-    expect((await t.call(routes.deploymentsGet, { as: owner, params: { deploymentId: newId(idPrefixes.deployment) as never } })).statusCode).toBe(404);
+    expect((await t.call(routes.deploymentsGet, { as: owner, params: { deployment: newId(idPrefixes.deployment) as never } })).statusCode).toBe(404);
   });
 });
 
@@ -265,9 +266,9 @@ describe("cancel", () => {
         status, startedAt: new Date(), image: status === "building" ? null : "nomad/x:y",
         steps: [
           { name: "build", status: status === "building" ? "running" : "succeeded", startedAt: new Date().toISOString(), finishedAt: null },
-          { name: "start container", status: status === "checking" ? "succeeded" : status === "starting" ? "running" : "pending", startedAt: null, finishedAt: null },
-          { name: "health check", status: status === "checking" ? "running" : "pending", startedAt: null, finishedAt: null },
-          { name: "switch traffic", status: "pending", startedAt: null, finishedAt: null },
+          { name: "start_container", status: status === "checking" ? "succeeded" : status === "starting" ? "running" : "pending", startedAt: null, finishedAt: null },
+          { name: "health_check", status: status === "checking" ? "running" : "pending", startedAt: null, finishedAt: null },
+          { name: "switch_traffic", status: "pending", startedAt: null, finishedAt: null },
         ],
       });
     if (status !== "queued") {
@@ -295,14 +296,14 @@ describe("cancel", () => {
     expect(res.statusCode).toBe(409);
     expect(res.json()).toMatchObject({ code: "conflict", detail: { status } });
     expect(res.json().message).toContain(status);
-    expect((await cancel(owner, row.id, { dryRun: "true" })).statusCode).toBe(409);
+    expect((await cancel(owner, row.id, { dryRun: true })).statusCode).toBe(409);
     expect((await t.db.select().from(deployment).where(eq(deployment.id, row.id)))[0]!.status).toBe(status);
   });
 
   it("a dry run changes nothing, and a second cancel is a conflict", async () => {
     const { owner, s } = await setup();
     const row = await seedDeployment(t.db, s, owner.userId, { status: "building" });
-    const plan = await cancel(owner, row.id, { dryRun: "true" });
+    const plan = await cancel(owner, row.id, { dryRun: true });
     expect(plan.statusCode).toBe(200);
     expect(dryRunPlanSchema.safeParse(plan.json()).success).toBe(true);
     expect((await t.db.select().from(deployment))[0]!.status).toBe("building");
@@ -316,7 +317,7 @@ describe("cancel", () => {
     const row = await seedDeployment(t.db, s, owner.userId, { status: "building" });
     await appendLog({ dataDir: t.deps.config.dataDir, deploymentId: row.id }, { stream: "stdout", step: "build", text: "Step 1/3" });
     await cancel(owner, row.id);
-    const lines = (await t.call(routes.deploymentLogs, { as: owner, params: { deploymentId: row.id as never }, query: {} })).json().lines;
+    const lines = (await t.call(routes.deploymentsLogs, { as: owner, params: { deployment: row.id as never }, query: {} })).json().lines;
     expect(lines.map((l: { line: string }) => l.line)).toEqual(["Step 1/3", "Deployment cancelled. The version that was serving, if any, still is."]);
   });
 
@@ -412,7 +413,7 @@ describe("live address", () => {
   it("a dry-run deploy names the same address", async () => {
     const { owner, s } = await setup();
     const up = await seedUploadRow(t.db, s);
-    const plan = (await create(owner, s, { uploadId: up.id }, { dryRun: "true" })).json();
+    const plan = (await create(owner, s, { uploadId: up.id }, { dryRun: true })).json();
     expect(plan.summary).toContain(`serve it at ${address}.`);
   });
 });

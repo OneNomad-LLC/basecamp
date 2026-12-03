@@ -3,6 +3,7 @@ import { brand } from "@nomad-deploy/schema/brand";
 import { elevatedTokenScopes } from "@nomad-deploy/schema/entities/token";
 import { userSchema } from "@nomad-deploy/schema/entities/user";
 import { ApiException, apiError } from "@nomad-deploy/schema/errors";
+import { idPrefixes, type Id } from "@nomad-deploy/schema/ids";
 import { routes } from "@nomad-deploy/schema/routes/registry";
 import { sessionPrincipal } from "../auth/authorize.ts";
 import { CLI_LOGIN_LIFETIME_MS, CLI_LOGIN_POLL_INTERVAL_SECONDS, createCliLoginStore } from "../auth/cli-login.ts";
@@ -60,7 +61,7 @@ let dummyHash: Promise<string> | undefined;
 const getDummyHash = () => (dummyHash ??= hashPassword("not-a-real-password-for-timing"));
 
 const noLoginWaiting = () =>
-  new ApiException(apiError("not_found", undefined, {
+  new ApiException(apiError("not_found", { reason: "no_login_waiting" }, {
     message: "No login is waiting with that code. It may have expired or been answered already.",
     hint: `Run \`${brand.cliCommand} login\` again and use the new code.`,
   }));
@@ -142,7 +143,7 @@ export default (handle: Registrar) => {
     if (!row) throw new ApiException(apiError("auth_required"));
     return {
       user: toUser(row),
-      token: p.kind === "token" ? { id: p.tokenId, scopes: [...p.scopes] } : null,
+      token: p.kind === "token" ? { id: p.tokenId as Id<typeof idPrefixes.token>, scopes: [...p.scopes] } : null,
     };
   });
 
@@ -179,7 +180,7 @@ export default (handle: Registrar) => {
     // the owner may grant the elevated scopes.
     const elevated = scopes.filter((s) => (elevatedTokenScopes as readonly string[]).includes(s));
     if (!deny && elevated.length > 0 && !p.isOwner) {
-      throw new ApiException(apiError("forbidden", { scopes: elevated }, {
+      throw new ApiException(apiError("forbidden", { reason: "elevated_scope", needs: "owner", scopes: elevated }, {
         message: `Only the owner can give a login the ${elevated.join(", ")} scope${elevated.length > 1 ? "s" : ""}.`,
         hint: "Approve with the default scopes, or ask the owner to approve this login.",
       }));

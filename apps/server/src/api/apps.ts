@@ -1,6 +1,6 @@
 import { and, count, desc, eq, like } from "drizzle-orm";
 import { ApiException, apiError } from "@nomad-deploy/schema/errors";
-import { idPrefixes, newId } from "@nomad-deploy/schema/ids";
+import { idPrefixes, newId, type Id } from "@nomad-deploy/schema/ids";
 import { buildSettingsSchema, type UpdateAppInput } from "@nomad-deploy/schema/entities/app";
 import { routes } from "@nomad-deploy/schema/routes/registry";
 import { routeAuditAction, recordAudit } from "../audit.ts";
@@ -50,14 +50,15 @@ export default (handle: Registrar) => {
     // One server per organisation in this version.
     const [srv] = await db.select().from(server).where(eq(server.organisationId, proj.organisationId)).limit(1);
     if (!srv) {
-      throw new ApiException(apiError("conflict", undefined, {
+      throw new ApiException(apiError("conflict", { reason: "no_server" }, {
         message: "This organisation has no server to run the app on.",
         hint: "Finish the server setup first, then create the app again.",
       }));
     }
     const base = slugify(body.name, "app");
     const slug = freeSlug(base, await takenAppSlugs(db, proj.id, base));
-    const branch = body.source.type === "github" ? body.source.branch : null;
+    // The schema refuses a github source in this version, so an app made here has no branch: it is uploaded, not pulled.
+    const branch: string | null = null;
 
     if (ctx.dryRun) {
       return ctx.plan({
@@ -159,6 +160,6 @@ export default (handle: Registrar) => {
       await tx.delete(app).where(eq(app.id, row.id)); // environments, deployments and uploads cascade
       await recordAudit(tx, { by: principal, action: routeAuditAction.appsDelete!, target: { type: "app", id: row.id }, organisationId: row.organisationId, projectId: proj.id, detail: { name: row.name, slug: row.slug, project: proj.slug }, ip: ctx.ip });
     });
-    return { id: row.id, deleted: true as const };
+    return { id: row.id as Id<typeof idPrefixes.app>, deleted: true as const };
   });
 };

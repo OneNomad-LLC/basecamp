@@ -14,7 +14,7 @@ export function afterCursor(createdAtCol: AnyColumn, idCol: AnyColumn, cursor: s
     const at = new Date(iso);
     if (typeof id === "string" && !Number.isNaN(at.getTime())) return or(lt(createdAtCol, at), and(eq(createdAtCol, at), lt(idCol, id)));
   } catch { /* fall through */ }
-  throw new ApiException(apiError("validation_failed", { field: "cursor" }, { message: "The cursor is not valid.", hint: "Start again without a cursor." }));
+  throw new ApiException(apiError("validation_failed", { reason: "bad_cursor", field: "cursor" }, { message: "The cursor is not valid.", hint: "Start again without a cursor." }));
 }
 
 /** Select `limit + 1` rows ordered by createdAt desc, id desc, then pass them here. */

@@ -832,8 +832,8 @@ grep -v '"event":"log"' /tmp/deploy.json | tail -n 2
 The deploy takes about 90 seconds to fail (25 seconds of build, 60 seconds waiting for the health check). The exit code is 7. The `failed` event, with the repeated `failure` cut down to what you need:
 
 ```json
-{"event":"failed","data":{"deployment":{"id":"dep_012622v8f0rwtd9ge8tzeg7hcz","status":"failed","url":null,"steps":[{"name":"build","status":"succeeded"},{"name":"start container","status":"succeeded"},{"name":"health check","status":"failed"},{"name":"switch traffic","status":"skipped"}]},"failure":{"step":"health check","kind":"wrong_port","reason":"The app started, but nothing answered on port 3000. Its own output shows it listening on port 4000. Production is unaffected: dep_cyzgb2bmkvy0y22v002vb7010s is still serving traffic.","lastLines":["npm warn config production Use `--omit=dev` instead.","","> sample-app@1.0.0 start","> node server.js","","sample-app v2 listening on 0.0.0.0:4000"],"nextAction":"Set the right port and deploy again: `nd apps set sample-app --port 4000 && nd deploy --prod`.","command":"nd apps set sample-app --port 4000 && nd deploy --prod","servingDeploymentId":"dep_cyzgb2bmkvy0y22v002vb7010s"},"servingDeploymentId":"dep_cyzgb2bmkvy0y22v002vb7010s"}}
-{"event":"end","data":{"reason":"failed","ok":false,"error":{"code":"operation_failed","message":"Deployment dep_012622v8f0rwtd9ge8tzeg7hcz failed at the \"health check\" step: ..."}}}
+{"event":"failed","data":{"deployment":{"id":"dep_012622v8f0rwtd9ge8tzeg7hcz","status":"failed","url":null,"steps":[{"name":"build","status":"succeeded"},{"name":"start_container","status":"succeeded"},{"name":"health_check","status":"failed"},{"name":"switch_traffic","status":"skipped"}]},"failure":{"step":"health_check","kind":"wrong_port","reason":"The app started, but nothing answered on port 3000. Its own output shows it listening on port 4000. Production is unaffected: dep_cyzgb2bmkvy0y22v002vb7010s is still serving traffic.","lastLines":["npm warn config production Use `--omit=dev` instead.","","> sample-app@1.0.0 start","> node server.js","","sample-app v2 listening on 0.0.0.0:4000"],"nextAction":"Set the right port and deploy again: `nd apps set sample-app --port 4000 && nd deploy --prod`.","command":"nd apps set sample-app --port 4000 && nd deploy --prod","servingDeploymentId":"dep_cyzgb2bmkvy0y22v002vb7010s"},"servingDeploymentId":"dep_cyzgb2bmkvy0y22v002vb7010s"}}
+{"event":"end","data":{"reason":"failed","ok":false,"error":{"code":"operation_failed","message":"Deployment dep_012622v8f0rwtd9ge8tzeg7hcz failed at the \"health_check\" step: ..."}}}
 ```
 
 (The ids and the `v2` in the last line are as captured: the capture broke v2 into the port edit before it bumped the version. Your last log line reads `v3`.)
@@ -842,7 +842,7 @@ How to read it:
 
 | Field | Meaning |
 |---|---|
-| `failure.step` | which of the four steps failed: `build`, `start container`, `health check` or `switch traffic` |
+| `failure.step` | which of the four steps failed: `build`, `start_container`, `health_check` or `switch_traffic` |
 | `failure.kind` | a short name for the cause: `wrong_port`, `localhost_only`, `health_path_not_found`, `out_of_memory` (the running app), `build_out_of_memory` (the build), `build_timeout` (the build ran too long), `address_conflict` and `route_not_serving` (the switch; section 9), `missing_module`, `lockfile_missing`, `compile_error`, `unrecognised`, and others. Branch on this, not on the reason text |
 | `failure.reason` | the cause in plain words, and whether production is affected |
 | `failure.lastLines` | the end of the log, with secrets masked |
@@ -974,7 +974,7 @@ Run the command, read the exit code, find the row. Where a row says "stop", chan
 | Installer run a second time | Not a failure | it is safe. It keeps the database password and key, restarts only what changed, and prints a new setup link only if setup is not complete. When setup is complete it says so (`setupComplete` is `true`, `setupUrl` is `null`) and its last lines name the next step: `nd-admin token create --name <name>`. Real output with nothing to change: `"changed":[]`. A new link replaces the old one |
 | The person lost the setup link | | `sudo nd-admin setup-link --json`, and give them the new `url`. The old one stops working |
 | The person finished setup but you did not see it | | `sudo nd-admin status --json`: `setupComplete` is `true` |
-| You lost your token | The secret is shown once and cannot be read again | make a new one with the capturing command in section 6.2 (never `nd-admin token create` bare: it prints the secret). The old token still works until the owner revokes it (only the owner can, in a browser). Tell the person its name and id |
+| You lost your token | The secret is shown once and cannot be read again | make a new one with the capturing command in section 6.2 (never `nd-admin token create` bare: it prints the secret). The old token still works until it is revoked. If you still have it, `nd logout` revokes it on the server (and forgets it here); if you do not, only the owner can revoke it, in a browser, because a token can only end itself. Tell the person its name and id |
 | `nd` prints `not_signed_in`, `token_invalid` | The token was revoked, or the login file is gone | make a new token |
 | `nd` sits at "Using project ..." with several projects | Two projects exist | pass `--project <slug>` |
 | A deploy never ends, `nd deployments get` shows `starting` | The server was installed with a domain name or a port in its address, by an installer from before it refused them (section 3) | not fixable today with this address: run the installer again with `--public-url http://<IPv4>` (section 3) and deploy again |
@@ -1069,7 +1069,7 @@ On a server installed as in this guide the objects are:
 - Images: `nomad-server:local`, `nomad-builder:*`, `moby/buildkit:*`, `postgres:17.6-alpine`, `caddy:2.11.2-alpine`, and `nomad/<app id>:<deployment id>` for each kept app version.
 - Files: `/opt/nomad` (compose file and `.env`, which holds the database password), `/var/lib/nomad` (uploads, logs and the key), `/usr/local/bin/nd-admin`.
 - If the installer installed Docker: the packages `docker-ce`, `docker-ce-cli`, `containerd.io`, `docker-buildx-plugin` and `docker-compose-plugin`, `/etc/apt/sources.list.d/docker.list` and `/etc/apt/keyrings/docker.asc`.
-- The source copy you made at `/usr/local/src/nomad-deploy`, and, under your home folder, the copy the command line runs from (`$HOME/nomad-deploy`), Node (`$HOME/.local/opt/node-v24.23.0-linux-*`), the `nd` wrapper (`$HOME/.local/bin/nd`), pnpm's download cache, and the saved login (`$HOME/.config/nd`, which holds the token's secret: remove it with `nd logout`, or delete the folder).
+- The source copy you made at `/usr/local/src/nomad-deploy`, and, under your home folder, the copy the command line runs from (`$HOME/nomad-deploy`), Node (`$HOME/.local/opt/node-v24.23.0-linux-*`), the `nd` wrapper (`$HOME/.local/bin/nd`), pnpm's download cache, and the saved login (`$HOME/.config/nd`, which holds the token's secret: remove it with `nd logout`, which also revokes the token on the server (it says plainly when it could not reach the server and the token was NOT revoked), or delete the folder).
 
 Removing the volumes or the key file is permanent.
 

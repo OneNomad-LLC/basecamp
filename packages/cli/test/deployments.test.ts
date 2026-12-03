@@ -5,6 +5,7 @@ import { PassThrough } from "node:stream";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { brand } from "@nomad-deploy/schema/brand";
 import { deploymentStepNames } from "@nomad-deploy/schema/entities/deployment";
+import type { ErrorDetailInput, RollbackReason } from "@nomad-deploy/schema/error-details";
 import { apiError } from "@nomad-deploy/schema/errors";
 import { idPrefixes, newId } from "@nomad-deploy/schema/ids";
 import { diagnose, type DiagnoseFacts } from "../../../apps/server/src/deploy/diagnose.ts";
@@ -47,7 +48,7 @@ const stepsOf = (states: [StepState, StepState, StepState, StepState], ago = 10)
     return { name, status, startedAt: started, finishedAt: finished };
   });
 const dep = (over: Record<string, unknown> = {}) => ({
-  id: newId(idPrefixes.deployment), organisationId: org, appId, environmentId: envId, ref: "abc1234", image: "nomad/app:img", status: "superseded",
+  id: newId(idPrefixes.deployment), organisationId: org, appId, environmentId: envId, environmentKind: "production", ref: "abc1234", image: "nomad/app:img", status: "superseded",
   url: null, rolledBackFrom: null, steps: stepsOf(["succeeded", "succeeded", "succeeded", "succeeded"]), failure: null, createdBy: { type: "user", userId },
   createdAt: minutesAgo(10), startedAt: minutesAgo(10), finishedAt: minutesAgo(9), ...over,
 });
@@ -57,8 +58,8 @@ const failedDep = () => {
   return dep({
     status: "failed", steps: stepsOf(["succeeded", "succeeded", "failed", "pending"]),
     failure: {
-      step: "health check", kind: "health_refused", reason: "The app started, but nothing answered on port 3000.", lastLines: ["Server listening on 8080", "GET / 200"],
-      nextAction: "Make the app listen on the PORT environment variable, then run `nd deploy --prod`.", command: `${nd} logs web --deployment ${newId(idPrefixes.deployment)}`, servingDeploymentId: old,
+      step: "health_check", kind: "health_refused", reason: "The app started, but nothing answered on port 3000.", lastLines: ["Server listening on 8080", "GET / 200"],
+      nextAction: "Make the app listen on the PORT environment variable, then run `nd deploy --prod`.", command: `${nd} logs web --deployment ${newId(idPrefixes.deployment)}`, servingDeploymentId: old, logsHidden: false,
     },
   });
 };
@@ -207,9 +208,9 @@ describe("deployments get", () => {
     expect(r.stdout).toContain(`by:       ${userId}`);
     expect(r.stdout).toContain("created:  " + minutesAgo(5) + " (5m ago)");
     expect(r.stdout).toMatch(/build\s+succeeded\s+2s/);
-    expect(r.stdout).toMatch(/start container\s+succeeded\s+3s/);
-    expect(r.stdout).toMatch(/health check\s+succeeded\s+5s/);
-    expect(r.stdout).toMatch(/switch traffic\s+succeeded\s+6s/);
+    expect(r.stdout).toMatch(/start_container\s+succeeded\s+3s/);
+    expect(r.stdout).toMatch(/health_check\s+succeeded\s+5s/);
+    expect(r.stdout).toMatch(/switch_traffic\s+succeeded\s+6s/);
     expect(r.stdout).not.toContain("Failed at");
     expect((await s.cli(["deployments", "get", d.id, "--json"])).json()).toEqual(d);
   });
@@ -219,22 +220,22 @@ describe("deployments get", () => {
     const s = await fake({ [`GET /v1/deployments/${d.id}`]: [200, d] });
     const r = await s.cli(["deployments", "get", d.id]);
     expect(r.code).toBe(0);
-    expect(r.stdout).toContain('Failed at the "health check" step (health_refused).');
+    expect(r.stdout).toContain('Failed at the "health_check" step (health_refused).');
     expect(r.stdout).toContain("reason:  The app started, but nothing answered on port 3000.");
     expect(r.stdout).toContain("    | Server listening on 8080");
     expect(r.stdout).toContain("    | GET / 200");
     expect(r.stdout).toContain("next:    Make the app listen on the PORT environment variable");
     expect(r.stdout).toContain(`run:     ${(d.failure as unknown as { command: string }).command}`);
     expect(r.stdout).toContain(`serving: ${(d.failure as unknown as { servingDeploymentId: string }).servingDeploymentId} is still serving traffic`);
-    expect(r.stdout).toMatch(/health check\s+failed/);
-    expect(r.stdout).toMatch(/switch traffic\s+pending\s+-/);
+    expect(r.stdout).toMatch(/health_check\s+failed/);
+    expect(r.stdout).toMatch(/switch_traffic\s+pending\s+-/);
     expect((await s.cli(["deployments", "get", d.id, "--json"])).json()).toEqual(d);
   });
 
   it("shows a cancelled deployment and a failure with no command and nothing serving", async () => {
     const d = dep({
       status: "cancelled", steps: stepsOf(["running", "pending", "pending", "pending"]), finishedAt: minutesAgo(9),
-      failure: { step: "build", kind: "cancelled", reason: "Cancelled by Ann.", lastLines: [], nextAction: "Nothing to fix.", command: null, servingDeploymentId: null },
+      failure: { step: "build", kind: "cancelled", reason: "Cancelled by Ann.", lastLines: [], nextAction: "Nothing to fix.", command: null, servingDeploymentId: null, logsHidden: false },
     });
     const s = await fake({ [`GET /v1/deployments/${d.id}`]: [200, d] });
     const r = await s.cli(["deployments", "get", d.id]);
@@ -274,7 +275,7 @@ describe("deployments cancel", () => {
     const serving = newId(idPrefixes.deployment);
     const d = dep({
       status: "cancelled", steps: stepsOf(["running", "pending", "pending", "pending"]),
-      failure: { step: "build", kind: "cancelled", reason: "Cancelled.", lastLines: [], nextAction: "Nothing to fix.", command: null, servingDeploymentId: serving },
+      failure: { step: "build", kind: "cancelled", reason: "Cancelled.", lastLines: [], nextAction: "Nothing to fix.", command: null, servingDeploymentId: serving, logsHidden: false },
     });
     const s = await fake({ [`POST /v1/deployments/${d.id}/cancel`]: [200, d] });
     const r = await s.cli(["deployments", "cancel", d.id]);
@@ -296,7 +297,7 @@ describe("deployments cancel", () => {
 
   it("shows the server's conflict and the state when the deployment has already ended", async () => {
     const id = newId(idPrefixes.deployment);
-    const conflict = apiError("conflict", { status: "live" }, { message: `Deployment ${id} is live: only a queued, building or starting deployment can be cancelled.`, hint: `Roll back instead: \`${nd} rollback\`.` });
+    const conflict = apiError("conflict", { reason: "deployment_ended", status: "live" }, { message: `Deployment ${id} is live: only a queued, building or starting deployment can be cancelled.`, hint: `Roll back instead: \`${nd} rollback\`.` });
     const s = await fake({ [`POST /v1/deployments/${id}/cancel`]: failure(conflict) });
     const text = await s.cli(["deployments", "cancel", id]);
     expect(text.code).toBe(exitCodes.conflict);
@@ -539,7 +540,7 @@ const depId = newId(idPrefixes.deployment);
 describe("rollback", () => {
   const target = newId(idPrefixes.deployment);
   const summary = `Roll back to deployment ${target} (abc1234), which went live 2 hours ago, replacing dep_x.`;
-  const unusable = (reason: string, message: string, hint: string, extra: Record<string, unknown> = {}) =>
+  const unusable = (reason: RollbackReason, message: string, hint: string, extra: Record<string, string> = {}) =>
     failure(apiError("rollback_target_unusable", { reason, ...extra }, { message, hint }));
 
   it("prints the deployment now live with its ref and address, and the API's deployment in JSON", async () => {
@@ -663,7 +664,7 @@ describe("rollback", () => {
   });
 
   it("shows the server's message and hint for every refusal, with the right exit code", async () => {
-    const reasons: Array<[string, Record<string, unknown>]> = [
+    const reasons: Array<[RollbackReason, Record<string, string>]> = [
       ["not_in_this_app", { deploymentId: target }], ["never_live", { deploymentId: target, status: "failed" }], ["image_removed", { deploymentId: target }],
       ["image_missing", { deploymentId: target }], ["no_previous", {}], ["no_environment", {}],
     ];
@@ -683,10 +684,10 @@ describe("rollback", () => {
   it("for a target that did not start shows the failure reason, last lines, next action and what still serves", async () => {
     const serving = newId(idPrefixes.deployment);
     const detail = {
-      reason: "did_not_start", deploymentId: newId(idPrefixes.deployment), targetDeploymentId: target, servingDeploymentId: serving, step: "health check", kind: "health_refused",
+      reason: "did_not_start", deploymentId: newId(idPrefixes.deployment), targetDeploymentId: target, servingDeploymentId: serving, step: "health_check", kind: "health_refused",
       failureReason: "The app started, but nothing answered on port 3000.", nextAction: "Make the app listen on PORT, then run `nd deploy --prod`.", command: null, lastLines: ["boot", "listening on 8080"],
     };
-    const e = apiError("rollback_target_unusable", detail, { message: `Deployment ${target} did not start healthy, so traffic stays where it was (deployment ${serving}).`, hint: detail.nextAction });
+    const e = apiError("rollback_target_unusable", detail as ErrorDetailInput<"rollback_target_unusable">, { message: `Deployment ${target} did not start healthy, so traffic stays where it was (deployment ${serving}).`, hint: detail.nextAction });
     const s = await fake({ [`POST ${appPath}/rollback`]: failure(e) });
     const r = await s.cli(["rollback", "web"]);
     expect(r.code).toBe(exitCodes.operationFailed);
@@ -704,9 +705,9 @@ describe("rollback", () => {
   it("maps the conflicts to exit 11, and a rollback still running tells the reader not to retry and how to check", async () => {
     const running = newId(idPrefixes.deployment);
     const cases: Array<[string, ReturnType<typeof apiError>]> = [
-      ["already live", apiError("conflict", { deploymentId: target, liveDeploymentId: target }, { message: `Deployment ${target} is the one live now.`, hint: `There is nothing to roll back to. Pick another from \`${nd} deployments list\`.` })],
-      ["superseded", apiError("conflict", { deploymentId: running, status: "superseded", targetDeploymentId: target }, { message: "A newer deployment went live while this rollback was starting, so it was not switched in.", hint: `Look at \`${nd} deployments list\` to see what is live now.` })],
-      ["still running", apiError("conflict", { deploymentId: running, status: "checking", targetDeploymentId: target }, { message: `The rollback is still running (deployment ${running} is checking) after 90 seconds.`, hint: `It carries on by itself and ends live or failed. Check it with \`${nd} deployments get ${running}\`. Do not start another rollback meanwhile.` })],
+      ["already live", apiError("conflict", { reason: "already_live", deploymentId: target, liveDeploymentId: target }, { message: `Deployment ${target} is the one live now.`, hint: `There is nothing to roll back to. Pick another from \`${nd} deployments list\`.` })],
+      ["superseded", apiError("conflict", { reason: "rollback_not_switched", deploymentId: running, status: "superseded", targetDeploymentId: target }, { message: "A newer deployment went live while this rollback was starting, so it was not switched in.", hint: `Look at \`${nd} deployments list\` to see what is live now.` })],
+      ["still running", apiError("conflict", { reason: "rollback_running", deploymentId: running, status: "checking", targetDeploymentId: target }, { message: `The rollback is still running (deployment ${running} is checking) after 90 seconds.`, hint: `It carries on by itself and ends live or failed. Check it with \`${nd} deployments get ${running}\`. Do not start another rollback meanwhile.` })],
     ];
     for (const [name, e] of cases) {
       const s = await fake({ [`POST ${appPath}/rollback`]: failure(e) });
@@ -732,7 +733,7 @@ describe("rollback", () => {
   it("asks the SDK to wait longer than the server's 90 seconds, then says the outcome is not known when it gives up", async () => {
     let asked: { timeoutMs?: number } | undefined;
     const client = {
-      rollback: (o: { timeoutMs?: number }) => { asked = o; return Promise.reject(new NomadTimeoutError("http://x.test", o.timeoutMs ?? 0)); },
+      appsRollback: (o: { timeoutMs?: number }) => { asked = o; return Promise.reject(new NomadTimeoutError("http://x.test", o.timeoutMs ?? 0)); },
     };
     const r = await runCli(["rollback", "web"], { client, env: { ND_SERVER: "http://x.test", ND_TOKEN: TOKEN, ND_PROJECT: "my-site" } });
     expect(asked?.timeoutMs).toBe(120_000);
@@ -756,7 +757,7 @@ describe("the commands the server prints", () => {
   const anId = () => newId(idPrefixes.deployment);
 
   // Facts that between them reach every place diagnose.ts prints a logs or deployments command.
-  const base: DiagnoseFacts = { step: "health check", deploymentId: anId(), appSlug: slug, port: 3000, memoryLimitMb: 512, lastLines: [], liveDeploymentId: anId() };
+  const base: DiagnoseFacts = { step: "health_check", deploymentId: anId(), appSlug: slug, port: 3000, memoryLimitMb: 512, lastLines: [], liveDeploymentId: anId() };
   const running = { exited: false, exitCode: null, oomKilled: false };
   const cases: DiagnoseFacts[] = [
     base,
@@ -765,7 +766,7 @@ describe("the commands the server prints", () => {
     { ...base, container: running, check: { port: 3000, path: "/x", saw: { status: 500 } } },
     { ...base, container: { exited: true, exitCode: 0, oomKilled: false } },
     { ...base, container: { exited: true, exitCode: 1, oomKilled: false }, lastLines: ["Error: boom"] },
-    { ...base, step: "start container", lastLines: ["Error response from daemon: No such image: nomad/app:old"] },
+    { ...base, step: "start_container", lastLines: ["Error response from daemon: No such image: nomad/app:old"] },
     { ...base, step: "build", buildStep: "RUN npm ci", lastLines: ["npm ERR! something"], container: null },
     { ...base, step: "build", buildStep: "detect", lastLines: ["nothing recognisable"] },
   ];

@@ -126,7 +126,7 @@ const deploy = async (dockerfile: string) => {
   expect(res.json().status).toBe("queued");
   return res.json().id as string;
 };
-const get = async (id: string) => (await t.call(routes.deploymentsGet, { as: owner, params: { deploymentId: id as never } })).json();
+const get = async (id: string) => (await t.call(routes.deploymentsGet, { as: owner, params: { deployment: id as never } })).json();
 const finalOf = (id: string, ms = 120_000) => until(async () => { const d = await get(id); return ["live", "failed", "cancelled", "superseded"].includes(d.status) && d; }, `deployment ${id} to end`, ms);
 
 const hit = (hostname: string) =>
@@ -161,7 +161,7 @@ describe("the whole path", () => {
     expect(d.image).toBe(`nomad/${s.app.id}:${id}`);
     expect(d.failure).toBeNull();
 
-    const stored = (await t.call(routes.deploymentLogs, { as: owner, params: { deploymentId: id as never }, query: {} })).json().lines;
+    const stored = (await t.call(routes.deploymentsLogs, { as: owner, params: { deployment: id as never }, query: {} })).json().lines;
     expect(stored.map((l: { line: string }) => l.line)).toEqual(lines);
 
     const host = await routeHostname(t.db, { appId: s.app.id, environmentId: s.env.id });
@@ -169,7 +169,7 @@ describe("the whole path", () => {
 
     // Runtime logs of the live container.
     const runtime = await until(async () => {
-      const r = await t.call(routes.runtimeLogs, { as: owner, params: { project: s.project.slug, app: s.app.slug }, query: {} });
+      const r = await t.call(routes.appsLogs, { as: owner, params: { project: s.project.slug, app: s.app.slug }, query: {} });
       return r.statusCode === 200 && r.json().lines.length > 0 && r;
     }, "runtime log lines", 15_000);
     expect(runtime.json().lines[0].line).toBe("serving one");
@@ -195,7 +195,7 @@ describe("the whole path", () => {
     const d = await finalOf(id);
     expect(d.status).toBe("failed");
     expect(deploymentSchema.safeParse(d).error?.issues).toBeUndefined();
-    expect(d.failure.step).toBe("health check");
+    expect(d.failure.step).toBe("health_check");
     expect(d.failure.lastLines.join("\n")).toContain("cannot read config file");
     expect(d.failure.kind).toBe("exited_early");
     expect(d.failure.servingDeploymentId).toBe(live.id);
@@ -208,7 +208,7 @@ describe("the whole path", () => {
     const id = await deploy(`FROM ${BASE}\nRUN sleep 120\nCMD ["true"]\n`);
     await until(async () => (await get(id)).status === "building", "the build to start", 60_000);
     const stream = fetch(`${base}/v1/deployments/${id}/logs/stream`, { headers: owner.headers }).then((r) => readEvents(r));
-    const res = await t.call(routes.deploymentsCancel, { as: owner, params: { deploymentId: id as never } });
+    const res = await t.call(routes.deploymentsCancel, { as: owner, params: { deployment: id as never } });
     expect(res.statusCode).toBe(200);
     expect(res.json().status).toBe("cancelled");
     expect((await stream).at(-1)).toEqual({ event: "end", data: { reason: "cancelled" } });

@@ -171,7 +171,7 @@ export function describeError(e: unknown): { report: ErrorReport; exitCode: Exit
   const base = { status: null, detail: null, requestId: null } as const;
   if (isNomadApiError(e)) {
     return {
-      exitCode: exitCodeForApiError(e.code),
+      exitCode: exitCodeForApiError(e.code, e.status),
       report: { code: e.code, message: e.message, hint: e.hint, status: e.status, detail: (e.detail as Record<string, unknown> | undefined) ?? null, requestId: e.requestId ?? null },
     };
   }

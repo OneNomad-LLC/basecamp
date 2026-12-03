@@ -267,7 +267,7 @@ export default function register(program: Command, ctx: Context): void {
         body: { file: createReadStream(join(work, "source.tar.gz")), filename: "source.tar.gz" },
         signal: ctx.signal,
       });
-      deployment = await client.deploymentsCreate({ params: { project, app: app.id }, body: { uploadId: upload.id, environment: "production" }, signal: ctx.signal });
+      deployment = await client.deploymentsCreate({ params: { project, app: app.id }, body: { uploadId: upload.id }, signal: ctx.signal });
     } finally {
       await rm(work, { recursive: true, force: true });
     }

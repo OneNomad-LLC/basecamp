@@ -1,5 +1,6 @@
 import { hostname } from "node:os";
 import { brand } from "@nomad-deploy/schema/brand";
+import { isApprovedLogin } from "@nomad-deploy/schema/routes/auth";
 import { assertUsableToken, createClient } from "@nomad-deploy/sdk/client";
 import { isNomadApiError, isNomadContractError, isNomadNetworkError, isNomadUnexpectedResponseError } from "@nomad-deploy/sdk/errors";
 import type { Command } from "commander";
@@ -47,7 +48,7 @@ const unreachable = (server: string, cause?: string) =>
 async function checkServer(ctx: Context, server: string): Promise<void> {
   ctx.out.info(`Checking ${server} ...`);
   try {
-    const health = await ctx.client({ anonymous: true, baseUrl: server }).health({ signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(10_000)]) });
+    const health = await ctx.client({ anonymous: true, baseUrl: server }).healthGet({ signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(10_000)]) });
     if (health.status === "degraded") ctx.out.warn(`${server} reports that some of its parts are not working (${Object.entries(health.checks).filter(([, v]) => v === "fail").map(([k]) => k).join(", ") || "see its health page"}). Signing in should still work.`);
   } catch (e) {
     if (ctx.signal.aborted) throw e;
@@ -236,8 +237,7 @@ export default function register(program: Command, ctx: Context): void {
       } catch (e) {
         if (ctx.signal.aborted) throw e;
         if (isNomadApiError(e) && e.code === "rate_limited") {
-          const said = Number((e.detail as { retryAfterSeconds?: unknown } | undefined)?.retryAfterSeconds);
-          wait = Math.max(interval, Number.isFinite(said) ? said * 1000 : 0);
+          wait = Math.max(interval, (e.detailFor("rate_limited")?.retryAfterSeconds ?? 0) * 1000);
           ctx.out.debug(`The server asked to wait ${wait / 1000} s.`);
           continue;
         }
@@ -260,6 +260,15 @@ export default function register(program: Command, ctx: Context): void {
           message: "The login request expired, or the server was restarted.",
           hint: `Start again with \`${nd} login ${server}\`.`,
           exitCode: exitCodes.notSignedIn,
+        });
+      }
+      if (!isApprovedLogin(result)) {
+        // A status a newer server added: this client cannot know what it means, so it is not a login.
+        throw new CliError({
+          code: "unexpected_error",
+          message: `The server answered the login with a status this version does not know ("${result.status}"), so no login was saved.`,
+          hint: `Update ${nd}, or start again with \`${nd} login ${server}\`.`,
+          exitCode: exitCodes.unexpected,
         });
       }
       // Approved: the secret arrives once, so save it before anything else can go wrong.

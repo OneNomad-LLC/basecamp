@@ -153,7 +153,7 @@ describe("errors and exit codes", () => {
       expect(allowed.has(exit), code).toBe(true);
       expect(exit, code).not.toBe(exitCodes.ok);
     }
-    expect(exitCodeForApiError("build_failed")).toBe(exitCodes.operationFailed);
+    expect(exitCodeForApiError("rollback_target_unusable")).toBe(exitCodes.operationFailed);
     expect(exitCodeForApiError("auth_required")).toBe(exitCodes.notSignedIn);
     expect(exitCodeForApiError("validation_failed")).toBe(exitCodes.validation);
     expect(new Set(Object.values(exitCodes)).size).toBe(Object.keys(exitCodes).length);

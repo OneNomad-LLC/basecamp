@@ -44,7 +44,7 @@ export const toTokenEntity = (r: TokenRow): Token => ({
 });
 
 const refuse = (scope: string, message: string, hint: string) =>
-  new ApiException(apiError("validation_failed", { issues: [{ path: "scopes", scope, message }] }, { message, hint }));
+  new ApiException(apiError("validation_failed", { reason: "invalid_request", issues: [{ path: "scopes", scope, message }] }, { message, hint }));
 
 function assertScopes(scopes: readonly string[], createdFrom: "api" | "server") {
   for (const s of scopes) {

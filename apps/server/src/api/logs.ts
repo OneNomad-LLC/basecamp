@@ -39,9 +39,9 @@ const logRemoved = (id: string) =>
   }));
 
 export default (handle: Registrar) => {
-  handle(routes.deploymentLogs, async (ctx) => {
+  handle(routes.deploymentsLogs, async (ctx) => {
     const { db, config } = ctx.deps;
-    const { dep, app } = await findDeployment(db, ctx.principal!.organisationId, ctx.params.deploymentId);
+    const { dep, app } = await findDeployment(db, ctx.principal!.organisationId, ctx.params.deployment);
     await ctx.authorize({ organisationId: dep.organisationId, projectId: app.projectId });
     const { tail, since } = ctx.query;
     if (await logExpired({ dataDir: config.dataDir, deploymentId: dep.id })) throw logRemoved(dep.id);
@@ -49,9 +49,9 @@ export default (handle: Registrar) => {
     return { lines: records.map(toLogLine) };
   });
 
-  handle(routes.deploymentLogStream, async (ctx) => {
+  handle(routes.deploymentsLogsStream, async (ctx) => {
     const { db, config } = ctx.deps;
-    const { dep, app } = await findDeployment(db, ctx.principal!.organisationId, ctx.params.deploymentId);
+    const { dep, app } = await findDeployment(db, ctx.principal!.organisationId, ctx.params.deployment);
     await ctx.authorize({ organisationId: dep.organisationId, projectId: app.projectId });
     const target: LogTarget = { dataDir: config.dataDir, deploymentId: dep.id };
     if (await logExpired(target)) throw logRemoved(dep.id);
@@ -86,7 +86,7 @@ export default (handle: Registrar) => {
     }
   });
 
-  handle(routes.runtimeLogs, async (ctx) => {
+  handle(routes.appsLogs, async (ctx) => {
     const { db } = ctx.deps;
     const { project: proj, app } = await findProjectAndApp(db, ctx.principal!.organisationId, ctx.params.project, ctx.params.app);
     await ctx.authorize({ organisationId: app.organisationId, projectId: proj.id });
@@ -96,7 +96,7 @@ export default (handle: Registrar) => {
     return { lines: records.map(toLogLine) };
   });
 
-  handle(routes.runtimeLogStream, async (ctx) => {
+  handle(routes.appsLogsStream, async (ctx) => {
     const { db } = ctx.deps;
     const { project: proj, app } = await findProjectAndApp(db, ctx.principal!.organisationId, ctx.params.project, ctx.params.app);
     await ctx.authorize({ organisationId: app.organisationId, projectId: proj.id });
