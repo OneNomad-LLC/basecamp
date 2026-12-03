@@ -395,6 +395,13 @@ describe("unrecognised", () => {
     expect(d.lastLines).toEqual(["something odd happened", "exit status 3"]);
   });
 
+  it("an image that is no longer on the server is image_missing, with a way to see what can still be rolled back to", () => {
+    const d = diagnose(deploy({ step: "start container", lastLines: ['image "nomad/app_1:dep_1" was not found.'] }));
+    expect(d.kind).toBe("image_missing");
+    expect(d.nextAction).toContain(`${nd} deployments list web`);
+    expect(d.reason).toContain("Production is unaffected");
+  });
+
   it("a deploy failure with no facts about the container is unrecognised", () => {
     expect(diagnose(deploy({ step: "start container", lastLines: ["could not start"] })).kind).toBe("unrecognised");
   });

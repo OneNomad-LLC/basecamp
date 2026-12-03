@@ -19,6 +19,7 @@ import { ensureNetwork, removeNetwork } from "../docker/networks.ts";
 import { resetHandlers } from "../jobs/queue.ts";
 import { readLogs } from "../logs/store.ts";
 import { ensureBaseConfig, getRoute } from "../proxy/caddy.ts";
+import { wasLive } from "./retention.ts";
 import registerDeployJob, { containerName, DeployFailedError, defaultReach, recoverInterruptedWork, routeHostname, runDeploy, type DeployContext } from "./deploy.job.ts";
 
 // Real Docker, real Caddy, real Postgres. Images are a few lines on busybox, built once.
@@ -116,7 +117,7 @@ const row = async (id: string) => (await t.db.select().from(deployment).where(eq
 const liveIds = async (envId: string) => (await t.db.select({ id: deployment.id }).from(deployment).where(sql`${deployment.environmentId} = ${envId} and ${deployment.status} = 'live'`)).map((r) => r.id);
 const ctxFor = (s: Seeded, over: Partial<DeployContext> = {}): DeployContext => ({
   db: t.db, dataDir: s.dataDir, caddyAdminUrl: adminUrl, appsNetwork: net, graceMs: 300, stopTimeoutSeconds: 2,
-  health: { intervalMs: 250, requestTimeoutMs: 2000, startupMs: 4000 }, ...over,
+  health: { intervalMs: 250, requestTimeoutMs: 2000, startupMs: 4000 }, retention: false, ...over,
 });
 const run = (s: Seeded, id: string, over: Partial<DeployContext> = {}, signal = new AbortController().signal) =>
   runDeploy(ctxFor(s, over), { payload: { deploymentId: id } }, signal);
@@ -576,7 +577,7 @@ describe("after a server restart", () => {
     await t.db.insert(job).values({ id: newId(idPrefixes.job), organisationId: s.orgId, type: "deploy", payload: { deploymentId: waiting }, status: "queued" });
     await t.db.insert(job).values({ id: newId(idPrefixes.job), organisationId: s.orgId, type: "deploy", payload: { deploymentId: starting }, status: "running", claimedBy: "dead-worker", claimedAt: sql`now()` });
 
-    const out = await recoverInterruptedWork({ db: t.db, dataDir: s.dataDir });
+    const out = await recoverInterruptedWork({ db: t.db, dataDir: s.dataDir, retention: false });
     expect(out).toEqual({ failed: [building], requeued: [starting] });
 
     const b = await row(building);
@@ -601,7 +602,52 @@ describe("after a server restart", () => {
     const { s, first } = await liveA();
     await t.db.update(deployment).set({ status: "superseded" }).where(eq(deployment.id, first));
     expect(await containersOf(first, s.appId)).toHaveLength(1);
-    await recoverInterruptedWork({ db: t.db, dataDir: s.dataDir, stopTimeoutSeconds: 2 });
+    await recoverInterruptedWork({ db: t.db, dataDir: s.dataDir, stopTimeoutSeconds: 2, retention: false });
     expect(await containersOf(first, s.appId)).toHaveLength(0);
   }, 90_000);
+});
+
+describe("a deployment never replaces one that was created after it", () => {
+  it("older finishing last: it ends superseded (not failed), never serves, its container and log are cleaned up, the newer one keeps the address", async () => {
+    const s = await seedApp();
+    const older = await seedDeployment(s, images.a);
+    const newer = await seedDeployment(s, images.b);
+    await run(s, newer);
+    const host = await hostOf(s, newer);
+    expect(await answer(host, "B")).toMatchObject({ body: "B" });
+
+    await run(s, older); // returns normally: this is not a failure
+
+    const r = await row(older);
+    expect(r.status).toBe("superseded");
+    expect(r.failure).toBeNull();
+    expect(r.finishedAt).not.toBeNull();
+    expect(r.steps.map((x) => [x.name, x.status])).toEqual([["build", "succeeded"], ["start container", "succeeded"], ["health check", "succeeded"], ["switch traffic", "skipped"]]);
+    expectValidEntity(r);
+    expect(await liveIds(s.envId)).toEqual([newer]);
+    expect(await getRoute(host, { adminUrl })).toMatchObject({ deploymentId: newer });
+    expect(await answer(host, "B")).toMatchObject({ body: "B" });
+    expect(await containersOf(older, s.appId)).toHaveLength(0);
+    expect(await containersOf(newer, s.appId)).toHaveLength(1);
+    expect(isClosed(s, older)).toBe(true);
+    expect((await logsOf(s, older)).some((l) => l.stream === "system" && l.text.includes(`A newer deployment (${newer}) was already live`))).toBe(true);
+    // The never-live row is not counted as a version that was live (retention and rollback read the switch step).
+    expect(wasLive(r)).toBe(false);
+    expect(wasLive(await row(newer))).toBe(true);
+  }, 120_000);
+
+  it("older finishing first: both go live in turn, the newer one replaces the older, which is then a version that was live", async () => {
+    const s = await seedApp();
+    const older = await seedDeployment(s, images.a);
+    const newer = await seedDeployment(s, images.b);
+    await run(s, older);
+    await run(s, newer);
+
+    expect(await liveIds(s.envId)).toEqual([newer]);
+    const o = await row(older);
+    expect(o.status).toBe("superseded");
+    expect(o.steps.find((x) => x.name === "switch traffic")!.status).toBe("succeeded");
+    expect(wasLive(o)).toBe(true);
+    expect(await answer(await hostOf(s, newer), "B")).toMatchObject({ body: "B" });
+  }, 120_000);
 });

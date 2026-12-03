@@ -61,6 +61,7 @@ export const diagnosisKinds = [
   "cancelled",
   "server_restarted",
   "proxy_unavailable",
+  "image_missing",
   "out_of_memory",
   "no_build_method",
   "lockfile_missing",
@@ -208,6 +209,20 @@ const matchProxyUnavailable: Matcher = {
           command: c.redeploy,
         }
       : null,
+};
+
+// The image this deployment runs is no longer on the server (a rollback to a deployment whose image was pruned by hand).
+const matchImageMissing: Matcher = {
+  kind: "image_missing",
+  match: (c) => {
+    if (c.facts.step !== "start container" || c.facts.container?.exited || !/no such image|image .*not found/i.test(c.text)) return null;
+    const list = c.cmd("deployments", "list", c.facts.appSlug);
+    return {
+      reason: "The image this deployment runs is no longer on the server, so it could not be started. Nothing is wrong with the app.",
+      nextAction: `Pick another deployment that can still be rolled back to from \`${list}\`, or build the current code again with \`${c.redeploy}\`.`,
+      command: list,
+    };
+  },
 };
 
 const matchOutOfMemory: Matcher = {
@@ -563,6 +578,7 @@ export const matchers: readonly Matcher[] = [
   matchCancelled,
   matchServerRestarted,
   matchProxyUnavailable,
+  matchImageMissing,
   matchOutOfMemory,
   matchNoBuildMethod,
   matchLockfileMissing,
