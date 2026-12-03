@@ -158,58 +158,53 @@ A throwaway driver (not committed) installed the stack with the installer, waite
 
 ## On a real server
 
-Not measured yet. To fill in on the first install, an 8 GB DigitalOcean droplet running Ubuntu 24.04 (task 1.44). **An 8 GB droplet says nothing about a 2 GB server by itself**: the memory of each container and of the host is what is read, and the 2 GB arithmetic is redone with the host's real figure.
+The first real install: task 1.44, 2026-12-03, on a DigitalOcean droplet (`nomad-deploy-1`, NYC3, Basic 4 vCPU / 8 GB / 160 GB, Ubuntu 24.04.5, kernel 6.8.0-149), commit 85ff286, following `docs/agents/INSTALL.md`. **An 8 GB droplet says nothing about a 2 GB server by itself**: what transfers is the memory of each container and of the host.
 
-Run from the checkout the install used (the script is not installed by `install.sh`), as root or a docker-group user, with the prefix the install used (`nomad` by default):
+Status: the install and the idle figures are measured. Everything after the owner's setup (deploys, a build, a rollback, dropped connections, a reboot) is still to do: it waits for the owner to open the setup link.
 
-```sh
-# Facts about the machine
-uname -r; nproc; free -m; swapon --show; docker version --format '{{.Server.Version}}'
-docker info --format 'cgroup={{.CgroupVersion}} {{.CgroupDriver}}'
-git rev-parse --short HEAD
+### The install
 
-# The host's own use, with the platform up and idle: used = total - available, and the two daemons
-free -m
-ps -eo comm,rss --sort=-rss | head -15
-ps -eo comm,rss | awk '$1=="dockerd"||$1=="containerd"||$1=="containerd-shim-runc-v2"{a[$1]+=$2;n[$1]++} END{for(k in a) printf "%s %d MiB in %d process(es)\n",k,a[k]/1024,n[k]}'
+| What | Result |
+|---|---|
+| Installer dry run | exit 0, every check passed, plan printed |
+| Real install, from start to "setup link" | **135 seconds**, exit 0 |
+| What that included | Docker 29.10.1 and compose 5.8.1 installed from Docker's apt repository (first time this path ran on a real system with systemd), the server image built from the checkout, Postgres and Caddy pulled, the builder image prepared |
+| First-boot setup when the install began | `cloud-init status --wait` printed `status: done`, exit 0; no apt lock was held |
+| Health | `{"status":"ok", database ok, proxy ok}` from the server and from another machine (93 ms) |
+| Listening on the host | 22, 80 and 443 only (and the resolver on loopback); nothing on 5432 or 2019 |
+| Modes | `/var/lib/nomad`, `data` and `secrets` 700; `secret.key` and `/opt/nomad/.env` 600; the run folder 700 |
+| Lock left behind | none; the `.started` marker exists |
+| Firewall | `ufw` inactive; ports 80 and 443 reachable from outside with no cloud firewall set |
+| Address | the provider's metadata service and the routing table both gave the public address the install was told |
+| The CLI on the server (guide section 6.1) | Node 24.23.0 downloaded and its SHA-256 matched; packages installed in 3.6 seconds; `nd version --json` ran |
 
-# 1. Idle: after setup is complete, nothing deployed, 5 minutes after the install finished
-sh install/measure-memory.sh --name nomad --seconds 300 --interval 10 --json > idle.json
-sh install/measure-memory.sh --name nomad --seconds 60 --interval 10          # the table
+From a throwaway container on the apps network: Postgres (by both names) closed; the proxy's admin port closed (by address and by both names); the server's admin-network address closed; the server's API port open (the documented case); the cloud metadata address answered (the accepted risk in the guide's security notes).
 
-# 2. After use: one tiny app live and a few requests
-sh install/measure-memory.sh --name nomad --seconds 150 --interval 8 --json > after-use.json
+### Memory
 
-# 3. During a build: start this, then in another shell run `nd deploy e2e/fixtures/nextjs --app nx --create`
-#    (and again with `nd apps set nx --memory 1024` if the first build does not finish; stop a build that runs over 10 minutes)
-sh install/measure-memory.sh --name nomad --seconds 240 --interval 3 --json > build.json
-docker ps --filter label=dev.nomad-deploy.role=builder --format '{{.Names}}'   # the builder's name, while it runs
-docker exec <builder> sh -c 'cat /sys/fs/cgroup/memory.peak /sys/fs/cgroup/memory.max; grep -E "^(anon|file) " /sys/fs/cgroup/memory.stat; cat /sys/fs/cgroup/memory.events'
-
-# 4. Growth: the server's figure before and after a few hundred requests (any client), two minutes apart
-docker stats --no-stream nomad-server
-
-# Dropped connections: copy the proxy's dropped-connection count from the deploy test's output (task 1.43/1.44) here.
-```
-
-Fill in, one row per container as the script prints them (MiB):
+Host: kernel 6.8.0-149, cgroup v2 with the systemd driver, 4 CPUs, no swap, 7,941 MiB total.
 
 | Scenario | Container | Median | Highest | PID 1 resident | cgroup peak |
 |---|---|---|---|---|---|
-| Idle | server | | | | |
-| Idle | postgres | | | | |
-| Idle | caddy | | | | |
-| Idle | **platform** | | | | |
-| After use | server / postgres / caddy / **platform** / app | | | | |
-| During a build | server / postgres / caddy / **platform** / builder | | | | |
-| Growth | server before and after N requests | | | | |
+| Idle, before setup, 60 s, 6 samples | server | 71.0 | 71.4 | 126.5 | 414.3 |
+| Idle | postgres | 27.4 | 27.4 | 21.8 | 81.5 |
+| Idle | caddy | 10.0 | 10.1 | 44.2 | 15.1 |
+| Idle | **platform** | **108.5** | **108.9** | | |
+| After use, during a build, growth | | not measured yet | | | |
 
 | Host | Value |
 |---|---|
-| Kernel, cgroup version, CPUs, swap | |
-| Total, available, used (`free -m`) before the install and after it settled | |
-| `dockerd`, `containerd`, shims (RSS, MiB) | |
-| Proxy's dropped-connection count (deploy test) | |
-| Date, commit | |
+| In use (`free -m`), platform up and idle | 863 MiB of 7,941 right after the install; 1,084 MiB an hour later (file cache not counted in either) |
+| `dockerd`, `containerd`, three container shims (resident) | 118, 56 and 36 MiB |
+| Largest other processes | `fwupd` 48 MiB, `multipathd` 27 MiB, `unattended-upgrade` 23 MiB |
+| One run of `nd-admin` (a Node process inside the server container) | about 290 MiB resident while it runs, a second or two |
+| Images on disk | server 449 MB, builder 415 MB, its BuildKit base 384 MB, Postgres 398 MB, Caddy 88 MB; 4.3 GB of disk used in all |
+| Proxy's dropped-connection count | not measured yet |
 
-Then redo the table "The arithmetic for a 2 GB server" with the host's real use and say whether the conclusion above changes.
+What this says about a 2 GB server, so far: the idle platform is smaller on a real server than on the developer machine (109 MiB against about 135), and the server's start-up peak of about 410 MiB is real. The whole machine had 863 MiB in use with the platform idle, so the host's own share is roughly 600 to 650 MiB on this image, well above the 350 MiB estimated earlier. A stock 2 GB droplet would have a smaller kernel footprint but the same daemons, so the earlier arithmetic was optimistic: with about 1,900 MiB usable, expect roughly 1,000 MiB left for apps and builds, not 1,300, and a 1,024 MiB build would not fit beside running apps. That strengthens the case in Q-17 for one build at a time, or swap, on servers under 4 GB. It is still an inference from an 8 GB machine: only a 2 GB server settles it.
+
+Also noticed: every `nd-admin` call starts a Node process of about 290 MiB for a moment. Polling `nd-admin status` every ten seconds, as the guide tells an agent to do while it waits for the owner, is cheap on 8 GB and noticeable on 2 GB.
+
+### Still to measure on the droplet
+
+After the owner's setup: the first deploy's time; memory after use and during an automatic build (and a Next.js build under default limits); the proxy's closed connections during a switch, measured from another machine; rollback time; behaviour across `docker restart nomad-caddy` and a full reboot; the setup and approval pages in a real browser; platform container log sizes after some hours.
