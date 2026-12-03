@@ -129,7 +129,8 @@ describe("build job", () => {
     expect(r.status).toBe("failed");
     expect(r.image).toBeNull();
     expect(r.failure!.step).toBe("build");
-    expect(r.failure!.reason).toMatch(/failed at/);
+    expect(r.failure).toMatchObject({ kind: "unrecognised", servingDeploymentId: null });
+    expect(r.failure!.reason).toMatch(/build: npm run build/);
     expect(r.failure!.lastLines.join("\n")).toMatch(/failed on purpose/);
     expect(r.failure!.nextAction.length).toBeGreaterThan(10);
     expect(r.steps.find((x) => x.name === "build")!.status).toBe("failed");
@@ -150,7 +151,9 @@ describe("build job", () => {
     await expect(run(s, id)).rejects.toThrow();
     const r = await row(id);
     expect(r.status).toBe("failed");
-    expect(r.failure!.reason).toMatch(/Nothing in .* says how to build this app\. Add a Dockerfile/);
+    expect(r.failure).toMatchObject({ kind: "no_build_method" });
+    expect(r.failure!.nextAction).toMatch(/Add a Dockerfile/);
+    expect(r.failure!.lastLines.join("\n")).toMatch(/Nothing in .* says how to build this app\. Add a Dockerfile/);
     expectValidEntity(r);
     expect(await deployJobs()).toHaveLength(0);
     expect(existsSync(join(s.dataDir, "builds", id))).toBe(false);
@@ -162,8 +165,8 @@ describe("build job", () => {
     await expect(run(s, id)).rejects.toThrow();
     const r = await row(id);
     expect(r.status).toBe("failed");
-    expect(r.failure!.reason).toMatch(/Pack the folder again/);
-    expect(r.failure!.reason).toMatch(/\.\./);
+    expect(r.failure!.lastLines.join("\n")).toMatch(/Pack the folder again/);
+    expect(r.failure!.lastLines.join("\n")).toMatch(/\.\./);
     expectValidEntity(r);
     expect(await deployJobs()).toHaveLength(0);
     expect(existsSync(join(s.dataDir, "builds", id))).toBe(false);
@@ -195,6 +198,7 @@ describe("build job", () => {
     const r = await row(id);
     expect(r.status).toBe("cancelled");
     expect(r.image).toBeNull();
+    expect(r.failure).toMatchObject({ step: "build", kind: "cancelled", servingDeploymentId: null });
     expectValidEntity(r);
     expect((await readLogs(target)).at(-1)?.text).toMatch(/cancelled/i);
     expect(await deployJobs()).toHaveLength(0);

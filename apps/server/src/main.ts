@@ -27,7 +27,7 @@ async function main() {
   const deps: Deps = {
     db, key, clock: () => new Date(),
     config: {
-      dataDir: s.dataDir, publicBaseUrl: s.publicBaseUrl, caddyAdminUrl: s.caddyAdminUrl,
+      dataDir: s.dataDir, publicBaseUrl: s.publicBaseUrl, caddyAdminUrl: s.caddyAdminUrl, appsNetwork: s.appsNetwork,
       cookie: cookieSettings(s.publicBaseUrl), maxUploadBytes: s.maxUploadBytes, trustProxy: s.trustProxy,
       sseHeartbeatMs: 15_000,
       version: (JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string }).version,

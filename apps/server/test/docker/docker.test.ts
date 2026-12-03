@@ -4,13 +4,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { docker } from "../../src/docker/client.ts";
-import { type ContainerInfo, inspectContainer, listContainers, removeContainer, runContainer, stopContainer } from "../../src/docker/containers.ts";
+import { type ContainerInfo, inspectContainer, listContainers, removeContainer, runContainer, setRestartPolicy, stopContainer } from "../../src/docker/containers.ts";
 import { DockerError } from "../../src/docker/errors.ts";
 import { buildImage, ensureImagePulled, listImages, removeImage } from "../../src/docker/images.ts";
 import { LABEL_MANAGED } from "../../src/docker/labels.ts";
 import { type LogEntry, streamLogs } from "../../src/docker/logs.ts";
 import { ensureNetwork, removeNetwork } from "../../src/docker/networks.ts";
 import { getStats } from "../../src/docker/stats.ts";
+import { buildCacheVolume, removeVolume } from "../../src/docker/volumes.ts";
 
 const BASE = "busybox:1.36";
 const rand = () => randomBytes(5).toString("hex");
@@ -120,9 +121,32 @@ describe("docker module against the real daemon", () => {
     expect(raw.HostConfig.NetworkMode).toBe(netName);
     expect(raw.HostConfig.Binds ?? []).toEqual([]);
     expect(raw.Config.Labels[LABEL_MANAGED]).toBe("true");
+    expect(raw.HostConfig.LogConfig).toEqual({ Type: "json-file", Config: { "max-size": "10m", "max-file": "3" } });
 
     const res = await fetch(`http://127.0.0.1:${info.publishedAddress?.port}/`);
     expect(await res.text()).toContain("hi");
+  });
+
+  it("leaves the log driver alone when rotation is switched off", async () => {
+    const other = await start({ image: BASE, command: ["sleep", "30"], logRotation: false });
+    const logConfig = (await docker().getContainer(other).inspect()).HostConfig.LogConfig;
+    expect(logConfig?.Config ?? {}).not.toHaveProperty("max-size");
+  });
+
+  it("changes the restart policy of a running container", async () => {
+    const other = await start({ image: BASE, command: ["sleep", "30"] });
+    expect((await docker().getContainer(other).inspect()).HostConfig.RestartPolicy?.Name).toBe("no");
+    await setRestartPolicy(other, "unless-stopped");
+    expect((await docker().getContainer(other).inspect()).HostConfig.RestartPolicy?.Name).toBe("unless-stopped");
+  });
+
+  it("removes a volume, and a missing volume is success", async () => {
+    const name = `nd-test-vol-${rand()}`;
+    await docker().createVolume({ Name: name });
+    await removeVolume(name);
+    await expect(docker().getVolume(name).inspect()).rejects.toMatchObject({ statusCode: 404 });
+    await removeVolume(name);
+    expect(buildCacheVolume("app_a/b")).toBe("nomad-buildcache-app_a_b");
   });
 
   it("lists containers by label only", async () => {

@@ -1,0 +1,49 @@
+import { and, eq, ne } from "drizzle-orm";
+import type { DbOrTx } from "../db/client.ts";
+import { app, deployment } from "../db/schema.ts";
+import type { DiagnoseFacts } from "./diagnose.ts";
+
+// The facts the build job and the deploy job both hand to `diagnose`, loaded in one place.
+
+type AppRow = typeof app.$inferSelect;
+type DeploymentRow = typeof deployment.$inferSelect;
+
+/** What the app was configured to be when this deployment was built: the snapshot, else the app's current settings. */
+export interface DeploySettings {
+  port: number;
+  healthCheckPath: string;
+  cpuLimit: number;
+  memoryLimitMb: number;
+}
+
+export function settingsOf(dep: Pick<DeploymentRow, "configSnapshot">, theApp: AppRow): DeploySettings {
+  const s = dep.configSnapshot ?? {};
+  const num = (v: unknown, fallback: number) => (typeof v === "number" && Number.isFinite(v) ? v : fallback);
+  return {
+    port: num(s.port, theApp.port),
+    healthCheckPath: typeof s.healthCheckPath === "string" && s.healthCheckPath ? s.healthCheckPath : theApp.healthCheckPath,
+    cpuLimit: num(s.cpuLimit, theApp.cpuLimit),
+    memoryLimitMb: num(s.memoryLimitMb, theApp.memoryLimitMb),
+  };
+}
+
+/** The deployment serving traffic in this environment other than `exceptId`, or null. */
+export async function liveDeploymentId(db: DbOrTx, environmentId: string, exceptId: string): Promise<string | null> {
+  const [live] = await db.select({ id: deployment.id }).from(deployment)
+    .where(and(eq(deployment.environmentId, environmentId), eq(deployment.status, "live"), ne(deployment.id, exceptId)));
+  return live?.id ?? null;
+}
+
+export type BaseFacts = Pick<DiagnoseFacts, "deploymentId" | "appSlug" | "port" | "memoryLimitMb" | "liveDeploymentId">;
+
+/** Everything `diagnose` needs that does not depend on which step failed. */
+export async function loadBaseFacts(db: DbOrTx, dep: DeploymentRow, theApp: AppRow): Promise<BaseFacts> {
+  const settings = settingsOf(dep, theApp);
+  return {
+    deploymentId: dep.id,
+    appSlug: theApp.slug,
+    port: settings.port,
+    memoryLimitMb: settings.memoryLimitMb,
+    liveDeploymentId: await liveDeploymentId(db, dep.environmentId, dep.id),
+  };
+}

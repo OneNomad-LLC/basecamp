@@ -3,10 +3,10 @@ import { ApiException, apiError } from "@nomad-deploy/schema/errors";
 import { deleteAppUploads } from "../build/upload.ts";
 import type { Db } from "../db/client.ts";
 import { deployment } from "../db/schema.ts";
-import { docker } from "../docker/client.ts";
 import { listContainers, removeContainer } from "../docker/containers.ts";
-import { DockerError, isNotFound, mapDockerError } from "../docker/errors.ts";
+import { DockerError } from "../docker/errors.ts";
 import { listImages, removeImage } from "../docker/images.ts";
+import { buildCacheVolume, removeVolume } from "../docker/volumes.ts";
 import { deleteLogs } from "../logs/store.ts";
 import { listRoutes, removeRoute } from "../proxy/caddy.ts";
 
@@ -31,21 +31,9 @@ export interface TeardownOps {
   removeContainer: typeof removeContainer;
   listImages: typeof listImages;
   removeImage: typeof removeImage;
-  removeVolume(name: string): Promise<void>;
+  removeVolume: typeof removeVolume;
   deleteAppUploads: typeof deleteAppUploads;
   deleteLogs: typeof deleteLogs;
-}
-
-// shortcut: the docker module has no volume helper, so this calls the Docker client directly, and the name
-// repeats the default in build/railpack.ts (`nomad-buildcache-<appId>`). Upgrade by adding removeVolume to
-// docker/ and a shared name function, then drop both here.
-export const buildCacheVolume = (appId: string): string => `nomad-buildcache-${appId.replace(/[^a-zA-Z0-9_.-]/g, "_")}`;
-async function removeVolume(name: string): Promise<void> {
-  try {
-    await docker().getVolume(name).remove();
-  } catch (err) {
-    if (!isNotFound(err)) throw mapDockerError(err, `volume "${name}"`);
-  }
 }
 
 export const realOps: TeardownOps = {

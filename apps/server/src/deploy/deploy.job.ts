@@ -1,0 +1,425 @@
+import { existsSync } from "node:fs";
+import { rm } from "node:fs/promises";
+import { join } from "node:path";
+import { and, eq, inArray, sql } from "drizzle-orm";
+import type { DeploymentStep, DeploymentStepName } from "@nomad-deploy/schema/entities/deployment";
+import { deploymentStepNames } from "@nomad-deploy/schema/entities/deployment";
+import { ApiException, apiError } from "@nomad-deploy/schema/errors";
+import { BUILD_JOB_TYPE, DEPLOY_JOB_TYPE } from "../build/build.job.ts";
+import type { Db, DbOrTx } from "../db/client.ts";
+import { app, deployment, environment, job, project, server } from "../db/schema.ts";
+import { inspectContainer, listContainers, removeContainer, runContainer, setRestartPolicy, stopContainer } from "../docker/containers.ts";
+import { DockerError } from "../docker/errors.ts";
+import { ensureNetwork } from "../docker/networks.ts";
+import type { Deps } from "../http/deps.ts";
+import { DEFAULT_APPS_NETWORK } from "../http/env.ts";
+import { enqueue, failStaleJobs, registerHandler, type JobInfo } from "../jobs/queue.ts";
+import { appendLog, closeLog, lastLines, readRuntimeLogs, type LogStep, type LogTarget } from "../logs/store.ts";
+import { autoAddress } from "../proxy/address.ts";
+import { getRoute, removeRoute, setRoute, type Route } from "../proxy/caddy.ts";
+import { diagnose, type ContainerFacts, type Diagnosis, type HealthCheckFacts } from "./diagnose.ts";
+import { loadBaseFacts, settingsOf } from "./facts.ts";
+import { waitUntilHealthy, type HealthOptions } from "./health.ts";
+
+// The deploy job: start the new container, wait for its health check, switch the route, stop the old container.
+// The promise it keeps: nothing before the route switch touches the version that is serving. The route changes
+// in one Caddy call, inside the transaction that marks the new deployment live, so the route and the database
+// agree or the route is put back.
+//
+// Deployment states it writes (steps in brackets):
+//   starting  [start container: running]
+//   checking  [start container: succeeded, health check: running]
+//   live      [health check: succeeded, switch traffic: succeeded], previous live one -> superseded, same transaction
+//   failed    the failing step is failed, later steps skipped, `failure` holds the whole diagnosis
+//   cancelled running and pending steps skipped, `failure` holds the "cancelled" diagnosis
+// The log is closed in every outcome (by this job, or by the restart recovery below).
+//
+// A second run for the same deployment (after a crash, or a recovery re-queue):
+//   queued, building         nothing: not ours yet
+//   live, superseded, failed, cancelled   nothing: finished
+//   starting                 removes any container left under the deployment's name, then starts again
+//   checking                 if the route already points at this deployment and its container runs (the process died
+//                            between the route switch and the database commit), only finishes the commit;
+//                            otherwise as `starting`: the old container is removed and a fresh one is started
+// So there is never more than one container per deployment, and the route is only ever set by the switch step.
+
+/** Seconds the old container keeps running after the switch so requests already in flight can finish. */
+export const DEFAULT_GRACE_MS = 30_000;
+/** `docker stop` waits this long for the app to exit on SIGTERM before it is killed. */
+export const DEFAULT_STOP_TIMEOUT_SECONDS = 10;
+const RUNTIME_TAIL = 20;
+const ACTIVE = ["starting", "checking"] as const;
+const RETIRED = ["superseded", "failed", "cancelled"] as const;
+
+export interface DeployContext {
+  db: Db;
+  dataDir: string;
+  caddyAdminUrl: string;
+  /** The Docker network app containers join; Caddy (and the server, unless it runs on the host) must be on it too. */
+  appsNetwork: string;
+  graceMs?: number;
+  stopTimeoutSeconds?: number;
+  health?: Pick<HealthOptions, "intervalMs" | "requestTimeoutMs" | "startupMs">;
+  /**
+   * How the server reaches a new container for the health check. "internal": the container's address on the apps
+   * network (the server runs on Linux, or inside Docker on that network). "published": a random port on 127.0.0.1
+   * (Docker Desktop on Windows or macOS, where container addresses are not reachable from the host).
+   */
+  reach?: "internal" | "published";
+}
+
+/** Container addresses are reachable from a Linux host and from inside Docker; elsewhere (Docker Desktop) they are not. */
+export function defaultReach(): "internal" | "published" {
+  return process.platform === "linux" || existsSync("/.dockerenv") ? "internal" : "published";
+}
+
+/** One container per deployment, found by this name on a second run. */
+export const containerName = (deploymentId: string): string => `nd-${deploymentId}`;
+
+/** The hostname an environment is served on. Production of an app: `<app>-<project>.<server ip>.sslip.io`. */
+export async function routeHostname(db: DbOrTx, d: { appId: string; environmentId: string }): Promise<string> {
+  const [row] = await db.select({ appSlug: app.slug, projectSlug: project.slug, serverIp: server.address, kind: environment.kind, branch: environment.branch })
+    .from(app)
+    .innerJoin(project, eq(project.id, app.projectId))
+    .innerJoin(server, eq(server.id, app.serverId))
+    .innerJoin(environment, eq(environment.id, d.environmentId))
+    .where(eq(app.id, d.appId));
+  if (!row) throw new Error("The app, its project or its server no longer exists.");
+  return autoAddress({ appSlug: row.appSlug, projectSlug: row.projectSlug, serverIp: row.serverIp, ...(row.kind === "preview" && row.branch ? { previewBranch: row.branch } : {}) });
+}
+
+/** `*.job.ts` convention: the default export receives the server deps and registers the handler. It also finishes what a dead process left behind. */
+export default function registerDeployJob(deps: Pick<Deps, "db"> & { config: Pick<Deps["config"], "dataDir" | "caddyAdminUrl" | "appsNetwork"> }): void {
+  const ctx: DeployContext = {
+    db: deps.db, dataDir: deps.config.dataDir, caddyAdminUrl: deps.config.caddyAdminUrl,
+    appsNetwork: deps.config.appsNetwork ?? DEFAULT_APPS_NETWORK, reach: defaultReach(),
+  };
+  registerHandler(DEPLOY_JOB_TYPE, (j, signal) => runDeploy(ctx, j, signal));
+  // Runs before the worker starts claiming jobs. A failure here must not stop the server; the next start tries again.
+  void recoverInterruptedWork(ctx).catch(() => undefined);
+}
+
+// ---- small pieces --------------------------------------------------------------------------------------------
+
+class Cancelled extends Error {}
+class HealthFailed extends Error {
+  outcome: Awaited<ReturnType<typeof waitUntilHealthy>>;
+  url: string | null;
+  constructor(outcome: HealthFailed["outcome"], url: string | null) {
+    super("The health check failed.");
+    this.outcome = outcome;
+    this.url = url;
+  }
+}
+/** What the job throws after recording a failure, so the queue marks its own row failed with the reason. */
+export class DeployFailedError extends Error {
+  diagnosis: Diagnosis;
+  constructor(diagnosis: Diagnosis, cause: unknown) {
+    super(diagnosis.reason, { cause });
+    this.name = "DeployFailedError";
+    this.diagnosis = diagnosis;
+  }
+}
+
+const iso = () => new Date().toISOString();
+
+function normaliseSteps(steps: DeploymentStep[]): DeploymentStep[] {
+  return deploymentStepNames.map((name) => steps.find((s) => s.name === name) ?? { name, status: "pending", startedAt: null, finishedAt: null });
+}
+
+function patchStep(steps: DeploymentStep[], name: DeploymentStepName, status: DeploymentStep["status"]): DeploymentStep[] {
+  const at = iso();
+  return steps.map((s) => {
+    if (s.name !== name) return s;
+    if (status === "running") return { ...s, status, startedAt: at, finishedAt: null };
+    return { ...s, status, startedAt: s.startedAt ?? (status === "skipped" ? null : at), finishedAt: at };
+  });
+}
+
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(done, ms);
+    function done() { clearTimeout(timer); signal?.removeEventListener("abort", done); resolve(); }
+    signal?.addEventListener("abort", done, { once: true });
+  });
+}
+
+/** A sentence for the log and diagnosis, without internals: only errors we raised ourselves are quoted. */
+function messageOf(err: unknown): string {
+  if (err instanceof ApiException) return err.error.message;
+  if (err instanceof DockerError) return err.message;
+  return "The server hit an unexpected error while deploying. Check the server logs, then deploy again.";
+}
+
+/**
+ * Stop and remove containers whose deployment is no longer wanted (superseded, failed or cancelled), for one app
+ * or for every app. Unknown containers and those of live or in-flight deployments are never touched.
+ * A rollback must move its target out of `superseded` (to `starting`) before it starts that deployment's container.
+ */
+export async function retireContainers(db: DbOrTx, options: { appId?: string; stopTimeoutSeconds?: number } = {}): Promise<number> {
+  const found = await listContainers(options.appId ? { appId: options.appId } : {});
+  const ids = [...new Set(found.map((c) => c.owner?.deploymentId).filter((x): x is string => !!x))];
+  if (ids.length === 0) return 0;
+  const retired = new Set((await db.select({ id: deployment.id }).from(deployment)
+    .where(and(inArray(deployment.id, ids), inArray(deployment.status, RETIRED)))).map((r) => r.id));
+  let n = 0;
+  for (const c of found) {
+    if (!c.owner?.deploymentId || !retired.has(c.owner.deploymentId)) continue;
+    await stopContainer(c.id, { timeoutSeconds: options.stopTimeoutSeconds ?? DEFAULT_STOP_TIMEOUT_SECONDS });
+    await removeContainer(c.id, { force: true });
+    n++;
+  }
+  return n;
+}
+
+// ---- the handler ---------------------------------------------------------------------------------------------
+
+/**
+ * Exported for tests; the server reaches it through the default export. Rethrows a DeployFailedError after
+ * recording a failure, so the queue marks the job failed too. A cancel returns normally.
+ */
+export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payload">, signal: AbortSignal): Promise<void> {
+  const { db } = ctx;
+  const deploymentId = jobInfo.payload.deploymentId;
+  if (typeof deploymentId !== "string") throw new Error("The deploy job has no deploymentId in its payload.");
+  const [dep] = await db.select().from(deployment).where(eq(deployment.id, deploymentId));
+  if (!dep || !dep.image || (dep.status !== "starting" && dep.status !== "checking")) return; // not ours, or finished
+  const [theApp] = await db.select().from(app).where(eq(app.id, dep.appId));
+  if (!theApp) return;
+
+  const image = dep.image;
+  const settings = settingsOf(dep, theApp);
+  const hostname = await routeHostname(db, dep);
+  const name = containerName(deploymentId);
+  const target: LogTarget = { dataDir: ctx.dataDir, deploymentId };
+  const caddy = { adminUrl: ctx.caddyAdminUrl };
+  const reach = ctx.reach ?? defaultReach();
+  const secrets: string[] = []; // phase 2 fills this with the app's environment variable values
+  const log = (step: LogStep, stream: "stdout" | "stderr" | "system", text: string, timestamp?: Date) =>
+    appendLog(target, { stream, step, text, ...(timestamp ? { timestamp } : {}) }, { secrets }).catch(() => undefined);
+
+  let steps = normaliseSteps(dep.steps);
+  let step: DeploymentStepName = "start container";
+  // What the health check saw of the container.
+  const seen = { exited: false, exitCode: null as number | null, oomKilled: false };
+
+  /** Write step changes (and anything else) to the row. A row that is no longer starting or checking was ended elsewhere: stop. */
+  const save = async (changes: [DeploymentStepName, DeploymentStep["status"]][], extra: Partial<typeof deployment.$inferInsert> = {}) => {
+    for (const [n, s] of changes) steps = patchStep(steps, n, s);
+    const rows = await db.update(deployment).set({ steps, ...extra })
+      .where(and(eq(deployment.id, deploymentId), inArray(deployment.status, ACTIVE))).returning({ id: deployment.id });
+    if (rows.length === 0) throw new Cancelled();
+  };
+
+  const exitedNow = async (): Promise<boolean> => {
+    const i = await inspectContainer(name);
+    if (!i) return (seen.exited = true);
+    seen.oomKilled ||= i.oomKilled;
+    if (!i.running) {
+      seen.exited = true;
+      seen.exitCode = i.exitCode;
+      return true;
+    }
+    return false;
+  };
+
+  const alreadySwitched = async (): Promise<boolean> => {
+    const route = await getRoute(hostname, caddy).catch(() => null);
+    return route?.deploymentId === deploymentId && !!(await inspectContainer(name))?.running;
+  };
+
+  /** The one place the route changes. Returns the deployments it superseded. */
+  const switchTraffic = async (): Promise<string[]> => {
+    const route: Route = { hostname, upstream: `${name}:${settings.port}`, deploymentId };
+    const undo: { previous: Route | null; changed: boolean } = { previous: null, changed: false };
+    try {
+      return await db.transaction(async (tx) => {
+        // One switch per environment at a time: a second deploy waits here and then supersedes this one.
+        await tx.select({ id: environment.id }).from(environment).where(eq(environment.id, dep.environmentId)).for("update");
+        if (signal.aborted) throw new Cancelled();
+        const [cur] = await tx.select({ status: deployment.status }).from(deployment).where(eq(deployment.id, deploymentId));
+        if (!cur || !(ACTIVE as readonly string[]).includes(cur.status)) throw new Cancelled();
+        undo.previous = await getRoute(hostname, caddy);
+        undo.changed = true;
+        await setRoute(route, caddy);
+        // setRoute replaces atomically; read it back rather than assume.
+        const now = await getRoute(hostname, caddy);
+        if (now?.deploymentId !== deploymentId || now.upstream !== route.upstream) {
+          throw new ApiException(apiError("internal", {}, { message: "The proxy accepted the route change but is not serving it.", hint: "Check the proxy, then deploy again." }));
+        }
+        const old = await tx.update(deployment).set({ status: "superseded" })
+          .where(and(eq(deployment.environmentId, dep.environmentId), eq(deployment.status, "live"))).returning({ id: deployment.id });
+        const finalSteps = patchStep(steps, "switch traffic", "succeeded");
+        const done = await tx.update(deployment).set({ status: "live", steps: finalSteps, finishedAt: sql`now()` })
+          .where(and(eq(deployment.id, deploymentId), inArray(deployment.status, ACTIVE))).returning({ id: deployment.id });
+        if (done.length === 0) throw new Cancelled();
+        steps = finalSteps;
+        return old.map((r) => r.id);
+      });
+    } catch (e) {
+      // The route may have changed but the database did not: put back what was there.
+      if (undo.changed) await (undo.previous ? setRoute(undo.previous, caddy) : removeRoute(hostname, caddy)).catch(() => undefined);
+      throw e;
+    }
+  };
+
+  const fail = async (err: unknown): Promise<never> => {
+    const info = await inspectContainer(name).catch(() => undefined);
+    let check: HealthCheckFacts | null = null;
+    if (err instanceof HealthFailed) {
+      const { outcome } = err;
+      check = { port: settings.port, path: settings.healthCheckPath, saw: outcome.saw ?? "refused", waitedSeconds: outcome.waitedSeconds };
+      const saw = outcome.saw === null ? "nothing was tried" : typeof outcome.saw === "string" ? `the last try was ${outcome.saw}` : `the last answer was HTTP ${outcome.saw.status}`;
+      await log("health check", "system", outcome.result === "exited"
+        ? `The container stopped before it answered the health check (${saw}).`
+        : `No healthy answer from ${err.url ?? "the container"} after ${outcome.waitedSeconds} seconds (${saw}).`);
+    } else {
+      await log(step, "system", messageOf(err));
+    }
+    // Read the container's state and output BEFORE removing it: this is the evidence.
+    if (info && step !== "switch traffic") {
+      for (const r of await readRuntimeLogs(name, { tail: RUNTIME_TAIL }).catch(() => [])) await log("runtime", r.stream === "system" ? "stdout" : r.stream, r.text, new Date(r.timestamp));
+    }
+    const container: ContainerFacts | null = info || seen.exited
+      ? {
+        exited: seen.exited || !info?.running || info.status === "restarting",
+        exitCode: seen.exited ? seen.exitCode : info && !info.running ? info.exitCode : null,
+        oomKilled: seen.oomKilled || !!info?.oomKilled,
+      }
+      : null;
+    const runtime = (await lastLines(target, RUNTIME_TAIL, "runtime")).map((r) => r.text);
+    const own = (await lastLines(target, RUNTIME_TAIL, step)).map((r) => r.text);
+    const diagnosis = diagnose({
+      ...(await loadBaseFacts(db, dep, theApp)), step, secrets, container, check,
+      lastLines: step !== "switch traffic" && runtime.length > 0 ? runtime : own,
+    });
+    try {
+      let after = steps.map((s) => (s.name === step ? patchStep([s], step, "failed")[0]! : s));
+      after = after.map((s) => (s.status === "pending" ? { ...s, status: "skipped" as const } : s));
+      await db.update(deployment).set({ status: "failed", failure: diagnosis, steps: after, finishedAt: sql`now()` })
+        .where(and(eq(deployment.id, deploymentId), inArray(deployment.status, ACTIVE)));
+      await log(step, "system", diagnosis.reason);
+      await closeLog(target);
+    } finally {
+      await removeContainer(name, { force: true }).catch(() => undefined);
+    }
+    throw new DeployFailedError(diagnosis, err);
+  };
+
+  const cancel = async (): Promise<void> => {
+    try {
+      const diagnosis = diagnose({ ...(await loadBaseFacts(db, dep, theApp)), step, cancelled: true, lastLines: [], secrets });
+      const after = steps.map((s) => (s.status === "running" || s.status === "pending" ? patchStep([s], s.name, "skipped")[0]! : s));
+      // If an endpoint already marked it cancelled this changes nothing, which is fine.
+      await db.update(deployment).set({ status: "cancelled", failure: diagnosis, steps: after, finishedAt: sql`now()` })
+        .where(and(eq(deployment.id, deploymentId), inArray(deployment.status, ACTIVE)));
+      await log(step, "system", "Deployment cancelled. The version that was serving, if any, still is.");
+      await closeLog(target);
+    } finally {
+      await removeContainer(name, { force: true }).catch(() => undefined);
+    }
+  };
+
+  let superseded: string[];
+  try {
+    if (signal.aborted) throw new Cancelled();
+    if (dep.status === "checking" && (await alreadySwitched())) {
+      // The process died after the route switch and before the commit: finish the commit, nothing else.
+      step = "switch traffic";
+      await log("switch traffic", "system", "Finishing a switch that was interrupted.");
+      superseded = await switchTraffic();
+    } else {
+      // Anything left under our name is from a run that died; there must never be two containers for one deployment.
+      await removeContainer(name, { force: true });
+      steps = steps.map((s) => (s.name === "build" ? s : { ...s, status: "pending" as const, startedAt: null, finishedAt: null }));
+      await save([["start container", "running"]], { status: "starting" });
+      await log("start container", "system", `Starting the new version from ${image}.`);
+      await ensureNetwork(ctx.appsNetwork);
+      await runContainer({
+        image, name, owner: { appId: theApp.id, deploymentId }, network: ctx.appsNetwork, port: settings.port,
+        publishPort: reach === "published", cpus: settings.cpuLimit, memoryBytes: settings.memoryLimitMb * 1024 * 1024,
+        // No restarts while it is being checked: a crash must stay visible with its real exit code. It gets the
+        // long-running policy (unless-stopped: survives a Docker or host restart, but not a deliberate stop) once healthy.
+        restart: "no",
+        // The diagnosis text tells people the app should listen on PORT.
+        env: { PORT: String(settings.port) },
+      });
+      if (signal.aborted) throw new Cancelled();
+      await save([["start container", "succeeded"], ["health check", "running"]], { status: "checking" });
+
+      step = "health check";
+      const info = await inspectContainer(name);
+      const address = reach === "published" ? info?.publishedAddress : info?.internalAddress;
+      const path = settings.healthCheckPath.startsWith("/") ? settings.healthCheckPath : `/${settings.healthCheckPath}`;
+      const url = address ? `http://${address.host}:${address.port}${path}` : null;
+      await log("health check", "system", `Waiting for ${path} on port ${settings.port} to answer.`);
+      const outcome = url
+        ? await waitUntilHealthy({ url, signal, hasExited: exitedNow, ...ctx.health })
+        : { result: (await exitedNow()) ? ("exited" as const) : ("gave_up" as const), saw: "refused" as const, waitedSeconds: 0 };
+      if (outcome.result === "aborted") throw new Cancelled();
+      if (outcome.result !== "healthy") throw new HealthFailed(outcome, url);
+      await log("health check", "system", `Healthy after ${outcome.waitedSeconds} seconds.`);
+
+      step = "switch traffic";
+      await save([["health check", "succeeded"], ["switch traffic", "running"]]);
+      await setRestartPolicy(name, "unless-stopped");
+      superseded = await switchTraffic();
+    }
+  } catch (err) {
+    if (err instanceof Cancelled || signal.aborted) return await cancel();
+    return await fail(err);
+  }
+
+  // Live. Nothing below can fail the deployment.
+  await log("switch traffic", "system", `Traffic for ${hostname} now goes to this version.${superseded.length ? " The previous version stops after a short grace period." : ""}`);
+  await closeLog(target);
+  if (superseded.length > 0) await sleep(ctx.graceMs ?? DEFAULT_GRACE_MS, signal);
+  // If the process dies before this, the old container keeps running until the next deploy of this app or the next
+  // server start calls retireContainers: both find it by its deployment's status.
+  if (!signal.aborted) await retireContainers(db, { appId: theApp.id, stopTimeoutSeconds: ctx.stopTimeoutSeconds }).catch(() => undefined);
+}
+
+// ---- after a restart -------------------------------------------------------------------------------------------
+
+/**
+ * Run when the server starts, before the worker claims anything. A process that died mid-job leaves job rows
+ * `running`, deployments `building`, `starting` or `checking`, and logs that are never closed. This:
+ *  1. fails every job still marked running (nothing can be running yet);
+ *  2. fails a `building` deployment with no queued job: a build cannot resume. Its log is closed;
+ *  3. re-queues the deploy job of a `starting` or `checking` deployment with no queued job: the handler is safe to run again;
+ *  4. removes containers of superseded, failed and cancelled deployments (a grace period cut short by the restart).
+ * shortcut: assumes one server process; with several, step 1 would fail another process's running jobs. Upgrade by
+ * keying it on the worker id when a second process can exist.
+ */
+export async function recoverInterruptedWork(ctx: Pick<DeployContext, "db" | "dataDir" | "stopTimeoutSeconds">): Promise<{ failed: string[]; requeued: string[] }> {
+  const { db } = ctx;
+  await failStaleJobs(db, 0);
+  const stuck = await db.select().from(deployment).where(inArray(deployment.status, ["building", "starting", "checking"]));
+  const failed: string[] = [];
+  const requeued: string[] = [];
+  for (const d of stuck) {
+    const queued = await db.select({ id: job.id }).from(job)
+      .where(and(inArray(job.type, [BUILD_JOB_TYPE, DEPLOY_JOB_TYPE]), eq(job.status, "queued"), sql`${job.payload}->>'deploymentId' = ${d.id}`));
+    if (queued.length > 0) continue; // waiting its turn, not stuck
+    if (d.status !== "building" && d.image) {
+      await enqueue(db, { organisationId: d.organisationId, type: DEPLOY_JOB_TYPE, payload: { deploymentId: d.id } });
+      requeued.push(d.id);
+      continue;
+    }
+    const [theApp] = await db.select().from(app).where(eq(app.id, d.appId));
+    if (!theApp) continue;
+    const step: DeploymentStepName = d.status === "building" ? "build" : "start container";
+    const failure = diagnose({ ...(await loadBaseFacts(db, d, theApp)), step, interrupted: true, lastLines: [] });
+    const steps = normaliseSteps(d.steps).map((s) => (s.name === step ? { ...s, status: "failed" as const, finishedAt: iso() } : s.status === "pending" || s.status === "running" ? { ...s, status: "skipped" as const } : s));
+    const rows = await db.update(deployment).set({ status: "failed", failure, steps, finishedAt: sql`now()` })
+      .where(and(eq(deployment.id, d.id), eq(deployment.status, d.status))).returning({ id: deployment.id });
+    if (rows.length === 0) continue;
+    const target: LogTarget = { dataDir: ctx.dataDir, deploymentId: d.id };
+    await appendLog(target, { stream: "system", step, text: failure.reason }).catch(() => undefined);
+    await closeLog(target).catch(() => undefined);
+    await rm(join(ctx.dataDir, "builds", d.id), { recursive: true, force: true });
+    failed.push(d.id);
+  }
+  await retireContainers(db, { stopTimeoutSeconds: ctx.stopTimeoutSeconds }).catch(() => undefined);
+  return { failed, requeued };
+}

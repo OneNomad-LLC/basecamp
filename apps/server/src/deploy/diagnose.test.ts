@@ -42,6 +42,22 @@ describe("result shape", () => {
     expect(d.lastLines.at(-1)).toBe("line 99");
   });
 
+  it("says a restart interrupted the deployment, and that the app is fine", () => {
+    const d = diagnose(deploy({ step: "build", interrupted: true }));
+    expect(d.kind).toBe("server_restarted");
+    expect(d.reason).toContain("restarted");
+    expect(d.reason).toContain("Production is unaffected: dep_old");
+    expect(d.command).toBe(`${nd} deploy --prod`);
+  });
+
+  it("blames the proxy, not the app, when the route switch failed", () => {
+    const d = diagnose(deploy({ step: "switch traffic", container: running, lastLines: ["The proxy could not update route a.test: connection refused"] }));
+    expect(d.kind).toBe("proxy_unavailable");
+    expect(d.reason).toContain("Nothing is wrong with the app");
+    expect(d.reason).toContain("Production is unaffected: dep_old");
+    expect(d.nextAction).toContain(`${nd} deploy --prod`);
+  });
+
   it("every kind has a matcher except the fallback, and no matcher is listed twice", () => {
     const kinds = matchers.map((m) => m.kind);
     expect(new Set(kinds).size).toBe(kinds.length);
@@ -380,7 +396,7 @@ describe("unrecognised", () => {
   });
 
   it("a deploy failure with no facts about the container is unrecognised", () => {
-    expect(diagnose(deploy({ step: "switch traffic", lastLines: ["route update failed"] })).kind).toBe("unrecognised");
+    expect(diagnose(deploy({ step: "start container", lastLines: ["could not start"] })).kind).toBe("unrecognised");
   });
 });
 

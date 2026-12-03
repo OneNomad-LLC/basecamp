@@ -8,6 +8,8 @@ export interface Config {
   /** Where people reach the server, e.g. `https://deploy.example.com`. Decides cookie `Secure` and the allowed Origin. */
   publicBaseUrl: string;
   caddyAdminUrl: string;
+  /** The Docker network app containers join (ND_APPS_NETWORK). Unset means `nomad-apps`. */
+  appsNetwork?: string;
   cookie: { name: string; secure: boolean };
   /** Largest single uploaded file. Enforced by the multipart parser. */
   maxUploadBytes: number;

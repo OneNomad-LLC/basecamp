@@ -4,6 +4,8 @@ import { brand } from "@nomad-deploy/schema/brand";
 // Start-up settings, read from environment variables that begin with brand.envPrefix.
 // Required: DATABASE_URL, DATA_DIR, PUBLIC_BASE_URL. Everything else has a default.
 
+export const DEFAULT_APPS_NETWORK = "nomad-apps";
+
 export interface Settings {
   databaseUrl: string;
   dataDir: string;
@@ -12,6 +14,8 @@ export interface Settings {
   port: number;
   publicBaseUrl: string;
   caddyAdminUrl: string;
+  /** The Docker network app containers join. Caddy must be attached to it too. */
+  appsNetwork: string;
   trustProxy: boolean;
   maxUploadBytes: number;
   logLevel: string;
@@ -50,6 +54,7 @@ export function readSettings(env: Record<string, string | undefined>): Settings 
     port: integer("PORT", 3000),
     publicBaseUrl,
     caddyAdminUrl: optional("CADDY_ADMIN_URL") ?? "http://127.0.0.1:2019",
+    appsNetwork: optional("APPS_NETWORK") ?? DEFAULT_APPS_NETWORK,
     trustProxy: optional("TRUST_PROXY") === "true",
     maxUploadBytes: integer("MAX_UPLOAD_BYTES", 512 * 1024 * 1024),
     logLevel: optional("LOG_LEVEL") ?? "info",
