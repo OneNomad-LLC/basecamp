@@ -24,6 +24,12 @@ export const tokenSchema = z.object({
 });
 export type Token = z.infer<typeof tokenSchema>;
 
+// A token in a list: with the person it acts for, so the owner's view of everyone's tokens says whose each is.
+export const tokenListItemSchema = tokenSchema.extend({
+  owner: z.object({ id: idSchema(idPrefixes.user), email: z.string() }),
+});
+export type TokenListItem = z.infer<typeof tokenListItemSchema>;
+
 export const createTokenInputSchema = z.object({
   name: tokenSchema.shape.name,
   scopes: tokenSchema.shape.scopes.default([...defaultTokenScopes]),

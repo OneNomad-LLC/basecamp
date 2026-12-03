@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { idPrefixes } from "../ids.ts";
 import { idSchema } from "../entities/common.ts";
-import { createTokenInputSchema, tokenCreatedSchema, tokenSchema } from "../entities/token.ts";
+import { createTokenInputSchema, tokenCreatedSchema, tokenListItemSchema, tokenSchema } from "../entities/token.ts";
 import { access, defineRoute, pageOf, pageQueryShape } from "./define.ts";
 
 // Tokens are managed by signed-in people only, so a token can never mint a more powerful token.
@@ -22,10 +22,13 @@ export const list = defineRoute({
   operationId: "tokensList",
   method: "GET",
   path: "/v1/tokens",
-  summary: "List your tokens, without secrets.",
+  summary: "List your tokens, without secrets. The owner can pass everyone=true to list every token in the organisation, each with its owner.",
   access: access.session,
-  query: z.object(pageQueryShape),
-  response: pageOf(tokenSchema),
+  query: z.object({
+    ...pageQueryShape,
+    everyone: z.stringbool().optional().meta({ type: "boolean", description: "Every token in the organisation, not only yours. Owner only; anyone else gets forbidden." }),
+  }),
+  response: pageOf(tokenListItemSchema),
 });
 
 export const revoke = defineRoute({

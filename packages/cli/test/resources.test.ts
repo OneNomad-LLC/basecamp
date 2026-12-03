@@ -416,14 +416,21 @@ describe("tokens", () => {
   it("list shows no secret and revoke prints none; the secret never appears outside create", async () => {
     const live = tokenOf({ name: "ci", lastUsedAt: stamp });
     const dead = tokenOf({ name: "old", revokedAt: stamp });
+    const owner = (t: typeof live, email: string) => ({ ...t, owner: { id: t.userId, email } });
     const s = await fake({
-      "GET /v1/tokens": () => page([live, dead]),
+      "GET /v1/tokens": (c) => page([owner(live, "ann@example.com"), owner(dead, c.query.get("everyone") ? "bob@example.com" : "ann@example.com")]),
       [`DELETE /v1/tokens/${live.id}`]: (c) => [200, c.query.get("dryRun") ? plan("Would revoke ci.") : { ...live, revokedAt: stamp }],
     });
     const list = await s.cli(["tokens", "list"]);
     expect(list.stdout.split("\n")[0]).toMatch(/^NAME\s+ID\s+SCOPES\s+PROJECTS\s+LAST USED\s+EXPIRES\s+STATE$/);
     expect(list.stdout).toMatch(/old .* revoked/);
     expect((await s.cli(["tokens", "list", "--json"])).json<{ items: unknown[] }>().items).toHaveLength(2);
+    expect(s.calls.at(-1)!.query.get("everyone")).toBeNull();
+    // --everyone asks for everyone's tokens and shows whose each is; --all stays "every page"
+    const everyone = await s.cli(["tokens", "list", "--everyone"]);
+    expect(s.calls.at(-1)!.query.get("everyone")).toBe("true");
+    expect(everyone.stdout.split("\n")[0]).toMatch(/^NAME\s+OWNER\s+ID\s+SCOPES/);
+    expect(everyone.stdout).toMatch(/old\s+bob@example.com/);
     const revoke = await s.cli(["tokens", "revoke", live.id]);
     expect(revoke.stdout).toContain(`Revoked token ci (${live.id})`);
     const dry = await s.cli(["tokens", "revoke", live.id, "--dry-run"]);
@@ -434,7 +441,8 @@ describe("tokens", () => {
   });
 
   it("paging works on the list", async () => {
-    const s = await fake({ "GET /v1/tokens": ({ query }) => (query.get("cursor") ? page([tokenOf({ name: "b" })]) : page([tokenOf({ name: "a" })], "n")) });
+    const withOwner = (n: string) => { const t = tokenOf({ name: n }); return { ...t, owner: { id: t.userId, email: "ann@example.com" } }; };
+    const s = await fake({ "GET /v1/tokens": ({ query }) => (query.get("cursor") ? page([withOwner("b")]) : page([withOwner("a")], "n")) });
     const r = await s.cli(["tokens", "list", "--all", "--json"]);
     expect(r.json<{ items: unknown[]; nextCursor: null }>().items).toHaveLength(2);
   });
