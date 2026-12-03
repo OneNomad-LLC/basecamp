@@ -1,0 +1,22 @@
+{
+  "name": "@nomad-deploy/cli",
+  "version": "0.0.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "bin": { "nd": "./bin/nd.js" },
+  "exports": {
+    "./*": "./src/*.ts"
+  },
+  "scripts": { "typecheck": "tsc -p ." },
+  "dependencies": {
+    "@nomad-deploy/schema": "workspace:*",
+    "@nomad-deploy/sdk": "workspace:*",
+    "commander": "15.1.0",
+    "ignore": "7.0.17",
+    "open": "11.0.4",
+    "tar": "8.1.0",
+    "zod": "4.6.7"
+  }
+}

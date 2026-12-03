@@ -1,0 +1,19 @@
+{
+  "name": "@nomad-deploy/schema",
+  "version": "0.0.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "exports": {
+    "./*": "./src/*.ts"
+  },
+  "scripts": { "typecheck": "tsc -p ." },
+  "dependencies": {
+    "@asteasolutions/zod-to-openapi": "9.1.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@seriousme/openapi-schema-validator": "2.12.0"
+  }
+}
