@@ -30,6 +30,8 @@ export interface Config {
   /** Milliseconds between SSE heartbeat comments. */
   sseHeartbeatMs: number;
   version: string;
+  /** The built dashboard's folder (ND_DASHBOARD_DIR). Unset, or a folder without index.html: the plain pages answer at / and /login. */
+  dashboardDir?: string;
 }
 
 export type CheckResult = "ok" | "fail";

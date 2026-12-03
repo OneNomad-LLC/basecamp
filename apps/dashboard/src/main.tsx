@@ -1,0 +1,52 @@
+import { StrictMode } from "react";
+import { createRoot } from "react-dom/client";
+import { api, useLoad } from "./api.ts";
+import { match, useLocation } from "./router.tsx";
+import { AppOverview } from "./screens/AppOverview.tsx";
+import { AppSettings } from "./screens/AppSettings.tsx";
+import { DeploymentDetail } from "./screens/DeploymentDetail.tsx";
+import { Deployments } from "./screens/Deployments.tsx";
+import { ProjectApps } from "./screens/ProjectApps.tsx";
+import { Projects } from "./screens/Projects.tsx";
+import { SignIn } from "./screens/SignIn.tsx";
+import { Tokens } from "./screens/Tokens.tsx";
+import { SessionProvider } from "./session.tsx";
+import { Shell } from "./shell.tsx";
+import { Link } from "./router.tsx";
+import { ProblemNote, Toasts } from "./ui.tsx";
+import "./styles.css";
+
+// The server answers these paths with index.html (apps/server/src/http/pages/dashboard.ts): keep the two lists in step.
+const APP = "/projects/:project/apps/:app";
+
+function Screen({ path }: { path: string }) {
+  let m: Record<string, string> | null;
+  if (path === "/") return <Projects />;
+  if (path === "/tokens") return <Tokens />;
+  if ((m = match("/projects/:project", path))) return <ProjectApps projectRef={m.project!} />;
+  if ((m = match(APP, path))) return <AppOverview projectRef={m.project!} appRef={m.app!} />;
+  if ((m = match(`${APP}/deployments`, path))) return <Deployments projectRef={m.project!} appRef={m.app!} />;
+  if ((m = match(`${APP}/settings`, path))) return <AppSettings projectRef={m.project!} appRef={m.app!} />;
+  if ((m = match(`${APP}/deployments/:deployment`, path))) return <DeploymentDetail key={m.deployment} projectRef={m.project!} appRef={m.app!} deploymentId={m.deployment!} tab="deployment" />;
+  if ((m = match(`${APP}/deployments/:deployment/logs`, path))) return <DeploymentDetail key={m.deployment} projectRef={m.project!} appRef={m.app!} deploymentId={m.deployment!} tab="logs" />;
+  return (
+    <Shell nav="" title="Not found">
+      <div className="first-run"><h1 className="h1">Nothing here</h1><p className="lede">There is no page at <span className="mono">{path}</span>. <Link className="link" to="/">Go to your projects</Link>.</p></div>
+    </Shell>
+  );
+}
+
+function SignedIn({ path }: { path: string }) {
+  const me = useLoad((signal) => api.authMe({ signal }), []);
+  if (!me.data) {
+    return me.error ? <main className="signin"><div className="signin-card"><ProblemNote problem={me.error} /></div></main> : <div className="boot" aria-busy="true" />;
+  }
+  return <SessionProvider user={me.data.user}><Screen path={path} /></SessionProvider>;
+}
+
+function Root() {
+  const { path } = useLocation();
+  return <>{path === "/login" ? <SignIn /> : <SignedIn path={path} />}<Toasts /></>;
+}
+
+createRoot(document.getElementById("root")!).render(<StrictMode><Root /></StrictMode>);

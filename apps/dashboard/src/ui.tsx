@@ -1,0 +1,167 @@
+import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
+import type { Actor as ActorValue } from "@nomad-deploy/schema/entities/actor";
+import type { Problem } from "./api.ts";
+import { hue, statusLabel, statusTone } from "./format.ts";
+import { icons } from "./icons.ts";
+import { Link } from "./router.tsx";
+import { useSession } from "./session.tsx";
+
+export function Icon({ name, className = "" }: { name: string; className?: string }) {
+  return <svg className={`icon ${className}`} viewBox="0 0 24 24" aria-hidden="true" dangerouslySetInnerHTML={{ __html: icons[name] ?? "" }} />;
+}
+
+export function Status({ status }: { status: string }) {
+  return <span className="status" data-s={statusTone(status)}><span className="dot" />{statusLabel(status)}</span>;
+}
+
+const shortId = (id: string) => `${id.slice(0, 8)}…`;
+
+/** Who an actor is, in words: a person's email, a token's name, or a short id when the name is not known to us. */
+export function useActorName(actor: ActorValue): { name: string; agent: boolean; userId: string | null } {
+  const { tokenNames, userEmails } = useSession();
+  if (actor.type === "token" && "tokenId" in actor) {
+    const id = actor.tokenId as string | null;
+    return { name: id ? tokenNames.get(id) ?? shortId(id) : "deleted token", agent: true, userId: (actor.userId as string | null) ?? null };
+  }
+  if (actor.type === "user" && "userId" in actor) {
+    const id = actor.userId as string | null;
+    return { name: id ? userEmails.get(id) ?? shortId(id) : "deleted user", agent: false, userId: id };
+  }
+  return { name: actor.type, agent: true, userId: null };
+}
+
+/** People are round, agents (tokens) are square. */
+export function ActorMark({ actor }: { actor: ActorValue }) {
+  const a = useActorName(actor);
+  return a.agent
+    ? <span className="agent" role="img" aria-label={`Token ${a.name}`}><Icon name="sparkle" className="icon-xs" /></span>
+    : <span className="avatar" style={{ "--h": hue(a.userId ?? a.name) } as CSSProperties} role="img" aria-label={a.name} />;
+}
+
+export function Actor({ actor }: { actor: ActorValue }) {
+  const a = useActorName(actor);
+  return <span className="actor"><ActorMark actor={actor} /><span className={a.agent ? "mono truncate" : "truncate"}>{a.name}</span></span>;
+}
+
+export function Avatar({ id, label }: { id: string; label?: string }) {
+  return <span className="avatar" style={{ "--h": hue(id) } as CSSProperties} role={label ? "img" : undefined} aria-label={label} aria-hidden={label ? undefined : true} />;
+}
+
+export function EnvPill({ kind, current }: { kind: string; current?: boolean }) {
+  return kind === "production"
+    ? <span className={`pill${current ? " pill-current" : ""}`}><Icon name="circle-arrow-up" className="icon-sm" />Production</span>
+    : <span className="pill"><Icon name="eye" className="icon-sm" />{kind.charAt(0).toUpperCase() + kind.slice(1)}</span>;
+}
+
+export function CopyButton({ text, label = "Copy" }: { text: string; label?: string }) {
+  const [done, setDone] = useState(false);
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(text); setDone(true); setTimeout(() => setDone(false), 1500); } catch { /* clipboard refused: the text stays selectable */ }
+  };
+  return <button className="btn btn-ghost" type="button" onClick={copy}><Icon name={done ? "check" : "copy"} /><span className="copy-label">{done ? "Copied" : label}</span></button>;
+}
+
+/** A command or secret in a well, with a copy button. */
+export function Cmd({ text, prompt = false, multi = false }: { text: string; prompt?: boolean; multi?: boolean }) {
+  return (
+    <div className={`cmd${multi ? " cmd-multi" : ""}`}>
+      <code>{prompt && <span className="prompt">$ </span>}{text}</code>
+      <CopyButton text={text} />
+    </div>
+  );
+}
+
+/** The API's prose with its backticked parts as code and deployment ids as links. */
+export function Prose({ text, link }: { text: string; link?: (id: string) => string }) {
+  return <>{text.split(/(`[^`]+`|\bdep_[0-9a-z]{26}\b)/).map((part, i) =>
+    part.startsWith("`") && part.endsWith("`") ? <span className="mono" key={i}>{part.slice(1, -1)}</span>
+    : link && /^dep_[0-9a-z]{26}$/.test(part) ? <Link className="mono ulink" key={i} to={link(part)}>{part}</Link>
+    : part)}</>;
+}
+
+export function ProblemNote({ problem, className = "" }: { problem: Problem; className?: string }) {
+  return (
+    <div className={`note-bad ${className}`} role="alert">
+      <Icon name="circle-alert" />
+      <div><div className="note-bad-title"><Prose text={problem.message} /></div>{problem.hint && <div className="fg-2"><Prose text={problem.hint} /></div>}</div>
+    </div>
+  );
+}
+
+export function Skeleton({ rows = 3 }: { rows?: number }) {
+  return <div className="list" aria-busy="true" aria-label="Loading">{Array.from({ length: rows }, (_, i) => <div className="list-row skel-row" key={i}><span className="skel" /></div>)}</div>;
+}
+
+export function Dialog({ title, lede, children, foot, onClose, onSubmit, wide = false }: {
+  title: string; lede?: ReactNode; children: ReactNode; foot: ReactNode; onClose: () => void; onSubmit?: () => void; wide?: boolean;
+}) {
+  const ref = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    const before = document.activeElement as HTMLElement | null;
+    const first = ref.current?.querySelector<HTMLElement>("input:not([type=hidden]), select, textarea, button");
+    first?.focus();
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    document.addEventListener("keydown", onKey);
+    return () => { document.removeEventListener("keydown", onKey); before?.focus(); };
+  }, [onClose]);
+  const submit = (e: FormEvent) => { e.preventDefault(); onSubmit?.(); };
+  return (
+    <div className="scrim" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <form ref={ref} className={`dialog${wide ? " dialog-wide" : ""}`} role="dialog" aria-modal="true" aria-labelledby="dlg-title" onSubmit={submit}>
+        <div className="dialog-head">
+          <h2 className="dialog-title" id="dlg-title">{title}</h2>
+          {lede && <p className="lede">{lede}</p>}
+        </div>
+        <div className="dialog-body stack-6">{children}</div>
+        <div className="dialog-foot">{foot}</div>
+      </form>
+    </div>
+  );
+}
+
+export interface MenuItem { label: string; icon?: string; onSelect: () => void; danger?: boolean; disabled?: boolean }
+
+/** The row's "..." button and its menu. */
+export function Menu({ label, items }: { label: string; items: MenuItem[] }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: Event) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    document.addEventListener("mousedown", close);
+    document.addEventListener("keydown", key);
+    ref.current?.querySelector<HTMLElement>("[role=menuitem]:not([disabled])")?.focus();
+    return () => { document.removeEventListener("mousedown", close); document.removeEventListener("keydown", key); };
+  }, [open]);
+  if (items.length === 0) return <span />;
+  return (
+    <div className="menu-wrap" ref={ref}>
+      <button className="more" type="button" aria-label={label} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}><Icon name="ellipsis" /></button>
+      {open && (
+        <div className="menu" role="menu">
+          {items.map((it) => (
+            <button key={it.label} role="menuitem" type="button" className={it.danger ? "menu-danger" : ""} disabled={it.disabled} onClick={() => { setOpen(false); it.onSelect(); }}>
+              {it.icon && <Icon name={it.icon} className="icon-sm" />}{it.label}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// A short-lived line at the bottom of the screen (a rollback done, settings saved). It outlives the screen that raised it.
+let showToast: (text: string) => void = () => {};
+export const toast = (text: string) => showToast(text);
+
+export function Toasts() {
+  const [text, setText] = useState<string | null>(null);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    showToast = (t) => { clearTimeout(timer); setText(t); timer = setTimeout(() => setText(null), 7000); };
+    return () => { clearTimeout(timer); showToast = () => {}; };
+  }, []);
+  if (!text) return null;
+  return <div className="toast" role="status"><Icon name="circle-check" /><span>{text}</span><button className="more" type="button" aria-label="Dismiss" onClick={() => setText(null)}><Icon name="x" /></button></div>;
+}

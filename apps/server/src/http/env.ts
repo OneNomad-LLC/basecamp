@@ -1,5 +1,6 @@
 import { isIP } from "node:net";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { brand } from "@nomad-deploy/schema/brand";
 
 // Start-up settings, read from environment variables that begin with brand.envPrefix.
@@ -50,6 +51,8 @@ export interface Settings {
    * cache, and that build then fails with "lease does not exist", "CreateDiff: NotFound" or "unable to find image".
    */
   pruneImageLayers: boolean;
+  /** The built dashboard (ND_DASHBOARD_DIR), served at /. Default: apps/dashboard/dist beside this package. When it has no index.html, the plain pages answer instead. */
+  dashboardDir: string;
 }
 
 export class SettingsError extends Error {}
@@ -167,5 +170,6 @@ export function readSettings(env: Record<string, string | undefined>): Settings 
     maxUploadBytes: integer("MAX_UPLOAD_BYTES", 512 * 1024 * 1024),
     logLevel: optional("LOG_LEVEL") ?? "info",
     pruneImageLayers: pruneImageLayers(),
+    dashboardDir: optional("DASHBOARD_DIR") ?? fileURLToPath(new URL("../../../dashboard/dist/", import.meta.url)),
   };
 }

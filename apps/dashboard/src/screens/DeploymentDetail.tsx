@@ -1,0 +1,137 @@
+import { useEffect, useState, type ReactNode } from "react";
+import type { Deployment } from "@nomad-deploy/schema/entities/deployment";
+import { api, problemOf, useLoad, type Problem } from "../api.ts";
+import { ago, duration, failureTitle, inProgress } from "../format.ts";
+import { Link } from "../router.tsx";
+import { appPath, Shell } from "../shell.tsx";
+import { Actor, Cmd, Icon, ProblemNote, Prose, Skeleton, Status, toast, useActorName } from "../ui.tsx";
+import { afterRollback, deploymentPath, LogView, RollbackDialog, Source, Steps, useAppScope, useDeploymentLog } from "./parts.tsx";
+
+// S7, the defining screen: status, steps, the live log and, for a failure, the diagnosis first: why, whether production is
+// safe, and the command that fixes it. Everything here is the deployment as deploymentsGet returns it.
+
+const POLL_MS = 2000; // step changes are not on the log stream, so an unfinished deployment is re-read
+
+/** nextAction often ends with the command itself (": `nd ...`."); when it does, the label drops it, since the command sits beside it. */
+function fixLabel(nextAction: string, command: string | null): string {
+  if (!command) return nextAction;
+  const tail = `: \`${command}\`.`;
+  return nextAction.endsWith(tail) ? nextAction.slice(0, -tail.length) : nextAction;
+}
+
+function TriggeredBy({ d }: { d: Deployment }) {
+  const a = useActorName(d.createdBy);
+  if (d.createdBy.type === "token") {
+    return <>Token <span className="mono">{a.name}</span>, acting for<Actor actor={{ type: "user", userId: a.userId as `usr_${string}` | null }} /></>;
+  }
+  if (d.createdBy.type === "user") return <>Signed in as<Actor actor={d.createdBy} /></>;
+  return <span className="mono">{d.createdBy.type}</span>;
+}
+
+export function DeploymentDetail({ projectRef, appRef, deploymentId, tab }: { projectRef: string; appRef: string; deploymentId: string; tab: "deployment" | "logs" }) {
+  const scope = useAppScope(projectRef, appRef);
+  const dep = useLoad((signal) => api.deploymentsGet({ params: { deployment: deploymentId as `dep_${string}` }, signal }), [deploymentId]);
+  const d = dep.data;
+  const running = !!d && inProgress.has(d.status);
+  const log = useDeploymentLog(d && (running || tab === "logs") ? d.id : null, dep.reload);
+  const [rollback, setRollback] = useState<{ target?: Deployment } | null>(null);
+  const [problem, setProblem] = useState<Problem>();
+
+  useEffect(() => {
+    if (!running) return;
+    const t = setInterval(dep.reload, POLL_MS);
+    return () => clearInterval(t);
+  }, [running, dep.reload]);
+
+  const { project, app } = scope.data ?? {};
+  const base = project && app ? deploymentPath(project, app, deploymentId) : "";
+  const cancel = async () => {
+    try { await api.deploymentsCancel({ params: { deployment: deploymentId as `dep_${string}` } }); toast("Cancelled. Traffic stays on the current version."); dep.reload(); } catch (e) { setProblem(problemOf(e)); }
+  };
+
+  let actions: ReactNode = null;
+  if (d && project && app) {
+    const logsBtn = tab === "deployment" && <Link className="btn" to={`${base}/logs`}><Icon name="scroll-text" />Logs</Link>;
+    if (running) actions = <>{logsBtn}<button className="btn btn-danger" type="button" onClick={cancel}>Cancel</button></>;
+    else if (d.status === "live") actions = <>{logsBtn}<button className="btn" type="button" onClick={() => setRollback({})}><Icon name="rotate-ccw" />Roll Back</button>{d.url && <a className="btn btn-primary" href={d.url} target="_blank" rel="noreferrer">Visit<Icon name="arrow-up-right" className="icon-sm" /></a>}</>;
+    else if (d.status === "superseded") actions = <>{logsBtn}<button className="btn" type="button" onClick={() => setRollback({ target: d })}><Icon name="rotate-ccw" />Roll Back to This</button></>;
+    else actions = logsBtn;
+  }
+
+  const f = d?.failure;
+  const domains = !d ? null : d.url
+    ? <a className="ulink actor" href={d.url} target="_blank" rel="noreferrer">{new URL(d.url).host}<Icon name="arrow-up-right" className="icon-sm" /></a>
+    : <span className="fg-2">{d.status === "failed" || d.status === "cancelled" ? "None. This version never received traffic." : running ? "Assigned when the health check passes." : d.status === "superseded" ? "None now. A newer version took its place." : "None"}</span>;
+
+  return (
+    <Shell nav="Deployments" project={project} app={app}
+      crumbs={[{ label: "Deployments", to: project && app ? `${appPath(project, app)}/deployments` : undefined }, { label: deploymentId, mono: true }]}
+      subtabs={project && app ? [{ label: "Deployment", to: base }, { label: "Logs", to: `${base}/logs` }] : undefined}>
+      {rollback && project && app && <RollbackDialog project={project} app={app} target={rollback.target} onClose={() => setRollback(null)} onDone={(nd, note) => afterRollback(project, app, nd, note)} />}
+      {(scope.error ?? dep.error ?? problem) && <ProblemNote problem={(scope.error ?? dep.error ?? problem)!} className="mb-4" />}
+      {!d || !project || !app ? (dep.loading || scope.loading) && <Skeleton rows={5} /> : tab === "logs" ? (
+        <section className="card" aria-label="Build and deploy log"><div className="card-head card-head-sm"><h1 className="card-title">Build and Deploy Log</h1><Status status={d.status} /></div><LogView {...log} label="Build and deploy log" /></section>
+      ) : (
+        <div className="stack-2">
+          <section className="card" aria-labelledby="details-title">
+            <div className="card-head">
+              <h1 className="card-title" id="details-title">Deployment Details</h1>
+              <div className="card-actions">{actions}</div>
+            </div>
+            <div className="card-body">
+              <dl className="facts">
+                <div><dt className="fact-label">Created</dt><dd className="fact-value"><Actor actor={d.createdBy} /><span className="fg-2">{ago(d.createdAt)}</span></dd></div>
+                <div><dt className="fact-label">Status</dt><dd className="fact-value"><Status status={d.status} /></dd></div>
+                <div><dt className="fact-label">Duration</dt><dd className="fact-value num"><Icon name="timer" className="icon-sm" />{duration(d.startedAt, d.finishedAt) ?? "Not started"}{d.startedAt && !d.finishedAt ? " so far" : ""}</dd></div>
+                <div><dt className="fact-label">Environment</dt><dd className="fact-value"><Icon name="circle-arrow-up" className="icon-sm" />{d.environmentKind === "production" ? "Production" : d.environmentKind}{d.status === "live" && <span className="badge">Current</span>}</dd></div>
+                <div className="fact-span-2"><dt className="fact-label">Triggered by</dt><dd className="fact-value"><TriggeredBy d={d} /></dd></div>
+                <div className="fact-span-2"><dt className="fact-label">Domains</dt><dd className="fact-value">{domains}</dd></div>
+                <div className="fact-span-2">
+                  <dt className="fact-label">Source</dt>
+                  <dd className="fact-lines">
+                    <Source d={d} />
+                    {d.rolledBackFrom
+                      ? <span className="gitref"><Icon name="rotate-ccw" className="icon-sm" /><span className="fg-2">Rollback of</span><Link className="mono ulink" to={deploymentPath(project, app, d.rolledBackFrom)}>{d.rolledBackFrom}</Link></span>
+                      : <span className="gitref fg-2"><span className="mono truncate">{d.ref}</span></span>}
+                  </dd>
+                </div>
+              </dl>
+            </div>
+          </section>
+
+          {f && d.status === "failed" && (
+            <section className="diag" aria-labelledby="diag-title">
+              <div className="diag-main">
+                <Icon name="circle-x" />
+                <div>
+                  <h2 className="diag-title" id="diag-title">{failureTitle(f.kind, f.step)}</h2>
+                  <p><Prose text={f.reason} link={(id) => deploymentPath(project, app, id)} /></p>
+                  {f.servingDeploymentId && !f.reason.includes(f.servingDeploymentId) && (
+                    <p>Production is unaffected. <Link className="mono ulink" to={deploymentPath(project, app, f.servingDeploymentId)}>{f.servingDeploymentId}</Link> is still serving traffic.</p>
+                  )}
+                  {!f.servingDeploymentId && <p>No earlier version is live, so the app is not serving traffic.</p>}
+                </div>
+              </div>
+              <div className="diag-fix">
+                <span className="fix-label"><Prose text={fixLabel(f.nextAction, f.command)} /></span>
+                {f.command && <Cmd prompt text={f.command} />}
+              </div>
+            </section>
+          )}
+
+          {f && d.status === "cancelled" && (
+            <div className="alert-card"><Icon name="circle-x" /><div><span className="medium">Cancelled.</span> <span className="fg-2"><Prose text={f.reason} /></span></div></div>
+          )}
+
+          {d.status === "live" && (
+            <div className="banner-ok" role="status"><Icon name="circle-check" />
+              <span>Live{d.url && <> at <a className="ulink" href={d.url} target="_blank" rel="noreferrer">{new URL(d.url).host}</a></>}{d.finishedAt && <> since {new Date(d.finishedAt).toLocaleString("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false })}</>}. Traffic switched to this version once its health check passed.</span>
+            </div>
+          )}
+
+          <Steps d={d} log={<LogView {...log} label="Build output" />} />
+        </div>
+      )}
+    </Shell>
+  );
+}

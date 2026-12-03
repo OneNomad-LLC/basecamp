@@ -6,6 +6,25 @@
 # outside node_modules), exactly as in the repository, and nothing is copied into node_modules.
 # Pinned by tag and by digest: the tag says which version, the digest makes the build get exactly these bytes. To move to a
 # newer Node, change both (docker pull the new tag, then docker image inspect it for its digest).
+# The dashboard (apps/dashboard) is built to static files in a stage of its own; only its dist/ reaches the image, so Vite and
+# React's build tooling never ship. The server serves it at / (src/http/pages/dashboard.ts).
+FROM node:24.23.0-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f AS dashboard
+RUN npm install --global --no-fund --no-audit pnpm@10.34.6 && npm cache clean --force
+WORKDIR /app
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY packages/schema/package.json packages/schema/package.json
+COPY packages/sdk/package.json packages/sdk/package.json
+COPY apps/dashboard/package.json apps/dashboard/package.json
+RUN pnpm install --frozen-lockfile --filter "@nomad-deploy/dashboard..." --store-dir /tmp/pnpm-store && rm -rf /tmp/pnpm-store
+# The tokens and fonts come straight from the approved design (design/tokens.css, design/prototype/fonts).
+COPY tsconfig.base.json ./
+COPY design/tokens.css design/tokens.css
+COPY design/prototype/fonts design/prototype/fonts
+COPY packages/schema/src packages/schema/src
+COPY packages/sdk/src packages/sdk/src
+COPY apps/dashboard apps/dashboard
+RUN pnpm --filter @nomad-deploy/dashboard build
+
 FROM node:24.23.0-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
 
 RUN npm install --global --no-fund --no-audit pnpm@10.34.6 && npm cache clean --force
@@ -21,6 +40,7 @@ RUN pnpm install --frozen-lockfile --prod --filter "@nomad-deploy/server..." --s
 
 COPY packages/schema/src packages/schema/src
 COPY apps/server/src apps/server/src
+COPY --from=dashboard /app/apps/dashboard/dist apps/dashboard/dist
 
 # nd-admin runs `node src/admin/cli.ts` in this directory (install/nd-admin).
 WORKDIR /app/apps/server
