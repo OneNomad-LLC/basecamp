@@ -7,7 +7,7 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { create } from "tar";
 import { deploymentSchema } from "@nomad-deploy/schema/entities/deployment";
 import { idPrefixes, newId } from "@nomad-deploy/schema/ids";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { app, deployment, environment, job, sourceUpload } from "../db/schema.ts";
 import { docker } from "../docker/client.ts";
 import { listImages, removeImage } from "../docker/images.ts";
@@ -219,6 +219,24 @@ describe("build job", () => {
       await sleep(200);
     }
     expect(leftover).toEqual([]);
+  }, 120_000);
+
+  it("B16: a build whose lock connection is lost is stopped and failed with a reason, and the lost connection does not end the process", async () => {
+    const dir = await newDataDir();
+    await writeFile(join(dir, "Dockerfile"), "FROM busybox:1.36\nRUN echo started && sleep 120\nCMD [\"true\"]\n");
+    const s = await seedApp();
+    const id = await seedDeployment(s, dir);
+    const done = run(s, id).then(() => undefined, (e: unknown) => e);
+    const target = { dataDir: s.dataDir, deploymentId: id };
+    for (let i = 0; i < 400 && !(await readLogs(target)).some((l) => /sleep 120/.test(l.text)); i++) await sleep(100);
+    expect((await row(id)).status).toBe("building");
+    // Postgres ends the session that holds the app's advisory lock, as a database restart would.
+    await t.db.execute(sql`select pg_terminate_backend(pid) from pg_locks where locktype = 'advisory' and granted and pid <> pg_backend_pid()`);
+    await done;
+    const r = await row(id);
+    expect(r.status).toBe("failed");
+    expect(r.failure!.lastLines.join("\n")).toMatch(/lost its database connection/);
+    expect(existsSync(join(s.dataDir, "builds", id))).toBe(false);
   }, 120_000);
 
   it("never builds two deployments of one app at the same time", async () => {
