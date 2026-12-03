@@ -5,13 +5,15 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { create } from "tar";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it } from "vitest";
+import { slowDescribe } from "./slow.ts";
 
 // A real, non-dry-run install: install.sh runs inside an Ubuntu container that has the host's Docker socket,
 // so the three platform containers start as siblings on the host's daemon (names, networks and volumes carry
 // a random prefix, and everything is removed afterwards). It builds the server image and the builder image
-// and pulls Postgres and Caddy: a couple of minutes the first time. Not in the quick suite:
-//   ND_INSTALL_E2E=1 pnpm exec vitest run apps/server/test/install.e2e.test.ts
+// and pulls Postgres and Caddy: a couple of minutes the first time. Not in the default run (one switch for every
+// slow test, see test/slow.ts):
+//   ND_SLOW_TESTS=1 pnpm exec vitest run apps/server/test/install.e2e.test.ts
 // The install and data directories are host (Docker VM) paths mounted at the same path in the container, so
 // the daemon and the script agree on them.
 //
@@ -165,7 +167,7 @@ async function finished(deploymentId: string): Promise<string> {
 const listenWith = `FROM busybox:1.36\nRUN mkdir /www && echo "hello from e2e" > /www/index.html\nCMD ["sh", "-c", "exec httpd -f -p $PORT -h /www"]\n`;
 const crashes = `FROM busybox:1.36\nCMD ["sh", "-c", "echo crashing on purpose; exit 3"]\n`;
 
-describe.skipIf(!process.env.ND_INSTALL_E2E)("install.sh, a real install", () => {
+slowDescribe("install.sh, a real install", () => {
   let setupUrl = "";
   let cookie = "";
   let clientIp = "";

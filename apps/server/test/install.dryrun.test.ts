@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
 
 // install.sh --dry-run inside plain Linux containers: nothing is installed or started, so this is quick.
-// Needs Docker. The real install is in install.e2e.test.ts (opt in with ND_INSTALL_E2E=1).
+// Needs Docker. The real install is in install.e2e.test.ts (opt in with ND_SLOW_TESTS=1).
 
 const installDir = resolve(dirname(fileURLToPath(import.meta.url)), "../../../install");
 const node = "node:24.23.0-bookworm-slim"; // Debian 12 with a way to open a port
