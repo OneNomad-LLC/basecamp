@@ -230,7 +230,7 @@ describe("uploads", () => {
   it("sends an async iterable", () => run((async function* () { yield bytes.subarray(0, 1000); yield bytes.subarray(1000); })()));
 });
 
-const logLine = (line: string) => ({ timestamp: new Date().toISOString(), stream: "stdout", line });
+const logLine = (line: string) => ({ timestamp: new Date().toISOString(), stream: "stdout", line, step: null });
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 describe("streams", () => {

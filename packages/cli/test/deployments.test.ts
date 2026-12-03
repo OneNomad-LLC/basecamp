@@ -111,7 +111,7 @@ const sse = (res: ServerResponse, events: Array<[string, unknown]>) => {
   res.writeHead(200, { "content-type": "text/event-stream" });
   for (const [name, data] of events) res.write(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`);
 };
-const logLine = (second: number, line: string, stream: "stdout" | "stderr" | "system" = "stdout") => ({ timestamp: `2026-01-01T00:00:${String(second).padStart(2, "0")}.000Z`, stream, line });
+const logLine = (second: number, line: string, stream: "stdout" | "stderr" | "system" = "stdout") => ({ timestamp: `2026-01-01T00:00:${String(second).padStart(2, "0")}.000Z`, stream, line, step: null });
 const log = (second: number, line: string, stream: "stdout" | "stderr" | "system" = "stdout"): [string, unknown] => ["log", logLine(second, line, stream)];
 
 describe("deployments list", () => {

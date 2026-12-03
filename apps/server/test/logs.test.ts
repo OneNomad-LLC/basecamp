@@ -48,6 +48,7 @@ describe("read logs", () => {
     const all = (await read(owner, row.id)).json().lines;
     expect(all.map((l: { line: string; stream: string }) => [l.stream, l.line])).toEqual([["stdout", "one"], ["stderr", "two"], ["system", "three"]]);
     for (const l of all) expect(logLineSchema.safeParse(l).success).toBe(true);
+    expect(all.map((l: { step: string }) => l.step)).toEqual(["build", "build", "build"]); // each line says which step wrote it
     expect((await read(owner, row.id, { tail: 1 })).json().lines.map((l: { line: string }) => l.line)).toEqual(["three"]);
     expect((await read(owner, row.id, { since: mid })).json().lines.map((l: { line: string }) => l.line)).toEqual(["two", "three"]);
   });

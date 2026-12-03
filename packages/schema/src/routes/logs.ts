@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { timestamp, timestampInput } from "../entities/common.ts";
+import { deploymentStepNames } from "../entities/deployment.ts";
 import { openEnum } from "../open-enum.ts";
 import { access, defineRoute } from "./define.ts";
 import { appParams } from "./apps.ts";
@@ -9,6 +10,7 @@ export const logLineSchema = z.object({
   timestamp,
   stream: openEnum(["stdout", "stderr", "system"]),
   line: z.string(),
+  step: openEnum(deploymentStepNames).nullable().describe("The deployment step this line belongs to; null for a line that belongs to none (the running app's own output)."),
 }).meta({ id: "LogLine" });
 export type LogLine = z.infer<typeof logLineSchema>;
 
