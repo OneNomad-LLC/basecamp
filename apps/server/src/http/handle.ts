@@ -7,6 +7,7 @@ import { authorize, type Principal, type Target } from "../auth/authorize.ts";
 import { assertSameOrigin } from "./csrf.ts";
 import type { Deps } from "./deps.ts";
 import { issuesOf, validationFailed, type Issue } from "./errors.ts";
+import { logError } from "../logger.ts";
 import { resolvePrincipal } from "./principal.ts";
 import { createRateLimiter, type RateLimitOptions } from "./ratelimit.ts";
 import { openSse, type SseStream } from "./sse.ts";
@@ -130,7 +131,7 @@ export function createRegistrar(app: FastifyInstance, deps: Deps, handled: Set<s
           const opened = stream as SseStream | null;
           if (!opened) throw e;
           // Headers are already sent, so there is no error body to give: log it and end the stream.
-          request.log.error({ err: e, requestId: request.id }, `stream ${route.operationId} failed`);
+          logError(request.log, e, `stream ${route.operationId} failed`, { requestId: request.id });
           opened.close();
           return reply;
         }

@@ -15,6 +15,7 @@ import type { Db } from "../db/client.ts";
 import { organisation, user as userTable } from "../db/schema.ts";
 import { clearSessionCookie, setSessionCookie } from "../http/cookie.ts";
 import type { Registrar } from "../http/handle.ts";
+import { logError } from "../logger.ts";
 import { bareHost } from "../proxy/address.ts";
 
 // Rate limits (in memory, per server process; see http/ratelimit.ts). Counted per attempt, not per failure.
@@ -106,7 +107,7 @@ export default (handle: Registrar) => {
     const [row] = await db.select().from(userTable).where(eq(userTable.email, email)).limit(1);
     const ok = await verifyPassword(ctx.body.password, row ? row.passwordHash : await getDummyHash());
     if (!row || !ok) {
-      await auditFailedSignIn(db, { email, account: row, ip: ctx.ip }).catch((e: unknown) => ctx.request.log.error({ err: e }, "could not record a failed sign-in"));
+      await auditFailedSignIn(db, { email, account: row, ip: ctx.ip }).catch((e: unknown) => logError(ctx.request.log, e, "could not record a failed sign-in"));
       throw new ApiException(apiError("invalid_credentials"));
     }
     // Two-factor sign-in is phase 7 (Q-7). Never let a user who has it on in without the code.

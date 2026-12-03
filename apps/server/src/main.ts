@@ -5,7 +5,7 @@ import { closeDb, createDb, migrateDb } from "./db/client.ts";
 import { loadOrCreateKey } from "./crypto.ts";
 import { pruneDanglingLayers } from "./docker/images.ts";
 import { runWorker } from "./jobs/queue.ts";
-import { reasonOf } from "./logger.ts";
+import { logError, reasonOf, serverLoggerOptions } from "./logger.ts";
 import { ensureBaseConfig, listRoutes } from "./proxy/caddy.ts";
 import { cookieSettings } from "./http/cookie.ts";
 import type { Deps } from "./http/deps.ts";
@@ -42,7 +42,7 @@ async function main() {
       },
     },
   };
-  const app = await createServer(deps, { logger: { level: s.logLevel } });
+  const app = await createServer(deps, { logger: serverLoggerOptions(s.logLevel) });
   // The jobs log through the same logger as requests. Each *.job.ts default export receives the deps and registers its handler.
   deps.log = app.log;
   await loadJobFiles(fileURLToPath(new URL(".", import.meta.url)), deps);
@@ -70,7 +70,7 @@ async function main() {
       await closeDb(db);
       process.exit(0);
     } catch (e) {
-      app.log.error({ err: e }, "shutdown failed");
+      logError(app.log, e, "shutdown failed");
       process.exit(1);
     }
   };
