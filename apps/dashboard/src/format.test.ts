@@ -26,6 +26,7 @@ describe("format", () => {
     expect(stepLabel("switch_traffic")).toBe("Switch Traffic");
     expect(stepLabel("warm_cache")).toBe("Warm Cache");
     expect(scopeLabel("logs:read")).toBe("Read logs");
+    expect(scopeLabel("tokens:manage")).toBe("Manage tokens");
     expect(scopeLabel("billing:write")).toBe("billing:write");
     expect(failureTitle("wrong_port", "health_check")).toBe("The app listens on another port");
     expect(failureTitle("something_new", "health_check")).toBe("Health check failed");

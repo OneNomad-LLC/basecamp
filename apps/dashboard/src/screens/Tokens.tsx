@@ -18,6 +18,7 @@ const scopeHelp: Record<string, string> = {
   delete: "Remove projects and apps. This cannot be undone.",
   domains: "Add, remove or repoint the addresses your apps answer on.",
   "secrets:read": "See secret environment variables and database passwords.",
+  "tokens:manage": "Create, list and revoke access tokens, never with more access than this one has.",
 };
 const elevated = new Set<string>(elevatedTokenScopes);
 const DAY = 86_400_000;
