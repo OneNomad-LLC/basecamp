@@ -60,6 +60,8 @@ export interface DiagnoseFacts {
   addressProblem?: string;
   /** The switch found the address already routed to a different app: the address. Nothing was changed. */
   addressConflict?: string;
+  /** After a failed switch the old route could not be put back: the proxy may still send traffic to the new container, which was kept. */
+  routeNotRestored?: boolean;
   /** The deployment serving traffic now (a previous version, or null if none). */
   liveDeploymentId: string | null;
   /** Secret values to mask again in anything echoed. Belt and braces: lines are already redacted. */
@@ -235,7 +237,7 @@ const matchProxyUnavailable: Matcher = {
   match: (c) =>
     c.facts.step === "switch traffic"
       ? {
-          reason: "The new version started and passed its health check, but the proxy did not accept the route change, so it never received traffic. Nothing is wrong with the app.",
+          reason: `The new version started and passed its health check, but the proxy did not accept the route change, so it never received traffic. Nothing is wrong with the app.${c.facts.routeNotRestored ? " The proxy also refused to put the old route back, so it may still send traffic to this version: the version was kept running and the server puts the route back at its next start." : ""}`,
           nextAction: `Check that the proxy (Caddy) is running and reachable from the server, then run \`${c.redeploy}\`. The proxy's answer is in lastLines.`,
           command: c.redeploy,
         }

@@ -22,13 +22,26 @@ import { autoAddress } from "../proxy/address.ts";
 import { ensureBaseConfig, getRoute, setRoute } from "../proxy/caddy.ts";
 import { wasLive } from "./retention.ts";
 import { DockerError } from "../docker/errors.ts";
-import registerDeployJob, { containerName, DeployFailedError, defaultReach, recoverInterruptedWork, routeHostname, runDeploy, type DeployContext } from "./deploy.job.ts";
+import { containerName } from "./names.ts";
+import registerDeployJob, { DeployFailedError, defaultReach, recoverInterruptedWork, routeHostname, runDeploy, type DeployContext } from "./deploy.job.ts";
 
 // Lets one test make the Docker listing (which clean-up after a switch uses) fail; every other call passes through.
 const listing = vi.hoisted(() => ({ failWith: null as Error | null }));
 vi.mock("../docker/containers.ts", async (original) => {
   const m = await original<typeof import("../docker/containers.ts")>();
   return { ...m, listContainers: (...a: Parameters<typeof m.listContainers>) => (listing.failWith ? Promise.reject(listing.failWith) : m.listContainers(...a)) };
+});
+
+// Lets one test make the proxy fail on demand: after the next successful route change every route call fails.
+const proxy = vi.hoisted(() => ({ breakAfterSet: false, broken: false }));
+vi.mock("../proxy/caddy.ts", async (original) => {
+  const m = await original<typeof import("../proxy/caddy.ts")>();
+  const guard = () => { if (proxy.broken) throw new Error("The proxy is down."); };
+  return {
+    ...m,
+    setRoute: async (...a: Parameters<typeof m.setRoute>) => { guard(); await m.setRoute(...a); if (proxy.breakAfterSet) proxy.broken = true; },
+    removeRoute: async (...a: Parameters<typeof m.removeRoute>) => { guard(); await m.removeRoute(...a); },
+  };
 });
 
 // Real Docker, real Caddy, real Postgres. Images are a few lines on busybox, built once.
@@ -220,6 +233,8 @@ afterAll(cleanup);
 beforeEach(async () => {
   await t.reset();
   resetHandlers();
+  proxy.breakAfterSet = false;
+  proxy.broken = false;
 });
 
 /** Deploy version A of a fresh app and return it live. */
@@ -568,6 +583,40 @@ describe("a deploy that fails before the switch leaves the old version serving",
     await expectOldStillServing(s, first, host, bad);
   }, 90_000);
 
+  it("B2: when the old route cannot be put back, the new container is kept, the failure says so, and the next start repairs the route", async () => {
+    const { s, first, host } = await liveA();
+    const bad = await seedDeployment(s, images.b);
+    await t.db.execute(sql.raw(`create or replace function nd_block_${sfx}() returns trigger language plpgsql as $$ begin raise exception 'blocked'; end $$`));
+    await t.db.execute(sql.raw(`create trigger nd_block_${sfx} before update on deployment for each row when (new.status = 'live' and new.id = '${bad}') execute function nd_block_${sfx}()`));
+    const errors: { obj: Record<string, unknown>; msg: string }[] = [];
+    const log = { warn: () => undefined, error: (obj: Record<string, unknown>, msg: string) => { errors.push({ obj, msg }); } };
+    proxy.breakAfterSet = true; // the route changes, then the proxy stops answering
+    try {
+      await expect(run(s, bad, { log })).rejects.toBeInstanceOf(DeployFailedError);
+    } finally {
+      proxy.breakAfterSet = false;
+      proxy.broken = false;
+      await t.db.execute(sql.raw(`drop trigger if exists nd_block_${sfx} on deployment`));
+    }
+    const r = await row(bad);
+    expect(r.status).toBe("failed");
+    expect(r.failure).toMatchObject({ step: "switch traffic", kind: "proxy_unavailable" });
+    expect(r.failure!.reason).toMatch(/refused to put the old route back/);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]!.obj).toMatchObject({ deploymentId: bad, hostname: host });
+    expect((await logsOf(s, bad)).some((l) => /kept running/.test(l.text))).toBe(true);
+    // The proxy still sends traffic to the new container, so it is still there to answer.
+    expect(await containersOf(bad, s.appId)).toHaveLength(1);
+    expect(await getRoute(host, { adminUrl })).toMatchObject({ deploymentId: bad });
+    expect(await answer(host, "B")).toMatchObject({ status: 200 });
+
+    // The next start puts the route back to the live version, then removes the unwanted container.
+    await recoverInterruptedWork({ db: t.db, dataDir: s.dataDir, caddyAdminUrl: adminUrl, stopTimeoutSeconds: 2, retention: false });
+    expect(await getRoute(host, { adminUrl })).toMatchObject({ deploymentId: first });
+    expect(await containersOf(bad, s.appId)).toHaveLength(0);
+    expect(await answer(host, "A")).toMatchObject({ status: 200 });
+  }, 120_000);
+
   it("if the database refuses the final write after the route changed, the old route is put back", async () => {
     const { s, first, host } = await liveA();
     const bad = await seedDeployment(s, images.b);
@@ -663,6 +712,25 @@ describe("running the handler again", () => {
     const r = await row(id);
     expect(r.status).toBe("live");
     expect(r.steps.map((x) => x.status)).toEqual(["succeeded", "succeeded", "succeeded", "succeeded"]);
+  }, 90_000);
+
+  it("B3: after a crash after the route switch with the container gone too, the route goes back to the live version before the re-run, which fails", async () => {
+    const { s, first, host } = await liveA();
+    const second = await seedDeployment(s, images.exits, { status: "checking" });
+    // What a host reboot after setRoute leaves: the route points at the new deployment, whose container does not exist.
+    await setRoute({ hostname: host, upstream: `${containerName(second)}:3000`, deploymentId: second }, { adminUrl });
+    await expect(run(s, second)).rejects.toBeInstanceOf(DeployFailedError);
+    expect(await getRoute(host, { adminUrl })).toMatchObject({ deploymentId: first });
+    expect(await answer(host, "A")).toMatchObject({ status: 200 });
+  }, 90_000);
+
+  it("B3: with nothing live to go back to, the dead route is removed before the re-run", async () => {
+    const s = await seedApp();
+    const id = await seedDeployment(s, images.exits, { status: "checking" });
+    const host = await hostOf(s, id);
+    await setRoute({ hostname: host, upstream: `${containerName(id)}:3000`, deploymentId: id }, { adminUrl });
+    await expect(run(s, id)).rejects.toBeInstanceOf(DeployFailedError);
+    expect(await getRoute(host, { adminUrl })).toBeNull();
   }, 90_000);
 
   it("after a crash between the route switch and the commit: only finishes the commit, keeping the running container", async () => {

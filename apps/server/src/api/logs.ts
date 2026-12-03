@@ -2,7 +2,7 @@ import { and, desc, eq } from "drizzle-orm";
 import type { DeploymentStatus } from "@nomad-deploy/schema/entities/deployment";
 import { ApiException, apiError } from "@nomad-deploy/schema/errors";
 import { routes } from "@nomad-deploy/schema/routes/registry";
-import { containerName } from "../deploy/deploy.job.ts";
+import { containerName } from "../deploy/names.ts";
 import type { DbOrTx } from "../db/client.ts";
 import { deployment } from "../db/schema.ts";
 import { inspectContainer } from "../docker/containers.ts";

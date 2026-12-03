@@ -1,12 +1,21 @@
-import { eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, ne } from "drizzle-orm";
 import type { DbOrTx } from "../db/client.ts";
-import { deployment } from "../db/schema.ts";
-import { listRoutes, removeRoute, type CaddyOptions } from "../proxy/caddy.ts";
+import { app, deployment } from "../db/schema.ts";
+import { inspectContainer } from "../docker/containers.ts";
+import { listRoutes, removeRoute, setRoute, type CaddyOptions } from "../proxy/caddy.ts";
+import { settingsOf } from "./facts.ts";
+import { containerName } from "./names.ts";
 
 // Routes are written by the deploy job's switch and by nothing else. A route is only useful while its deployment
-// is serving or about to serve; these helpers look at what a route points at.
+// is serving or about to serve; these helpers look at what a route points at and repair it.
 
 const RETIRED = ["superseded", "failed", "cancelled"] as const;
+
+/** Passed in so this file does not import the deploy job (which imports this one). */
+export interface RouteOps {
+  caddy: CaddyOptions;
+  hostnameOf: (db: DbOrTx, d: { appId: string; environmentId: string }) => Promise<string>;
+}
 
 /** The app a route's deployment belongs to; null when that deployment row no longer exists (its app was deleted). */
 export async function appOfRoute(db: DbOrTx, deploymentId: string): Promise<string | null> {
@@ -15,22 +24,41 @@ export async function appOfRoute(db: DbOrTx, deploymentId: string): Promise<stri
 }
 
 /**
- * Removes routes that point at a deployment that no longer exists or has ended (superseded, failed, cancelled): an
- * app deleted while a deploy was in flight, or an app whose address changed (its old address). A route for a
- * deployment that is starting, checking or live is never touched. Returns the hostnames removed.
+ * Put `hostname` back to what it should be when the deployment `exceptId` must not be served: the environment's live
+ * deployment, if its container runs and it is served at this very hostname; otherwise no route at all.
  */
-export async function reapRoutes(db: DbOrTx, caddy: CaddyOptions): Promise<string[]> {
-  const routes = await listRoutes(caddy);
-  if (routes.length === 0) return [];
-  const rows = await db.select({ id: deployment.id, status: deployment.status }).from(deployment)
-    .where(inArray(deployment.id, routes.map((r) => r.deploymentId)));
-  const status = new Map(rows.map((r) => [r.id, r.status]));
-  const removed: string[] = [];
-  for (const r of routes) {
-    const s = status.get(r.deploymentId);
-    if (s !== undefined && !(RETIRED as readonly string[]).includes(s)) continue;
-    await removeRoute(r.hostname, caddy);
-    removed.push(r.hostname);
+export async function routeBackToLive(db: DbOrTx, ops: RouteOps, hostname: string, d: { appId: string; environmentId: string }, exceptId: string): Promise<"restored" | "removed"> {
+  const [live] = await db.select().from(deployment)
+    .where(and(eq(deployment.environmentId, d.environmentId), eq(deployment.status, "live"), ne(deployment.id, exceptId)));
+  const [theApp] = live ? await db.select().from(app).where(eq(app.id, live.appId)) : [];
+  if (live && theApp && (await inspectContainer(containerName(live.id)))?.running && (await ops.hostnameOf(db, live)) === hostname) {
+    await setRoute({ hostname, upstream: `${containerName(live.id)}:${settingsOf(live, theApp).port}`, deploymentId: live.id }, ops.caddy);
+    return "restored";
   }
-  return removed;
+  await removeRoute(hostname, ops.caddy);
+  return "removed";
+}
+
+/**
+ * Repairs routes that point at a deployment that no longer exists or has ended (superseded, failed, cancelled): an
+ * app deleted while a deploy was in flight, an app whose address changed (its old address), or a switch whose
+ * route could not be put back. A route for a deployment that is starting, checking or live is never touched.
+ * Where the environment has a live deployment served at the same address, the route goes back to it; else it is removed.
+ * Returns the hostnames it changed.
+ */
+export async function reapRoutes(db: DbOrTx, ops: RouteOps): Promise<string[]> {
+  const routes = await listRoutes(ops.caddy);
+  if (routes.length === 0) return [];
+  const rows = await db.select({ id: deployment.id, status: deployment.status, appId: deployment.appId, environmentId: deployment.environmentId }).from(deployment)
+    .where(inArray(deployment.id, routes.map((r) => r.deploymentId)));
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  const changed: string[] = [];
+  for (const r of routes) {
+    const d = byId.get(r.deploymentId);
+    if (d && !(RETIRED as readonly string[]).includes(d.status)) continue;
+    if (d) await routeBackToLive(db, ops, r.hostname, d, r.deploymentId);
+    else await removeRoute(r.hostname, ops.caddy);
+    changed.push(r.hostname);
+  }
+  return changed;
 }

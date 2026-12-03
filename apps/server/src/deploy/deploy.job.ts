@@ -18,7 +18,8 @@ import { appendLog, closeLog, lastLines, readRuntimeLogs, type LogStep, type Log
 import { reasonOf, type Logger } from "../logger.ts";
 import { autoAddress } from "../proxy/address.ts";
 import { getRoute, removeRoute, setRoute, type Route } from "../proxy/caddy.ts";
-import { appOfRoute, reapRoutes } from "./routes.ts";
+import { containerName } from "./names.ts";
+import { appOfRoute, reapRoutes, routeBackToLive, type RouteOps } from "./routes.ts";
 import { diagnose, type ContainerFacts, type Diagnosis, type HealthCheckFacts } from "./diagnose.ts";
 import { loadBaseFacts, settingsOf } from "./facts.ts";
 import { waitUntilHealthy, type HealthOptions } from "./health.ts";
@@ -83,9 +84,6 @@ export function defaultReach(): "internal" | "published" {
   return process.platform === "linux" || existsSync("/.dockerenv") ? "internal" : "published";
 }
 
-/** One container per deployment, found by this name on a second run. */
-export const containerName = (deploymentId: string): string => `nd-${deploymentId}`;
-
 /** The hostname an environment is served on. Production of an app: `<app>-<project>.<server ip>.sslip.io`. */
 export async function routeHostname(db: DbOrTx, d: { appId: string; environmentId: string }): Promise<string> {
   const [row] = await db.select({ appSlug: app.slug, projectSlug: project.slug, serverIp: server.address, kind: environment.kind, branch: environment.branch })
@@ -127,6 +125,12 @@ class AddressConflict extends Error {
   constructor(hostname: string) {
     super(`The address ${hostname} is already served by a different app.`);
     this.hostname = hostname;
+  }
+}
+/** A switch failed after the route had changed, and the old route could not be put back: the proxy may still send traffic to the new container. */
+class RouteNotRestored extends Error {
+  constructor(cause: unknown) {
+    super("The proxy could not put the old route back.", { cause });
   }
 }
 class HealthFailed extends Error {
@@ -180,6 +184,7 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 function messageOf(err: unknown): string {
   if (err instanceof ApiException) return err.error.message;
   if (err instanceof DockerError || err instanceof AddressConflict) return err.message;
+  if (err instanceof RouteNotRestored) return `${err.message} The new version was kept running and the proxy may still send it traffic.`;
   return "The server hit an unexpected error while deploying. Check the server logs, then deploy again.";
 }
 
@@ -226,6 +231,7 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
   const name = containerName(deploymentId);
   const target: LogTarget = { dataDir: ctx.dataDir, deploymentId };
   const caddy = { adminUrl: ctx.caddyAdminUrl };
+  const routeOps: RouteOps = { caddy, hostnameOf: routeHostname };
   const reach = ctx.reach ?? defaultReach();
   const secrets: string[] = []; // phase 2 fills this with the app's environment variable values
   const log = (step: LogStep, stream: "stdout" | "stderr" | "system", text: string, timestamp?: Date) =>
@@ -301,8 +307,16 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
         return old.map((r) => r.id);
       });
     } catch (e) {
-      // The route may have changed but the database did not: put back what was there.
-      if (undo.changed) await (undo.previous ? setRoute(undo.previous, caddy) : removeRoute(hostname, caddy)).catch(() => undefined);
+      // The route may have changed but the database did not: put back what was there. If the proxy will not take it
+      // back, say so: the new container must then keep running, because the proxy may be sending traffic to it.
+      if (undo.changed) {
+        const putBack = () => (undo.previous ? setRoute(undo.previous, caddy) : removeRoute(hostname, caddy));
+        const restored = await putBack().then(() => true, async () => {
+          await sleep(500, signal);
+          return putBack().then(() => true, (again: unknown) => { ctx.log?.error({ deploymentId, hostname, reason: reasonOf(again) }, "A failed switch could not put the old route back."); return false; });
+        });
+        if (!restored) throw new RouteNotRestored(e);
+      }
       throw e;
     }
   };
@@ -334,7 +348,7 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
     const runtime = (await lastLines(target, RUNTIME_TAIL, "runtime")).map((r) => r.text);
     const own = (await lastLines(target, RUNTIME_TAIL, step)).map((r) => r.text);
     const diagnosis = diagnose({
-      ...(await loadBaseFacts(db, dep, theApp)), step, secrets, container, check, ...(addressProblem ? { addressProblem } : {}), ...(err instanceof AddressConflict ? { addressConflict: err.hostname } : {}),
+      ...(await loadBaseFacts(db, dep, theApp)), step, secrets, container, check, ...(addressProblem ? { addressProblem } : {}), ...(err instanceof AddressConflict ? { addressConflict: err.hostname } : {}), ...(err instanceof RouteNotRestored ? { routeNotRestored: true } : {}),
       lastLines: step !== "switch traffic" && runtime.length > 0 ? runtime : own,
     });
     try {
@@ -345,7 +359,8 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
       await log(step, "system", diagnosis.reason);
       await closeLog(target);
     } finally {
-      await removeContainer(name, { force: true }).catch(() => undefined);
+      // Not when the proxy may still route to it: the next start puts the route back, then removes the container.
+      if (!(err instanceof RouteNotRestored)) await removeContainer(name, { force: true }).catch(() => undefined);
       await sweep(); // the image of a failed deployment can never be rolled back to
     }
     throw new DeployFailedError(diagnosis, err);
@@ -400,6 +415,13 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
       await log("switch traffic", "system", "Finishing a switch that was interrupted.");
       superseded = await switchTraffic();
     } else {
+      // A run that died after the route switch, with its container gone too (a host reboot): the route still points at
+      // a dead upstream. Put it back to what is live (or remove it) before anything else, so the re-run, and a re-run
+      // that fails, do not leave the address broken.
+      if ((await getRoute(hostname, caddy).catch(() => null))?.deploymentId === deploymentId) {
+        await log("start container", "system", "The proxy still routed to a version that was never committed, and it is not running. Putting the route back first.");
+        await routeBackToLive(db, routeOps, hostname, dep, deploymentId);
+      }
       // Anything left under our name is from a run that died; there must never be two containers for one deployment.
       await removeContainer(name, { force: true });
       steps = steps.map((s) => (s.name === "build" ? s : { ...s, status: "pending" as const, startedAt: null, finishedAt: null }));
@@ -444,7 +466,7 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
 
   // Live. Nothing below can fail the deployment.
   // An app whose address changed has its old address's route left behind; a route for a deleted app can be too.
-  await reapRoutes(db, caddy).catch((e) => ctx.log?.warn({ deploymentId, reason: reasonOf(e) }, "Stale routes could not be removed; they are removed after the next deploy or server start."));
+  await reapRoutes(db, routeOps).catch((e) => ctx.log?.warn({ deploymentId, reason: reasonOf(e) }, "Stale routes could not be removed; they are removed after the next deploy or server start."));
   await log("switch traffic", "system", `Traffic for ${hostname} now goes to this version.${superseded.length ? " The previous version stops after a short grace period." : ""}`);
   await closeLog(target);
   if (superseded.length > 0) await sleep(ctx.graceMs ?? DEFAULT_GRACE_MS, signal);
@@ -500,8 +522,9 @@ export async function recoverInterruptedWork(ctx: Pick<DeployContext, "db" | "da
     await rm(join(ctx.dataDir, "builds", d.id), { recursive: true, force: true });
     failed.push(d.id);
   }
+  // Routes first: one left pointing at a failed switch's container goes back to the live version before that container is removed.
+  await reapRoutes(db, { caddy: { adminUrl: ctx.caddyAdminUrl }, hostnameOf: routeHostname }).catch((e) => ctx.log?.warn({ reason: reasonOf(e) }, "Stale routes could not be repaired; the next start tries again."));
   await retireContainers(db, { stopTimeoutSeconds: ctx.stopTimeoutSeconds }).catch((e) => warnCleanup(ctx, e));
-  await reapRoutes(db, { adminUrl: ctx.caddyAdminUrl }).catch((e) => ctx.log?.warn({ reason: reasonOf(e) }, "Stale routes could not be removed; the next start tries again."));
   if (ctx.retention !== false) await applyRetentionEverywhere(db, { log: ctx.log, ...ctx.retention });
   return { failed, requeued };
 }
