@@ -1,8 +1,8 @@
 import { sql } from "drizzle-orm";
 import { beforeEach, expect, expectTypeOf, test } from "vitest";
-import { auditEventSchema } from "@nomad-deploy/schema/entities/audit-event";
-import { newId } from "@nomad-deploy/schema/ids";
-import { routeList } from "@nomad-deploy/schema/routes/registry";
+import { auditEventSchema } from "@onenomad/schema/entities/audit-event";
+import { newId } from "@onenomad/schema/ids";
+import { routeList } from "@onenomad/schema/routes/registry";
 import { auditActions, listAudit, recordAudit, routeAuditAction, serverOrigin, stripSecrets } from "../src/audit.ts";
 import type { Principal } from "../src/auth/authorize.ts";
 import * as schema from "../src/db/schema.ts";

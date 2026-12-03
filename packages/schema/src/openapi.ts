@@ -113,7 +113,7 @@ export function generateOpenApi(version = "0.0.0"): ReturnType<OpenApiGeneratorV
     info: {
       title: `${brand.productName} API`,
       version,
-      description: "Generated from the route contract in @nomad-deploy/schema. Every error body is the ApiError shape.",
+      description: "Generated from the route contract in @onenomad/schema. Every error body is the ApiError shape.",
     },
     servers: [{ url: "/" }],
   });

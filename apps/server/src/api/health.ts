@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { routes } from "@nomad-deploy/schema/routes/registry";
+import { routes } from "@onenomad/schema/routes/registry";
 import type { CheckResult } from "../http/deps.ts";
 import type { Registrar } from "../http/handle.ts";
 

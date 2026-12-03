@@ -2,9 +2,9 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { describe, expect, it } from "vitest";
-import { redeployCommand } from "@nomad-deploy/schema/brand";
-import { NomadApiError, NomadNetworkError, NomadStreamClosedError, NomadUnexpectedResponseError } from "@nomad-deploy/sdk/errors";
-import { apiError } from "@nomad-deploy/schema/errors";
+import { redeployCommand } from "@onenomad/schema/brand";
+import { NomadApiError, NomadNetworkError, NomadStreamClosedError, NomadUnexpectedResponseError } from "@onenomad/sdk/errors";
+import { apiError } from "@onenomad/schema/errors";
 import { diagnose } from "../../../apps/server/src/deploy/diagnose.ts";
 import { parseExpiry } from "../src/commands/tokens.ts";
 import { parseDuration } from "../src/commands/deploy.ts";
@@ -63,7 +63,7 @@ describe("nits", () => {
     const r = await runCli(["rollback", "web"], {
       tty: true, stdin, signal: AbortSignal.timeout(200),
       client: { appsRollback: async () => ({ dryRun: true, summary: "Would roll back.", wouldDo: [], warnings: [] }) },
-      env: { ND_SERVER: "http://x.test", ND_TOKEN: "ndt_aaaaaaaaaaaaaaaaaaaaaaaa", ND_PROJECT: "p" },
+      env: { CAMP_SERVER: "http://x.test", CAMP_TOKEN: "camp_aaaaaaaaaaaaaaaaaaaaaaaa", CAMP_PROJECT: "p" },
     });
     expect(r.code).toBe(130);
   });

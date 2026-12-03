@@ -1,4 +1,4 @@
-import type { DeploymentFailure, StoredFailure } from "@nomad-deploy/schema/entities/deployment";
+import type { DeploymentFailure, StoredFailure } from "@onenomad/schema/entities/deployment";
 
 // A failure's log tail, and any reason that quotes a log line, are log content: they go only to a caller who may read logs
 // (a person who is a member of the project, or a token with `logs:read`). Everyone else gets the rest of the diagnosis

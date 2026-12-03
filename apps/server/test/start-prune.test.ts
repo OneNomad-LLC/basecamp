@@ -11,17 +11,17 @@ import { withTestDb } from "./db.ts";
 
 // B19: the start-up clear of unused image layers is daemon-wide. Where the daemon is shared (a developer machine, a
 // CI runner, a test stack) it can take a layer out from under another build, which then fails with "lease does not
-// exist", "CreateDiff: NotFound" or "unable to find image". ND_PRUNE_IMAGE_LAYERS=false turns it off.
+// exist", "CreateDiff: NotFound" or "unable to find image". CAMP_PRUNE_IMAGE_LAYERS=false turns it off.
 
-const base = { ND_DATABASE_URL: "postgres://x", ND_DATA_DIR: "/d", ND_PUBLIC_BASE_URL: "http://203.0.113.5" };
+const base = { CAMP_DATABASE_URL: "postgres://x", CAMP_DATA_DIR: "/d", CAMP_PUBLIC_BASE_URL: "http://203.0.113.5" };
 
-describe("ND_PRUNE_IMAGE_LAYERS", () => {
+describe("CAMP_PRUNE_IMAGE_LAYERS", () => {
   it("is on unless it says false, and a typo is refused by name", () => {
     expect(readSettings(base).pruneImageLayers).toBe(true);
-    expect(readSettings({ ...base, ND_PRUNE_IMAGE_LAYERS: "true" }).pruneImageLayers).toBe(true);
-    expect(readSettings({ ...base, ND_PRUNE_IMAGE_LAYERS: "false" }).pruneImageLayers).toBe(false);
-    expect(() => readSettings({ ...base, ND_PRUNE_IMAGE_LAYERS: "off" })).toThrow(SettingsError);
-    expect(() => readSettings({ ...base, ND_PRUNE_IMAGE_LAYERS: "off" })).toThrow(/ND_PRUNE_IMAGE_LAYERS/);
+    expect(readSettings({ ...base, CAMP_PRUNE_IMAGE_LAYERS: "true" }).pruneImageLayers).toBe(true);
+    expect(readSettings({ ...base, CAMP_PRUNE_IMAGE_LAYERS: "false" }).pruneImageLayers).toBe(false);
+    expect(() => readSettings({ ...base, CAMP_PRUNE_IMAGE_LAYERS: "off" })).toThrow(SettingsError);
+    expect(() => readSettings({ ...base, CAMP_PRUNE_IMAGE_LAYERS: "off" })).toThrow(/CAMP_PRUNE_IMAGE_LAYERS/);
   });
 });
 
@@ -48,8 +48,8 @@ async function startServer(dataDir: string, port: number) {
   const child = spawn(process.execPath, [entry], {
     cwd: resolve(import.meta.dirname, ".."),
     env: {
-      ...process.env, ND_DATABASE_URL: t.url, ND_DATA_DIR: dataDir, ND_PUBLIC_BASE_URL: `http://127.0.0.1:${port}`,
-      ND_HOST: "127.0.0.1", ND_PORT: String(port), ND_PRUNE_IMAGE_LAYERS: "false", ND_CADDY_ADMIN_URL: "http://127.0.0.1:1",
+      ...process.env, CAMP_DATABASE_URL: t.url, CAMP_DATA_DIR: dataDir, CAMP_PUBLIC_BASE_URL: `http://127.0.0.1:${port}`,
+      CAMP_HOST: "127.0.0.1", CAMP_PORT: String(port), CAMP_PRUNE_IMAGE_LAYERS: "false", CAMP_CADDY_ADMIN_URL: "http://127.0.0.1:1",
     },
   });
   children.push(child);

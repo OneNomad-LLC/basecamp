@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { and, eq, gt, isNull, lt, sql } from "drizzle-orm";
-import { idPrefixes, newId } from "@nomad-deploy/schema/ids";
+import { idPrefixes, newId } from "@onenomad/schema/ids";
 import type { DbOrTx } from "../db/client.ts";
 import { hashSecret } from "./hash.ts";
 import { session, user } from "../db/schema.ts";

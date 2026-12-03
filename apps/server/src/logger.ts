@@ -1,5 +1,5 @@
 import { DrizzleQueryError } from "drizzle-orm/errors";
-import { ApiException } from "@nomad-deploy/schema/errors";
+import { ApiException } from "@onenomad/schema/errors";
 import { DockerError } from "./docker/errors.ts";
 
 /**

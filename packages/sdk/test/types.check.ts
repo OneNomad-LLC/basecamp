@@ -1,7 +1,7 @@
 // Compile-time test: this file only has to typecheck (pnpm typecheck). Nothing runs it.
-import { newId, idPrefixes } from "@nomad-deploy/schema/ids";
-import type { DryRunPlan, StreamEvent } from "@nomad-deploy/schema/routes/define";
-import type { Project } from "@nomad-deploy/schema/entities/project";
+import { newId, idPrefixes } from "@onenomad/schema/ids";
+import type { DryRunPlan, StreamEvent } from "@onenomad/schema/routes/define";
+import type { Project } from "@onenomad/schema/entities/project";
 import { createClient } from "../src/client.ts";
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
@@ -47,7 +47,7 @@ export async function checks() {
   await client.tokensList({ query: { everyone: "true" } });
   const events = client.deploymentsLogsStream({ params: { deployment: newId(idPrefixes.deployment) } });
   for await (const e of events) {
-    assert<Equal<typeof e, StreamEvent<typeof import("@nomad-deploy/schema/routes/logs").deploymentsLogsStream>>>();
+    assert<Equal<typeof e, StreamEvent<typeof import("@onenomad/schema/routes/logs").deploymentsLogsStream>>>();
     if (e.event === "log") { const line: string = e.data.line; void line; }
     // `reason` is an open enum: the known values, or any other string.
     // `step` is a whole step (so a client updates its list without a fetch); `status` is the deployment's new status.

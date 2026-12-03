@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
-import type { Client } from "@nomad-deploy/sdk/client";
+import type { Client } from "@onenomad/sdk/client";
 import { run, type RunDeps } from "./main.ts";
 
 // Test helpers for the CLI and for command tests. Import with `../testing.ts` from a command's test.
@@ -51,7 +51,7 @@ export async function runCli(argv: string[], options: RunOptions = {}): Promise<
     stdout: { write: (s) => ((stdout += s), true), isTTY: tty ?? false },
     stderr: { write: (s) => ((stderr += s), true), isTTY: false },
     stdin,
-    env: { ND_CONFIG_DIR: makeTempDir(), ...env },
+    env: { CAMP_CONFIG_DIR: makeTempDir(), ...env },
     ...(client && { createClient: () => client as unknown as Client }),
     ...rest,
   });

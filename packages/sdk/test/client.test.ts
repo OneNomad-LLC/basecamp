@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { apiError } from "@nomad-deploy/schema/errors";
-import { idPrefixes, newId } from "@nomad-deploy/schema/ids";
-import { routeList } from "@nomad-deploy/schema/routes/registry";
+import { apiError } from "@onenomad/schema/errors";
+import { idPrefixes, newId } from "@onenomad/schema/ids";
+import { routeList } from "@onenomad/schema/routes/registry";
 import { createClient } from "../src/client.ts";
 import {
   isNomadApiError, isNomadContractError, isNomadNetworkError, isNomadRedirectError, isNomadStreamClosedError, isNomadTimeoutError, isNomadUnexpectedResponseError,
@@ -17,7 +17,7 @@ afterEach(async () => { await Promise.all(cleanups.splice(0).map((c) => c())); }
 async function setup(handler: Handler, options: Parameters<typeof createClient>[0] extends infer O ? Partial<O> : never = {}) {
   const wire = await startWire(handler);
   cleanups.push(wire.close);
-  return { wire, client: createClient({ baseUrl: wire.url, token: "nd_test_token", ...options }) };
+  return { wire, client: createClient({ baseUrl: wire.url, token: "camp_test_token", ...options }) };
 }
 
 const project = () => ({
@@ -60,7 +60,7 @@ describe("JSON calls", () => {
     const [req] = wire.seen;
     expect(req?.method).toBe("POST");
     expect(req?.url).toBe("/v1/projects");
-    expect(req?.headers.authorization).toBe("Bearer nd_test_token");
+    expect(req?.headers.authorization).toBe("Bearer camp_test_token");
     expect(req?.headers["content-type"]).toBe("application/json");
     expect(req?.headers["user-agent"]).toBe("nomad-deploy-sdk");
     expect(JSON.parse(req?.body.toString() ?? "")).toEqual({ name: "Shop" });

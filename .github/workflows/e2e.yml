@@ -1,7 +1,7 @@
 name: End-to-end
 
-# The core loop on a throwaway server: e2e/core-loop.test.ts installs Nomad Deploy with install/install.sh and drives it
-# with the real `nd` command, following docs/agents/INSTALL.md. UNVERIFIED: this repository has no remote yet, so this
+# The core loop on a throwaway server: e2e/core-loop.test.ts installs Nomad Basecamp with install/install.sh and drives it
+# with the real `camp` command, following docs/agents/INSTALL.md. UNVERIFIED: this repository has no remote yet, so this
 # workflow has never run, and the installer has not been run directly on a GitHub runner (only inside a container).
 
 on:
@@ -30,12 +30,12 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      # ND_E2E_ON_HOST runs the installer directly on the runner (sudo, as on a real server) instead of in a container.
+      # CAMP_E2E_ON_HOST runs the installer directly on the runner (sudo, as on a real server) instead of in a container.
       - run: pnpm exec vitest run e2e/core-loop.test.ts
         env:
-          ND_SLOW_TESTS: "1"
-          ND_E2E_ON_HOST: "1"
-          ND_E2E_LOG_DIR: ${{ runner.temp }}/e2e-logs
+          CAMP_SLOW_TESTS: "1"
+          CAMP_E2E_ON_HOST: "1"
+          CAMP_E2E_LOG_DIR: ${{ runner.temp }}/e2e-logs
       # The platform's container logs, with the setup link's token and any token secret cut out by the test before it wrote them.
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { createClient } from "@nomad-deploy/sdk/client";
-import { isNomadApiError } from "@nomad-deploy/sdk/errors";
-import { routes } from "@nomad-deploy/schema/routes/registry";
+import { createClient } from "@onenomad/sdk/client";
+import { isNomadApiError } from "@onenomad/sdk/errors";
+import { routes } from "@onenomad/schema/routes/registry";
 import { navigate } from "./router.tsx";
 
 // The dashboard is a third client of the API, beside the CLI and agents: every screen calls it through the SDK, and the

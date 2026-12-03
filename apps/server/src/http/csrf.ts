@@ -1,5 +1,5 @@
 import type { FastifyRequest } from "fastify";
-import { ApiException, apiError } from "@nomad-deploy/schema/errors";
+import { ApiException, apiError } from "@onenomad/schema/errors";
 import type { Config } from "./deps.ts";
 import { bearerToken } from "./principal.ts";
 

@@ -1,5 +1,5 @@
 import { and, eq, lt, or, type AnyColumn, type SQL } from "drizzle-orm";
-import { ApiException, apiError } from "@nomad-deploy/schema/errors";
+import { ApiException, apiError } from "@onenomad/schema/errors";
 
 // Paging for every list endpoint: newest first, and the cursor is the last row's (createdAt, id). `created_at` columns
 // have millisecond precision (see db/schema.ts), so the cursor, which carries milliseconds, matches the stored value exactly.

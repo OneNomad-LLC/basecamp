@@ -1,5 +1,5 @@
 {
-  "name": "@nomad-deploy/dashboard",
+  "name": "@onenomad/dashboard",
   "version": "0.0.0",
   "private": true,
   "license": "AGPL-3.0-only",
@@ -11,8 +11,8 @@
     "typecheck": "tsc -p ."
   },
   "dependencies": {
-    "@nomad-deploy/schema": "workspace:*",
-    "@nomad-deploy/sdk": "workspace:*",
+    "@onenomad/schema": "workspace:*",
+    "@onenomad/sdk": "workspace:*",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },

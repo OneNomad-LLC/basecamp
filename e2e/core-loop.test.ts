@@ -9,29 +9,29 @@ import { slowDescribe } from "../apps/server/test/slow.ts";
 import { docker, newStack, publicHost, publicUrl, sleep, startForwarder, until, viaPort, type Answer } from "../apps/server/test/stack.ts";
 
 // The end-to-end test of the core loop (task 1.37). It follows docs/agents/INSTALL.md the way an AI agent would, on a
-// throwaway server installed by the real installer, with the real `nd` command line run as a child process:
+// throwaway server installed by the real installer, with the real `camp` command line run as a child process:
 //   dry run, install, install again, owner setup (done by the test in place of the person), admin command, agent token,
 //   login, project, deploy the sample app, deploy a second version while requests run, break it on purpose, follow the
 //   failure's own `command` to fix it, roll back, read logs, a refused token, restart the server, clean up.
 // Slow (images build, three automatic builds, several minutes), so it only runs with the one switch:
-//   ND_SLOW_TESTS=1 pnpm exec vitest run e2e/core-loop.test.ts
+//   CAMP_SLOW_TESTS=1 pnpm exec vitest run e2e/core-loop.test.ts
 //
 // Where the test stands in for a real network or a real person (everything else is the guide, literally):
 //   - the server is installed under the documentation-range address 203.0.113.9, which is not routable. Requests to it,
-//     and to the app addresses under it, go to Caddy's published port on this machine with that Host header. For `nd`,
-//     which cannot choose a Host header, a small forwarder does the same: ND_SERVER is the forwarder's address.
+//     and to the app addresses under it, go to Caddy's published port on this machine with that Host header. For `camp`,
+//     which cannot choose a Host header, a small forwarder does the same: CAMP_SERVER is the forwarder's address.
 //   - the installer's test overrides (a name prefix, ports, directories) and `--data-dir` let it run beside other work.
 //   - the installer runs inside an Ubuntu container with the host's Docker socket (like apps/server/test/install.e2e.test.ts),
-//     or directly on the host when ND_E2E_ON_HOST=1 (a Linux CI runner; NOT YET RUN: there is no runner to try it on).
+//     or directly on the host when CAMP_E2E_ON_HOST=1 (a Linux CI runner; NOT YET RUN: there is no runner to try it on).
 //   - the person's step (open the setup link, choose a password) is done by the same POST the setup page makes.
 //   - requests that must count closed connections come from a container on the apps network, not through the
 //     published port, because Docker Desktop's port forwarding closes connections at random on its own.
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const onHost = process.env.ND_E2E_ON_HOST === "1";
+const onHost = process.env.CAMP_E2E_ON_HOST === "1";
 const stack = newStack(root, onHost);
 const { names } = stack;
-const nodeImage = "node:24.23.0-bookworm-slim"; // the guide names this image for running `nd` in a container
+const nodeImage = "node:24.23.0-bookworm-slim"; // the guide names this image for running `camp` in a container
 const tmp = mkdtempSync(join(tmpdir(), "nd-e2e-"));
 const configDir = join(tmp, "nd-config"); // a login of its own: never the developer's
 const guide = readFileSync(join(root, "docs/agents/INSTALL.md"), "utf8");
@@ -44,11 +44,11 @@ const numbers: Record<string, string | number> = {};
 interface Ran { code: number | null; stdout: string; stderr: string; ms: number }
 
 function nd(args: string[], o: { cwd?: string; input?: string; env?: Record<string, string>; timeoutMs?: number } = {}): Promise<Ran> {
-  const env = { ...process.env, NO_COLOR: "1", ND_CONFIG_DIR: configDir, ...o.env } as Record<string, string | undefined>;
-  for (const k of ["ND_SERVER", "ND_TOKEN", "ND_PROJECT", "ND_DEBUG"]) if (!(k in (o.env ?? {}))) delete env[k];
+  const env = { ...process.env, NO_COLOR: "1", CAMP_CONFIG_DIR: configDir, ...o.env } as Record<string, string | undefined>;
+  for (const k of ["CAMP_SERVER", "CAMP_TOKEN", "CAMP_PROJECT", "CAMP_DEBUG"]) if (!(k in (o.env ?? {}))) delete env[k];
   return new Promise((done) => {
     const began = Date.now();
-    const child = spawn(process.execPath, [join(root, "packages/cli/bin/nd.js"), ...args], { cwd: o.cwd ?? tmp, env });
+    const child = spawn(process.execPath, [join(root, "packages/cli/bin/camp.js"), ...args], { cwd: o.cwd ?? tmp, env });
     let stdout = "", stderr = "";
     child.stdout.on("data", (d: Buffer) => (stdout += d));
     child.stderr.on("data", (d: Buffer) => (stderr += d));
@@ -66,9 +66,9 @@ const lastEvent = (r: Ran, name: string) => events(r).findLast((e) => e.event ==
 const doc = (r: Ran) => JSON.parse(r.stdout) as Json;
 const why = (r: Ran) => `exit ${r.code}\n--- stdout (tail)\n${r.stdout.slice(-1500)}\n--- stderr\n${r.stderr.slice(-1500)}`;
 
-/** The server-only admin command: the same file the installer puts at /usr/local/bin/nd-admin, which runs `docker exec` into the server container. */
+/** The server-only admin command: the same file the installer puts at /usr/local/bin/camp-admin, which runs `docker exec` into the server container. */
 function admin(args: string[]) {
-  const r = spawnSync("sh", [join(root, "install/nd-admin"), ...args], { encoding: "utf8", env: { ...process.env, ND_SERVER_CONTAINER: names.server } });
+  const r = spawnSync("sh", [join(root, "install/camp-admin"), ...args], { encoding: "utf8", env: { ...process.env, CAMP_SERVER_CONTAINER: names.server } });
   return { code: r.status, stdout: r.stdout, stderr: r.stderr };
 }
 
@@ -160,14 +160,14 @@ slowDescribe("core loop: install, set up, deploy, fail safely, roll back, restar
   afterAll(async () => {
     forwarder?.close();
     // CI: keep the platform's own logs before the containers go (the workflow uploads this folder when the run fails).
-    const logDir = process.env.ND_E2E_LOG_DIR;
+    const logDir = process.env.CAMP_E2E_LOG_DIR;
     if (logDir) {
       mkdirSync(logDir, { recursive: true });
       // The workflow uploads these files: cut out the setup link's token and every token secret first (D13), the ones this
       // run made by value and anything shaped like one.
       const secrets = [setupUrl.split("#token=")[1], agentToken].filter((s): s is string => !!s);
       const scrub = (text: string) =>
-        secrets.reduce((t, s) => t.split(s).join("<cut>"), text).replace(/ndt_[A-Za-z0-9_-]{8,}/g, "ndt_<cut>").replace(/token=[A-Za-z0-9_-]{16,}/g, "token=<cut>");
+        secrets.reduce((t, s) => t.split(s).join("<cut>"), text).replace(/camp_[A-Za-z0-9_-]{8,}/g, "camp_<cut>").replace(/token=[A-Za-z0-9_-]{16,}/g, "token=<cut>");
       for (const n of [names.server, names.postgres, names.caddy]) {
         const l = docker(["logs", n]);
         writeFileSync(join(logDir, `${n}.log`), scrub(`${l.stdout}\n${l.stderr}`));
@@ -189,8 +189,8 @@ slowDescribe("core loop: install, set up, deploy, fail safely, roll back, restar
     stack.removeStack();
     rmSync(tmp, { recursive: true, force: true });
     console.log(`core loop numbers: ${JSON.stringify(numbers)}`);
-    // The reporter hides console output of a passing run, so the numbers also go to a file (set ND_E2E_NUMBERS to choose where).
-    writeFileSync(process.env.ND_E2E_NUMBERS ?? join(tmpdir(), "nd-e2e-numbers.json"), JSON.stringify(numbers, null, 2));
+    // The reporter hides console output of a passing run, so the numbers also go to a file (set CAMP_E2E_NUMBERS to choose where).
+    writeFileSync(process.env.CAMP_E2E_NUMBERS ?? join(tmpdir(), "nd-e2e-numbers.json"), JSON.stringify(numbers, null, 2));
   }, 180_000);
 
   step("1. the installer: a dry run changes nothing, the install works, a second run changes nothing (guide 1.5, 2)", async () => {
@@ -225,7 +225,7 @@ slowDescribe("core loop: install, set up, deploy, fail safely, roll back, restar
   }, 20 * 60_000);
 
   step("2. before setup the admin command says so; the person's step; then it says complete, and the installer prints no new link (guide 4, 5)", async () => {
-    // Guide 4: `nd-admin status --json`, healthy right after an install.
+    // Guide 4: `camp-admin status --json`, healthy right after an install.
     const before = admin(["status", "--json"]);
     expect(before.code, before.stderr).toBe(0);
     expect(JSON.parse(before.stdout)).toEqual({ ok: true, setupComplete: false, hasLiveSetupLink: true, publicBaseUrl: publicUrl, database: "reachable" });
@@ -251,19 +251,19 @@ slowDescribe("core loop: install, set up, deploy, fail safely, roll back, restar
     expect(again.status).toBeGreaterThanOrEqual(400);
   }, 300_000);
 
-  step("3. the agent's access: nd-admin token, nd login --token-stdin, nd whoami (guide 6.2, 6.3)", async () => {
+  step("3. the agent's access: camp-admin token, camp login --token-stdin, camp whoami (guide 6.2, 6.3)", async () => {
     // Guide 6.2. F20/F10: default scopes only.
     const made = admin(["token", "create", "--name", "install-agent", "--json"]);
     expect(made.code, made.stderr).toBe(0);
     const created = JSON.parse(made.stdout) as { ok: boolean; token: { id: string; scopes: string[]; projectIds: null }; secret: string };
-    expect(created.secret).toMatch(/^ndt_/);
+    expect(created.secret).toMatch(/^camp_/);
     expect(created.token).toMatchObject({ scopes: ["deploy", "logs:read", "rollback"], projectIds: null });
     agentToken = created.secret;
 
-    // The forwarder stands in for the public address (see the top of this file). The container the agent's `nd` is a
-    // child process, so ND_SERVER is the forwarder's address and only the saved login remembers it afterwards.
+    // The forwarder stands in for the public address (see the top of this file). The container the agent's `camp` is a
+    // child process, so CAMP_SERVER is the forwarder's address and only the saved login remembers it afterwards.
     forwarder = await startForwarder(stack.httpPort, publicHost);
-    // Guide 6.3: `printf '%s' "$ND_TOKEN" | nd login "$ND_SERVER" --token-stdin --json`.
+    // Guide 6.3: `printf '%s' "$CAMP_TOKEN" | camp login "$CAMP_SERVER" --token-stdin --json`.
     const login = await nd(["login", forwarder.url, "--token-stdin", "--json"], { input: agentToken });
     expect(login.code, why(login)).toBe(0);
     expect(doc(login)).toMatchObject({ user: { email: ownerEmail, isOwner: true }, scopes: ["deploy", "logs:read", "rollback"] });
@@ -289,7 +289,7 @@ slowDescribe("core loop: install, set up, deploy, fail safely, roll back, restar
     const dry = await nd(["deploy", ...projectArgs, "--app", "sample-app", "--create", "--dry-run", "--json"], { cwd: app });
     expect(dry.code, why(dry)).toBe(0);
 
-    // Guide 7: `nd deploy --project sample --app sample-app --create --json`, stdout kept in a file. The real automatic builder runs on the installed server.
+    // Guide 7: `camp deploy --project sample --app sample-app --create --json`, stdout kept in a file. The real automatic builder runs on the installed server.
     const run = await nd(["deploy", ...projectArgs, "--app", "sample-app", "--create", "--json"], { cwd: app });
     numbers["first deploy seconds"] = Math.round(run.ms / 1000);
     expect(run.code, why(run)).toBe(0);
@@ -305,7 +305,7 @@ slowDescribe("core loop: install, set up, deploy, fail safely, roll back, restar
     // The form in guide 3 and 7. "sample-app" has a dash, so its address carries a hash of both slugs (B1): `sample-app-sample-<8 hex>.<ip>.sslip.io`.
     expect(appUrl).toBe(`http://${autoAddress({ appSlug: "sample-app", projectSlug: "sample", serverIp: publicHost })}`);
     expect(appUrl).toMatch(/^http:\/\/sample-app-sample-[0-9a-f]{8}\.203-0-113-9\.sslip\.io$/);
-    expect(readFileSync(join(app, ".nd/link.json"), "utf8")).toContain("sample-app"); // guide 7: the folder is linked, later deploys need no --app
+    expect(readFileSync(join(app, ".camp/link.json"), "utf8")).toContain("sample-app"); // guide 7: the folder is linked, later deploys need no --app
 
     // F6: the address serves the app (guide 7 `curl "$APP_URL/"`).
     const answer = await visit(appUrl);
@@ -356,7 +356,7 @@ slowDescribe("core loop: install, set up, deploy, fail safely, roll back, restar
     expect(failure.step).toBe("health_check");
     expect(failure.kind).toBe("wrong_port"); // guide 8: this exact edit gives this kind
     expect(failure.nextAction).toEqual(expect.any(String));
-    expect(failure.command).toEqual(expect.stringMatching(/^nd /));
+    expect(failure.command).toEqual(expect.stringMatching(/^camp /));
     expect(failure.lastLines.join("\n")).toContain("listening on 0.0.0.0:4000");
     // F7: production did not change, and the failure says which deployment is still serving.
     expect(failed.data.servingDeploymentId).toBe(dep.v2);
@@ -367,12 +367,12 @@ slowDescribe("core loop: install, set up, deploy, fail safely, roll back, restar
     await until("the failed container to be removed", 30, () => docker(["ps", "-aq", "--filter", `name=nd-${dep.v3failed}`]).stdout.trim() === "");
 
     // F13: run the command the diagnosis printed, as printed (guide 8: "run it from the app's folder"). It is a chain with `&&`.
-    // The guide's own run adds `--project sample --json`; this project is the only one, so `nd` picks it (guide 7: with several it refuses).
+    // The guide's own run adds `--project sample --json`; this project is the only one, so `camp` picks it (guide 7: with several it refuses).
     const parts = (failure.command as string).split("&&").map((p) => p.trim());
     expect(parts.length).toBeGreaterThan(0);
     for (const part of parts) {
       const [head, ...argv] = part.split(/\s+/);
-      expect(head).toBe("nd");
+      expect(head).toBe("camp");
       expect(part, "no quoting or shell syntax that a plain split would get wrong").toMatch(/^[\w\-./: ]+$/);
       const ran = await nd(argv, { cwd: app });
       expect(ran.code, `${part}\n${why(ran)}`).toBe(0);
@@ -406,7 +406,7 @@ slowDescribe("core loop: install, set up, deploy, fail safely, roll back, restar
     expect(failure.lastLines.join("\n")).toContain("fixture-broken: build failed on purpose");
     expect(failure.nextAction).toEqual(expect.any(String));
     expect(failure.nextAction.length).toBeGreaterThan(10);
-    expect(failure.command).toEqual(expect.stringMatching(/^nd /));
+    expect(failure.command).toEqual(expect.stringMatching(/^camp /));
     expect(lastEvent(run, "end")!.data).toMatchObject({ reason: "failed", ok: false });
     // The deployment's own record says the same, and no later step ran.
     const record = doc(await nd(["deployments", "get", brokenId, "--json"]));
@@ -418,10 +418,10 @@ slowDescribe("core loop: install, set up, deploy, fail safely, roll back, restar
     expect(sql(`select count(*) from deployment where status = 'live'`)).toBe("1");
     expect(sql(`select count(*) from deployment where id = '${brokenId}' and image is null`)).toBe("1"); // no image was made, so nothing started
 
-    // F13: the printed command, as printed (here: read the log of that deployment). It is a plain `nd` command.
+    // F13: the printed command, as printed (here: read the log of that deployment). It is a plain `camp` command.
     expect(failure.command as string).toMatch(/^[\w\-./: ]+$/);
     const [head, ...argv] = (failure.command as string).split(/\s+/);
-    expect(head).toBe("nd");
+    expect(head).toBe("camp");
     const ran = await nd(argv, { cwd: app });
     expect(ran.code, `${failure.command}\n${why(ran)}`).toBe(0);
     expect(ran.stdout).toContain("fixture-broken: build failed on purpose");
@@ -459,7 +459,7 @@ slowDescribe("core loop: install, set up, deploy, fail safely, roll back, restar
   }, 120_000);
 
   step("8. logs: the failed deployment's build and start-up output, and the running app's output (guide 8; F13)", async () => {
-    // Guide 8/9: `nd logs --deployment <deployment id> --tail 200`.
+    // Guide 8/9: `camp logs --deployment <deployment id> --tail 200`.
     const failedLogs = await nd(["logs", "--deployment", dep.v3failed, "--tail", "500", "--json"]);
     expect(failedLogs.code, why(failedLogs)).toBe(0);
     const lines = failedLogs.stdout.split("\n").filter((l) => l.startsWith("{")).map((l) => JSON.parse(l) as { event?: string; data?: { line?: string; step?: string }; line?: string });
@@ -474,7 +474,7 @@ slowDescribe("core loop: install, set up, deploy, fail safely, roll back, restar
   }, 120_000);
 
   step("9. a token without the needed scope is refused with exit 4 and a hint (guide 6.2, 9)", async () => {
-    // Guide 6.2: the token cannot make tokens ("`nd tokens create` with this token answers `forbidden` with exit code 4"),
+    // Guide 6.2: the token cannot make tokens ("`camp tokens create` with this token answers `forbidden` with exit code 4"),
     // and cannot delete an app (scope `delete`, which is elevated).
     const tokens = await nd(["tokens", "create", "--name", "x", "--json"]);
     expect(tokens.code, why(tokens)).toBe(4);
@@ -501,7 +501,7 @@ slowDescribe("core loop: install, set up, deploy, fail safely, roll back, restar
     expect(tally.bad, JSON.stringify(tally.samples)).toBe(0);
     expect(tally.closed).toBeLessThanOrEqual(tally.ok * 0.05);
 
-    const list = await until("nd deployments list to work again", 60, async () => {
+    const list = await until("camp deployments list to work again", 60, async () => {
       const r = await nd(["deployments", "list", "sample-app", ...projectArgs, "--json"]);
       return r.code === 0 ? r : false;
     });

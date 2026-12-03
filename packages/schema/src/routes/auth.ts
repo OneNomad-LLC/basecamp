@@ -68,7 +68,7 @@ export const me = defineRoute({
   }).meta({ id: "Me" }),
 });
 
-// Device-style login for `nd login`: the CLI starts, the person approves in a browser (on any machine),
+// Device-style login for `camp login`: the CLI starts, the person approves in a browser (on any machine),
 // and the CLI polls until the token arrives. The CLI prints verificationUrl when it cannot open a browser.
 export const cliLoginStart = defineRoute({
   operationId: "cliLoginStart",

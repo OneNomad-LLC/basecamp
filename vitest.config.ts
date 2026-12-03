@@ -33,7 +33,7 @@ const CONTAINER_WORKERS = 3;
 
 export default defineConfig({
   test: {
-    // Prints whether this is the default run or the full one (ND_SLOW_TESTS=1), starts the one shared Postgres and
+    // Prints whether this is the default run or the full one (CAMP_SLOW_TESTS=1), starts the one shared Postgres and
     // removes containers an earlier, interrupted run left behind.
     globalSetup: ["./vitest.global-setup.ts"],
     projects: [

@@ -1,7 +1,8 @@
 import { and, desc, eq } from "drizzle-orm";
-import type { DeploymentStatus } from "@nomad-deploy/schema/entities/deployment";
-import { ApiException, apiError } from "@nomad-deploy/schema/errors";
-import { routes } from "@nomad-deploy/schema/routes/registry";
+import type { DeploymentStatus } from "@onenomad/schema/entities/deployment";
+import { brand } from "@onenomad/schema/brand";
+import { ApiException, apiError } from "@onenomad/schema/errors";
+import { routes } from "@onenomad/schema/routes/registry";
 import { containerName } from "../deploy/names.ts";
 import { isFinal } from "../deploy/statuses.ts";
 import { sleep } from "../sleep.ts";
@@ -14,6 +15,7 @@ import { findProjectAndApp } from "../projects/lookup.ts";
 import { findDeployment } from "./deployments.ts";
 
 /** How often a stream looks at the deployment's status, and how long a finished deployment's job gets to close the log itself. */
+const nd = brand.cliCommand;
 const POLL_MS = 400;
 const CLOSE_GRACE_MS = 1500;
 const RUNTIME_TAIL = 200;
@@ -28,14 +30,14 @@ export const openLogFollowers = (): number => followers;
 const noRunningVersion = () =>
   new ApiException(apiError("conflict", { reason: "no_running_version" }, {
     message: "This app has no running version to read logs from.",
-    hint: "Deploy it first, or read the log of a failed deployment with `nd logs --deployment <id>`.",
+    hint: `Deploy it first, or read the log of a failed deployment with \`${nd} logs --deployment <id>\`.`,
   }));
 
 /** Retention removes the log of an old deployment; the deployment, its status and its failure stay. Say so, rather than answer with an empty log. */
 const logRemoved = (id: string) =>
   new ApiException(apiError("not_found", { reason: "log_removed" }, {
     message: "The log of this deployment was removed to save disk space.",
-    hint: `Only the logs of recent deployments are kept. The deployment itself, its status and its failure are still there: \`nd deployments get ${id}\`.`,
+    hint: `Only the logs of recent deployments are kept. The deployment itself, its status and its failure are still there: \`${nd} deployments get ${id}\`.`,
   }));
 
 export default (handle: Registrar) => {

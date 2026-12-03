@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { idPrefixes, newId } from "@nomad-deploy/schema/ids";
+import { idPrefixes, newId } from "@onenomad/schema/ids";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { removeContainer, runContainer } from "../docker/containers.ts";
 import { ensureImagePulled } from "../docker/images.ts";

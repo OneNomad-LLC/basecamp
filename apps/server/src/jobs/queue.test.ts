@@ -1,6 +1,6 @@
 import { eq, sql } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { idPrefixes, newId } from "@nomad-deploy/schema/ids";
+import { idPrefixes, newId } from "@onenomad/schema/ids";
 import { closeDb, createDb, type Db } from "../db/client.ts";
 import { job } from "../db/schema.ts";
 import type { Logger } from "../logger.ts";

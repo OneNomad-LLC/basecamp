@@ -1,8 +1,8 @@
 import { randomBytes } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { eq, sql } from "drizzle-orm";
-import { routes } from "@nomad-deploy/schema/routes/registry";
-import type { Route } from "@nomad-deploy/schema/routes/define";
+import { routes } from "@onenomad/schema/routes/registry";
+import type { Route } from "@onenomad/schema/routes/define";
 import { CLI_LOGIN_LIFETIME_MS, CLI_LOGIN_MAX_PENDING } from "../src/auth/cli-login.ts";
 import { listAudit } from "../src/audit.ts";
 import { hashPassword } from "../src/auth/password.ts";

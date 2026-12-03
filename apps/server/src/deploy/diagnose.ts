@@ -1,6 +1,6 @@
-import { brand, redeployCommand } from "@nomad-deploy/schema/brand";
-import type { StoredFailure, DeploymentStepName, DiagnosisKind } from "@nomad-deploy/schema/entities/deployment";
-import { buildMemoryLimitBounds, defaultBuildMemoryLimitMb } from "@nomad-deploy/schema/entities/app";
+import { brand, redeployCommand } from "@onenomad/schema/brand";
+import type { StoredFailure, DeploymentStepName, DiagnosisKind } from "@onenomad/schema/entities/deployment";
+import { buildMemoryLimitBounds, defaultBuildMemoryLimitMb } from "@onenomad/schema/entities/app";
 import { redact } from "../logs/store.ts";
 
 /**
@@ -72,8 +72,8 @@ export interface DiagnoseFacts {
   secrets?: readonly string[];
 }
 
-export { diagnosisKinds } from "@nomad-deploy/schema/entities/deployment";
-export type { DiagnosisKind } from "@nomad-deploy/schema/entities/deployment";
+export { diagnosisKinds } from "@onenomad/schema/entities/deployment";
+export type { DiagnosisKind } from "@onenomad/schema/entities/deployment";
 /** What `diagnose` returns, and what is stored in `deployment.failure`: the public failure shape. */
 export type Diagnosis = StoredFailure;
 

@@ -22,9 +22,9 @@ async function create(labels: Record<string, string>): Promise<string> {
 const exists = (id: string) => docker().getContainer(id).inspect().then(() => true, () => false);
 
 describe("testRunLabels", () => {
-  it("labels only when the suite has set ND_TEST_RUN", () => {
+  it("labels only when the suite has set CAMP_TEST_RUN", () => {
     expect(testRunLabels({})).toEqual({});
-    expect(testRunLabels({ ND_TEST_RUN: "123" })).toEqual({ [LABEL_TEST_RUN]: "123" });
+    expect(testRunLabels({ CAMP_TEST_RUN: "123" })).toEqual({ [LABEL_TEST_RUN]: "123" });
   });
 });
 

@@ -1,5 +1,5 @@
 import { and, eq, ne } from "drizzle-orm";
-import { defaultBuildMemoryLimitMb, defaultBuildTimeoutMinutes, type StoredBuildSettings } from "@nomad-deploy/schema/entities/app";
+import { defaultBuildMemoryLimitMb, defaultBuildTimeoutMinutes, type StoredBuildSettings } from "@onenomad/schema/entities/app";
 import type { DbOrTx } from "../db/client.ts";
 import { app, deployment } from "../db/schema.ts";
 import type { DiagnoseFacts } from "./diagnose.ts";

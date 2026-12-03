@@ -1,6 +1,6 @@
 import { readFile, stat } from "node:fs/promises";
 import { isAbsolute, join, normalize } from "node:path";
-import type { BuildSettings } from "@nomad-deploy/schema/entities/app";
+import type { BuildSettings } from "@onenomad/schema/entities/app";
 import { DockerError } from "../docker/errors.ts";
 import { buildImage } from "../docker/images.ts";
 import type { Owner } from "../docker/labels.ts";

@@ -1,8 +1,8 @@
-import { redeployCommand } from "@nomad-deploy/schema/brand";
+import { redeployCommand } from "@onenomad/schema/brand";
 import {
   appLimits, buildMemoryLimitBounds, buildTimeoutBounds, defaultBuildMemoryLimitMb, defaultBuildTimeoutMinutes, healthCheckPathProblem, rootDirectoryProblem,
   type App, type UpdateAppInput,
-} from "@nomad-deploy/schema/entities/app";
+} from "@onenomad/schema/entities/app";
 import type { Command } from "commander";
 import { confirmByName, needsPrompt } from "../confirm.ts";
 import { exitCodes, usageError } from "../errors.ts";
@@ -116,7 +116,7 @@ const describe = (a: App): string =>
     `  build limit:  ${a.buildSettings.buildTimeoutMinutes ?? defaultBuildTimeoutMinutes} minutes${a.buildSettings.buildTimeoutMinutes === null ? " (default)" : ""}`,
   ].join("\n");
 
-const projectNote = "The project comes from --project, then ND_PROJECT; with neither, the only project you can see is used.";
+const projectNote = "The project comes from --project, then CAMP_PROJECT; with neither, the only project you can see is used.";
 
 export default function register(program: Command, ctx: Context): void {
   const apps = program.command("apps").description("Create, list, configure and delete the apps in a project");

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { rolledBackDeploymentSchema } from "@nomad-deploy/schema/entities/deployment";
+import { rolledBackDeploymentSchema } from "@onenomad/schema/entities/deployment";
 import { savedSettingsNote } from "../src/deploy/rollback.ts";
 
 // After a rollback the old version runs with the settings it was deployed with, but the app's saved settings are
@@ -23,7 +23,7 @@ describe("savedSettingsNote", () => {
     expect(note).toContain("memoryLimitMb 256 (saved: 512)");
     expect(note).not.toContain("healthCheckPath");
     expect(note).toContain("next deploy uses the saved");
-    expect(note).toContain("nd apps set");
+    expect(note).toContain("camp apps set");
   });
 
   it("names changed build settings without printing them", () => {

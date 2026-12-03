@@ -1,6 +1,6 @@
 import { and, count, desc, eq, inArray, like } from "drizzle-orm";
-import { idPrefixes, newId, type Id } from "@nomad-deploy/schema/ids";
-import { routes } from "@nomad-deploy/schema/routes/registry";
+import { idPrefixes, newId, type Id } from "@onenomad/schema/ids";
+import { routes } from "@onenomad/schema/routes/registry";
 import { routeAuditAction, recordAudit } from "../audit.ts";
 import { filterVisibleProjectIds, loadMemberProjectIds } from "../auth/authorize.ts";
 import type { Db } from "../db/client.ts";

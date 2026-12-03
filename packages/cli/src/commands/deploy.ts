@@ -1,12 +1,12 @@
-import { redeployCommand } from "@nomad-deploy/schema/brand";
+import { redeployCommand } from "@onenomad/schema/brand";
 import { createReadStream, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import type { App } from "@nomad-deploy/schema/entities/app";
-import type { Deployment } from "@nomad-deploy/schema/entities/deployment";
-import type { DryRunPlan } from "@nomad-deploy/schema/routes/define";
-import { isNomadApiError } from "@nomad-deploy/sdk/errors";
+import type { App } from "@onenomad/schema/entities/app";
+import type { Deployment } from "@onenomad/schema/entities/deployment";
+import type { DryRunPlan } from "@onenomad/schema/routes/define";
+import { isNomadApiError } from "@onenomad/sdk/errors";
 import type { Command } from "commander";
 import { envNames, normalizeServerUrl } from "../config.ts";
 import { parseDurationMs } from "../duration.ts";
@@ -18,7 +18,7 @@ import { describeError, type Context } from "../main.ts";
 import { assertFits, ignoreFileNames, planPack, secretsFlag, size, toolFolder, writeArchive, type PackPlan } from "../pack.ts";
 import { resolveProject } from "../resolve.ts";
 
-// `nd deploy`: from a folder to a live URL, for a person or an agent with nobody watching.
+// `camp deploy`: from a folder to a live URL, for a person or an agent with nobody watching.
 // resolve the app -> pack the folder -> upload -> create the deployment -> follow it to its end -> print the URL.
 
 const deployCommand = redeployCommand; // the one string the server's diagnosis prints too
@@ -322,29 +322,29 @@ export default function register(program: Command, ctx: Context): void {
       `${nd} deploy --app web --create     # create the app "web" if it is missing, then deploy`,
       `${nd} deploy --dry-run              # list what would be sent and what the server would do; send nothing`,
       `${nd} deploy --no-wait --json       # start it and return the deployment id at once`,
-      `# An agent with no person present (token in ND_TOKEN, server in ND_SERVER):`,
+      `# An agent with no person present (token in CAMP_TOKEN, server in CAMP_SERVER):`,
       `${nd} deploy ./site --app web --create --json   # exit 0: the last line is {"event":"end","data":{"ok":true}}`,
     ],
     [exitCodes.usage, exitCodes.forbidden, exitCodes.notFound, exitCodes.validation, exitCodes.operationFailed, exitCodes.timedOut, exitCodes.conflict],
     [
       "WHAT IT DOES",
       "  Packs the folder into a .tar.gz, uploads it, creates a deployment, follows the build log to the end, and prints the URL.",
-      "  Text mode: the RESULT is the URL, alone on stdout, so `url=$(nd deploy)` works. The build log (one line each, as it arrives), \"Deployed <id> ...\",",
+      "  Text mode: the RESULT is the URL, alone on stdout, so `url=$(camp deploy)` works. The build log (one line each, as it arrives), \"Deployed <id> ...\",",
       "  progress and hints all go to stderr. A deploy that fails, is cancelled or times out prints no URL: stdout stays empty.",
-      "  (`nd logs` is the other way round: there the log IS the result and is on stdout.)",
+      "  (`camp logs` is the other way round: there the log IS the result and is on stdout.)",
       "  Needs a token with the `deploy` scope (and `logs:read` to follow the build; without it use --no-wait).",
       "",
       "WHICH APP",
-      "  1. --app <slug or id>.  2. The link saved in <folder>/.nd/link.json by an earlier deploy.  3. The project's only app.",
-      "  Otherwise exit 2 with the apps listed. The project comes from --project, ND_PROJECT, the link, or the only project you can see.",
+      "  1. --app <slug or id>.  2. The link saved in <folder>/.camp/link.json by an earlier deploy.  3. The project's only app.",
+      "  Otherwise exit 2 with the apps listed. The project comes from --project, CAMP_PROJECT, the link, or the only project you can see.",
       "  An app that does not exist is NEVER created unless you pass --create together with --app <name>; with --create an existing app is just used.",
       "  The link is written once, after the first deploy: {\"version\":1,\"server\",\"project\",\"projectSlug\",\"app\",\"appSlug\"} (ids and the server address, no secrets).",
-      "  It is ignored when it is for another server. Add .nd/ to .gitignore if you do not want it in git.",
+      "  It is ignored when it is for another server. Add .camp/ to .gitignore if you do not want it in git.",
       "",
       "WHAT IS SENT",
-      "  Every regular file in the folder except: .git, node_modules and .nd at any depth; files that may hold secrets unless --include-secrets (below);",
-      "  this tool's own saved login, never (the config folder wherever it is, and any small .json file shaped like the config file); anything matched by .gitignore or .ndignore files in the folder and its",
-      "  sub-folders (git's rules: deeper files override, .ndignore overrides .gitignore, `!pattern` re-includes; .git/info/exclude and the",
+      "  Every regular file in the folder except: .git, node_modules and .camp at any depth; files that may hold secrets unless --include-secrets (below);",
+      "  this tool's own saved login, never (the config folder wherever it is, and any small .json file shaped like the config file); anything matched by .gitignore or .campignore files in the folder and its",
+      "  sub-folders (git's rules: deeper files override, .campignore overrides .gitignore, `!pattern` re-includes; .git/info/exclude and the",
       "  global git ignore are not read). Symbolic links, sockets and devices are skipped with a warning (links are never followed out of the folder).",
       "  Inside a repository, the ignore files of the folders above (up to the repository root) apply too, as in git: deploying ./apps/web honours the root .gitignore.",
       "  Patterns are case-sensitive on Linux and not on Windows and macOS, as in git. An ignore file that cannot be read (a symbolic link, say) stops the deploy (exit 6).",

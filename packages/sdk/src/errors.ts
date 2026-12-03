@@ -1,5 +1,5 @@
-import type { ErrorDetail, ErrorDetailSchemas } from "@nomad-deploy/schema/error-details";
-import { detailOf, type ApiError } from "@nomad-deploy/schema/errors";
+import type { ErrorDetail, ErrorDetailSchemas } from "@onenomad/schema/error-details";
+import { detailOf, type ApiError } from "@onenomad/schema/errors";
 
 /** Base of everything the SDK throws on purpose. */
 export class NomadError extends Error {
@@ -25,7 +25,7 @@ export class NomadApiError extends NomadError {
   get hint(): string { return this.error.hint; }
   get detail(): ApiError["detail"] { return this.error.detail; }
   /**
-   * The detail in its registered shape (`@nomad-deploy/schema/error-details`), for the code you expect: `e.detailFor("rate_limited")?.retryAfterSeconds`.
+   * The detail in its registered shape (`@onenomad/schema/error-details`), for the code you expect: `e.detailFor("rate_limited")?.retryAfterSeconds`.
    * Undefined when this error is another code, has no detail, or its detail is not the shape that code promises.
    * `reason` and the other enumerated fields are open: compare them, and keep going on a value you do not know.
    */

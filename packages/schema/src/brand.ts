@@ -1,15 +1,15 @@
-// The only place the product's name appears: these are placeholders,
-// so a rename is a change to this file alone.
+// The only place the product's name appears: a rename is a change to this file alone
+// (plus the installer, which cannot import it, and the install name prefix `nomad`, which stays so existing installs keep their data).
 export const brand = {
-  productName: "Nomad Deploy",
-  cliCommand: "nd",
-  // The server-only admin command (install/nd-admin); a test keeps the wrapper's name in step with this.
-  adminCommand: "nd-admin",
-  npmScope: "@nomad-deploy",
+  productName: "Nomad Basecamp",
+  cliCommand: "camp",
+  // The server-only admin command (install/camp-admin); a test keeps the wrapper's name in step with this.
+  adminCommand: "camp-admin",
+  npmScope: "@onenomad",
   // Secret bearer tokens start with this, so leaked ones are easy to spot and scan for.
-  tokenPrefix: "ndt_",
+  tokenPrefix: "camp_",
   // Environment variables the product reads start with this.
-  envPrefix: "ND_",
+  envPrefix: "CAMP_",
 } as const;
 
 /** The name of the cookie a browser session travels in. The server sets it and the OpenAPI document names it, from this one constant. */

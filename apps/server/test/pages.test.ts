@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, it } from "vitest";
-import { brand } from "@nomad-deploy/schema/brand";
-import { defaultTokenScopes, elevatedTokenScopes } from "@nomad-deploy/schema/entities/token";
+import { brand } from "@onenomad/schema/brand";
+import { defaultTokenScopes, elevatedTokenScopes } from "@onenomad/schema/entities/token";
 import { createSetupLink, ensureOrganisation } from "../src/auth/setup.ts";
 import { request } from "../src/http/pages/static/lib.js";
 import { TEST_BASE_URL, withTestApp } from "./app.ts";
@@ -93,7 +93,7 @@ describe("the pages", () => {
     const login = (await get("/login")).body;
     expect(login).toMatch(/id="password"[^>]*autocomplete="current-password"/);
     expect(login).toMatch(/id="email"[^>]*autocomplete="username"/);
-    expect(setup).toContain("nd-admin setup-link");
+    expect(setup).toContain("camp-admin setup-link");
   });
 
   it("setup asks for an optional organisation name, which the script sends", async () => {
@@ -142,7 +142,7 @@ describe("GET /", () => {
   it("says setup is needed when there is no owner", async () => {
     const res = await get("/");
     expect(res.statusCode).toBe(200);
-    expect(res.body).toContain("nd-admin setup-link");
+    expect(res.body).toContain("camp-admin setup-link");
     expect(res.body).not.toContain('id="signout"');
   });
   it("goes to /login when signed out and setup is complete", async () => {

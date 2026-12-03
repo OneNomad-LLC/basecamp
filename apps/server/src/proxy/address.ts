@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { isIPv4, isIPv6 } from "node:net";
 import { eq } from "drizzle-orm";
-import { apiError, ApiException } from "@nomad-deploy/schema/errors";
+import { apiError, ApiException } from "@onenomad/schema/errors";
 import type { DbOrTx } from "../db/client.ts";
 import { app, environment, project, server } from "../db/schema.ts";
 

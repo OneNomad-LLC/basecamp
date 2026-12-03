@@ -1,5 +1,5 @@
 import { and, asc, eq, lt, lte, notInArray, sql } from "drizzle-orm";
-import { idPrefixes, newId } from "@nomad-deploy/schema/ids";
+import { idPrefixes, newId } from "@onenomad/schema/ids";
 import type { Db, DbOrTx } from "../db/client.ts";
 import { job } from "../db/schema.ts";
 import { logError, silentLogger, type Logger } from "../logger.ts";

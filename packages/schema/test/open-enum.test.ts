@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { actorSchema } from "@nomad-deploy/schema/entities/actor";
-import { newId } from "@nomad-deploy/schema/ids";
-import { deploymentStatuses, deploymentStepNames, diagnosisKinds, deploymentSchema } from "@nomad-deploy/schema/entities/deployment";
-import { apiErrorSchema } from "@nomad-deploy/schema/errors";
-import { generateOpenApi } from "@nomad-deploy/schema/openapi";
-import { isKnown, openEnum } from "@nomad-deploy/schema/open-enum";
-import { createTokenInputSchema } from "@nomad-deploy/schema/entities/token";
-import { cliLoginPollSchema } from "@nomad-deploy/schema/routes/auth";
-import { routes } from "@nomad-deploy/schema/routes/registry";
+import { actorSchema } from "@onenomad/schema/entities/actor";
+import { newId } from "@onenomad/schema/ids";
+import { deploymentStatuses, deploymentStepNames, diagnosisKinds, deploymentSchema } from "@onenomad/schema/entities/deployment";
+import { apiErrorSchema } from "@onenomad/schema/errors";
+import { generateOpenApi } from "@onenomad/schema/openapi";
+import { isKnown, openEnum } from "@onenomad/schema/open-enum";
+import { createTokenInputSchema } from "@onenomad/schema/entities/token";
+import { cliLoginPollSchema } from "@onenomad/schema/routes/auth";
+import { routes } from "@onenomad/schema/routes/registry";
 
 describe("openEnum", () => {
   const colour = openEnum(["red", "green"]);

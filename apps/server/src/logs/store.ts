@@ -1,8 +1,8 @@
 import { appendFile, mkdir, open, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { ApiException, apiError } from "@nomad-deploy/schema/errors";
-import { idPrefixes, isId } from "@nomad-deploy/schema/ids";
-import type { LogLine } from "@nomad-deploy/schema/routes/logs";
+import { ApiException, apiError } from "@onenomad/schema/errors";
+import { idPrefixes, isId } from "@onenomad/schema/ids";
+import type { LogLine } from "@onenomad/schema/routes/logs";
 import { MAX_LINE_CHARS } from "../docker/lines.ts";
 import { type LogEntry as DockerLogEntry, streamLogs } from "../docker/logs.ts";
 

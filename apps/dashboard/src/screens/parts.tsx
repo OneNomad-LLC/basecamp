@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { brand } from "@nomad-deploy/schema/brand";
-import type { App } from "@nomad-deploy/schema/entities/app";
-import type { Deployment, DeploymentStep } from "@nomad-deploy/schema/entities/deployment";
-import type { Project } from "@nomad-deploy/schema/entities/project";
-import type { DryRunPlan } from "@nomad-deploy/schema/routes/define";
-import type { LogLine } from "@nomad-deploy/schema/routes/logs";
-import { isNomadApiError } from "@nomad-deploy/sdk/errors";
+import { brand } from "@onenomad/schema/brand";
+import type { App } from "@onenomad/schema/entities/app";
+import type { Deployment, DeploymentStep } from "@onenomad/schema/entities/deployment";
+import type { Project } from "@onenomad/schema/entities/project";
+import type { DryRunPlan } from "@onenomad/schema/routes/define";
+import type { LogLine } from "@onenomad/schema/routes/logs";
+import { isNomadApiError } from "@onenomad/sdk/errors";
 import { api, problemOf, useLoad, type Problem } from "../api.ts";
 import { ago, clock, duration, inProgress, stepLabel } from "../format.ts";
 import { Link, navigate } from "../router.tsx";

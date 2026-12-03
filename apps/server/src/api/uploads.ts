@@ -1,5 +1,5 @@
-import { idPrefixes, type Id } from "@nomad-deploy/schema/ids";
-import { routes } from "@nomad-deploy/schema/routes/registry";
+import { idPrefixes, type Id } from "@onenomad/schema/ids";
+import { routes } from "@onenomad/schema/routes/registry";
 import { storeUpload } from "../build/upload.ts";
 import { validationFailed } from "../http/errors.ts";
 import type { Registrar } from "../http/handle.ts";

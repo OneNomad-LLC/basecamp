@@ -1,6 +1,6 @@
 // A local server with made-up data, for working on the dashboard: `node apps/server/test/dashboard-dev.ts` from the repository
-// root, after `pnpm --filter @nomad-deploy/dashboard build`. Then open http://127.0.0.1:3000 and sign in with the test owner below.
-// Or run `pnpm --filter @nomad-deploy/dashboard dev` beside it for a reloading dashboard on http://127.0.0.1:5173.
+// root, after `pnpm --filter @onenomad/dashboard build`. Then open http://127.0.0.1:3000 and sign in with the test owner below.
+// Or run `pnpm --filter @onenomad/dashboard dev` beside it for a reloading dashboard on http://127.0.0.1:5173.
 //
 // It is the real server and API (createServer, the real handlers, a throwaway Postgres in Docker); only the deployments are
 // written straight to the database, with logs, so every state shows without building anything. One deployment of "api" keeps
@@ -14,10 +14,10 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PostgreSqlContainer } from "@testcontainers/postgresql";
 import { and, eq } from "drizzle-orm";
-import type { DeploymentStepName } from "@nomad-deploy/schema/entities/deployment";
-import { idPrefixes, newId } from "@nomad-deploy/schema/ids";
-import { fillPath, type Route, type RouteBody } from "@nomad-deploy/schema/routes/define";
-import { routes } from "@nomad-deploy/schema/routes/registry";
+import type { DeploymentStepName } from "@onenomad/schema/entities/deployment";
+import { idPrefixes, newId } from "@onenomad/schema/ids";
+import { fillPath, type Route, type RouteBody } from "@onenomad/schema/routes/define";
+import { routes } from "@onenomad/schema/routes/registry";
 import { hashPassword } from "../src/auth/password.ts";
 import { createSession } from "../src/auth/sessions.ts";
 import { createDb, migrateDb } from "../src/db/client.ts";
@@ -33,9 +33,9 @@ import { appendLog, closeLog, type LogStep } from "../src/logs/store.ts";
 import { seedOrganisation, seedServer, seedUser } from "./db.ts";
 
 // Test values for this throwaway server only.
-const OWNER_EMAIL = process.env.ND_DEV_EMAIL ?? "owner@example.test";
+const OWNER_EMAIL = process.env.CAMP_DEV_EMAIL ?? "owner@example.test";
 const OWNER_PASSWORD = "dashboard-dev-password";
-const PORT = Number(process.env.ND_DEV_PORT ?? 3000);
+const PORT = Number(process.env.CAMP_DEV_PORT ?? 3000);
 const BASE = `http://127.0.0.1:${PORT}`;
 
 const pg = await new PostgreSqlContainer("postgres:17.6-alpine").start();

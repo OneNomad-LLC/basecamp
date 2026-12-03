@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import type { ProjectRole } from "@nomad-deploy/schema/entities/project-role";
-import { tokenCreatedSchema, tokenListItemSchema, tokenSchema } from "@nomad-deploy/schema/entities/token";
-import { pageOf } from "@nomad-deploy/schema/routes/define";
-import { routes } from "@nomad-deploy/schema/routes/registry";
+import type { ProjectRole } from "@onenomad/schema/entities/project-role";
+import { tokenCreatedSchema, tokenListItemSchema, tokenSchema } from "@onenomad/schema/entities/token";
+import { pageOf } from "@onenomad/schema/routes/define";
+import { routes } from "@onenomad/schema/routes/registry";
 import { createToken } from "../src/auth/tokens.ts";
 import { auditEvent, projectMember } from "../src/db/schema.ts";
 import { seedProject } from "./db.ts";

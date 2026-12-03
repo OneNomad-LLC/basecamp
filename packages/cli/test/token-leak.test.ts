@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, it } from "vitest";
-import { brand } from "@nomad-deploy/schema/brand";
-import { createClient } from "@nomad-deploy/sdk/client";
+import { brand } from "@onenomad/schema/brand";
+import { createClient } from "@onenomad/sdk/client";
 import { cleanTempDirs, runCli, sendJson, startFakeServer } from "../src/testing.ts";
 
 // C11: a token that cannot be sent as a header (a newline from a bad paste, a character outside ASCII, a control character)
@@ -41,11 +41,11 @@ describe("the CLI with such a token", () => {
       for (const json of [false, true]) {
         const flag = json ? ["--json"] : [];
         const runs = [
-          await runCli(["login", server.url, "--token-stdin", ...flag], { stdinText: `${token}\n`, env: { ND_DEBUG: "1" } }),
-          await runCli(["login", server.url, "--token", token, ...flag], { env: { ND_DEBUG: "1" } }),
-          await runCli(["login", server.url, ...flag], { env: { ND_TOKEN: token, ND_DEBUG: "1" } }),
-          await runCli(["whoami", ...flag], { env: { ND_SERVER: server.url, ND_TOKEN: token, ND_DEBUG: "1" } }),
-          await runCli(["apps", "list", "--project", "p", ...flag], { env: { ND_SERVER: server.url, ND_TOKEN: token, ND_DEBUG: "1" } }),
+          await runCli(["login", server.url, "--token-stdin", ...flag], { stdinText: `${token}\n`, env: { CAMP_DEBUG: "1" } }),
+          await runCli(["login", server.url, "--token", token, ...flag], { env: { CAMP_DEBUG: "1" } }),
+          await runCli(["login", server.url, ...flag], { env: { CAMP_TOKEN: token, CAMP_DEBUG: "1" } }),
+          await runCli(["whoami", ...flag], { env: { CAMP_SERVER: server.url, CAMP_TOKEN: token, CAMP_DEBUG: "1" } }),
+          await runCli(["apps", "list", "--project", "p", ...flag], { env: { CAMP_SERVER: server.url, CAMP_TOKEN: token, CAMP_DEBUG: "1" } }),
         ];
         for (const r of runs) {
           expect(leaks(everything(r)), everything(r)).toEqual([]);

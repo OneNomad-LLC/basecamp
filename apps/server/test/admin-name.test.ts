@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { brand } from "@nomad-deploy/schema/brand";
+import { brand } from "@onenomad/schema/brand";
 
 // The shell wrapper cannot import the constant, so this reads both and fails when they differ.
 describe("the admin command's name", () => {

@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
 
 // install.sh --dry-run inside plain Linux containers: nothing is installed or started, so this is quick.
-// Needs Docker. The real install is in install.e2e.test.ts (opt in with ND_SLOW_TESTS=1).
+// Needs Docker. The real install is in install.e2e.test.ts (opt in with CAMP_SLOW_TESTS=1).
 
 const installDir = resolve(dirname(fileURLToPath(import.meta.url)), "../../../install");
 const node = "node:24.23.0-bookworm-slim"; // Debian 12 with a way to open a port
@@ -75,19 +75,24 @@ describe("install.sh --dry-run", () => {
   });
 
   it("exits 12 on an unsupported architecture", () => {
-    expect(run("ubuntu:24.04", common, { env: { ND_INSTALL_ARCH: "armv7l" } }).code).toBe(12);
+    expect(run("ubuntu:24.04", common, { env: { CAMP_INSTALL_ARCH: "armv7l" } }).code).toBe(12);
   });
 
   it("exits 13 with the minimum when the server is too small", () => {
-    const r = run("ubuntu:24.04", common, { env: { ND_INSTALL_MEM_MB: "1024" } });
+    const r = run("ubuntu:24.04", common, { env: { CAMP_INSTALL_MEM_MB: "1024" } });
     expect(r.code).toBe(13);
     expect(r.json).toMatchObject({ error: { code: "too_little_memory" } });
-    expect((r.json.error as { message: string }).message).toContain("2 GB");
+    expect((r.json.error as { message: string }).message).toContain("4 GB");
     expect(r.err).toContain("Nothing was changed");
   });
 
+  it("takes a 4 GB server, which reports less than 4 GiB, and refuses a 3 GB one", () => {
+    expect(run("ubuntu:24.04", common, { env: { CAMP_INSTALL_MEM_MB: "3800" } }).code).toBe(0);
+    expect(run("ubuntu:24.04", common, { env: { CAMP_INSTALL_MEM_MB: "2900" } }).code).toBe(13);
+  });
+
   it("exits 14 when there is too little disk", () => {
-    expect(run("ubuntu:24.04", common, { env: { ND_INSTALL_DISK_MB: "500" } }).code).toBe(14);
+    expect(run("ubuntu:24.04", common, { env: { CAMP_INSTALL_DISK_MB: "500" } }).code).toBe(14);
   });
 
   it("exits 15 when port 80 is in use", () => {
@@ -104,7 +109,7 @@ describe("install.sh --dry-run", () => {
   });
 
   it("reports every failing check in a dry run, with the first as the error", () => {
-    const r = run("ubuntu:24.04", common, { env: { ND_INSTALL_MEM_MB: "1024", ND_INSTALL_DISK_MB: "500" } });
+    const r = run("ubuntu:24.04", common, { env: { CAMP_INSTALL_MEM_MB: "1024", CAMP_INSTALL_DISK_MB: "500" } });
     expect(r.code).toBe(13);
     expect((r.json.otherFailures as { code: string }[]).map((f) => f.code)).toContain("too_little_disk");
   });
@@ -115,7 +120,7 @@ describe("install.sh --dry-run", () => {
     expect(help.code).toBe(0);
     for (const code of [0, 1, 2, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32]) expect(help.out).toMatch(new RegExp(`^\\s+${code}  `, "m"));
     for (const flag of ["--dry-run", "--json", "--public-url", "--image", "--build-from", "--data-dir", "--server-ip", "--acme-email"]) expect(help.out).toContain(flag);
-    expect(help.out).toContain("ND_TLS_ISSUER");
+    expect(help.out).toContain("CAMP_TLS_ISSUER");
   });
 
   it("finds a default address without calling out, or says to pass --public-url", () => {
@@ -130,7 +135,7 @@ describe("install.sh, a dry run in which a check failed", () => {
   const noImage = ["--dry-run", "--json", "--public-url", "http://203.0.113.7"];
 
   it("prints no plan, names the failed checks, and never shows an empty image name", () => {
-    const r = run("ubuntu:24.04", noImage, { env: { ND_INSTALL_MEM_MB: "1024" } });
+    const r = run("ubuntu:24.04", noImage, { env: { CAMP_INSTALL_MEM_MB: "1024" } });
     expect(r.code).toBe(13);
     expect(r.err).not.toContain("would:");
     expect(r.err).not.toMatch(/image\s*$/m); // "reuse the server image " with nothing after it
@@ -169,7 +174,7 @@ describe("install.sh, what it says at the end", () => {
     expect(r.out).toContain("already complete");
     expect(r.out).not.toContain("Setup link:");
     expect(r.out).not.toContain("open the setup link");
-    expect(r.out).toContain("Next: create a token for the CLI or an agent: nd-admin token create --name <name>");
+    expect(r.out).toContain("Next: create a token for the CLI or an agent: camp-admin token create --name <name>");
   });
 
   it("the JSON agrees with the text in both states", () => {
@@ -206,8 +211,8 @@ describe("install.sh --public-url", () => {
     });
   }
 
-  it("does not touch the test overrides: the published ports come from ND_INSTALL_*, not from the address", () => {
-    const r = withUrl("http://203.0.113.7", { ND_INSTALL_HTTP_PORT: "28080", ND_INSTALL_HTTPS_PORT: "28443" });
+  it("does not touch the test overrides: the published ports come from CAMP_INSTALL_*, not from the address", () => {
+    const r = withUrl("http://203.0.113.7", { CAMP_INSTALL_HTTP_PORT: "28080", CAMP_INSTALL_HTTPS_PORT: "28443" });
     expect(r.code).toBe(0);
     expect((r.json.plan as string[]).join("\n")).toContain("ports 28080 and 28443");
     expect(r.json).toMatchObject({ publicUrl: "http://203.0.113.7" });
@@ -216,13 +221,13 @@ describe("install.sh --public-url", () => {
 
 describe("install.sh, settings it saves in the env file", () => {
   // A previous install, as the script wrote it: only the env file is needed for a dry run.
-  const saved = "ND_NAME=nomad\\nND_IMAGE=example/x:1\\nND_POSTGRES_PASSWORD=pw\\nND_PUBLIC_BASE_URL=http://203.0.113.7\\nND_DATA_DIR=/var/lib/nomad\\nND_HTTP_PORT=8080\\nND_HTTPS_PORT=8443\\nND_ADMIN_NET=10.9.9\\n";
+  const saved = "CAMP_NAME=nomad\\nCAMP_IMAGE=example/x:1\\nCAMP_POSTGRES_PASSWORD=pw\\nCAMP_PUBLIC_BASE_URL=http://203.0.113.7\\nCAMP_DATA_DIR=/var/lib/nomad\\nCAMP_HTTP_PORT=8080\\nCAMP_HTTPS_PORT=8443\\nCAMP_ADMIN_NET=10.9.9\\n";
   // `started`: the earlier run got as far as the server answering (the installer leaves .started then). Before that, its settings may still be changed.
   const rerun = (env: Record<string, string> = {}, started = true) =>
     run("ubuntu:24.04", [], { env, shell: `mkdir -p /opt/nomad && printf '${saved}' > /opt/nomad/.env${started ? " && touch /opt/nomad/.started" : ""} && sh /install/install.sh --dry-run --json` });
 
   it("lets a retry change the range when the earlier run never started the server (D5)", () => {
-    const r = rerun({ ND_INSTALL_ADMIN_NET: "10.8.8" }, false);
+    const r = rerun({ CAMP_INSTALL_ADMIN_NET: "10.8.8" }, false);
     expect(r.code).toBe(0);
     expect((r.json.plan as string[]).join("\n")).toContain("the private admin network 10.8.8.0/29");
     expect(r.err).toContain("never started the server, so 10.8.8 replaces it");
@@ -237,15 +242,25 @@ describe("install.sh, settings it saves in the env file", () => {
     expect(plan).toContain("the name nomad");
   });
 
+  it("reads an env file written before the rename, whose keys start with ND_", () => {
+    const old = saved.replaceAll("CAMP_", "ND_");
+    const r = run("ubuntu:24.04", [], { shell: `mkdir -p /opt/nomad && printf '${old}' > /opt/nomad/.env && touch /opt/nomad/.started && sh /install/install.sh --dry-run --json` });
+    expect(r.code).toBe(0);
+    const plan = (r.json.plan as string[]).join("\n");
+    expect(plan).toContain("the private admin network 10.9.9.0/29");
+    expect(plan).toContain("ports 8080 and 8443");
+    expect(plan).toContain("keep the existing database password"); // read from ND_POSTGRES_PASSWORD, not made anew
+  });
+
   it("accepts the same value again", () => {
-    expect(rerun({ ND_INSTALL_ADMIN_NET: "10.9.9", ND_INSTALL_HTTP_PORT: "8080" }).code).toBe(0);
+    expect(rerun({ CAMP_INSTALL_ADMIN_NET: "10.9.9", CAMP_INSTALL_HTTP_PORT: "8080" }).code).toBe(0);
   });
 
   for (const [variable, value, label] of [
-    ["ND_INSTALL_ADMIN_NET", "10.8.8", "the private admin network range 10.9.9, not 10.8.8"],
-    ["ND_INSTALL_HTTP_PORT", "9090", "HTTP port 8080, not 9090"],
-    ["ND_INSTALL_HTTPS_PORT", "9443", "HTTPS port 8443, not 9443"],
-    ["ND_INSTALL_NAME", "other", "the name prefix nomad, not other"],
+    ["CAMP_INSTALL_ADMIN_NET", "10.8.8", "the private admin network range 10.9.9, not 10.8.8"],
+    ["CAMP_INSTALL_HTTP_PORT", "9090", "HTTP port 8080, not 9090"],
+    ["CAMP_INSTALL_HTTPS_PORT", "9443", "HTTPS port 8443, not 9443"],
+    ["CAMP_INSTALL_NAME", "other", "the name prefix nomad, not other"],
   ] as const) {
     it(`refuses a different ${variable} with exit 2 and says how to change it`, () => {
       const r = rerun({ [variable]: value });
@@ -262,7 +277,7 @@ describe("install.sh, settings it saves in the env file", () => {
 
 /** The compose file as Docker reads it, with the values the installer's env file would give. */
 function composeConfig(base: NodeJS.ProcessEnv = process.env): { services: Record<string, Record<string, unknown>> } {
-  const env = { ...base, ND_NAME: "nomad", ND_IMAGE: "example/x:1", ND_POSTGRES_PASSWORD: "pw", ND_PUBLIC_BASE_URL: "http://203.0.113.7", ND_DATA_DIR: "/var/lib/nomad", ND_ADMIN_NET: "10.255.77" };
+  const env = { ...base, CAMP_NAME: "nomad", CAMP_IMAGE: "example/x:1", CAMP_POSTGRES_PASSWORD: "pw", CAMP_PUBLIC_BASE_URL: "http://203.0.113.7", CAMP_DATA_DIR: "/var/lib/nomad", CAMP_ADMIN_NET: "10.255.77" };
   const r = spawnSync("docker", ["compose", "-f", join(installDir, "compose.yml"), "config", "--format", "json"], { encoding: "utf8", env });
   if (r.status !== 0) throw new Error(`docker compose config failed: ${r.stderr}`);
   return JSON.parse(r.stdout) as { services: Record<string, Record<string, unknown>> };
@@ -276,9 +291,9 @@ describe("install/compose.yml", () => {
     }
   });
 
-  it("passes ND_PRUNE_IMAGE_LAYERS to the server, true unless the env file says otherwise (B19)", () => {
+  it("passes CAMP_PRUNE_IMAGE_LAYERS to the server, true unless the env file says otherwise (B19)", () => {
     const prune = (value: string | undefined) =>
-      (composeConfig({ ...process.env, ND_PRUNE_IMAGE_LAYERS: value }).services.server!.environment as Record<string, string>).ND_PRUNE_IMAGE_LAYERS;
+      (composeConfig({ ...process.env, CAMP_PRUNE_IMAGE_LAYERS: value }).services.server!.environment as Record<string, string>).CAMP_PRUNE_IMAGE_LAYERS;
     expect(prune(undefined)).toBe("true"); // spawnSync leaves out an undefined variable
     expect(prune("false")).toBe("false");
   });
@@ -300,7 +315,7 @@ EOF
 chmod +x /fake/docker && export PATH=/fake:$PATH`;
 
   it("reports a registry failure as such, with its own exit code, and never as a container problem", () => {
-    const r = run("ubuntu:24.04", [], { env: { ND_INSTALL_DIR: "/tmp/t/opt", ND_INSTALL_BUILDER_HOST_RULES: "skip" }, shell: `${fake}\nsh /install/install.sh --json --image example/x:1 --public-url http://203.0.113.7 --data-dir /tmp/t/data` });
+    const r = run("ubuntu:24.04", [], { env: { CAMP_INSTALL_DIR: "/tmp/t/opt", CAMP_INSTALL_BUILDER_HOST_RULES: "skip" }, shell: `${fake}\nsh /install/install.sh --json --image example/x:1 --public-url http://203.0.113.7 --data-dir /tmp/t/data` });
     expect(r.code).toBe(30);
     expect(r.json).toMatchObject({ ok: false, error: { code: "platform_pull" } });
     expect((r.json.error as { message: string }).message).toContain("postgres:17.6-alpine");
@@ -359,7 +374,7 @@ describe("install.sh, a Docker that cannot work (D6)", () => {
 
 describe("install.sh, one run at a time (D4)", () => {
   const real = ["--json", "--image", "example/x:1", "--public-url", "http://203.0.113.7"];
-  const env = { ND_INSTALL_DIR: "/tmp/t/opt" };
+  const env = { CAMP_INSTALL_DIR: "/tmp/t/opt" };
   const lock = "/tmp/t/opt.lock";
 
   it("a second real run while one is going exits 26 and leaves the first one's lock alone", () => {
@@ -383,7 +398,7 @@ describe("install.sh, one run at a time (D4)", () => {
   });
 
   it("replaces a stale lock, and releases its own on a failing exit", () => {
-    const r = run("ubuntu:24.04", [], { env: { ...env, ND_INSTALL_ARCH: "armv7l" }, shell: `mkdir -p ${lock} && echo 999999 > ${lock}/pid && sh /install/install.sh ${real.join(" ")}; test -e ${lock} && echo lock-left >&2 || echo lock-gone >&2` });
+    const r = run("ubuntu:24.04", [], { env: { ...env, CAMP_INSTALL_ARCH: "armv7l" }, shell: `mkdir -p ${lock} && echo 999999 > ${lock}/pid && sh /install/install.sh ${real.join(" ")}; test -e ${lock} && echo lock-left >&2 || echo lock-gone >&2` });
     expect(r.json).toMatchObject({ ok: false, error: { code: "unsupported_arch" } });
     expect(r.err).toContain("lock-gone");
   });
@@ -417,10 +432,10 @@ describe("install.sh, values that go into the env file", () => {
     expect((image.json.error as { message: string }).message).toContain("image name");
   });
 
-  it("refuses an ND_PRUNE_IMAGE_LAYERS the server would not start with, with exit 2 (B19)", () => {
-    const r = run("ubuntu:24.04", common, { env: { ND_PRUNE_IMAGE_LAYERS: "off" } });
+  it("refuses an CAMP_PRUNE_IMAGE_LAYERS the server would not start with, with exit 2 (B19)", () => {
+    const r = run("ubuntu:24.04", common, { env: { CAMP_PRUNE_IMAGE_LAYERS: "off" } });
     expect(r.code).toBe(2);
-    expect((r.json.error as { message: string }).message).toContain("ND_PRUNE_IMAGE_LAYERS must be true or false");
+    expect((r.json.error as { message: string }).message).toContain("CAMP_PRUNE_IMAGE_LAYERS must be true or false");
   });
 });
 
@@ -464,14 +479,14 @@ describe("install.sh, rules for the real server that a container cannot show", (
   });
 });
 
-// Task 1.49: domain mode. The DNS check runs here against a stand-in for DNS (ND_INSTALL_HOSTS, a file of "<address> <name>" lines),
+// Task 1.49: domain mode. The DNS check runs here against a stand-in for DNS (CAMP_INSTALL_HOSTS, a file of "<address> <name>" lines),
 // and a dry run is enough to see every refusal and what a real run would do.
 describe("install.sh in domain mode (--public-url https://<domain>)", () => {
   const D = "deploy.example.com";
   const ok = (extra: string[] = [], env: Record<string, string> = {}, hosts = `203.0.113.7 ${D}\\n203.0.113.7 nd-dns-check.${D}\\n`) =>
     run("ubuntu:24.04", [], {
       env,
-      shell: `printf '${hosts}' > /tmp/hosts && ND_INSTALL_HOSTS=/tmp/hosts sh /install/install.sh --dry-run --json --image example/x:1 --public-url https://${D} --server-ip 203.0.113.7 ${extra.join(" ")}`,
+      shell: `printf '${hosts}' > /tmp/hosts && CAMP_INSTALL_HOSTS=/tmp/hosts sh /install/install.sh --dry-run --json --image example/x:1 --public-url https://${D} --server-ip 203.0.113.7 ${extra.join(" ")}`,
     });
 
   it("passes when both records point at the server, and says what a real run would do", () => {
@@ -496,19 +511,19 @@ describe("install.sh in domain mode (--public-url https://<domain>)", () => {
   });
 
   it("lower-cases the name and drops a trailing slash", () => {
-    const r = run("ubuntu:24.04", [], { shell: `printf '203.0.113.7 deploy.example.com\\n203.0.113.7 nd-dns-check.deploy.example.com\\n' > /tmp/hosts && ND_INSTALL_HOSTS=/tmp/hosts sh /install/install.sh --dry-run --json --image example/x:1 --public-url 'https://Deploy.Example.COM/' --server-ip 203.0.113.7` });
+    const r = run("ubuntu:24.04", [], { shell: `printf '203.0.113.7 deploy.example.com\\n203.0.113.7 nd-dns-check.deploy.example.com\\n' > /tmp/hosts && CAMP_INSTALL_HOSTS=/tmp/hosts sh /install/install.sh --dry-run --json --image example/x:1 --public-url 'https://Deploy.Example.COM/' --server-ip 203.0.113.7` });
     expect(r.json).toMatchObject({ ok: true, publicUrl: `https://${D}` });
   });
 
   it("skips the DNS check with the test authority, and says so", () => {
-    const r = run("ubuntu:24.04", [], { env: { ND_TLS_ISSUER: "internal" }, shell: `sh /install/install.sh --dry-run --json --image example/x:1 --public-url https://${D} --server-ip 203.0.113.7` });
+    const r = run("ubuntu:24.04", [], { env: { CAMP_TLS_ISSUER: "internal" }, shell: `sh /install/install.sh --dry-run --json --image example/x:1 --public-url https://${D} --server-ip 203.0.113.7` });
     expect(r.code, r.err).toBe(0);
     expect(r.json).toMatchObject({ tlsIssuer: "internal", dnsCheck: "skipped" });
     expect(r.err).toContain("DNS check skipped");
   });
 
   it("rehearsal against Let's Encrypt's staging directory still checks DNS", () => {
-    const r = ok([], { ND_TLS_ISSUER: "acme-staging" }, "");
+    const r = ok([], { CAMP_TLS_ISSUER: "acme-staging" }, "");
     expect(r.code).toBe(31);
   });
 
@@ -553,14 +568,14 @@ describe("install.sh in domain mode (--public-url https://<domain>)", () => {
     });
 
     it("is one of several failures a dry run reports", () => {
-      const r = run("ubuntu:24.04", [], { env: { ND_INSTALL_MEM_MB: "1024" }, shell: `: > /tmp/hosts && ND_INSTALL_HOSTS=/tmp/hosts sh /install/install.sh --dry-run --json --image example/x:1 --public-url https://${D} --server-ip 203.0.113.7` });
+      const r = run("ubuntu:24.04", [], { env: { CAMP_INSTALL_MEM_MB: "1024" }, shell: `: > /tmp/hosts && CAMP_INSTALL_HOSTS=/tmp/hosts sh /install/install.sh --dry-run --json --image example/x:1 --public-url https://${D} --server-ip 203.0.113.7` });
       expect(r.code).toBe(13);
       expect((r.json.otherFailures as { code: string; exitCode: number }[]).find((f) => f.code === "dns")?.exitCode).toBe(31);
     });
   });
 
   describe("what is refused, with exit 2", () => {
-    const withUrl = (url: string) => run("ubuntu:24.04", ["--dry-run", "--json", "--image", "example/x:1", "--public-url", `'${url}'`], { env: { ND_TLS_ISSUER: "internal" } });
+    const withUrl = (url: string) => run("ubuntu:24.04", ["--dry-run", "--json", "--image", "example/x:1", "--public-url", `'${url}'`], { env: { CAMP_TLS_ISSUER: "internal" } });
     for (const [what, url, why] of [
       ["a name with one label", "https://localhost", "not a usable domain name"],
       ["a name that starts with a hyphen", "https://-a.example.com", "not a usable domain name"],
@@ -594,26 +609,26 @@ describe("install.sh in domain mode (--public-url https://<domain>)", () => {
       expect(run("ubuntu:24.04", [...ip, "--acme-email", "ops@example.com"]).code).toBe(2);
     });
 
-    it("a --server-ip that is not an IPv4 address, an --acme-email that is not an email, an unknown ND_TLS_ISSUER", () => {
-      const dom = (flags: string, env: Record<string, string> = { ND_TLS_ISSUER: "internal" }) =>
+    it("a --server-ip that is not an IPv4 address, an --acme-email that is not an email, an unknown CAMP_TLS_ISSUER", () => {
+      const dom = (flags: string, env: Record<string, string> = { CAMP_TLS_ISSUER: "internal" }) =>
         run("ubuntu:24.04", [], { env, shell: `sh /install/install.sh --dry-run --json --image example/x:1 --public-url https://${D} ${flags}` });
       expect(dom("--server-ip 203.0.113").code).toBe(2);
       expect(dom("--server-ip 203.0.113.7 --acme-email nobody").code).toBe(2);
-      const bad = dom("--server-ip 203.0.113.7", { ND_TLS_ISSUER: "letsencrypt" });
+      const bad = dom("--server-ip 203.0.113.7", { CAMP_TLS_ISSUER: "letsencrypt" });
       expect(bad.code).toBe(2);
-      expect((bad.json.error as { message: string }).message).toContain("ND_TLS_ISSUER must be acme, acme-staging or internal");
+      expect((bad.json.error as { message: string }).message).toContain("CAMP_TLS_ISSUER must be acme, acme-staging or internal");
     });
   });
 
   it("exits 19 when it cannot tell this server's public address and none is given: behind NAT, the address found is private", () => {
-    const r = run("ubuntu:24.04", [], { env: { ND_TLS_ISSUER: "internal" }, shell: `sh /install/install.sh --dry-run --json --image example/x:1 --public-url https://${D}` });
+    const r = run("ubuntu:24.04", [], { env: { CAMP_TLS_ISSUER: "internal" }, shell: `sh /install/install.sh --dry-run --json --image example/x:1 --public-url https://${D}` });
     expect(r.code).toBe(19);
     expect(r.json).toMatchObject({ ok: false, error: { code: "no_address" } });
     expect((r.json.error as { hint: string }).hint).toContain("--server-ip");
   });
 
   it("takes the contact address and the issuer through to the plan, and a re-run keeps what an earlier run saved", () => {
-    const saved = "ND_NAME=nomad\\nND_IMAGE=example/x:1\\nND_POSTGRES_PASSWORD=pw\\nND_PUBLIC_BASE_URL=https://deploy.example.com\\nND_DATA_DIR=/var/lib/nomad\\nND_HTTP_PORT=80\\nND_HTTPS_PORT=443\\nND_ADMIN_NET=10.255.77\\nND_TLS_ISSUER=internal\\nND_SERVER_IP=203.0.113.7\\nND_ACME_EMAIL=ops@example.com\\n";
+    const saved = "CAMP_NAME=nomad\\nCAMP_IMAGE=example/x:1\\nCAMP_POSTGRES_PASSWORD=pw\\nCAMP_PUBLIC_BASE_URL=https://deploy.example.com\\nCAMP_DATA_DIR=/var/lib/nomad\\nCAMP_HTTP_PORT=80\\nCAMP_HTTPS_PORT=443\\nCAMP_ADMIN_NET=10.255.77\\nCAMP_TLS_ISSUER=internal\\nCAMP_SERVER_IP=203.0.113.7\\nCAMP_ACME_EMAIL=ops@example.com\\n";
     const r = run("ubuntu:24.04", [], { shell: `mkdir -p /opt/nomad && printf '${saved}' > /opt/nomad/.env && touch /opt/nomad/.started && sh /install/install.sh --dry-run --json` });
     expect(r.code, r.err).toBe(0);
     expect(r.json).toMatchObject({ mode: "domain", publicUrl: `https://${D}`, serverIp: "203.0.113.7", tlsIssuer: "internal", dnsCheck: "skipped" });
@@ -621,8 +636,8 @@ describe("install.sh in domain mode (--public-url https://<domain>)", () => {
   });
 
   it("lets an install by IP address be run again with a domain (and back): the public address, unlike the name, ports and range, may change", () => {
-    const saved = "ND_NAME=nomad\\nND_IMAGE=example/x:1\\nND_POSTGRES_PASSWORD=pw\\nND_PUBLIC_BASE_URL=http://203.0.113.7\\nND_DATA_DIR=/var/lib/nomad\\nND_HTTP_PORT=80\\nND_HTTPS_PORT=443\\nND_ADMIN_NET=10.255.77\\n";
-    const r = run("ubuntu:24.04", [], { env: { ND_TLS_ISSUER: "internal" }, shell: `mkdir -p /opt/nomad && printf '${saved}' > /opt/nomad/.env && touch /opt/nomad/.started && sh /install/install.sh --dry-run --json --public-url https://${D} --server-ip 203.0.113.7` });
+    const saved = "CAMP_NAME=nomad\\nCAMP_IMAGE=example/x:1\\nCAMP_POSTGRES_PASSWORD=pw\\nCAMP_PUBLIC_BASE_URL=http://203.0.113.7\\nCAMP_DATA_DIR=/var/lib/nomad\\nCAMP_HTTP_PORT=80\\nCAMP_HTTPS_PORT=443\\nCAMP_ADMIN_NET=10.255.77\\n";
+    const r = run("ubuntu:24.04", [], { env: { CAMP_TLS_ISSUER: "internal" }, shell: `mkdir -p /opt/nomad && printf '${saved}' > /opt/nomad/.env && touch /opt/nomad/.started && sh /install/install.sh --dry-run --json --public-url https://${D} --server-ip 203.0.113.7` });
     expect(r.code, r.err).toBe(0);
     expect(r.json).toMatchObject({ mode: "domain", publicUrl: `https://${D}` });
     const back = run("ubuntu:24.04", [], { shell: `mkdir -p /opt/nomad && printf '${saved.replace("http://203.0.113.7", `https://${D}`)}' > /opt/nomad/.env && touch /opt/nomad/.started && sh /install/install.sh --dry-run --json --public-url http://203.0.113.7` });
@@ -632,7 +647,7 @@ describe("install.sh in domain mode (--public-url https://<domain>)", () => {
 
   it("compose passes the server's address, the issuer and the contact to the server, with Let's Encrypt as the default", () => {
     const env = (e: NodeJS.ProcessEnv) => composeConfig(e).services.server!.environment as Record<string, string>;
-    expect(env(process.env)).toMatchObject({ ND_TLS_ISSUER: "acme", ND_SERVER_IP: "", ND_ACME_EMAIL: "" });
-    expect(env({ ...process.env, ND_TLS_ISSUER: "internal", ND_SERVER_IP: "203.0.113.7", ND_ACME_EMAIL: "ops@example.com" })).toMatchObject({ ND_TLS_ISSUER: "internal", ND_SERVER_IP: "203.0.113.7", ND_ACME_EMAIL: "ops@example.com" });
+    expect(env(process.env)).toMatchObject({ CAMP_TLS_ISSUER: "acme", CAMP_SERVER_IP: "", CAMP_ACME_EMAIL: "" });
+    expect(env({ ...process.env, CAMP_TLS_ISSUER: "internal", CAMP_SERVER_IP: "203.0.113.7", CAMP_ACME_EMAIL: "ops@example.com" })).toMatchObject({ CAMP_TLS_ISSUER: "internal", CAMP_SERVER_IP: "203.0.113.7", CAMP_ACME_EMAIL: "ops@example.com" });
   });
 });

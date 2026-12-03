@@ -3,13 +3,13 @@ import { join } from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { PassThrough } from "node:stream";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
-import { brand } from "@nomad-deploy/schema/brand";
-import { deploymentStepNames } from "@nomad-deploy/schema/entities/deployment";
-import type { ErrorDetailInput, RollbackReason } from "@nomad-deploy/schema/error-details";
-import { apiError } from "@nomad-deploy/schema/errors";
-import { idPrefixes, newId } from "@nomad-deploy/schema/ids";
+import { brand } from "@onenomad/schema/brand";
+import { deploymentStepNames } from "@onenomad/schema/entities/deployment";
+import type { ErrorDetailInput, RollbackReason } from "@onenomad/schema/error-details";
+import { apiError } from "@onenomad/schema/errors";
+import { idPrefixes, newId } from "@onenomad/schema/ids";
 import { diagnose, type DiagnoseFacts } from "../../../apps/server/src/deploy/diagnose.ts";
-import { NomadTimeoutError } from "@nomad-deploy/sdk/errors";
+import { NomadTimeoutError } from "@onenomad/sdk/errors";
 import { exitCodes } from "../src/errors.ts";
 import { cleanTempDirs, makeTempDir, runCli, sendJson, startFakeServer, type Result } from "../src/testing.ts";
 
@@ -59,7 +59,7 @@ const failedDep = () => {
     status: "failed", steps: stepsOf(["succeeded", "succeeded", "failed", "pending"]),
     failure: {
       step: "health_check", kind: "health_refused", reason: "The app started, but nothing answered on port 3000.", lastLines: ["Server listening on 8080", "GET / 200"],
-      nextAction: "Make the app listen on the PORT environment variable, then run `nd deploy --prod`.", command: `${nd} logs web --deployment ${newId(idPrefixes.deployment)}`, servingDeploymentId: old, logsHidden: false,
+      nextAction: "Make the app listen on the PORT environment variable, then run `camp deploy --prod`.", command: `${nd} logs web --deployment ${newId(idPrefixes.deployment)}`, servingDeploymentId: old, logsHidden: false,
     },
   });
 };
@@ -93,7 +93,7 @@ async function fake(table: Record<string, Reply>) {
     options: { env?: Record<string, string | undefined>; tty?: boolean; stdin?: PassThrough; signal?: AbortSignal } = {},
   ): Promise<Result> =>
     runCli(argv, {
-      env: { ND_SERVER: s.url, ND_TOKEN: TOKEN, ND_PROJECT: "my-site", ...options.env },
+      env: { CAMP_SERVER: s.url, CAMP_TOKEN: TOKEN, CAMP_PROJECT: "my-site", ...options.env },
       now: () => NOW,
       ...(options.tty !== undefined && { tty: options.tty }),
       ...(options.stdin && { stdin: options.stdin }),
@@ -352,7 +352,7 @@ const depId = newId(idPrefixes.deployment);
     const s = await fake({
       [`GET /v1/deployments/${depId}/logs`]: [200, { lines: [logLine(1, "Step 1/3 : FROM node"), logLine(2, "npm warn deprecated", "stderr"), logLine(3, "Build failed", "system")] }],
     });
-    const r = await s.cli(["logs", "--deployment", depId], { env: { ND_PROJECT: undefined } });
+    const r = await s.cli(["logs", "--deployment", depId], { env: { CAMP_PROJECT: undefined } });
     expect(r.code).toBe(0);
     expect(r.stdout.trimEnd().split("\n")).toEqual([
       "2026-01-01T00:00:01.000Z build       Step 1/3 : FROM node",
@@ -549,7 +549,7 @@ const depId = newId(idPrefixes.deployment);
   });
 
   it("does not retry a server that cannot be reached", async () => {
-    const r = await runCli(["logs", "--deployment", depId, "--follow"], { env: { ND_SERVER: "http://127.0.0.1:1", ND_TOKEN: TOKEN } });
+    const r = await runCli(["logs", "--deployment", depId, "--follow"], { env: { CAMP_SERVER: "http://127.0.0.1:1", CAMP_TOKEN: TOKEN } });
     expect(r.code).toBe(exitCodes.unreachable);
   });
 
@@ -621,9 +621,9 @@ describe("rollback", () => {
     const only = appRow("web");
     const s = await fake({ "GET /v1/projects/my-site/apps": page([only]), [`POST /v1/projects/my-site/apps/${only.id}/rollback`]: [200, rolledBack()], [`POST ${appPath}/rollback`]: [200, rolledBack()], [`POST /v1/projects/${prj.id}/apps/${only.id}/rollback`]: [200, rolledBack()] });
     const dir = makeTempDir("nd-link-");
-    mkdirSync(join(dir, ".nd"));
-    writeFileSync(join(dir, ".nd", "link.json"), JSON.stringify({ version: 1, server: s.url, project: prj.id, projectSlug: "my-site", app: only.id, appSlug: "web" }));
-    const linked = await runCli(["rollback", "--json"], { cwd: dir, env: { ND_SERVER: s.url, ND_TOKEN: TOKEN, ND_PROJECT: "my-site" } });
+    mkdirSync(join(dir, ".camp"));
+    writeFileSync(join(dir, ".camp", "link.json"), JSON.stringify({ version: 1, server: s.url, project: prj.id, projectSlug: "my-site", app: only.id, appSlug: "web" }));
+    const linked = await runCli(["rollback", "--json"], { cwd: dir, env: { CAMP_SERVER: s.url, CAMP_TOKEN: TOKEN, CAMP_PROJECT: "my-site" } });
     expect(linked.code, linked.stderr).toBe(0);
     expect((await s.cli(["rollback", "web", "--json"])).code).toBe(0);
     const terminal = await s.cli(["rollback", "--yes"], { tty: true, stdin: asked("") });
@@ -721,7 +721,7 @@ describe("rollback", () => {
     const serving = newId(idPrefixes.deployment);
     const detail = {
       reason: "did_not_start", deploymentId: newId(idPrefixes.deployment), targetDeploymentId: target, servingDeploymentId: serving, step: "health_check", kind: "health_refused",
-      failureReason: "The app started, but nothing answered on port 3000.", nextAction: "Make the app listen on PORT, then run `nd deploy --prod`.", command: null, lastLines: ["boot", "listening on 8080"],
+      failureReason: "The app started, but nothing answered on port 3000.", nextAction: "Make the app listen on PORT, then run `camp deploy --prod`.", command: null, lastLines: ["boot", "listening on 8080"],
     };
     const e = apiError("rollback_target_unusable", detail as ErrorDetailInput<"rollback_target_unusable">, { message: `Deployment ${target} did not start healthy, so traffic stays where it was (deployment ${serving}).`, hint: detail.nextAction });
     const s = await fake({ [`POST ${appPath}/rollback`]: failure(e) });
@@ -771,7 +771,7 @@ describe("rollback", () => {
     const client = {
       appsRollback: (o: { timeoutMs?: number }) => { asked = o; return Promise.reject(new NomadTimeoutError("http://x.test", o.timeoutMs ?? 0)); },
     };
-    const r = await runCli(["rollback", "web"], { client, env: { ND_SERVER: "http://x.test", ND_TOKEN: TOKEN, ND_PROJECT: "my-site" } });
+    const r = await runCli(["rollback", "web"], { client, env: { CAMP_SERVER: "http://x.test", CAMP_TOKEN: TOKEN, CAMP_PROJECT: "my-site" } });
     expect(asked?.timeoutMs).toBe(120_000);
     expect(r.code).toBe(exitCodes.timedOut);
     expect(r.stderr).toContain("did not answer within 120 seconds");
@@ -807,7 +807,7 @@ describe("the commands the server prints", () => {
     { ...base, step: "build", buildStep: "detect", lastLines: ["nothing recognisable"] },
   ];
 
-  /** Every `nd logs|deployments|rollback ...` command the server can print, one per distinct text. */
+  /** Every `camp logs|deployments|rollback ...` command the server can print, one per distinct text. */
   const printed = (): string[] => {
     const found = new Set<string>();
     const grab = (text: string, re: RegExp) => { for (const m of text.matchAll(re)) found.add(m[0].trim()); };
@@ -849,7 +849,7 @@ describe("the commands the server prints", () => {
     const commands = printed();
     expect(commands.length).toBeGreaterThanOrEqual(5);
     for (const command of commands) {
-      const argv = concrete(command).split(" ").slice(1); // drop `nd`
+      const argv = concrete(command).split(" ").slice(1); // drop `camp`
       const id = /dep_[0-9a-z]{26}/.exec(argv.join(" "))?.[0] ?? anId();
       const s = await fake({
         "GET /v1/projects": page([{ ...prj, apps: [] }]),
@@ -860,7 +860,7 @@ describe("the commands the server prints", () => {
         [`GET /v1/deployments/${id}`]: [200, dep({ id, appId: only.id })],
         [`GET /v1/deployments/${id}/logs`]: [200, { lines: [logLine(1, "build output")] }],
       });
-      const r = await runCli(argv, { env: { ND_SERVER: s.url, ND_TOKEN: TOKEN }, now: () => NOW });
+      const r = await runCli(argv, { env: { CAMP_SERVER: s.url, CAMP_TOKEN: TOKEN }, now: () => NOW });
       expect(r.code, `${command}
 ${r.stderr}`).toBe(0);
       if (argv[0] === "logs") expect(r.stdout, command).toContain("build output");

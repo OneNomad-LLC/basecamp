@@ -1,12 +1,12 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { tokenSchema } from "@nomad-deploy/schema/entities/token";
-import { dryRunPlanSchema } from "@nomad-deploy/schema/routes/define";
-import { routes } from "@nomad-deploy/schema/routes/registry";
+import { tokenSchema } from "@onenomad/schema/entities/token";
+import { dryRunPlanSchema } from "@onenomad/schema/routes/define";
+import { routes } from "@onenomad/schema/routes/registry";
 import { auditEvent, token } from "../src/db/schema.ts";
 import { seedProject } from "./db.ts";
 import { withTestApp, type Credentials } from "./app.ts";
 
-// C13: a token can end its own access, and nothing else. `nd logout` uses it.
+// C13: a token can end its own access, and nothing else. `camp logout` uses it.
 
 const t = withTestApp();
 beforeEach(() => t.reset());

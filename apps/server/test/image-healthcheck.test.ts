@@ -28,7 +28,7 @@ function healthExit(status: number, body: string, p = port): Promise<number | nu
   const [bin, ...args] = cmd;
   // Not spawnSync: this process is the stand-in server and has to answer while the check runs.
   return new Promise((done) => {
-    const child = spawn(bin!, args, { env: { ...process.env, ND_PORT: String(p) }, stdio: "ignore", timeout: 10_000 });
+    const child = spawn(bin!, args, { env: { ...process.env, CAMP_PORT: String(p) }, stdio: "ignore", timeout: 10_000 });
     child.on("close", (code) => done(code));
   });
 }

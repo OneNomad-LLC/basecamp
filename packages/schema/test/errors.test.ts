@@ -32,13 +32,13 @@ describe("error model", () => {
   });
 
   it("lets callers override message and hint", () => {
-    const e = apiError("not_found", undefined, { message: "No app called web.", hint: "Run `nd apps list`." });
-    expect(e).toMatchObject({ message: "No app called web.", hint: "Run `nd apps list`." });
+    const e = apiError("not_found", undefined, { message: "No app called web.", hint: "Run `camp apps list`." });
+    expect(e).toMatchObject({ message: "No app called web.", hint: "Run `camp apps list`." });
   });
 
-  it("does not send a reader with a bad token to `nd tokens create`, which the server refuses to tokens", () => {
+  it("does not send a reader with a bad token to `camp tokens create`, which the server refuses to tokens", () => {
     const hint = apiError("token_invalid").hint;
-    expect(hint).toContain("nd-admin token create --name <name>");
+    expect(hint).toContain("camp-admin token create --name <name>");
     expect(hint).not.toContain("tokens create");
   });
 

@@ -12,15 +12,15 @@ export interface Config {
   caddyAdminUrl: string;
   /** Domain mode (an https public URL): the server's own domain, which apps sit one label below. Null or unset: IP mode, plain http. */
   appsDomain?: string | null;
-  /** Domain mode: this machine's IPv4 address (ND_SERVER_IP), recorded as the server's address at setup. */
+  /** Domain mode: this machine's IPv4 address (CAMP_SERVER_IP), recorded as the server's address at setup. */
   serverIp?: string | null;
-  /** Domain mode: where Caddy's HTTPS listener is reached from here (ND_CADDY_HTTPS_URL), to check a new app address has its certificate before it goes live. */
+  /** Domain mode: where Caddy's HTTPS listener is reached from here (CAMP_CADDY_HTTPS_URL), to check a new app address has its certificate before it goes live. */
   caddyHttpsUrl?: string | null;
-  /** Domain mode: where certificates come from (ND_TLS_ISSUER). `acme` means the check also requires a chain a public root vouches for. */
+  /** Domain mode: where certificates come from (CAMP_TLS_ISSUER). `acme` means the check also requires a chain a public root vouches for. */
   tlsIssuer?: "acme" | "acme-staging" | "internal";
-  /** Where Caddy's HTTP listener is reached from here (ND_CADDY_HTTP_URL), to probe a route before it is committed. Unset or null: no probe. */
+  /** Where Caddy's HTTP listener is reached from here (CAMP_CADDY_HTTP_URL), to probe a route before it is committed. Unset or null: no probe. */
   caddyHttpUrl?: string | null;
-  /** The Docker network app containers join (ND_APPS_NETWORK). Unset means `nomad-apps`. */
+  /** The Docker network app containers join (CAMP_APPS_NETWORK). Unset means `nomad-apps`. */
   appsNetwork?: string;
   cookie: { name: string; secure: boolean };
   /** Largest single uploaded file. Enforced by the multipart parser. */
@@ -30,7 +30,7 @@ export interface Config {
   /** Milliseconds between SSE heartbeat comments. */
   sseHeartbeatMs: number;
   version: string;
-  /** The built dashboard's folder (ND_DASHBOARD_DIR). Unset, or a folder without index.html: the plain pages answer at / and /login. */
+  /** The built dashboard's folder (CAMP_DASHBOARD_DIR). Unset, or a folder without index.html: the plain pages answer at / and /login. */
   dashboardDir?: string;
 }
 

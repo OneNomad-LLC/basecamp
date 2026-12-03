@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { brand } from "@nomad-deploy/schema/brand";
-import type { App } from "@nomad-deploy/schema/entities/app";
-import type { Project } from "@nomad-deploy/schema/entities/project";
+import { brand } from "@onenomad/schema/brand";
+import type { App } from "@onenomad/schema/entities/app";
+import type { Project } from "@onenomad/schema/entities/project";
 import { api } from "./api.ts";
 import { Link, navigate, useLocation } from "./router.tsx";
 import { useSession } from "./session.tsx";

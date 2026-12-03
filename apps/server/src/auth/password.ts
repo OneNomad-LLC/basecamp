@@ -1,6 +1,6 @@
 import { hash, verify } from "@node-rs/argon2";
-import { ApiException, apiError } from "@nomad-deploy/schema/errors";
-import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH } from "@nomad-deploy/schema/routes/auth";
+import { ApiException, apiError } from "@onenomad/schema/errors";
+import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH } from "@onenomad/schema/routes/auth";
 
 export { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH };
 

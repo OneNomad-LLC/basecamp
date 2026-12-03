@@ -1,5 +1,5 @@
 {
-  "name": "@nomad-deploy/server",
+  "name": "@onenomad/server",
   "version": "0.0.0",
   "private": true,
   "license": "AGPL-3.0-only",
@@ -18,7 +18,7 @@
     "@fastify/multipart": "10.1.9",
     "@fastify/rate-limit": "11.3.0",
     "@node-rs/argon2": "2.2.2",
-    "@nomad-deploy/schema": "workspace:*",
+    "@onenomad/schema": "workspace:*",
     "dockerode": "5.0.1",
     "drizzle-orm": "0.45.4",
     "fastify": "5.12.8",

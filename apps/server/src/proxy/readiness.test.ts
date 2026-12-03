@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ApiException, apiError } from "@nomad-deploy/schema/errors";
+import { ApiException, apiError } from "@onenomad/schema/errors";
 import { createProxyReadiness } from "./readiness.ts";
 
 // A12: the reason Caddy could not be set up is logged, once per distinct reason, instead of swallowed.

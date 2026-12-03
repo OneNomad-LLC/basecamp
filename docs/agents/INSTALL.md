@@ -1,13 +1,13 @@
-# Install Nomad Deploy: a guide for an AI agent
+# Install Nomad Basecamp: a guide for an AI agent
 
-You are an AI agent with a shell on a fresh Linux server, or SSH access to one. A person asked you to install Nomad Deploy on it. Follow this file from top to bottom. It is complete: you need no other source. Every command below was run, and the output shown is real unless the text says UNVERIFIED.
+You are an AI agent with a shell on a fresh Linux server, or SSH access to one. A person asked you to install Nomad Basecamp on it. Follow this file from top to bottom. It is complete: you need no other source. Every command below was run, and the output shown is real unless the text says UNVERIFIED.
 
 ## What you will have done at the end
 
 1. Checked the server and run the installer's dry run, which changes nothing.
-2. Installed Nomad Deploy: Docker if it is missing, then the server, Postgres and Caddy as containers.
+2. Installed Nomad Basecamp: Docker if it is missing, then the server, Postgres and Caddy as containers.
 3. Handed the person one setup link. They open it and choose the owner's email and password. That is the only step that needs a person.
-4. Made your own access token on the server and signed the `nd` command line in with it.
+4. Made your own access token on the server and signed the `camp` command line in with it.
 5. Deployed a small sample app, broken it on purpose, seen the old version keep serving, and rolled back.
 
 ## What you need before you start
@@ -16,7 +16,7 @@ You are an AI agent with a shell on a fresh Linux server, or SSH access to one. 
 - A server that passes the installer's own checks. They are exactly these (read from `install/install.sh`):
   - Ubuntu 22.04, Ubuntu 24.04 or Debian 12. Nothing else is supported.
   - x86-64 or arm64.
-  - At least 2 GB of memory (the installer's limit is 1800 MB as the server reports it).
+  - At least 4 GB of memory (the installer's limit is 3500 MB as the server reports it, because a 4 GB server reports about 3,800 MB).
   - At least 10 GB free where Docker keeps images, and 1 GB free for the data directory.
   - Ports 80 and 443 free on the server, and reachable from the internet. If the provider has a cloud firewall, ports 80 and 443 must be open in it.
 - The server's public IPv4 address. Ask the person if you do not know it. Do not guess.
@@ -27,14 +27,14 @@ You are an AI agent with a shell on a fresh Linux server, or SSH access to one. 
 
 | Mark | Meaning |
 |---|---|
-| a `sh` code block | commands you run, exactly as written. A test parses every `nd` command in them with the real CLI. |
+| a `sh` code block | commands you run, exactly as written. A test parses every `camp` command in them with the real CLI. |
 | a `text` or `json` code block | output you should see. Numbers, ids and times differ on your run. |
 | a `sh-future` code block | a command that does not work yet. Do not run it. |
 | `UNVERIFIED:` | not run by the author. Run it, but do not rely on its output being exactly as shown. |
 | an upper-case word in angle brackets | a value that does not exist yet and is listed in the placeholder table below. |
 | `$NAME` | a shell variable you set in a block above it. |
 
-Lines that start with `# on the server` run on the server. Lines that start with `# on the CLI machine` run where `nd` runs. They can be the same machine. If you reach the server over SSH, run the server blocks there, for example `ssh "$SSH_TARGET" 'sudo sh -s' < block.sh`, or one command at a time with `ssh "$SSH_TARGET" sudo ...`.
+Lines that start with `# on the server` run on the server. Lines that start with `# on the CLI machine` run where `camp` runs. They can be the same machine. If you reach the server over SSH, run the server blocks there, for example `ssh "$SSH_TARGET" 'sudo sh -s' < block.sh`, or one command at a time with `ssh "$SSH_TARGET" sudo ...`.
 
 If your shell forgets variables between commands, set the variables again at the top of every command you run.
 
@@ -45,7 +45,7 @@ Nothing is published yet, so some values do not exist. Where one is needed, this
 | Placeholder | What goes there |
 |---|---|
 | `<REPO-URL>` | the address the source repository is cloned from. Today: the address you were given for this repository, which is where you got this file |
-| `<INSTALL-URL>` | the address of the install script for a one-line install. It must also deliver `compose.yml` and `nd-admin`; how is undecided (Q-13) |
+| `<INSTALL-URL>` | the address of the install script for a one-line install. It must also deliver `compose.yml` and `camp-admin`; how is undecided (Q-13) |
 | `<IMAGE-REF>` | the published server image, for `--image` |
 | `<NPM-PACKAGE>` | the published command-line package, for `npm install -g` |
 
@@ -53,12 +53,12 @@ These names are stand-ins today and will change with the final name (Q-1). Use t
 
 | Stand-in | Today |
 |---|---|
-| product name | `Nomad Deploy` |
-| command line | `nd` |
-| server admin command | `nd-admin` |
+| product name | `Nomad Basecamp` |
+| command line | `camp` |
+| server admin command | `camp-admin` |
 | name prefix of containers, networks and volumes | `nomad` |
 | install directory and data directory | `/opt/nomad` and `/var/lib/nomad` |
-| package scope | `@nomad-deploy` |
+| package scope | `@onenomad` |
 
 ## The state of things today
 
@@ -132,7 +132,7 @@ Status: inactive
 - `Status: inactive`, or the command is not found: nothing to do.
 - `Status: active`: change nothing. Do not run `ufw allow`, `ufw enable` or `ufw reset`.
 
-`ufw` does not decide who can reach Nomad Deploy. Docker publishes ports 80 and 443 for Caddy with its own firewall rules, which are applied before `ufw`'s, so those two ports are reachable from the internet whether or not `ufw` allows them (and a `ufw allow` for them changes nothing). UNVERIFIED on a real server: this is Docker's documented behaviour, and it was not run here, nor was the `ufw` output above (it is from the ufw documentation).
+`ufw` does not decide who can reach Nomad Basecamp. Docker publishes ports 80 and 443 for Caddy with its own firewall rules, which are applied before `ufw`'s, so those two ports are reachable from the internet whether or not `ufw` allows them (and a `ufw allow` for them changes nothing). UNVERIFIED on a real server: this is Docker's documented behaviour, and it was not run here, nor was the `ufw` output above (it is from the ufw documentation).
 
 What can block ports 80 and 443 is a cloud firewall: one set in the provider's console, outside the server, which cannot be read from the server. You find out in section 4, from another machine. If you know the provider has one, ask the person to allow inbound TCP 80 and 443 now (and 22 for SSH, if it is not already).
 
@@ -173,10 +173,10 @@ ls "$CHECKOUT/install" "$CHECKOUT/apps/server/Dockerfile"
 /usr/local/src/nomad-deploy/install:
 compose.yml
 install.sh
-nd-admin
+camp-admin
 ```
 
-All of `install.sh`, `compose.yml`, `nd-admin` and `apps/server/Dockerfile` must be there. If one is missing, the copy is incomplete: copy again.
+All of `install.sh`, `compose.yml`, `camp-admin` and `apps/server/Dockerfile` must be there. If one is missing, the copy is incomplete: copy again.
 
 ### 1.5 The installer's dry run
 
@@ -198,7 +198,7 @@ printf '%s\n' "$RESULT"
 
 ```text
 exit 0
-{"ok":true,"dryRun":true,"publicUrl":"http://203.0.113.7","setupUrl":null,"setupComplete":null,"keyFile":"/var/lib/nomad/secrets/secret.key","dataDir":"/var/lib/nomad","version":null,"plan":["install Docker Engine and the compose plugin from https://download.docker.com/linux/ubuntu (noble, stable) with apt","create the directories /var/lib/nomad/data and /var/lib/nomad/secrets (mode 700) and /opt/nomad","write /opt/nomad/.env (mode 600, with a new random database password that is never printed) and /opt/nomad/compose.yml","create the Docker network nomad-apps (Caddy, the server and the app containers join it; private networks and volumes are created by compose)","build the server image nomad-server:local from /src/apps/server/Dockerfile","start nomad-postgres (postgres:17.6-alpine, not published), nomad-server (migrations run on start), nomad-caddy (caddy:2.11.2-alpine, ports 80 and 443)","wait up to 180s for the server's health route (/v1/health)","route 203.0.113.7 to the server through Caddy (over the private admin network, which is the only address the server trusts forwarded headers from)","prepare the automatic builder image (downloads BuildKit and Railpack, once)","install nd-admin to /usr/local/bin/nd-admin","print the setup link (or say setup is complete)"]}
+{"ok":true,"dryRun":true,"publicUrl":"http://203.0.113.7","setupUrl":null,"setupComplete":null,"keyFile":"/var/lib/nomad/secrets/secret.key","dataDir":"/var/lib/nomad","version":null,"plan":["install Docker Engine and the compose plugin from https://download.docker.com/linux/ubuntu (noble, stable) with apt","create the directories /var/lib/nomad/data and /var/lib/nomad/secrets (mode 700) and /opt/nomad","write /opt/nomad/.env (mode 600, with a new random database password that is never printed) and /opt/nomad/compose.yml","create the Docker network nomad-apps (Caddy, the server and the app containers join it; private networks and volumes are created by compose)","build the server image nomad-server:local from /src/apps/server/Dockerfile","start nomad-postgres (postgres:17.6-alpine, not published), nomad-server (migrations run on start), nomad-caddy (caddy:2.11.2-alpine, ports 80 and 443)","wait up to 180s for the server's health route (/v1/health)","route 203.0.113.7 to the server through Caddy (over the private admin network, which is the only address the server trusts forwarded headers from)","prepare the automatic builder image (downloads BuildKit and Railpack, once)","install camp-admin to /usr/local/bin/camp-admin","print the setup link (or say setup is complete)"]}
 ```
 
 (Your `--build-from` path is `/usr/local/src/nomad-deploy`, so the build line reads that path.) The log file, `cat "$RUN_DIR/dry-run.log"` (the plan is printed last, and only when every check passed):
@@ -226,7 +226,7 @@ Dry run: every check passed. Nothing was changed. This is what a real run would 
   would: wait up to 180s for the server's health route (/v1/health)
   would: route 203.0.113.7 to the server through Caddy (over the private admin network, which is the only address the server trusts forwarded headers from)
   would: prepare the automatic builder image (downloads BuildKit and Railpack, once)
-  would: install nd-admin to /usr/local/bin/nd-admin
+  would: install camp-admin to /usr/local/bin/camp-admin
   would: print the setup link (or say setup is complete)
 The encryption key would be created at /var/lib/nomad/secrets/secret.key on first start. Back it up: losing it loses every stored secret.
 ```
@@ -258,18 +258,18 @@ If the server has too little memory, the dry run exits 13 and changes nothing. T
 
 ```text
 exit 13
-{"ok":false,"dryRun":true,"error":{"code":"too_little_memory","message":"This server has 1024 MB of memory; the minimum is 2 GB.","hint":"Use a server with at least 2 GB of memory (or add swap and a larger plan). Nothing was changed."},"otherFailures":[]}
+{"ok":false,"dryRun":true,"error":{"code":"too_little_memory","message":"This server has 1024 MB of memory; the minimum is 4 GB.","hint":"Use a server with at least 4 GB of memory (or add swap and a larger plan). Nothing was changed."},"otherFailures":[]}
 ```
 
 Do this and nothing else: do not install, do not add swap, do not retry. Tell the person, in these words with the real numbers filled in:
 
-> I did not install Nomad Deploy. The server has 1024 MB of memory and the minimum is 2 GB. The installer stopped with exit code 13 and changed nothing on the server. I can install it on a server with at least 2 GB of memory (or on this one after you resize it). Tell me when that is ready.
+> I did not install Nomad Basecamp. The server has 1024 MB of memory and the minimum is 4 GB. The installer stopped with exit code 13 and changed nothing on the server. I can install it on a server with at least 4 GB of memory (or on this one after you resize it). Tell me when that is ready.
 
 Several failures at once look like this (memory, disk and no source given, run together). The exit code is 13, the first one, and the others are listed:
 
 ```text
 exit 13
-{"ok":false,"dryRun":true,"error":{"code":"too_little_memory","message":"This server has 1024 MB of memory; the minimum is 2 GB.","hint":"Use a server with at least 2 GB of memory (or add swap and a larger plan). Nothing was changed."},"otherFailures":[{"code":"too_little_disk","exitCode":14,"message":"Only 2000 MB free where Docker keeps its images; the minimum is 10240 MB.","hint":"Free some space or use a bigger disk."},{"code":"no_image","exitCode":18,"message":"No server image to use: nothing is published yet and no flag was given.","hint":"Pass --image <reference> to use a published image, or --build-from <path to a checkout> to build it here."}]}
+{"ok":false,"dryRun":true,"error":{"code":"too_little_memory","message":"This server has 1024 MB of memory; the minimum is 4 GB.","hint":"Use a server with at least 4 GB of memory (or add swap and a larger plan). Nothing was changed."},"otherFailures":[{"code":"too_little_disk","exitCode":14,"message":"Only 2000 MB free where Docker keeps its images; the minimum is 10240 MB.","hint":"Free some space or use a bigger disk."},{"code":"no_image","exitCode":18,"message":"No server image to use: nothing is published yet and no flag was given.","hint":"Pass --image <reference> to use a published image, or --build-from <path to a checkout> to build it here."}]}
 ```
 
 #### Installer flags
@@ -351,8 +351,8 @@ ok    network ndg7a1-apps created
 ok    server healthy, address routed, encryption key present
 ==> Preparing the automatic builder image (first install only; this downloads BuildKit and Railpack)
 ok    builder image ready
-==> Installing nd-admin
-ok    nd-admin installed at /usr/local/bin/nd-admin
+==> Installing camp-admin
+ok    camp-admin installed at /usr/local/bin/camp-admin
 ==> Getting the setup link
 ```
 
@@ -392,7 +392,7 @@ rm -f "$RUN_DIR/result.json"
 setup link captured
 ```
 
-The last line deletes `result.json`, which holds the link. If you lose the variables before you have handed the link over, `sudo nd-admin setup-link --json` makes a new one (section 5).
+The last line deletes `result.json`, which holds the link. If you lose the variables before you have handed the link over, `sudo camp-admin setup-link --json` makes a new one (section 5).
 
 If the exit code is not 0, read `$RESULT` (it holds `error.code`, `error.message` and `error.hint`), read `tail -n 40 "$RUN_DIR/install.log"`, and go to section 9. Running the installer again is safe: it keeps the database password and the key and never recreates a volume.
 
@@ -449,11 +449,11 @@ How certificates work, so you can reason about failures:
 - Certificates renew by themselves, about 30 days before they expire, while the server runs. They live in the volume `nomad_caddy_data`, so restarting Caddy or the server loses none.
 - Plain HTTP requests to the dashboard's name or to an app's name are answered with a redirect to HTTPS (status 308). Nothing else answers on port 80 except Let's Encrypt's challenge.
 - The dashboard sends `Strict-Transport-Security: max-age=2592000` (30 days), without `includeSubDomains` and without `preload`: an operator's domain is not ours to commit. Apps send whatever they send.
-- The session cookie is `Secure` and the same-origin check expects `https://<domain>`. `nd login https://<domain>` works as it does for any address, and the CLI's warning about plain HTTP appears for IP mode only.
+- The session cookie is `Secure` and the same-origin check expects `https://<domain>`. `camp login https://<domain>` works as it does for any address, and the CLI's warning about plain HTTP appears for IP mode only.
 
-**Let's Encrypt's rate limits** (from its published page, https://letsencrypt.org/docs/rate-limits/, read for this guide): up to 50 certificates per registered domain per 7 days, up to 5 certificates for the exact same set of names per 7 days, and up to 5 failed validations per name per hour. Each app address is its own certificate here, so a server that creates many apps in a week can reach the 50: the registered domain is the domain the person owns (`example.com` for `basecamp.example.com`), shared with everything else they issue certificates for under it, not only this server. A repeated failing deploy of one new address also uses the failed-validation limit. The wildcard certificate that removes the first problem is planned for phase 2. When a limit is reached, Caddy's log names it and the deploy fails with `certificate_not_issued`; the limit lifts by itself after its window. To rehearse a domain install without spending any of this, run the installer with `ND_TLS_ISSUER=acme-staging` (Let's Encrypt's staging directory, much higher limits; its certificates are not trusted by browsers or `curl`), and run it again without the variable for the real thing. UNVERIFIED: that Caddy then asks for real certificates for names that already have staging ones (it keeps certificates per authority, so it should); neither authority was contacted when this was written.
+**Let's Encrypt's rate limits** (from its published page, https://letsencrypt.org/docs/rate-limits/, read for this guide): up to 50 certificates per registered domain per 7 days, up to 5 certificates for the exact same set of names per 7 days, and up to 5 failed validations per name per hour. Each app address is its own certificate here, so a server that creates many apps in a week can reach the 50: the registered domain is the domain the person owns (`example.com` for `basecamp.example.com`), shared with everything else they issue certificates for under it, not only this server. A repeated failing deploy of one new address also uses the failed-validation limit. The wildcard certificate that removes the first problem is planned for phase 2. When a limit is reached, Caddy's log names it and the deploy fails with `certificate_not_issued`; the limit lifts by itself after its window. To rehearse a domain install without spending any of this, run the installer with `CAMP_TLS_ISSUER=acme-staging` (Let's Encrypt's staging directory, much higher limits; its certificates are not trusted by browsers or `curl`), and run it again without the variable for the real thing. UNVERIFIED: that Caddy then asks for real certificates for names that already have staging ones (it keeps certificates per authority, so it should); neither authority was contacted when this was written.
 
-`ND_TLS_ISSUER=internal` makes Caddy issue from its own test authority instead: no DNS check, no traffic to any authority, certificates no browser trusts. It exists for the repository's tests and for trying a domain install without DNS; do not use it for a server people will use.
+`CAMP_TLS_ISSUER=internal` makes Caddy issue from its own test authority instead: no DNS check, no traffic to any authority, certificates no browser trusts. It exists for the repository's tests and for trying a domain install without DNS; do not use it for a server people will use.
 
 ### 3.3 Moving a server from an IP address to a domain
 
@@ -483,7 +483,7 @@ The dry run must exit 0 with `"mode":"domain"` and `"dnsCheck":"passed"`. Exit 3
 curl -fsS "https://$DOMAIN/v1/health" | grep -q '"status":"ok"' && echo "healthy" || echo "NOT healthy"
 curl -sS -o /dev/null -w '%{http_code} %{redirect_url}\n' "http://$DOMAIN/"
 echo | openssl s_client -connect "$DOMAIN:443" -servername "$DOMAIN" 2>/dev/null | openssl x509 -noout -issuer -enddate -ext subjectAltName
-sudo nd-admin status --json
+sudo camp-admin status --json
 ```
 
 The health body says `"status":"ok"`; the second line prints `308 https://<domain>/`; the third names Let's Encrypt as the issuer and the domain as the subject alternative name; `publicBaseUrl` in the last is the `https://` address. Then hand the person the new setup link from the install's result (section 5), which begins with `https://`. If the install exits 32, the server is running but the certificate was not issued: section 9, "Certificates".
@@ -540,7 +540,7 @@ Then the admin command. It runs on the server and needs `sudo`:
 
 ```sh
 # on the server
-sudo nd-admin status --json
+sudo camp-admin status --json
 ```
 
 ```json
@@ -556,9 +556,9 @@ sudo nd-admin status --json
 
 Healthy right after an install: `ok` true, `setupComplete` false, `hasLiveSetupLink` true, `database` `reachable`, exit code 0.
 
-`nd-admin` takes `status`, `setup-link` and `token create`, each with `--json`, and exits with these codes. The wrapper `nd-admin` adds 126 and 127 before the command runs.
+`camp-admin` takes `status`, `setup-link` and `token create`, each with `--json`, and exits with these codes. The wrapper `camp-admin` adds 126 and 127 before the command runs.
 
-#### nd-admin exit codes
+#### camp-admin exit codes
 
 | Code | Meaning | What to do |
 |---|---|---|
@@ -577,21 +577,21 @@ Hand the person the setup link, which is in `$SETUP_URL`. You print it to the pe
 
 Say exactly this, with the link filled in:
 
-> Nomad Deploy is installed. To finish, open this link in your browser: `<the setup link>`. It asks for an email address and a password: those become the owner account. Choose a password you do not use anywhere else. [IP mode only, add: This server has no HTTPS yet and the page loads over plain http, so use a network you trust. In domain mode, leave that out: the page is HTTPS.] Do not tell me the password; I do not need it and must not have it. The link works once and expires in 24 hours. If it stops working, tell me and I will make a new one. Tell me when you are done.
+> Nomad Basecamp is installed. To finish, open this link in your browser: `<the setup link>`. It asks for an email address and a password: those become the owner account. Choose a password you do not use anywhere else. [IP mode only, add: This server has no HTTPS yet and the page loads over plain http, so use a network you trust. In domain mode, leave that out: the page is HTTPS.] Do not tell me the password; I do not need it and must not have it. The link works once and expires in 24 hours. If it stops working, tell me and I will make a new one. Tell me when you are done.
 
 Rules, with no exceptions:
 
 - Never open the link yourself. Never fetch it with curl. Never call the setup API. It would make you the one who chose the owner's password.
 - Never choose the owner's password, and never ask the person for it.
-- Do not run `nd-admin setup-link` while the person is still using the link. It makes a new link and the earlier one stops working at once. There is only ever one live link.
+- Do not run `camp-admin setup-link` while the person is still using the link. It makes a new link and the earlier one stops working at once. There is only ever one live link.
 
 How you know setup is complete, without the person saying so. Poll the status every 10 seconds, for at most 30 minutes:
 
 ```sh
 # on the server
 i=0
-until sudo nd-admin status --json | grep -q '"setupComplete":true'; do i=$((i+1)); [ "$i" -ge 180 ] && break; sleep 10; done
-sudo nd-admin status --json
+until sudo camp-admin status --json | grep -q '"setupComplete":true'; do i=$((i+1)); [ "$i" -ge 180 ] && break; sleep 10; done
+sudo camp-admin status --json
 ```
 
 The loop ends when `setupComplete` is `true`, or after 180 tries. After it, read the last status: if `setupComplete` is `true`, go on. If it is still `false`, the person has not finished. Tell them the link is still valid (24 hours), and stop polling. Do not make a new link unless the person says it does not work, or `hasLiveSetupLink` is `false`.
@@ -606,7 +606,7 @@ If the link expired (24 hours passed, or `hasLiveSetupLink` is `false` with `set
 
 ```sh
 # on the server
-sudo nd-admin setup-link --json
+sudo camp-admin setup-link --json
 ```
 
 ```json
@@ -621,11 +621,11 @@ Once the owner exists the same command answers, with exit code 0 and no link:
 
 ## 6. Your own access
 
-You need the `nd` command, then a token that is yours.
+You need the `camp` command, then a token that is yours.
 
 ### 6.1 The command line
 
-`nd` needs Node 24 or newer and pnpm 10. A fresh server has neither, and this guide does not assume them. It installs both under your own home folder (no root needed, nothing outside `$HOME`), then runs the command line from a copy of the repository. There is one way to do it, in three steps. Run them on the CLI machine (the server, if that is where you work). The steps use only these downloads, and nothing is piped from the network into a shell:
+`camp` needs Node 24 or newer and pnpm 10. A fresh server has neither, and this guide does not assume them. It installs both under your own home folder (no root needed, nothing outside `$HOME`), then runs the command line from a copy of the repository. There is one way to do it, in three steps. Run them on the CLI machine (the server, if that is where you work). The steps use only these downloads, and nothing is piped from the network into a shell:
 
 | What | From | How it is checked |
 |---|---|---|
@@ -667,7 +667,7 @@ Step 2, a copy of the repository for the command line, and its packages. On the 
 CLI_SRC="$HOME/nomad-deploy"
 mkdir -p "$CLI_SRC" && cp -a "$CHECKOUT/." "$CLI_SRC/"
 export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
-cd "$CLI_SRC" && corepack enable && pnpm install --frozen-lockfile --filter @nomad-deploy/cli...
+cd "$CLI_SRC" && corepack enable && pnpm install --frozen-lockfile --filter @onenomad/cli...
 ```
 
 ```text
@@ -676,19 +676,19 @@ Done in 2.2s using pnpm v10.34.6
 
 The pnpm run prints a warning box about ignored build scripts (`esbuild`); that is normal. The first run downloads about 150 packages, so it needs the network; it took 2 to 4 seconds here with a warm cache, expect up to a minute on a new server. A non-root user can do all of this: the copy is yours, so the root-owned checkout is only read.
 
-Step 3, make `nd` a program, so it survives between your commands and runs from any folder (it names Node and the copy by absolute path):
+Step 3, make `camp` a program, so it survives between your commands and runs from any folder (it names Node and the copy by absolute path):
 
 ```sh
 # on the CLI machine
-printf '#!/bin/sh\nexec "%s/bin/node" "%s/packages/cli/bin/nd.js" "$@"\n' "$NODE_DIR" "$CLI_SRC" > "$HOME/.local/bin/nd"
-chmod +x "$HOME/.local/bin/nd"
+printf '#!/bin/sh\nexec "%s/bin/node" "%s/packages/cli/bin/camp.js" "$@"\n' "$NODE_DIR" "$CLI_SRC" > "$HOME/.local/bin/camp"
+chmod +x "$HOME/.local/bin/camp"
 export PATH="$HOME/.local/bin:$PATH"
-nd version --json
+camp version --json
 ```
 
-If a later command says `nd: command not found`, your shell forgot the `PATH`: run `export PATH="$HOME/.local/bin:$PATH"` again.
+If a later command says `camp: command not found`, your shell forgot the `PATH`: run `export PATH="$HOME/.local/bin:$PATH"` again.
 
-Where the login is saved: `nd login` writes `$HOME/.config/nd/config.json` (the folder is mode 700, the file mode 600). That is outside the checkout and outside every app folder, and it must stay that way. Do not set `ND_CONFIG_DIR` to a folder inside an app you deploy: `nd deploy` leaves out only a folder named `.nd`, so a login saved in, say, `./.nd-config` would be listed among the files to send (this was checked: `nd deploy --dry-run` listed `.nd-config/config.json`, which holds the token).
+Where the login is saved: `camp login` writes `$HOME/.config/camp/config.json` (the folder is mode 700, the file mode 600). That is outside the checkout and outside every app folder, and it must stay that way. Do not set `CAMP_CONFIG_DIR` to a folder inside an app you deploy: `camp deploy` leaves out only a folder named `.camp`, so a login saved in, say, `./.camp-config` would be listed among the files to send (this was checked: `camp deploy --dry-run` listed `.camp-config/config.json`, which holds the token).
 
 ```text
 {
@@ -702,14 +702,14 @@ Where the login is saved: `nd login` writes `$HOME/.config/nd/config.json` (the 
 }
 ```
 
-Before you sign in, `nd version --json` prints only `"cli"`. Every `nd` command takes `--json`: one JSON document on stdout, and progress, hints and warnings on stderr. Use `--json` and read stdout.
+Before you sign in, `camp version --json` prints only `"cli"`. Every `camp` command takes `--json`: one JSON document on stdout, and progress, hints and warnings on stderr. Use `--json` and read stdout.
 
 ### 6.2 Make your token
 
-On the server. `nd-admin token create` makes a token for the owner, with the default scopes only. There is no flag for scopes. Its answer holds the token's secret, which is shown once. This is the shape of that answer, for reading only (do not run `nd-admin token create` on its own, bare: the secret would land in your transcript, and you would have to make a second token):
+On the server. `camp-admin token create` makes a token for the owner, with the default scopes only. There is no flag for scopes. Its answer holds the token's secret, which is shown once. This is the shape of that answer, for reading only (do not run `camp-admin token create` on its own, bare: the secret would land in your transcript, and you would have to make a second token):
 
 ```json
-{"ok":true,"token":{"id":"tok_0q6bfv3vwcpayz2y7hgghv0jg5","name":"install-agent","scopes":["deploy","logs:read","rollback"],"projectIds":null,"expiresAt":null,"createdFrom":"server"},"secret":"ndt_<cut>","message":"Store the secret now: it is shown once and cannot be recovered."}
+{"ok":true,"token":{"id":"tok_0q6bfv3vwcpayz2y7hgghv0jg5","name":"install-agent","scopes":["deploy","logs:read","rollback"],"projectIds":null,"expiresAt":null,"createdFrom":"server"},"secret":"camp_<cut>","message":"Store the secret now: it is shown once and cannot be recovered."}
 ```
 
 What the token can do:
@@ -720,7 +720,7 @@ What the token can do:
 | `logs:read` | read build, deploy and app logs |
 | `rollback` | roll an app back to an earlier version |
 
-It cannot delete a project or app (scope `delete`), manage domains (`domains`), read secret values (`secrets:read`), or create, list and revoke tokens (`tokens:manage`). Those are elevated scopes. A token made by `nd-admin` never has them, so `nd tokens create|list|revoke` with it answers `missing_scope` with exit code 4 (UNVERIFIED against a real server: the server tests and the CLI tests cover it). A token that does hold `tokens:manage` can create only tokens with scopes, projects and an expiry no wider than its own, and can list and revoke only its own user's tokens. Only the owner, signed in with a browser, can grant an elevated scope, for example by approving an `nd login` in the browser (section 9, "I need an elevated scope"). Ask the person; do not work around it.
+It cannot delete a project or app (scope `delete`), manage domains (`domains`), read secret values (`secrets:read`), or create, list and revoke tokens (`tokens:manage`). Those are elevated scopes. A token made by `camp-admin` never has them, so `camp tokens create|list|revoke` with it answers `missing_scope` with exit code 4 (UNVERIFIED against a real server: the server tests and the CLI tests cover it). A token that does hold `tokens:manage` can create only tokens with scopes, projects and an expiry no wider than its own, and can list and revoke only its own user's tokens. Only the owner, signed in with a browser, can grant an elevated scope, for example by approving an `camp login` in the browser (section 9, "I need an elevated scope"). Ask the person; do not work around it.
 
 The token belongs to the owner and covers every project the owner can reach. Do not pass `--project`: a token made with `--project <slug>` cannot create projects (section 7 explains).
 
@@ -728,22 +728,22 @@ Make the token and keep the secret in a shell variable in the same command. Neve
 
 ```sh
 # on the server
-ND_TOKEN="$(sudo nd-admin token create --name "install-agent" --json | sed -n 's/.*"secret":"\([^"]*\)".*/\1/p')"
-case "$ND_TOKEN" in ndt_*) echo "token stored" ;; *) echo "no token: read section 9" ;; esac
+CAMP_TOKEN="$(sudo camp-admin token create --name "install-agent" --json | sed -n 's/.*"secret":"\([^"]*\)".*/\1/p')"
+case "$CAMP_TOKEN" in camp_*) echo "token stored" ;; *) echo "no token: read section 9" ;; esac
 ```
 
 ```text
 token stored
 ```
 
-Run this command once. Each run makes a new token. If the CLI machine is not the server, run the command over SSH and keep the output the same way: `ND_TOKEN="$(ssh "$SSH_TARGET" sudo nd-admin token create --name install-agent --json | sed -n ...)"`.
+Run this command once. Each run makes a new token. If the CLI machine is not the server, run the command over SSH and keep the output the same way: `CAMP_TOKEN="$(ssh "$SSH_TARGET" sudo camp-admin token create --name install-agent --json | sed -n ...)"`.
 
 ### 6.3 Sign in
 
 ```sh
 # on the CLI machine
-export ND_SERVER="$PUBLIC_URL"
-printf '%s' "$ND_TOKEN" | nd login "$ND_SERVER" --token-stdin --json
+export CAMP_SERVER="$PUBLIC_URL"
+printf '%s' "$CAMP_TOKEN" | camp login "$CAMP_SERVER" --token-stdin --json
 ```
 
 ```json
@@ -766,7 +766,7 @@ The login is saved on this machine, so later commands need no variables. The tok
 
 ```sh
 # on the CLI machine
-nd whoami --json
+camp whoami --json
 ```
 
 ```json
@@ -786,9 +786,9 @@ nd whoami --json
 }
 ```
 
-`user.isOwner` is `true` and `scopes` is the three default scopes. If it prints `not_signed_in` (exit 3), the token was not accepted: make a new one. Instead of logging in you can set `ND_SERVER` and `ND_TOKEN` in the environment of each command. Do not use `--token`: command lines show up in process lists.
+`user.isOwner` is `true` and `scopes` is the three default scopes. If it prints `not_signed_in` (exit 3), the token was not accepted: make a new one. Instead of logging in you can set `CAMP_SERVER` and `CAMP_TOKEN` in the environment of each command. Do not use `--token`: command lines show up in process lists.
 
-Now remove the token from your shell: `unset ND_TOKEN`.
+Now remove the token from your shell: `unset CAMP_TOKEN`.
 
 ## 7. Deploy the sample app
 
@@ -813,8 +813,8 @@ Create the project. A dry run first:
 
 ```sh
 # on the CLI machine
-nd projects create "Sample" --dry-run --json
-nd projects create "Sample" --json
+camp projects create "Sample" --dry-run --json
+camp projects create "Sample" --json
 ```
 
 ```json
@@ -824,24 +824,24 @@ nd projects create "Sample" --json
   "name": "Sample",
   "slug": "sample",
   "createdAt": "2026-12-03T10:05:20.500Z",
-  "next": "nd apps create <name> --project sample"
+  "next": "camp apps create <name> --project sample"
 }
 ```
 
-If there is more than one project, `nd` refuses to choose one for you (exit 2). Always pass `--project sample`, as the commands below do.
+If there is more than one project, `camp` refuses to choose one for you (exit 2). Always pass `--project sample`, as the commands below do.
 
 Deploy. `--create` makes the app if it does not exist. A dry run lists what would be sent and changes nothing:
 
 ```sh
 # on the CLI machine
-nd deploy --project sample --app sample-app --create --dry-run --json
+camp deploy --project sample --app sample-app --create --dry-run --json
 ```
 
 Then the real deploy. Send stdout to a file: it holds about 300 lines of build log and you need the last two.
 
 ```sh
 # on the CLI machine
-nd deploy --project sample --app sample-app --create --json > /tmp/deploy.json 2> /tmp/deploy.err
+camp deploy --project sample --app sample-app --create --json > /tmp/deploy.json 2> /tmp/deploy.err
 echo "exit $?"
 tail -n 1 /tmp/deploy.json
 ```
@@ -851,7 +851,7 @@ exit 0
 {"event":"end","data":{"reason":"finished","ok":true}}
 ```
 
-This took 85 seconds the first time (a cold build). It follows the build for up to 15 minutes. Exit codes: 0 live; 7 failed (section 8); 10 gave up waiting (or a request timed out) but did not cancel the deployment (check with `nd deployments list sample-app --project sample`); the others are in section 9.
+This took 85 seconds the first time (a cold build). It follows the build for up to 15 minutes. Exit codes: 0 live; 7 failed (section 8); 10 gave up waiting (or a request timed out) but did not cancel the deployment (check with `camp deployments list sample-app --project sample`); the others are in section 9.
 
 The lines in `/tmp/deploy.json` are JSON objects, one per line. In order: `created`, many `log` lines, then exactly one of `deployed`, `failed`, `cancelled`, `superseded` or `timeout`, then `end`. `created` carries the ids of the deployment and the app. The address is in the `deployed` event:
 
@@ -865,7 +865,7 @@ echo "$APP_URL"
 http://sample-app-sample-b9f7a281.203-0-113-9.sslip.io
 ```
 
-The form is `<app>-<project>[-<hash>].<ip with dashes>.sslip.io` (section 3); `sample-app` holds a dash, so the hash follows the names. Use the address the deploy printed, as above: never type one in or build it from the names. The deploy also saved `.nd/link.json` in the folder, so later `nd deploy` commands from this folder need no `--app`. It holds ids only.
+The form is `<app>-<project>[-<hash>].<ip with dashes>.sslip.io` (section 3); `sample-app` holds a dash, so the hash follows the names. Use the address the deploy printed, as above: never type one in or build it from the names. The deploy also saved `.camp/link.json` in the folder, so later `camp deploy` commands from this folder need no `--app`. It holds ids only.
 
 Fetch it:
 
@@ -885,7 +885,7 @@ Make a second version, so there is something to roll back to:
 ```sh
 # on the CLI machine
 sed -i 's/const VERSION = "v1"/const VERSION = "v2"/' server.js
-nd deploy --json > /tmp/deploy.json 2> /tmp/deploy.err
+camp deploy --json > /tmp/deploy.json 2> /tmp/deploy.err
 echo "exit $?"
 curl -fsS "$APP_URL/"
 ```
@@ -913,7 +913,7 @@ grep -n "const port\|const VERSION" server.js
 
 ```sh
 # on the CLI machine
-nd deploy --json > /tmp/deploy.json 2> /tmp/deploy.err
+camp deploy --json > /tmp/deploy.json 2> /tmp/deploy.err
 echo "exit $?"
 grep -v '"event":"log"' /tmp/deploy.json | tail -n 2
 ```
@@ -921,7 +921,7 @@ grep -v '"event":"log"' /tmp/deploy.json | tail -n 2
 The deploy takes about 90 seconds to fail (25 seconds of build, 60 seconds waiting for the health check). The exit code is 7. The `failed` event, with the repeated `failure` cut down to what you need:
 
 ```json
-{"event":"failed","data":{"deployment":{"id":"dep_012622v8f0rwtd9ge8tzeg7hcz","status":"failed","url":null,"steps":[{"name":"build","status":"succeeded"},{"name":"start_container","status":"succeeded"},{"name":"health_check","status":"failed"},{"name":"switch_traffic","status":"skipped"}]},"failure":{"step":"health_check","kind":"wrong_port","reason":"The app started, but nothing answered on port 3000. Its own output shows it listening on port 4000. Production is unaffected: dep_cyzgb2bmkvy0y22v002vb7010s is still serving traffic.","lastLines":["npm warn config production Use `--omit=dev` instead.","","> sample-app@1.0.0 start","> node server.js","","sample-app v2 listening on 0.0.0.0:4000"],"nextAction":"Set the right port and deploy again: `nd apps set sample-app --port 4000 && nd deploy --prod`.","command":"nd apps set sample-app --port 4000 && nd deploy --prod","servingDeploymentId":"dep_cyzgb2bmkvy0y22v002vb7010s"},"servingDeploymentId":"dep_cyzgb2bmkvy0y22v002vb7010s"}}
+{"event":"failed","data":{"deployment":{"id":"dep_012622v8f0rwtd9ge8tzeg7hcz","status":"failed","url":null,"steps":[{"name":"build","status":"succeeded"},{"name":"start_container","status":"succeeded"},{"name":"health_check","status":"failed"},{"name":"switch_traffic","status":"skipped"}]},"failure":{"step":"health_check","kind":"wrong_port","reason":"The app started, but nothing answered on port 3000. Its own output shows it listening on port 4000. Production is unaffected: dep_cyzgb2bmkvy0y22v002vb7010s is still serving traffic.","lastLines":["npm warn config production Use `--omit=dev` instead.","","> sample-app@1.0.0 start","> node server.js","","sample-app v2 listening on 0.0.0.0:4000"],"nextAction":"Set the right port and deploy again: `camp apps set sample-app --port 4000 && camp deploy --prod`.","command":"camp apps set sample-app --port 4000 && camp deploy --prod","servingDeploymentId":"dep_cyzgb2bmkvy0y22v002vb7010s"},"servingDeploymentId":"dep_cyzgb2bmkvy0y22v002vb7010s"}}
 {"event":"end","data":{"reason":"failed","ok":false,"error":{"code":"operation_failed","message":"Deployment dep_012622v8f0rwtd9ge8tzeg7hcz failed at the \"health_check\" step: ..."}}}
 ```
 
@@ -936,7 +936,7 @@ How to read it:
 | `failure.reason` | the cause in plain words, and whether production is affected |
 | `failure.lastLines` | the end of the log, with secrets masked |
 | `failure.nextAction` | what to do, in a sentence |
-| `failure.command` | one command that fixes it, or `null` if none does. It is a shell command that starts with `nd`; run it from the app's folder |
+| `failure.command` | one command that fixes it, or `null` if none does. It is a shell command that starts with `camp`; run it from the app's folder |
 | `servingDeploymentId` | the deployment that is still live. Production did not change |
 
 Confirm that the old version still serves, and that it is the one named:
@@ -954,8 +954,8 @@ Now run the suggested fix. For this sample the suggested command is correct: it 
 
 ```sh
 # on the CLI machine
-nd apps set sample-app --port 4000 --project sample --json
-nd deploy --prod --json > /tmp/deploy.json 2> /tmp/deploy.err
+camp apps set sample-app --port 4000 --project sample --json
+camp deploy --prod --json > /tmp/deploy.json 2> /tmp/deploy.err
 echo "exit $?"
 curl -fsS "$APP_URL/"
 ```
@@ -965,14 +965,14 @@ exit 0
 hello from sample-app v3
 ```
 
-If a failure has `kind` `unrecognised`, or a `command` of `null`, there is no fix to run. Read `nd logs --deployment <deployment id> --tail 200` yourself. If you still cannot say why, stop and give the person the `reason` and the last lines.
+If a failure has `kind` `unrecognised`, or a `command` of `null`, there is no fix to run. Read `camp logs --deployment <deployment id> --tail 200` yourself. If you still cannot say why, stop and give the person the `reason` and the last lines.
 
 A rollback goes back to the version that was live before the current one. Look first, then do it:
 
 ```sh
 # on the CLI machine
-nd rollback sample-app --project sample --dry-run --json
-nd rollback sample-app --project sample --yes --json
+camp rollback sample-app --project sample --dry-run --json
+camp rollback sample-app --project sample --yes --json
 curl -fsS "$APP_URL/"
 ```
 
@@ -980,13 +980,13 @@ curl -fsS "$APP_URL/"
 hello from sample-app v2
 ```
 
-The rollback starts the old image again, with no build, and switches traffic when its health check passes. It took 1.3 seconds. It does not ask a question, because there is no terminal. It restores the settings the old version ran with; the app's saved settings (here the port, 4000) stay as they are, so the next deploy uses them. The rollback's answer says so in its `note` field (printed as "Note:" in text mode) and names each setting that differs; `note` is `null` when nothing differs. Read it, and if the old settings are the right ones, change them with `nd apps set` before you deploy again.
+The rollback starts the old image again, with no build, and switches traffic when its health check passes. It took 1.3 seconds. It does not ask a question, because there is no terminal. It restores the settings the old version ran with; the app's saved settings (here the port, 4000) stay as they are, so the next deploy uses them. The rollback's answer says so in its `note` field (printed as "Note:" in text mode) and names each setting that differs; `note` is `null` when nothing differs. Read it, and if the old settings are the right ones, change them with `camp apps set` before you deploy again.
 
 Confirm what is live:
 
 ```sh
 # on the CLI machine
-nd deployments list sample-app --project sample
+camp deployments list sample-app --project sample
 ```
 
 ```text
@@ -998,7 +998,7 @@ dep_cyzgb2bmkvy0y22v002vb7010s  superseded      build     2m   token tok_0q6bfv3
 dep_88kj8v625q3sg3msyzahbm7qj4  superseded      build     4m   token tok_0q6bfv3vwcpayz2y7hgghv0jg5  upl_6h31cvgwpqhe5br1qhzx95mtte  -
 ```
 
-The one with `live (serving)` is what visitors get. Its `REF` is the same as the v2 deployment, which proves it is the old code. Other `nd` commands you may need: `nd logs sample-app --project sample --tail 50` (what the running app printed), `nd deployments get <id>` (steps, timings and the failure of one deployment), `nd apps get sample-app --project sample`.
+The one with `live (serving)` is what visitors get. Its `REF` is the same as the v2 deployment, which proves it is the old code. Other `camp` commands you may need: `camp logs sample-app --project sample --tail 50` (what the running app printed), `camp deployments get <id>` (steps, timings and the failure of one deployment), `camp apps get sample-app --project sample`.
 
 ## 9. Known failures and their fixes
 
@@ -1010,23 +1010,23 @@ Run the command, read the exit code, find the row. Where a row says "stop", chan
 |---|---|---|---|
 | 0 | | success, or a dry run where every check passed | go on |
 | 1 | | unexpected failure | read the last 40 lines of the log. If they name a network problem (could not resolve, timed out, connection reset), run the same command once more. Otherwise stop |
-| 2 | `usage`, `existing_data` | bad flag, a `--public-url` that has a port, is an IPv6 address, is `http://` with a domain or `https://` with an address, a `--server-ip` or `--acme-email` that is malformed or given for an IP-mode install, or the flags conflict with an existing install | read `error.message`. Unknown option: remove it. Data directory differs: run without `--data-dir`. A bad `--public-url`: pass `http://<IPv4>` or `https://<domain>` (section 3). "already installed with ... not ..." for `ND_INSTALL_ADMIN_NET`, a port or the name: run without that variable (the installer keeps the saved one). `existing_data` means a database volume exists but `/opt/nomad/.env` does not: stop and ask the person. Do not run the `down -v` command in its hint: it deletes the database |
+| 2 | `usage`, `existing_data` | bad flag, a `--public-url` that has a port, is an IPv6 address, is `http://` with a domain or `https://` with an address, a `--server-ip` or `--acme-email` that is malformed or given for an IP-mode install, or the flags conflict with an existing install | read `error.message`. Unknown option: remove it. Data directory differs: run without `--data-dir`. A bad `--public-url`: pass `http://<IPv4>` or `https://<domain>` (section 3). "already installed with ... not ..." for `CAMP_INSTALL_ADMIN_NET`, a port or the name: run without that variable (the installer keeps the saved one). `existing_data` means a database volume exists but `/opt/nomad/.env` does not: stop and ask the person. Do not run the `down -v` command in its hint: it deletes the database |
 | 10 | `not_root` | not running as root | add `sudo` |
 | 11 | `unsupported_os` | not Ubuntu 22.04, 24.04 or Debian 12 | stop: tell the person which system the server runs |
 | 12 | `unsupported_arch` | not x86-64 or arm64 | stop |
-| 13 | `too_little_memory`, `memory_unknown` | under 2 GB | stop: tell the person, as in section 1.5 |
+| 13 | `too_little_memory`, `memory_unknown` | under 4 GB | stop: tell the person, as in section 1.5 |
 | 14 | `too_little_disk`, `disk_unknown` | not enough free space | stop: tell the person which path and how many MB |
 | 15 | `ports_in_use` | something else listens on 80 or 443 | find it: `sudo ss -ltnp 'sport = :80'`. If it is another web server (nginx, Apache), stop and ask the person: do not stop it yourself |
 | 16 | `docker_install`, `docker_not_running` | Docker could not be installed or will not start | apt busy even after the installer's 10-minute wait: see section 1.2, then run again. Network: check `curl -fsS -o /dev/null -w '%{http_code}\n' "https://download.docker.com/linux/$(. /etc/os-release; echo "$ID")/gpg"` prints `200` (the path says `ubuntu` or `debian`, whichever this server is). Daemon down: `sudo systemctl status docker`. Then run again: it is safe to repeat |
 | 17 | `docker_too_old`, `compose_missing` | Docker older than 24, or no compose plugin | `docker version --format '{{.Server.Version}}'`. If Docker came from the distribution (`docker.io`) and `docker ps -a` lists no containers, ask the person, then `sudo apt-get remove -y docker.io` and run the installer again, which installs Docker from Docker's repository. If containers exist, stop. A Docker from snap is refused with its own code (27) |
 | 18 | `no_image` | no server image to use | add `--build-from "$CHECKOUT"` |
 | 19 | `no_address` | cannot work out the server's address (for a domain: its public IPv4 address, when the one on its default route is private, as behind NAT) | pass `--public-url`, and for a domain `--server-ip` (section 3) |
-| 20 | `files_missing` | `compose.yml`, `nd-admin` or the Dockerfile not found | run `install.sh` from the checkout, and check section 1.4 |
+| 20 | `files_missing` | `compose.yml`, `camp-admin` or the Dockerfile not found | run `install.sh` from the checkout, and check section 1.4 |
 | 21 | `image_build`, `image_pull`, `image_missing` | the server image could not be built or pulled | read the build output in the log. Out of disk: `df -h /var/lib/docker`; the server clears unused image layers when it starts, so `sudo docker restart nomad-server` reclaims some space (not run). Then run again |
 | 22 | `start` | a container did not start | read the output in the log. A port conflict names the port. A clash with the private admin network `10.255.77.0/29` names that range: pick a free one and pass it on this and every later run, see below |
 | 23 | `not_ready` | the server was not healthy in 180 seconds | `sudo docker logs nomad-server --tail 50`. A bad setting or an unreachable database is the usual cause. Fix it and run again |
 | 24 | `builder` | the automatic builder image could not be prepared | it downloads from Docker Hub, ghcr.io and GitHub: check the server can reach them, then run again |
-| 25 | `admin` | `nd-admin` could not be installed or gave no setup link | run `sudo nd-admin status` by hand and read why |
+| 25 | `admin` | `camp-admin` could not be installed or gave no setup link | run `sudo camp-admin status` by hand and read why |
 | 26 | `install_running` | another run of the installer is already going (only one real run at a time) | do not start another. Poll `$RUN_DIR/exit` as in section 2 and wait for the first. If you are sure nothing runs (`pgrep -f install.sh` finds nothing), remove the lock folder the message names, and run again |
 | 27 | `docker_snap` | Docker on this server comes from snap (`snap list docker` lists it). Its confinement cannot read `/opt` or bind `/var/lib`, so an install would fail in confusing ways | stop and ask the person. If no containers on the server matter, they can remove it (`sudo snap remove docker`); then run the installer again, which installs Docker from Docker's repository. UNVERIFIED on a real server: the snap check was run against a stand-in `docker` program under `/snap/bin`, not against a snap install |
 | 28 | `postgres_major` | this update would change Postgres to another major version, which cannot open the data the old one wrote | stop: nothing was changed. Tell the person. Do not remove the volume or edit the compose file |
@@ -1040,17 +1040,17 @@ Run the command, read the exit code, find the row. Where a row says "stop", chan
 | Code | Meaning | What to do |
 |---|---|---|
 | 0 | success | go on |
-| 1 | unexpected error, including a server this CLI does not understand | run `nd version --json` and compare the versions; stop if they differ |
+| 1 | unexpected error, including a server this CLI does not understand | run `camp version --json` and compare the versions; stop if they differ |
 | 2 | usage error: unknown command, missing argument or bad flag. Also: more than one project and none named | read the message; add `--project sample` |
-| 3 | not signed in, or the token is not accepted | run `nd whoami --json`; make a new token (section 6.2) and sign in again |
+| 3 | not signed in, or the token is not accepted | run `camp whoami --json`; make a new token (section 6.2) and sign in again |
 | 4 | refused: the token lacks a scope or your role does not allow it | the error names the scope or says what is needed. Do not retry. Ask the person |
-| 5 | not found | check the project and app names with `nd projects list` and `nd apps list --project sample` |
+| 5 | not found | check the project and app names with `camp projects list` and `camp apps list --project sample` |
 | 6 | validation: the request is not valid, or the folder is too big or empty | read the message and hint, fix the input |
 | 7 | the operation failed (a build, deploy or rollback). A failed, a cancelled and a replaced (superseded) deploy all exit 7: the last event of `--json` (`failed`, `cancelled`, `superseded`) says which | section 8 |
-| 8 | the server could not be reached | check `$ND_SERVER`, then `curl -fsS "$ND_SERVER/v1/health"`; then section 4 |
+| 8 | the server could not be reached | check `$CAMP_SERVER`, then `curl -fsS "$CAMP_SERVER/v1/health"`; then section 4 |
 | 9 | rate limited | wait 60 seconds, then try again |
-| 10 | timed out: a request got no answer in time, or `nd deploy` stopped waiting. The outcome is not known and the work is not cancelled | look at the state before doing it again: `nd deployments list sample-app --project sample`, then `nd deployments get <id>` |
-| 11 | conflict: the request clashes with the current state (already live, a newer deployment won, nothing running to read logs from) | read the message and hint, look at the state (`nd deployments list`), then decide. Repeating the same command will not help |
+| 10 | timed out: a request got no answer in time, or `camp deploy` stopped waiting. The outcome is not known and the work is not cancelled | look at the state before doing it again: `camp deployments list sample-app --project sample`, then `camp deployments get <id>` |
+| 11 | conflict: the request clashes with the current state (already live, a newer deployment won, nothing running to read logs from) | read the message and hint, look at the state (`camp deployments list`), then decide. Repeating the same command will not help |
 | 130 | interrupted | nothing was cancelled |
 
 ### Real-server failures
@@ -1061,27 +1061,27 @@ Run the command, read the exit code, find the row. Where a row says "stop", chan
 | Installer exit 15, `ss` shows nginx or apache | Port in use by another web server | stop; ask the person. This installer needs the machine's ports 80 and 443 for itself |
 | Installer exit 17 | Docker from a distribution package is too old | see the row above |
 | `publicUrl` is a private address, or stderr says `the address found ... is a private one` | The server is behind NAT, which most clouds are | get the public address from the person and pass `--public-url http://<it>` |
-| Installer exit 22 and the output names `10.255.77.0/29` | The private admin network clashes with another Docker network or route | choose a free `/29` prefix, three bytes, for example `10.254.99`, and run `sudo env ND_INSTALL_ADMIN_NET=10.254.99 sh "$CHECKOUT/install/install.sh" ...` with the other flags as before. The failed first attempt did not start anything, so the new range simply replaces the saved one (the run says so: this was run for real, against a range that another Docker network held). Once the server has started, the installer keeps the range in `/opt/nomad/.env`: a later run without the variable keeps it, and a later run with a different one is refused with exit 2 (to change it on purpose: stop the containers with `docker compose -p nomad --env-file /opt/nomad/.env down`, which keeps the data, edit `ND_ADMIN_NET` in that file, and run the installer again). Check what is in use first: `docker network ls` and `ip -4 route` |
-| Installer run a second time | Not a failure | it is safe. It keeps the database password and key, restarts only what changed, and prints a new setup link only if setup is not complete. When setup is complete it says so (`setupComplete` is `true`, `setupUrl` is `null`) and its last lines name the next step: `nd-admin token create --name <name>`. Real output with nothing to change: `"changed":[]`. A new link replaces the old one |
-| The person lost the setup link | | `sudo nd-admin setup-link --json`, and give them the new `url`. The old one stops working |
-| The person finished setup but you did not see it | | `sudo nd-admin status --json`: `setupComplete` is `true` |
-| You lost your token | The secret is shown once and cannot be read again | make a new one with the capturing command in section 6.2 (never `nd-admin token create` bare: it prints the secret). The old token still works until it is revoked. If you still have it, `nd logout` revokes it on the server (and forgets it here); if you do not, only the owner can revoke it in a browser, or a token that holds `tokens:manage` can (`nd tokens revoke <id>`); an ordinary token can only end itself. Tell the person its name and id |
-| `nd` prints `not_signed_in`, `token_invalid` | The token was revoked, or the login file is gone | make a new token |
-| `nd` sits at "Using project ..." with several projects | Two projects exist | pass `--project <slug>` |
+| Installer exit 22 and the output names `10.255.77.0/29` | The private admin network clashes with another Docker network or route | choose a free `/29` prefix, three bytes, for example `10.254.99`, and run `sudo env CAMP_INSTALL_ADMIN_NET=10.254.99 sh "$CHECKOUT/install/install.sh" ...` with the other flags as before. The failed first attempt did not start anything, so the new range simply replaces the saved one (the run says so: this was run for real, against a range that another Docker network held). Once the server has started, the installer keeps the range in `/opt/nomad/.env`: a later run without the variable keeps it, and a later run with a different one is refused with exit 2 (to change it on purpose: stop the containers with `docker compose -p nomad --env-file /opt/nomad/.env down`, which keeps the data, edit `CAMP_ADMIN_NET` in that file, and run the installer again). Check what is in use first: `docker network ls` and `ip -4 route` |
+| Installer run a second time | Not a failure | it is safe. It keeps the database password and key, restarts only what changed, and prints a new setup link only if setup is not complete. When setup is complete it says so (`setupComplete` is `true`, `setupUrl` is `null`) and its last lines name the next step: `camp-admin token create --name <name>`. Real output with nothing to change: `"changed":[]`. A new link replaces the old one |
+| The person lost the setup link | | `sudo camp-admin setup-link --json`, and give them the new `url`. The old one stops working |
+| The person finished setup but you did not see it | | `sudo camp-admin status --json`: `setupComplete` is `true` |
+| You lost your token | The secret is shown once and cannot be read again | make a new one with the capturing command in section 6.2 (never `camp-admin token create` bare: it prints the secret). The old token still works until it is revoked. If you still have it, `camp logout` revokes it on the server (and forgets it here); if you do not, only the owner can revoke it in a browser, or a token that holds `tokens:manage` can (`camp tokens revoke <id>`); an ordinary token can only end itself. Tell the person its name and id |
+| `camp` prints `not_signed_in`, `token_invalid` | The token was revoked, or the login file is gone | make a new token |
+| `camp` sits at "Using project ..." with several projects | Two projects exist | pass `--project <slug>` |
 | `failure.kind` is `address_unavailable` | The server's record has neither an IP address nor a domain it can build an app address from (an install made before domain mode, with a name in its address) | run the installer again with the `--public-url` the server is meant to have (section 3), then deploy again |
 | `failure.kind` is `certificate_not_issued` (domain mode) | The new version is healthy, but Let's Encrypt did not issue a certificate for the app's new address within 120 seconds. Nothing was switched in and nothing is served at that address | section 9, "Certificates". Do not retry in a loop: each failed try counts against Let's Encrypt's limit of 5 failed validations per name per hour |
-| `failure.kind` is `build_out_of_memory`, or the build log ends with a killed process | The build went over its own memory limit. A build has its own limit, 1,024 MB unless the app sets another, and the app's `--memory` does not change it | run `failure.command`: it raises the build limit and deploys again (`nd apps set <app> --build-memory 2048 && nd deploy --prod`). The server needs that memory free while it builds: on a 2 GB server a 1,024 MB build leaves little for running apps, so ask the person before going past 1,024 MB |
-| `failure.kind` is `build_timeout` | The build ran past its time limit (30 minutes unless the app sets another) and the server stopped it. Usually the build is short of memory and is thrashing instead of failing, or it is waiting for input or the network | read the end of the log with `failure.command` (`nd logs <app> --deployment <id>`). If it stops in the middle of a compile or bundle step, raise the build memory limit as in the row above. If it stops at an install or download, or at a prompt, fix that in the build. If the build is only slow, allow more time with `nd apps set <app> --build-timeout 60` and deploy again |
-| `failure.kind` is `out_of_memory` | The running app was killed for using more than its memory limit (`nd apps set <app> --memory <mb>`, default 512) | run `failure.command`. This is not the build: a build has its own limit |
+| `failure.kind` is `build_out_of_memory`, or the build log ends with a killed process | The build went over its own memory limit. A build has its own limit, 1,024 MB unless the app sets another, and the app's `--memory` does not change it | run `failure.command`: it raises the build limit and deploys again (`camp apps set <app> --build-memory 2048 && camp deploy --prod`). The server needs that memory free while it builds: on a 2 GB server a 1,024 MB build leaves little for running apps, so ask the person before going past 1,024 MB |
+| `failure.kind` is `build_timeout` | The build ran past its time limit (30 minutes unless the app sets another) and the server stopped it. Usually the build is short of memory and is thrashing instead of failing, or it is waiting for input or the network | read the end of the log with `failure.command` (`camp logs <app> --deployment <id>`). If it stops in the middle of a compile or bundle step, raise the build memory limit as in the row above. If it stops at an install or download, or at a prompt, fix that in the build. If the build is only slow, allow more time with `camp apps set <app> --build-timeout 60` and deploy again |
+| `failure.kind` is `out_of_memory` | The running app was killed for using more than its memory limit (`camp apps set <app> --memory <mb>`, default 512) | run `failure.command`. This is not the build: a build has its own limit |
 | `failure.kind` is `address_conflict` | The address this app would get is already served by a different app on this server. Nothing was changed: the other app keeps its traffic | stop and tell the person both apps' names. The fix is to rename this app or its project (the address is built from both), which is theirs to decide |
 | `failure.kind` is `route_not_serving` | The new version passed its health check, but a request sent through the proxy (Caddy) did not reach it. The route was put back and the old version still serves | check that Caddy runs and shares the apps network with the server: `sudo docker network inspect nomad-apps --format '{{range .Containers}}{{.Name}} {{end}}'` lists `nomad-caddy` and `nomad-server`. Then run `failure.command` once. If it fails the same way again, stop and tell the person |
-| `nd logs --deployment <id>` exits 5 with `log_removed` | The server keeps the logs of recent deployments only; retention removed this old one's log to save disk | nothing to fix. The deployment, its status and its failure are still there: `nd deployments get <id>` |
-| The server itself runs out of memory while building, even within the limits above | A 2 GB server has little room for a build | ask the person before changing the server. If they agree, add swap. UNVERIFIED: `sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile` |
-| `nd` stack trace with `EPIPE` | You piped `nd --help` into `head` | harmless; write to a file instead |
-| Setup page shows "Not secure" | An IP-mode install: the page is plain http | expected; HTTPS needs a domain (section 3.2). Tell the person (section 5). In domain mode it means the certificate is not a public one (`ND_TLS_ISSUER` is `internal` or `acme-staging`) |
+| `camp logs --deployment <id>` exits 5 with `log_removed` | The server keeps the logs of recent deployments only; retention removed this old one's log to save disk | nothing to fix. The deployment, its status and its failure are still there: `camp deployments get <id>` |
+| The server itself runs out of memory while building, even within the limits above | A 4 GB server has little room for a very large build | ask the person before changing the server. If they agree, add swap. UNVERIFIED: `sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile` |
+| `camp` stack trace with `EPIPE` | You piped `camp --help` into `head` | harmless; write to a file instead |
+| Setup page shows "Not secure" | An IP-mode install: the page is plain http | expected; HTTPS needs a domain (section 3.2). Tell the person (section 5). In domain mode it means the certificate is not a public one (`CAMP_TLS_ISSUER` is `internal` or `acme-staging`) |
 | An app address does not resolve | IP mode: your machine cannot resolve `sslip.io`. Domain mode: the wildcard record `*.<domain>` is missing, or not visible from your machine yet | IP mode: use `--resolve` (section 7) or another machine. Domain mode: `getent ahostsv4 <the app's name>` must print the server's address; if it does not, the person fixes the wildcard record |
-| Domain mode: `curl` to an app says the certificate is not trusted or the connection is reset at the handshake | The certificate for that name does not exist yet, or the server uses a test authority | `failure.kind` of the app's last deploy tells; `ND_TLS_ISSUER` in `/opt/nomad/.env` tells which authority (read the line, never print the file) |
-| `nd deploy` exit 6, folder too big or empty | Over 50,000 files, 256 MB per file or 2 GB | deploy a smaller folder. `nd` leaves out `.git`, `node_modules` and files that may hold secrets (`.env`, private keys, `.npmrc` with a login) already; the deploy says which |
+| Domain mode: `curl` to an app says the certificate is not trusted or the connection is reset at the handshake | The certificate for that name does not exist yet, or the server uses a test authority | `failure.kind` of the app's last deploy tells; `CAMP_TLS_ISSUER` in `/opt/nomad/.env` tells which authority (read the line, never print the file) |
+| `camp deploy` exit 6, folder too big or empty | Over 50,000 files, 256 MB per file or 2 GB | deploy a smaller folder. `camp` leaves out `.git`, `node_modules` and files that may hold secrets (`.env`, private keys, `.npmrc` with a login) already; the deploy says which |
 
 #### Updating
 
@@ -1104,7 +1104,7 @@ A line naming `rateLimited` means Let's Encrypt's limits (section 3.2): wait for
 
 #### I need an elevated scope
 
-Deleting an app, domains, reading secrets and managing tokens (`tokens:manage`) need scopes a token from `nd-admin` cannot have. If a task needs one, ask the person. UNVERIFIED: the route is `nd login "$ND_SERVER" --json` (no token), which prints a link and a short code in its first output line. Give those to the person, who opens the link signed in as the owner, chooses the scopes and approves. It waits 10 minutes, then exits 3. Do not ask for a password.
+Deleting an app, domains, reading secrets and managing tokens (`tokens:manage`) need scopes a token from `camp-admin` cannot have. If a task needs one, ask the person. UNVERIFIED: the route is `camp login "$CAMP_SERVER" --json` (no token), which prints a link and a short code in its first output line. Give those to the person, who opens the link signed in as the owner, chooses the scopes and approves. It waits 10 minutes, then exits 3. Do not ask for a password.
 
 #### The encryption key
 
@@ -1114,12 +1114,12 @@ The server keeps an encryption key in the file named by `keyFile` in the install
 
 - Do not change the server's firewall rules (`ufw`, `iptables`, `nft`). Do not enable or reset one. The cloud firewall is the person's to change.
 - Do not expose Postgres or Caddy's admin port. Neither is published today; do not publish them. Do not edit `compose.yml` or `/opt/nomad/.env`.
-- Do not put a proxy or CDN in front of a domain install's two records (a proxied, "orange cloud" record): the certificates cannot be issued. Do not delete the volume `nomad_caddy_data` (it holds the certificates and the account, and a new set counts against Let's Encrypt's weekly limits), and do not use `ND_TLS_ISSUER=internal` on a server people use.
-- Do not set the proxy trust setting (`ND_TRUST_PROXY`) to `true`. It would let any visitor forge the address that sign-in limits and the audit log record. The installer sets it to Caddy's one address.
+- Do not put a proxy or CDN in front of a domain install's two records (a proxied, "orange cloud" record): the certificates cannot be issued. Do not delete the volume `nomad_caddy_data` (it holds the certificates and the account, and a new set counts against Let's Encrypt's weekly limits), and do not use `CAMP_TLS_ISSUER=internal` on a server people use.
+- Do not set the proxy trust setting (`CAMP_TRUST_PROXY`) to `true`. It would let any visitor forge the address that sign-in limits and the audit log record. The installer sets it to Caddy's one address.
 - Do not open the setup link, choose the owner's password, or ask the person for it.
-- Do not print secrets: the setup link (except once to the person), the token, the contents of the key file, or `/opt/nomad/.env`. Do not put them in logs, files you leave behind, command lines or the chat. Do not run `echo "$ND_TOKEN"`.
+- Do not print secrets: the setup link (except once to the person), the token, the contents of the key file, or `/opt/nomad/.env`. Do not put them in logs, files you leave behind, command lines or the chat. Do not run `echo "$CAMP_TOKEN"`.
 - Do not delete Docker volumes, containers, networks or the key file to "fix" an install. `docker compose down -v` deletes the database.
-- Do not run the installer with a different `ND_INSTALL_NAME`, `ND_INSTALL_DIR` or `--data-dir` on a server that already has an install. Those are for testing. The installer refuses a different `ND_INSTALL_NAME`, port or `ND_INSTALL_ADMIN_NET` there with exit 2, and a different `ND_INSTALL_DIR` would start a second install beside the first.
+- Do not run the installer with a different `CAMP_INSTALL_NAME`, `CAMP_INSTALL_DIR` or `--data-dir` on a server that already has an install. Those are for testing. The installer refuses a different `CAMP_INSTALL_NAME`, port or `CAMP_INSTALL_ADMIN_NET` there with exit 2, and a different `CAMP_INSTALL_DIR` would start a second install beside the first.
 - Do not run the installer a second time while the first is still running (it refuses, exit 26). Do not remove its lock folder while it runs.
 - Do not use `--token` on the command line.
 - Do not create more tokens than you need. Each one stays valid until the owner revokes it.
@@ -1134,7 +1134,7 @@ An accepted risk, decided for this first version: the apps you deploy run on the
 - An app can reach the server's own listening ports through the Docker gateway address, and the platform server's API port by name. The API still needs a session or a token. Postgres and Caddy's admin port are not reachable from an app (checked by the repository's install test).
 - The accepted reason: in this version everyone who can deploy is trusted (the owner, and the tokens the owner made), so an app is code you chose to run. No firewall rule is added, because it is more machinery than this version should carry. Do not deploy code from someone the person does not trust. A hosted version would need this closed first.
 - The server expects Docker to itself: when it starts it removes unused image layers on this Docker, which would also touch layers other software on the same Docker keeps. Do not install it on a Docker that other software shares.
-- If the person decides it must share Docker anyway, run the installer with `ND_PRUNE_IMAGE_LAYERS=false` in its environment (`sudo env ND_PRUNE_IMAGE_LAYERS=false sh "$CHECKOUT/install/install.sh" ...`): the server then clears no layers at start, and later runs keep that setting unless they give the variable again.
+- If the person decides it must share Docker anyway, run the installer with `CAMP_PRUNE_IMAGE_LAYERS=false` in its environment (`sudo env CAMP_PRUNE_IMAGE_LAYERS=false sh "$CHECKOUT/install/install.sh" ...`): the server then clears no layers at start, and later runs keep that setting unless they give the variable again.
 - Builds. Anyone who can deploy to this server can run code on it while it builds. The automatic builder runs in a container with no privilege, Docker socket or host files, with memory, CPU, time and process limits, Docker's default seccomp profile plus a short list of extra calls (not "unconfined"), and Docker's default AppArmor profile with `mount` and `pivot_root` allowed. It has its own network (`nomad-build`), so it cannot reach the database, the server's API or Caddy's admin address, and two firewall rules the installer adds stop it reaching the cloud provider's metadata address and the ports the host itself listens on; it can still reach the internet (package registries) and, on a cloud provider's private network, other machines on it. Builds that use a Dockerfile run inside the Docker daemon: they have memory, CPU and time limits, but no process limit and no separation from the host's network. What stays relaxed, and why, is in `docs/builder-confinement.md`. Phase 1 accepts the rest because everyone who can deploy is trusted. Revisit before the server is offered to people you do not trust.
 
 ## 11. Leaving it tidy
@@ -1144,7 +1144,7 @@ Tell the person all of this, in plain words:
 1. The dashboard address (`publicUrl`) and the sample app's address (`$APP_URL`). In IP mode say the dashboard is plain http (HTTPS needs a domain: section 3.2). In domain mode say that each new app's first deploy waits for a certificate, and that Let's Encrypt limits how many certificates a domain can get in a week (section 3.2).
 2. That **the server needs a backup off this server**, and what a usable backup is. The key alone is not enough. A usable backup has four things, and the command below makes all four in one private folder: the database (a `pg_dump` of the Docker volume `nomad_pgdata`), the secrets folder (it holds the encryption key `keyFile`; without the key every stored secret is lost), the data folder (uploads and logs), and the env file `/opt/nomad/.env` (it holds the database password; without it the database volume cannot be opened). Make the backup, then tell the person where it is and that it must be copied off this server. Do not copy it anywhere without being told where. It holds every secret: never print it.
 3. Your token: its name (`install-agent`), its id, its scopes (`deploy`, `logs:read`, `rollback`), that it covers all projects, and that it never expires. Say that only the owner can revoke it.
-4. What you deployed: the project `sample`, the app `sample-app`, which version is live (v2, after the rollback), and the folder `$HOME/sample-app` with `.nd/link.json` in it.
+4. What you deployed: the project `sample`, the app `sample-app`, which version is live (v2, after the rollback), and the folder `$HOME/sample-app` with `.camp/link.json` in it.
 5. What did not work or was not checked.
 
 The backup, one command. It makes a folder `/var/backups/nomad-<date>-<time>` that only root can read (mode 700) with `database.dump`, `env`, and `data-and-secrets.tar.gz` (the whole `/var/lib/nomad` folder, which holds the data folder and the secrets folder), and prints the folder's name. If the installer was given another `--data-dir`, use that folder in place of `/var/lib/nomad`. This was run for real against a Postgres container, and the dump was restored into a scratch database:
@@ -1169,7 +1169,7 @@ docker network ls --filter name=nomad
 docker volume ls --filter name=nomad
 docker images --filter reference='nomad*' --filter reference='nomad/*'
 ls -la /opt/nomad /var/lib/nomad
-ls -l /usr/local/bin/nd-admin
+ls -l /usr/local/bin/camp-admin
 ```
 
 On a server installed as in this guide the objects are:
@@ -1178,9 +1178,9 @@ On a server installed as in this guide the objects are:
 - Networks: `nomad-apps`, `nomad-build` (the builder's, bridge interface `bb-nomad-build`), `nomad_db`, `nomad_admin`.
 - Volumes: `nomad_pgdata` (the database), `nomad_caddy_data`, `nomad_caddy_config`, and one `nomad-buildcache-<app id>` per app.
 - Images: `nomad-server:local`, `nomad-builder:*`, `moby/buildkit:*`, `postgres:17.6-alpine`, `caddy:2.11.2-alpine`, and `nomad/<app id>:<deployment id>` for each kept app version.
-- Files: `/opt/nomad` (compose file, `.env`, which holds the database password, and `builder-firewall.sh`), `/etc/systemd/system/nomad-builder-firewall.service`, `/etc/apparmor.d/nomad-builder` (where AppArmor is active), `/var/lib/nomad` (uploads, logs and the key), `/usr/local/bin/nd-admin`.
+- Files: `/opt/nomad` (compose file, `.env`, which holds the database password, and `builder-firewall.sh`), `/etc/systemd/system/nomad-builder-firewall.service`, `/etc/apparmor.d/nomad-builder` (where AppArmor is active), `/var/lib/nomad` (uploads, logs and the key), `/usr/local/bin/camp-admin`.
 - If the installer installed Docker: the packages `docker-ce`, `docker-ce-cli`, `containerd.io`, `docker-buildx-plugin` and `docker-compose-plugin`, `/etc/apt/sources.list.d/docker.list` and `/etc/apt/keyrings/docker.asc`.
-- The source copy you made at `/usr/local/src/nomad-deploy`, and, under your home folder, the copy the command line runs from (`$HOME/nomad-deploy`), Node (`$HOME/.local/opt/node-v24.23.0-linux-*`), the `nd` wrapper (`$HOME/.local/bin/nd`), pnpm's download cache, and the saved login (`$HOME/.config/nd`, which holds the token's secret: remove it with `nd logout`, which also revokes the token on the server (it says plainly when it could not reach the server and the token was NOT revoked), or delete the folder).
+- The source copy you made at `/usr/local/src/nomad-deploy`, and, under your home folder, the copy the command line runs from (`$HOME/nomad-deploy`), Node (`$HOME/.local/opt/node-v24.23.0-linux-*`), the `camp` wrapper (`$HOME/.local/bin/camp`), pnpm's download cache, and the saved login (`$HOME/.config/nd`, which holds the token's secret: remove it with `camp logout`, which also revokes the token on the server (it says plainly when it could not reach the server and the token was NOT revoked), or delete the folder).
 
 Removing the volumes or the key file is permanent.
 
@@ -1200,7 +1200,7 @@ The command line, on the CLI machine, in place of section 6.1:
 npm install -g <NPM-PACKAGE>
 ```
 
-When these exist: delete section 1.4 (getting the source onto the server), pass `--image <IMAGE-REF>` instead of `--build-from "$CHECKOUT"` in sections 1.5 and 2, replace section 6.1 with the line above, and take the sample app from the published release instead of `$CHECKOUT`. `install.sh` needs `compose.yml` and `nd-admin` next to it, so a one-file `curl | sh` needs those two files delivered with it (embedded, or from a release archive). That is part of Q-13.
+When these exist: delete section 1.4 (getting the source onto the server), pass `--image <IMAGE-REF>` instead of `--build-from "$CHECKOUT"` in sections 1.5 and 2, replace section 6.1 with the line above, and take the sample app from the published release instead of `$CHECKOUT`. `install.sh` needs `compose.yml` and `camp-admin` next to it, so a one-file `curl | sh` needs those two files delivered with it (embedded, or from a release archive). That is part of Q-13.
 
 ## What was run, and what was not
 
@@ -1208,11 +1208,11 @@ Run for this guide, on Windows with Docker Desktop, in Linux containers:
 
 - The installer's `--help`, and dry runs in `ubuntu:24.04`: a pass, too little memory, several failures at once, not root, and no `--public-url`.
 - A real install (`--build-from`, `--public-url with an IP address`) against Docker Desktop's daemon, from an `ubuntu:24.04` container; then a second install with a different `--public-url`, a third with nothing to change, and a fourth with `--json`.
-- `nd-admin status`, `setup-link` and `token create`, in text and `--json`, before and after setup, and with a bad flag.
+- `camp-admin status`, `setup-link` and `token create`, in text and `--json`, before and after setup, and with a bad flag.
 - The owner's setup was done by a script that stood in for the person (a `POST` to the setup API).
-- Section 6.1 exactly as written, in a fresh `ubuntu:24.04` container as root, and again as an ordinary user (download and checksum of Node, copy, `pnpm install`, the wrapper, `nd login --token-stdin`, `whoami`, a dry-run deploy from an app folder, and `whoami` from another folder), against a stand-in server that answers only the health and sign-in-check routes.
-- The command line in a Linux container (Node 24.23.0, pnpm 10.34.6): `pnpm install --frozen-lockfile --filter @nomad-deploy/cli...`, `nd login --token-stdin`, `whoami`, `version`, `projects create`, `deploy --create` (dry run and real), a second deploy, a failed deploy, the suggested fix, `rollback` (dry run and real), `deployments list` and `get`, `logs`, `apps list`, `apps get`, `apps set`, `tokens create` (refused with `forbidden` when it was session-only; now it answers `missing_scope` without the scope, not re-run), and project creation with a token limited to another project (refused).
+- Section 6.1 exactly as written, in a fresh `ubuntu:24.04` container as root, and again as an ordinary user (download and checksum of Node, copy, `pnpm install`, the wrapper, `camp login --token-stdin`, `whoami`, a dry-run deploy from an app folder, and `whoami` from another folder), against a stand-in server that answers only the health and sign-in-check routes.
+- The command line in a Linux container (Node 24.23.0, pnpm 10.34.6): `pnpm install --frozen-lockfile --filter @onenomad/cli...`, `camp login --token-stdin`, `whoami`, `version`, `projects create`, `deploy --create` (dry run and real), a second deploy, a failed deploy, the suggested fix, `rollback` (dry run and real), `deployments list` and `get`, `logs`, `apps list`, `apps get`, `apps set`, `tokens create` (refused with `forbidden` when it was session-only; now it answers `missing_scope` without the scope, not re-run), and project creation with a token limited to another project (refused).
 - The sample app, with plain `node`, and through the platform.
 - The installer's waits and locks, in `ubuntu:24.04` containers: Docker's apt packages installed by the installer while another apt process held both of apt's locks (it waited, then installed them; the daemon could not start there, no systemd); the background start and the polling in section 2 (the run survived the shell that started it, a second start was refused with exit 26, the lock was released); a clashing admin range followed by a retry (exit 22, then a good install); the update path with a different server image (database saved, five dumps kept) and the unhealthy server container with its database stopped; the backup command in section 11, with its dump restored into a scratch database.
 
-Not run, marked UNVERIFIED above: a real server with systemd (so the Docker daemon starting after its apt install, and the first-boot lock of cloud-init and unattended upgrades); `ufw` and iptables; a snap Docker (only a stand-in program was used); a cloud firewall; `scp` and `ssh` steps; Node's download on a real droplet's network; an install on a 2 GB server; the `nd login` browser path with elevated scopes; swap; fetching an app from a machine that cannot resolve `sslip.io`; and any install time on a real network. The first real server will be the 8 GB droplet in task 1.44.
+Not run, marked UNVERIFIED above: a real server with systemd (so the Docker daemon starting after its apt install, and the first-boot lock of cloud-init and unattended upgrades); `ufw` and iptables; a snap Docker (only a stand-in program was used); a cloud firewall; `scp` and `ssh` steps; Node's download on a real droplet's network; an install on a 2 GB server; the `camp login` browser path with elevated scopes; swap; fetching an app from a machine that cannot resolve `sslip.io`; and any install time on a real network. The first real server will be the 8 GB droplet in task 1.44.

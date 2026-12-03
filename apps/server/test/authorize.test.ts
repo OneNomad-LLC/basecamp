@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { ApiException } from "@nomad-deploy/schema/errors";
-import { projectRoles, type ProjectRole } from "@nomad-deploy/schema/entities/project-role";
-import { tokenScopes, type TokenScope } from "@nomad-deploy/schema/entities/token";
-import { routeList } from "@nomad-deploy/schema/routes/registry";
+import { ApiException } from "@onenomad/schema/errors";
+import { projectRoles, type ProjectRole } from "@onenomad/schema/entities/project-role";
+import { tokenScopes, type TokenScope } from "@onenomad/schema/entities/token";
+import { routeList } from "@onenomad/schema/routes/registry";
 import {
   assertCan, authorize, can, decide, denialToError, filterVisibleProjectIds, loadMemberProjectIds, loadMemberRole,
   principalFromSession, principalFromToken, routeRoles, type Principal, type Target,

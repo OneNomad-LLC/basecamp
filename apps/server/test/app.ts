@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FastifyInstance, InjectOptions, LightMyRequestResponse } from "fastify";
 import { afterAll, beforeAll } from "vitest";
-import { fillPath, type Route, type RouteBody, type RouteParams, type RouteQuery } from "@nomad-deploy/schema/routes/define";
+import { fillPath, type Route, type RouteBody, type RouteParams, type RouteQuery } from "@onenomad/schema/routes/define";
 import { createSession } from "../src/auth/sessions.ts";
 import { createToken } from "../src/auth/tokens.ts";
 import type { Db } from "../src/db/client.ts";
@@ -38,7 +38,7 @@ export interface SignedIn extends Credentials {
 }
 export interface WithToken extends Credentials {
   tokenId: string;
-  /** The raw secret, `ndt_...`. */
+  /** The raw secret, `camp_...`. */
   secret: string;
 }
 

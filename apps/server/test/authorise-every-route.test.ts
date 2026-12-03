@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { sql } from "drizzle-orm";
-import type { Route, RouteBody, RouteParams, RouteQuery } from "@nomad-deploy/schema/routes/define";
-import { routeList, routes } from "@nomad-deploy/schema/routes/registry";
+import type { Route, RouteBody, RouteParams, RouteQuery } from "@onenomad/schema/routes/define";
+import { routeList, routes } from "@onenomad/schema/routes/registry";
 import type { Target } from "../src/auth/authorize.ts";
 import { seedDeployable, seedDeployment, type Deployable } from "./deploy-seed.ts";
 import { withTestApp, type SignedIn } from "./app.ts";

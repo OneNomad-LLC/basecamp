@@ -9,11 +9,11 @@ import { slowDescribe } from "./slow.ts";
 import { docker, newStack, publicHost, sleep, until, viaHttps, viaPort, type SecureAnswer, type Stack } from "./stack.ts";
 
 // Domain mode on a real installed stack (task 1.49): install.sh --public-url https://<domain> on a throwaway stack, with Caddy's
-// own certificate authority (ND_TLS_ISSUER=internal), because a test has no public DNS and must not ask a real authority for
+// own certificate authority (CAMP_TLS_ISSUER=internal), because a test has no public DNS and must not ask a real authority for
 // anything. The domain is made up and never resolves: every request goes to Caddy's published ports on this machine, with the
 // name as the server name and the Host header. The certificate IS verified, for real: against the root of Caddy's authority,
 // read from the Caddy container, and for the name asked for.
-//   ND_SLOW_TESTS=1 pnpm exec vitest run apps/server/test/install.domain.e2e.test.ts
+//   CAMP_SLOW_TESTS=1 pnpm exec vitest run apps/server/test/install.domain.e2e.test.ts
 // Two stacks, one after the other:
 //   1. a fresh domain install: HTTPS, the redirect, owner setup, a deploy, a failed deploy, a rollback, restarts;
 //   2. an install by IP address, set up and with an app live, then run again with a domain.
@@ -113,7 +113,7 @@ class Site {
 afterAll(() => { rmSync(tmp, { recursive: true, force: true }); });
 
 const domainFlags = (domain: string) => ["--public-url", `https://${domain}`, "--server-ip", publicHost];
-const internalCa = { ND_TLS_ISSUER: "internal" };
+const internalCa = { CAMP_TLS_ISSUER: "internal" };
 
 slowDescribe("install.sh in domain mode (fresh install, Caddy's own certificate authority)", () => {
   const stack = newStack(root, false);
@@ -309,7 +309,7 @@ slowDescribe("install.sh run again with a domain on a server installed by IP add
     const oldHttps = await site.visit("/", { host: oldHost });
     expect(oldHttps.error).toBeDefined(); // no certificate for it: and none was ever asked for
     // Caddy holds exactly the control route and the app's new route, listens on 443 and has the authority's policy.
-    const routes = docker(["exec", stack.names.server, "node", "-e", 'const b = process.env.ND_CADDY_ADMIN_URL; fetch(b + "/config/apps/http/servers/nd", { headers: { origin: new URL(b).origin } }).then((r) => r.json()).then((j) => console.log(JSON.stringify({ listen: j.listen, ids: j.routes.map((r) => r["@id"]).sort(), auto: j.automatic_https })))']).stdout.trim();
+    const routes = docker(["exec", stack.names.server, "node", "-e", 'const b = process.env.CAMP_CADDY_ADMIN_URL; fetch(b + "/config/apps/http/servers/nd", { headers: { origin: new URL(b).origin } }).then((r) => r.json()).then((j) => console.log(JSON.stringify({ listen: j.listen, ids: j.routes.map((r) => r["@id"]).sort(), auto: j.automatic_https })))']).stdout.trim();
     expect(JSON.parse(routes)).toEqual({ listen: [":443"], ids: ["nd-control", `nd-route-${newHost}`].sort(), auto: {} });
     // The server's record follows: the domain is recorded, the address stays.
     expect(sqlIn(stack, "select address || '|' || wildcard_domain from server")).toBe(`${publicHost}|${domain}`);

@@ -1,9 +1,9 @@
 import { and, asc, eq, or, sql } from "drizzle-orm";
 import { resolve } from "node:path";
-import { brand } from "@nomad-deploy/schema/brand";
-import { defaultTokenScopes } from "@nomad-deploy/schema/entities/token";
-import { ApiException, apiError, toApiError } from "@nomad-deploy/schema/errors";
-import type { ApiError } from "@nomad-deploy/schema/errors";
+import { brand } from "@onenomad/schema/brand";
+import { defaultTokenScopes } from "@onenomad/schema/entities/token";
+import { ApiException, apiError, toApiError } from "@onenomad/schema/errors";
+import type { ApiError } from "@onenomad/schema/errors";
 import { recordAudit, serverOrigin } from "../audit.ts";
 import { createSetupLink, ensureOrganisation, getSetupStatus } from "../auth/setup.ts";
 import { createToken } from "../auth/tokens.ts";
@@ -12,7 +12,7 @@ import type { Db } from "../db/client.ts";
 import { organisation, project, user } from "../db/schema.ts";
 import { readSettings, SettingsError } from "../http/env.ts";
 
-// The server-only admin command. It runs inside the server container (see install/nd-admin), against the
+// The server-only admin command. It runs inside the server container (see install/camp-admin), against the
 // same database the server uses. Whoever can run it already controls the machine, so it has no sign-in.
 // It can print a setup link and create a token with the DEFAULT scopes only; there is no flag for scopes.
 
@@ -200,7 +200,7 @@ export async function runAdmin(argv: string[], io: AdminIo): Promise<number> {
 
     let settings;
     try { settings = readSettings(io.env); } catch (e) {
-      if (e instanceof SettingsError) throw usageError(e.message, "Run this through nd-admin so it uses the server container's environment.");
+      if (e instanceof SettingsError) throw usageError(e.message, "Run this through camp-admin so it uses the server container's environment.");
       throw e;
     }
     const baseUrl = settings.publicBaseUrl.replace(/\/+$/, "");
@@ -212,7 +212,7 @@ export async function runAdmin(argv: string[], io: AdminIo): Promise<number> {
         return exitCodes.databaseUnreachable;
       }
       throw new Fail(exitCodes.databaseUnreachable, apiError("internal", undefined, {
-        message: "Cannot reach the database.", hint: "Check that the database container is running and ND_DATABASE_URL is right.",
+        message: "Cannot reach the database.", hint: "Check that the database container is running and CAMP_DATABASE_URL is right.",
       }));
     }
     const result = a === "setup-link" ? await setupLinkCommand(db, baseUrl)

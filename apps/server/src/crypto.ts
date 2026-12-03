@@ -1,7 +1,7 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { constants, copyFileSync, linkSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { ApiException, apiError } from "@nomad-deploy/schema/errors";
+import { ApiException, apiError } from "@onenomad/schema/errors";
 
 // Secrets at rest: AES-256-GCM with a fresh nonce per value. Stored form, one string:
 //   v1:<nonce>:<ciphertext>:<tag>   (each part base64url)

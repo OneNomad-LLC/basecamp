@@ -1,6 +1,6 @@
 import { inArray } from "drizzle-orm";
-import type { KnownActor } from "@nomad-deploy/schema/entities/actor";
-import type { Id, idPrefixes } from "@nomad-deploy/schema/ids";
+import type { KnownActor } from "@onenomad/schema/entities/actor";
+import type { Id, idPrefixes } from "@onenomad/schema/ids";
 import type { DbOrTx } from "../db/client.ts";
 import { token, user } from "../db/schema.ts";
 

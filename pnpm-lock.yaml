@@ -29,10 +29,10 @@ importers:
 
   apps/dashboard:
     dependencies:
-      '@nomad-deploy/schema':
+      '@onenomad/schema':
         specifier: workspace:*
         version: link:../../packages/schema
-      '@nomad-deploy/sdk':
+      '@onenomad/sdk':
         specifier: workspace:*
         version: link:../../packages/sdk
       react:
@@ -66,7 +66,7 @@ importers:
       '@node-rs/argon2':
         specifier: 2.2.2
         version: 2.2.2
-      '@nomad-deploy/schema':
+      '@onenomad/schema':
         specifier: workspace:*
         version: link:../../packages/schema
       dockerode:
@@ -112,10 +112,10 @@ importers:
 
   packages/cli:
     dependencies:
-      '@nomad-deploy/schema':
+      '@onenomad/schema':
         specifier: workspace:*
         version: link:../schema
-      '@nomad-deploy/sdk':
+      '@onenomad/sdk':
         specifier: workspace:*
         version: link:../sdk
       commander:
@@ -149,7 +149,7 @@ importers:
 
   packages/sdk:
     dependencies:
-      '@nomad-deploy/schema':
+      '@onenomad/schema':
         specifier: workspace:*
         version: link:../schema
       zod:

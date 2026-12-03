@@ -1,12 +1,12 @@
 import { eq } from "drizzle-orm";
 import { KEEP_PREVIOUS_LIVE_DEPLOYMENTS } from "../src/deploy/retention.ts";
 import { beforeEach, describe, expect, it } from "vitest";
-import { appSchema } from "@nomad-deploy/schema/entities/app";
-import type { ProjectRole } from "@nomad-deploy/schema/entities/project-role";
-import { idPrefixes, newId } from "@nomad-deploy/schema/ids";
-import { dryRunPlanSchema, pageOf } from "@nomad-deploy/schema/routes/define";
-import { routes } from "@nomad-deploy/schema/routes/registry";
-import type { RouteBody } from "@nomad-deploy/schema/routes/define";
+import { appSchema } from "@onenomad/schema/entities/app";
+import type { ProjectRole } from "@onenomad/schema/entities/project-role";
+import { idPrefixes, newId } from "@onenomad/schema/ids";
+import { dryRunPlanSchema, pageOf } from "@onenomad/schema/routes/define";
+import { routes } from "@onenomad/schema/routes/registry";
+import type { RouteBody } from "@onenomad/schema/routes/define";
 import { app, auditEvent, deployment, environment, project, projectMember } from "../src/db/schema.ts";
 import { seedOrganisation, seedProject, seedServer } from "./db.ts";
 import { withTestApp, type Credentials, type SignedIn } from "./app.ts";

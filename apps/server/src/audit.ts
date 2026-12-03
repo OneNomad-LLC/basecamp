@@ -1,7 +1,7 @@
 import { and, desc, eq, type SQL } from "drizzle-orm";
-import { idPrefixes, newId } from "@nomad-deploy/schema/ids";
-import type { AuditEvent } from "@nomad-deploy/schema/entities/audit-event";
-import type { OperationId } from "@nomad-deploy/schema/routes/registry";
+import { idPrefixes, newId } from "@onenomad/schema/ids";
+import type { AuditEvent } from "@onenomad/schema/entities/audit-event";
+import type { OperationId } from "@onenomad/schema/routes/registry";
 import { loadActorLabels, toActor } from "./auth/actors.ts";
 import type { Principal } from "./auth/authorize.ts";
 import type { DbOrTx } from "./db/client.ts";

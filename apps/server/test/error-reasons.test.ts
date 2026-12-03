@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import * as details from "@nomad-deploy/schema/error-details";
+import * as details from "@onenomad/schema/error-details";
 
 // Every `reason: "..."` the server writes in an error detail is in the registry (the types already enforce it where
 // `apiError` is called; this catches one that got in through a cast or a spread).

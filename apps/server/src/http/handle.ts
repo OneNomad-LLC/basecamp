@@ -1,8 +1,8 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { z } from "zod";
-import { ApiException, apiError } from "@nomad-deploy/schema/errors";
-import { dryRunPlanSchema, toFastifyPath, type DryRunPlan, type Route, type RouteResponse, type StreamEvents } from "@nomad-deploy/schema/routes/define";
-import type { AnyRoute } from "@nomad-deploy/schema/routes/registry";
+import { ApiException, apiError } from "@onenomad/schema/errors";
+import { dryRunPlanSchema, toFastifyPath, type DryRunPlan, type Route, type RouteResponse, type StreamEvents } from "@onenomad/schema/routes/define";
+import type { AnyRoute } from "@onenomad/schema/routes/registry";
 import { authorize, type Principal, type Target } from "../auth/authorize.ts";
 import { assertSameOrigin } from "./csrf.ts";
 import type { Deps } from "./deps.ts";

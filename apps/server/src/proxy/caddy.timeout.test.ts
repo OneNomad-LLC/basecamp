@@ -1,6 +1,6 @@
 import { createServer, type Server, type Socket } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
-import { ApiException } from "@nomad-deploy/schema/errors";
+import { ApiException } from "@onenomad/schema/errors";
 import { getRoute, setRoute } from "./caddy.ts";
 
 let server: Server | undefined;

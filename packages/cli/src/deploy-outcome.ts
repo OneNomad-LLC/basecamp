@@ -1,7 +1,7 @@
-import { redeployCommand } from "@nomad-deploy/schema/brand";
-import type { App } from "@nomad-deploy/schema/entities/app";
-import type { Deployment, DeploymentFailure } from "@nomad-deploy/schema/entities/deployment";
-import type { Client } from "@nomad-deploy/sdk/client";
+import { redeployCommand } from "@onenomad/schema/brand";
+import type { App } from "@onenomad/schema/entities/app";
+import type { Deployment, DeploymentFailure } from "@onenomad/schema/entities/deployment";
+import type { Client } from "@onenomad/sdk/client";
 import { CliError, exitCodes, operationFailed } from "./errors.ts";
 import { followDeployment } from "./follow.ts";
 import { formatLogLine, printLog } from "./log-stream.ts";
@@ -9,7 +9,7 @@ import { nd } from "./help.ts";
 import type { Context } from "./main.ts";
 import type { StreamWriter } from "./output.ts";
 
-// What `nd deploy` does after the deployment exists: follow it, then turn how it ended into events, a message and an exit code.
+// What `camp deploy` does after the deployment exists: follow it, then turn how it ended into events, a message and an exit code.
 // Judged by the deployment's status, never by how the stream ended. Not in `commands/`: the loader treats every file there as a command.
 // (Moved out of commands/deploy.ts unchanged.)
 

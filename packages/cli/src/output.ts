@@ -1,4 +1,4 @@
-import type { DryRunPlan } from "@nomad-deploy/schema/routes/define";
+import type { DryRunPlan } from "@onenomad/schema/routes/define";
 
 // The only place the CLI prints. Rules every command inherits by using it:
 //   human mode: plain aligned text on stdout; colour only on a terminal with NO_COLOR unset.

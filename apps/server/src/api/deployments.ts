@@ -1,10 +1,10 @@
 import { stat } from "node:fs/promises";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
-import type { Deployment, StoredFailure, StoredStep } from "@nomad-deploy/schema/entities/deployment";
-import { ApiException, apiError } from "@nomad-deploy/schema/errors";
-import { idPrefixes, newId, type Id } from "@nomad-deploy/schema/ids";
-import { redeployCommand } from "@nomad-deploy/schema/brand";
-import { routes } from "@nomad-deploy/schema/routes/registry";
+import type { Deployment, StoredFailure, StoredStep } from "@onenomad/schema/entities/deployment";
+import { ApiException, apiError } from "@onenomad/schema/errors";
+import { idPrefixes, newId, type Id } from "@onenomad/schema/ids";
+import { brand, redeployCommand } from "@onenomad/schema/brand";
+import { routes } from "@onenomad/schema/routes/registry";
 import { routeAuditAction, recordAudit } from "../audit.ts";
 import type { DbOrTx } from "../db/client.ts";
 import { app, deployment, environment, job, sourceUpload, user } from "../db/schema.ts";
@@ -93,7 +93,7 @@ async function resolveSource(db: DbOrTx, dataDir: string, theApp: AppRow, from: 
     if (upload) return upload;
     throw new ApiException(apiError("not_found", { reason: "upload_not_found", uploadId: from.uploadId }, {
       message: "That upload does not exist for this app.",
-      hint: "Upload the source again (`nd deploy` does it for you) and use the id it returns. An upload belongs to one app.",
+      hint: `Upload the source again (\`${brand.cliCommand} deploy\` does it for you) and use the id it returns. An upload belongs to one app.`,
     }));
   }
   const id = from.fromDeploymentId!;

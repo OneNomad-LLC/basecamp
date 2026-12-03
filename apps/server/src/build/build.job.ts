@@ -1,9 +1,9 @@
 import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { and, eq, sql } from "drizzle-orm";
-import type { StoredStep } from "@nomad-deploy/schema/entities/deployment";
-import { deploymentStepNames } from "@nomad-deploy/schema/entities/deployment";
-import { ApiException } from "@nomad-deploy/schema/errors";
+import type { StoredStep } from "@onenomad/schema/entities/deployment";
+import { deploymentStepNames } from "@onenomad/schema/entities/deployment";
+import { ApiException } from "@onenomad/schema/errors";
 import type { Db, DbOrTx } from "../db/client.ts";
 import { app, deployment } from "../db/schema.ts";
 import { removeImage } from "../docker/images.ts";

@@ -1,6 +1,6 @@
-import { brand } from "@nomad-deploy/schema/brand";
-import { createClient } from "@nomad-deploy/sdk/client";
-import { isNomadApiError, isNomadError } from "@nomad-deploy/sdk/errors";
+import { brand } from "@onenomad/schema/brand";
+import { createClient } from "@onenomad/sdk/client";
+import { isNomadApiError, isNomadError } from "@onenomad/sdk/errors";
 import type { Command } from "commander";
 import { envNames } from "../config.ts";
 import type { Context } from "../main.ts";

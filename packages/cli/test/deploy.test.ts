@@ -3,16 +3,16 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
-import { brand } from "@nomad-deploy/schema/brand";
-import { apiError } from "@nomad-deploy/schema/errors";
-import { idPrefixes, newId } from "@nomad-deploy/schema/ids";
+import { brand } from "@onenomad/schema/brand";
+import { apiError } from "@onenomad/schema/errors";
+import { idPrefixes, newId } from "@onenomad/schema/ids";
 import { diagnose } from "../../../apps/server/src/deploy/diagnose.ts";
 import { extractUpload } from "../../../apps/server/src/build/upload.ts";
 import { createConfigStore } from "../src/config.ts";
 import { exitCodes } from "../src/errors.ts";
 import { cleanTempDirs, runCli, sendJson, startFakeServer, type Result } from "../src/testing.ts";
 
-// `nd deploy` end to end through the real SDK, against a fake server that records every request and plays a script.
+// `camp deploy` end to end through the real SDK, against a fake server that records every request and plays a script.
 
 afterAll(cleanTempDirs);
 const closers: Array<() => Promise<void>> = [];
@@ -130,7 +130,7 @@ async function world(script: Script = {}) {
   });
   closers.push(s.close);
   const cli = (argv: string[], options: { env?: Record<string, string | undefined>; cwd?: string } = {}): Promise<Result> =>
-    runCli(argv, { env: { ND_SERVER: s.url, ND_TOKEN: TOKEN, ...options.env }, ...(options.cwd && { cwd: options.cwd }) });
+    runCli(argv, { env: { CAMP_SERVER: s.url, CAMP_TOKEN: TOKEN, ...options.env }, ...(options.cwd && { cwd: options.cwd }) });
   const calls = (method: string, re: RegExp) => seen.filter((r) => r.method === method && re.test(r.path));
   return { cli, seen, uploads, created, calls, apps, url: s.url, connections: () => connections };
 }
@@ -182,21 +182,21 @@ describe("the folder link, for the commands that may leave the app out", () => {
     await w.cli(["deployments", "list", "web"], { cwd: dir });
     expect(ids(w).some((s) => s.includes(`/apps/web/`))).toBe(true);
 
-    const link = JSON.parse(readFileSync(join(dir, ".nd", "link.json"), "utf8")) as Record<string, string>;
-    writeFileSync(join(dir, ".nd", "link.json"), JSON.stringify({ ...link, server: "https://elsewhere.example.test" }));
+    const link = JSON.parse(readFileSync(join(dir, ".camp", "link.json"), "utf8")) as Record<string, string>;
+    writeFileSync(join(dir, ".camp", "link.json"), JSON.stringify({ ...link, server: "https://elsewhere.example.test" }));
     const r = await w.cli(["deployments", "list"], { cwd: dir });
     expect(r.code).toBe(exitCodes.usage);
     expect(r.stderr).toMatch(/link is for https:\/\/elsewhere\.example\.test, not .*, so it is ignored/);
     expect(r.stderr).toMatch(/No app was named/);
   });
 
-  it("applies only when --project or ND_PROJECT is absent or the link's project", async () => {
+  it("applies only when --project or CAMP_PROJECT is absent or the link's project", async () => {
     const w = await world({ stream: goodRun, apps: [web, api] });
     const dir = site();
     expect((await w.cli(["deploy", dir, "--app", "api"])).code).toBe(0);
-    const same = await w.cli(["deployments", "list"], { cwd: dir, env: { ND_PROJECT: "my-site" } });
+    const same = await w.cli(["deployments", "list"], { cwd: dir, env: { CAMP_PROJECT: "my-site" } });
     expect(same.stderr).toMatch(/from the link in this folder/);
-    const other = await w.cli(["deployments", "list"], { cwd: dir, env: { ND_PROJECT: "someone-elses" } });
+    const other = await w.cli(["deployments", "list"], { cwd: dir, env: { CAMP_PROJECT: "someone-elses" } });
     expect(other.stderr).not.toMatch(/from the link in this folder/);
   });
 });
@@ -207,7 +207,7 @@ describe("a good deploy", () => {
     const dir = site();
     const r = await w.cli(["deploy", dir]);
     expect(r.code).toBe(0);
-    // C7: the result is the URL line, alone on stdout, so `url=$(nd deploy)` works. The build log and the status line are on stderr.
+    // C7: the result is the URL line, alone on stdout, so `url=$(camp deploy)` works. The build log and the status line are on stderr.
     expect(r.stdout).toBe(`${URL_OF}\n`);
     const err = r.stderr.split("\n");
     expect(err.filter((l) => /^(Step \d|Starting the app)/.test(l))).toEqual(["Step 1/3 : install", "Step 2/3 : build", "Starting the app"]);
@@ -238,7 +238,7 @@ describe("a good deploy", () => {
     const done = await extractUpload({ dataDir: data, uploadId, destDir: join(data, "out") });
     expect(done.fileCount).toBe(3);
     expect(readFileSync(join(data, "out", "public", "index.html"), "utf8")).toBe("<p>hi</p>");
-    expect(existsSync(join(data, "out", ".nd"))).toBe(false);
+    expect(existsSync(join(data, "out", ".camp"))).toBe(false);
   });
 
   it("deploys to production: the deployment request says so, with or without --prod", async () => {
@@ -255,9 +255,9 @@ describe("a good deploy", () => {
     const dir = site();
     const first = await w.cli(["deploy", dir, "--app", "api"]);
     expect(first.code).toBe(0);
-    expect(first.stderr).toMatch(/Saved .nd[\\/]link\.json/);
+    expect(first.stderr).toMatch(/Saved .camp[\\/]link\.json/);
     expect(first.stderr).toMatch(/\.gitignore/);
-    const link = JSON.parse(readFileSync(join(dir, ".nd", "link.json"), "utf8")) as Record<string, string>;
+    const link = JSON.parse(readFileSync(join(dir, ".camp", "link.json"), "utf8")) as Record<string, string>;
     expect(link).toMatchObject({ version: 1, server: w.url, project: project.id, projectSlug: "my-site", appSlug: "api" });
     expect(JSON.stringify(link)).not.toContain(TOKEN);
     expect(Object.keys(link).sort()).toEqual(["app", "appSlug", "project", "projectSlug", "server", "version"]);
@@ -268,12 +268,12 @@ describe("a good deploy", () => {
     expect(second.stderr).not.toMatch(/Saved/);
     expect(second.stderr).toMatch(/app api \(the link in/);
     expect(w.seen.some((s) => s.path.endsWith("/apps") && s.method === "GET")).toBe(false);
-    expect(JSON.parse(readFileSync(join(dir, ".nd", "link.json"), "utf8"))).toEqual(link); // not rewritten
+    expect(JSON.parse(readFileSync(join(dir, ".camp", "link.json"), "utf8"))).toEqual(link); // not rewritten
   });
 
   it("does not upload the link folder, env files or ignored files", async () => {
     const w = await world({ stream: goodRun });
-    const dir = site({ "app.js": "a", ".env": "SECRET=1", ".gitignore": "*.log\n", "x.log": "l", ".nd/link.json": "{}", "node_modules/m/i.js": "m" });
+    const dir = site({ "app.js": "a", ".env": "SECRET=1", ".gitignore": "*.log\n", "x.log": "l", ".camp/link.json": "{}", "node_modules/m/i.js": "m" });
     const r = await w.cli(["deploy", dir, "--app", "web"]);
     expect(r.code).toBe(0);
     expect(r.stderr).toMatch(/Did not upload 1 file that may hold secrets \(\.env\).*leaked secret.*--include-secrets/);
@@ -292,7 +292,7 @@ describe("a good deploy", () => {
     const dir = site({ "app.js": "a", ".npmrc": "//r.test/:_authToken=abc\n", ".env": "S=1" });
     const cfg = join(dir, "my-config");
     createConfigStore(cfg).saveServer(w.url, TOKEN);
-    const env = { ND_CONFIG_DIR: cfg };
+    const env = { CAMP_CONFIG_DIR: cfg };
     const dry = await w.cli(["deploy", dir, "--app", "web", "--dry-run", "--json"], { env });
     const files = dry.json<{ files: { list: string[]; secrets: { path: string }[] } }>().files;
     expect(files.list).toEqual(["app.js"]);
@@ -326,7 +326,7 @@ describe("a deploy that does not end well", () => {
   const SERVING = newId(idPrefixes.deployment);
   const failure = (over: Record<string, unknown> = {}) => ({
     step: "health_check", kind: "wrong_port", reason: "The app did not answer on port 3000 within 60 seconds.", lastLines: ["Example app listening on port 8080", "second line"],
-    nextAction: "The app listens on 8080 but is set to 3000. Run `nd apps set web --port 8080 && nd deploy --prod`.", command: "nd apps set web --port 8080 && nd deploy --prod",
+    nextAction: "The app listens on 8080 but is set to 3000. Run `camp apps set web --port 8080 && camp deploy --prod`.", command: "camp apps set web --port 8080 && camp deploy --prod",
     servingDeploymentId: SERVING, logsHidden: false, ...over,
   });
   const failing = (f: Record<string, unknown>, status = "failed") => ({
@@ -363,7 +363,7 @@ describe("a deploy that does not end well", () => {
     const end = lines.at(-1)!;
     expect(end.event).toBe("end");
     expect(end.data).toMatchObject({ reason: "failed", ok: false, error: { code: "operation_failed", detail: { deploymentId: failed.data.deployment.id, status: "failed", failure: f } } });
-    expect(end.data.error.hint).toMatch(/nd apps set web --port 8080/);
+    expect(end.data.error.hint).toMatch(/camp apps set web --port 8080/);
   });
 
   it("prints a real diagnosis from the server's own diagnose, command included", async () => {
@@ -384,7 +384,7 @@ describe("a deploy that does not end well", () => {
   });
 
   it("cancelled: reported as cancelled, not as an error to fix (stdout, exit 7), with what is still serving", async () => {
-    const w = await world(failing(failure({ kind: "cancelled", step: "build", reason: "Cancelled by ann@example.com.", nextAction: "Nothing to fix. To try again, run `nd deploy --prod`.", command: "nd deploy --prod" }), "cancelled"));
+    const w = await world(failing(failure({ kind: "cancelled", step: "build", reason: "Cancelled by ann@example.com.", nextAction: "Nothing to fix. To try again, run `camp deploy --prod`.", command: "camp deploy --prod" }), "cancelled"));
     const r = await w.cli(["deploy", site()]);
     expect(r.code).toBe(7);
     expect(r.stdout).toBe("");
@@ -491,7 +491,7 @@ describe("a deploy that does not end well", () => {
     const w = await world({ stream: ({ send }) => { send("log", logLine(1, "going")); return false; }, gets: (_n, id) => depOf(appOf("Web").id, id, "building") });
     const abort = new AbortController();
     setTimeout(() => abort.abort(), 700);
-    const r = await runCli(["deploy", site()], { env: { ND_SERVER: w.url, ND_TOKEN: TOKEN }, signal: abort.signal });
+    const r = await runCli(["deploy", site()], { env: { CAMP_SERVER: w.url, CAMP_TOKEN: TOKEN }, signal: abort.signal });
     expect(r.code).toBe(130);
     expect(r.stderr).toMatch(/Stopped watching\. Deployment dep_\w+ was NOT cancelled/);
     expect(r.stderr).toContain(`${nd} deployments cancel dep_`);
@@ -536,7 +536,7 @@ describe("--dry-run", () => {
     expect(w.seen.filter((s) => s.method !== "GET").map((s) => `${s.method} ${s.query.get("dryRun")}`)).toEqual(["POST true"]);
     expect(w.uploads).toHaveLength(0);
     expect(w.created).toHaveLength(0);
-    expect(existsSync(join(dir, ".nd"))).toBe(false);
+    expect(existsSync(join(dir, ".camp"))).toBe(false);
   });
 
   it("--verbose adds each left-out path with its rule; text shows the first files and a count", async () => {
@@ -630,8 +630,8 @@ describe("which app", () => {
 
   it("a link to an app that is gone is a not-found that says to delete the link or choose", async () => {
     const w = await world();
-    const dir = site({ "a.js": "1", ".nd/link.json": JSON.stringify({ version: 1, server: "PLACEHOLDER", project: project.id, projectSlug: "my-site", app: "app_gone", appSlug: "old" }) });
-    writeFileSync(join(dir, ".nd", "link.json"), JSON.stringify({ version: 1, server: w.url, project: project.id, projectSlug: "my-site", app: "app_gone", appSlug: "old" }));
+    const dir = site({ "a.js": "1", ".camp/link.json": JSON.stringify({ version: 1, server: "PLACEHOLDER", project: project.id, projectSlug: "my-site", app: "app_gone", appSlug: "old" }) });
+    writeFileSync(join(dir, ".camp", "link.json"), JSON.stringify({ version: 1, server: w.url, project: project.id, projectSlug: "my-site", app: "app_gone", appSlug: "old" }));
     const r = await w.cli(["deploy", dir]);
     expect(r.code).toBe(exitCodes.notFound);
     expect(r.stderr).toMatch(/linked to app app_gone, which no longer exists/);
@@ -641,20 +641,20 @@ describe("which app", () => {
   it("a link made for another server is ignored, and not overwritten", async () => {
     const w = await world({ stream: goodRun, apps: [appOf("Web"), appOf("Api")] });
     const other = JSON.stringify({ version: 1, server: "https://elsewhere.example.test", project: project.id, projectSlug: "my-site", app: "x", appSlug: "x" });
-    const dir = site({ "a.js": "1", ".nd/link.json": other });
+    const dir = site({ "a.js": "1", ".camp/link.json": other });
     const r = await w.cli(["deploy", dir, "--app", "web"]);
     expect(r.code).toBe(0);
     expect(r.stderr).toMatch(/link is for https:\/\/elsewhere\.example\.test, not .*, so it is ignored/);
-    expect(readFileSync(join(dir, ".nd", "link.json"), "utf8")).toBe(other);
+    expect(readFileSync(join(dir, ".camp", "link.json"), "utf8")).toBe(other);
   });
 
   it("a damaged link is warned about, left alone, and --app still works", async () => {
     const w = await world({ stream: goodRun });
-    const dir = site({ "a.js": "1", ".nd/link.json": "{not json" });
+    const dir = site({ "a.js": "1", ".camp/link.json": "{not json" });
     const r = await w.cli(["deploy", dir, "--app", "web"]);
     expect(r.code).toBe(0);
     expect(r.stderr).toMatch(/could not be read, so it is ignored/);
-    expect(readFileSync(join(dir, ".nd", "link.json"), "utf8")).toBe("{not json");
+    expect(readFileSync(join(dir, ".camp", "link.json"), "utf8")).toBe("{not json");
   });
 });
 
@@ -674,7 +674,7 @@ describe("arguments", () => {
   });
 
   it("is not signed in: exit 3 before packing anything", async () => {
-    const r = await runCli(["deploy", site()], { env: { ND_SERVER: "http://127.0.0.1:1" } });
+    const r = await runCli(["deploy", site()], { env: { CAMP_SERVER: "http://127.0.0.1:1" } });
     expect(r.code).toBe(exitCodes.notSignedIn);
   });
 
@@ -688,7 +688,7 @@ describe("arguments", () => {
       expect(r.code, printed).toBe(0);
     }
     const apps = await runCli(["apps", "create", "web", "--json"], {
-      env: { ND_SERVER: w.url, ND_TOKEN: TOKEN, ND_PROJECT: project.slug },
+      env: { CAMP_SERVER: w.url, CAMP_TOKEN: TOKEN, CAMP_PROJECT: project.slug },
     });
     expect(apps.json<{ next: string }>().next).toBe(`${nd} deploy --prod`);
   });
@@ -696,7 +696,7 @@ describe("arguments", () => {
   it("--help says what --prod means today, why .env is left out, the exit codes and the JSON events", async () => {
     const r = await runCli(["deploy", "--help"]);
     expect(r.code).toBe(0);
-    for (const text of ["--prod", "Only production exists today", "leaked secret", "secrets management arrive", ".ndignore", "--no-wait", "--timeout", "--create", "--dry-run", "NOT cancelled", `"event":"deployed"`, "Exit codes", "10  timed out", "no --message"]) {
+    for (const text of ["--prod", "Only production exists today", "leaked secret", "secrets management arrive", ".campignore", "--no-wait", "--timeout", "--create", "--dry-run", "NOT cancelled", `"event":"deployed"`, "Exit codes", "10  timed out", "no --message"]) {
       expect(r.stdout, text).toContain(text);
     }
   });

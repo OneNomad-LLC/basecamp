@@ -123,7 +123,7 @@ describe.skipIf(!hasDocker)("the builder's network", () => {
     const open = (label: string, host: string, port: number) =>
       `if timeout 5 bash -c "exec 3<>/dev/tcp/${host}/${port}" 2>/dev/null; then echo "PROBE ${label} open"; else echo "PROBE ${label} closed"; fi`;
     const probes = [open("metadata", "169.254.169.254", 80), open("host", gateway, hostPort), open("server", serverIp, 3000), open("registry", "registry.npmjs.org", 443)].join("; ");
-    process.env.ND_BUILDER_NETWORK = net;
+    process.env.CAMP_BUILDER_NETWORK = net;
     try {
       const lines: string[] = [];
       await runRailpack({ contextDir: fixture, tag, owner, limits: { cpus: 2, memoryBytes: 2 * 1024 ** 3 }, commands: { build: probes }, onOutput: (l) => lines.push(l) });
@@ -133,7 +133,7 @@ describe.skipIf(!hasDocker)("the builder's network", () => {
       expect(log).toMatch(/PROBE server closed/);
       expect(log).toMatch(/PROBE registry open/);
     } finally {
-      delete process.env.ND_BUILDER_NETWORK;
+      delete process.env.CAMP_BUILDER_NETWORK;
     }
   }, 300_000);
 });

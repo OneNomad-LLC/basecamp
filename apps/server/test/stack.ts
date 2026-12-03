@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import http from "node:http";
 import https from "node:https";
 
-// Helpers for tests that install a whole Nomad Deploy stack on this machine's Docker daemon: names with a random
+// Helpers for tests that install a whole Nomad Basecamp stack on this machine's Docker daemon: names with a random
 // prefix, the installer run either inside an Ubuntu container (the Windows and macOS development machines, where
 // the host has no Linux and no systemd) or directly on the host (a Linux CI runner), and plain HTTP to Caddy's
 // published port with a chosen Host header. Used by e2e/core-loop.test.ts.
@@ -33,7 +33,7 @@ export interface Stack {
   httpsPort: number;
   adminNet: string;
   names: { server: string; postgres: string; caddy: string; apps: string; client: string };
-  /** Runs install.sh from `root` the way the guide runs it, plus the test-only overrides. `extra` is the guide's flags; `env` more settings for this run (ND_TLS_ISSUER, ND_INSTALL_HOSTS). */
+  /** Runs install.sh from `root` the way the guide runs it, plus the test-only overrides. `extra` is the guide's flags; `env` more settings for this run (CAMP_TLS_ISSUER, CAMP_INSTALL_HOSTS). */
   install(extra: string[], env?: Record<string, string>): { code: number | null; stderr: string; json: Record<string, unknown> };
   prepare(): void;
   /** Removes the three containers, the networks, the volumes and the install directory of this stack, nothing else. */
@@ -47,16 +47,16 @@ export function newStack(root: string, onHost: boolean): Stack {
   const adminNet = `10.${200 + Math.floor(Math.random() * 50)}.${Math.floor(Math.random() * 250)}`;
   const names = { server: `${id}-server`, postgres: `${id}-postgres`, caddy: `${id}-caddy`, apps: `${id}-apps`, client: `${id}-client` };
   const overrides = {
-    ND_INSTALL_NAME: id, ND_INSTALL_DIR: `${hostDir}/opt`, ND_INSTALL_HTTP_PORT: String(httpPort), ND_INSTALL_HTTPS_PORT: String(httpPort + 1),
-    ND_INSTALL_ADMIN_NET: adminNet,
+    CAMP_INSTALL_NAME: id, CAMP_INSTALL_DIR: `${hostDir}/opt`, CAMP_INSTALL_HTTP_PORT: String(httpPort), CAMP_INSTALL_HTTPS_PORT: String(httpPort + 1),
+    CAMP_INSTALL_ADMIN_NET: adminNet,
     // The installed server clears unused image layers on the whole daemon when it starts; where the daemon is shared with
     // other test runs that breaks their builds (B19). The compose file passes this to the server (install/compose.yml:
-    // `ND_PRUNE_IMAGE_LAYERS: ${ND_PRUNE_IMAGE_LAYERS:-true}`); a server whose compose file lacks the line ignores it.
-    ND_PRUNE_IMAGE_LAYERS: "false",
+    // `CAMP_PRUNE_IMAGE_LAYERS: ${CAMP_PRUNE_IMAGE_LAYERS:-true}`); a server whose compose file lacks the line ignores it.
+    CAMP_PRUNE_IMAGE_LAYERS: "false",
     // The installer runs inside a container here, where it cannot load an AppArmor profile or add host firewall rules (task 1.52).
-    ND_INSTALL_BUILDER_HOST_RULES: "skip",
-    // On a CI runner nd-admin goes under the stack's own directory, so it is removed with it; in the installer container it goes to /usr/local/bin there.
-    ...(onHost ? { ND_INSTALL_BIN: `${hostDir}/bin` } : {}),
+    CAMP_INSTALL_BUILDER_HOST_RULES: "skip",
+    // On a CI runner camp-admin goes under the stack's own directory, so it is removed with it; in the installer container it goes to /usr/local/bin there.
+    ...(onHost ? { CAMP_INSTALL_BIN: `${hostDir}/bin` } : {}),
   };
   return {
     id, hostDir, httpPort, httpsPort: httpPort + 1, adminNet, names,
@@ -129,7 +129,7 @@ export function viaHttps(port: number, host: string, path: string, ca: string, o
   });
 }
 
-/** A local address that forwards everything to Caddy's published port with the public address as Host. It lets the real `nd` (which cannot set a Host header) talk to the installed server. Streams, so build logs arrive live. */
+/** A local address that forwards everything to Caddy's published port with the public address as Host. It lets the real `camp` (which cannot set a Host header) talk to the installed server. Streams, so build logs arrive live. */
 export async function startForwarder(port: number, host: string): Promise<{ url: string; close: () => void }> {
   const server = http.createServer((req, res) => {
     const up = http.request({ host: "127.0.0.1", port, path: req.url, method: req.method, headers: { ...req.headers, host }, agent: false }, (r) => {

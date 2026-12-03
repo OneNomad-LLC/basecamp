@@ -4,14 +4,14 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { brand } from "@nomad-deploy/schema/brand";
+import { brand } from "@onenomad/schema/brand";
 import { envNames } from "../src/config.ts";
 
 // Proves the published shape works: build, pack the three packages, install the tarballs into an empty project
 // OUTSIDE the repository (so no parent node_modules or workspace link can rescue a broken package) and run the
-// installed command with plain node. Opt in with ND_PACKAGING_TEST=1: it builds, runs `pnpm pack` and
+// installed command with plain node. Opt in with CAMP_PACKAGING_TEST=1: it builds, runs `pnpm pack` and
 // `npm install`, and fetches commander, zod and the other registry dependencies, so it needs the network.
-const enabled = Boolean(process.env["ND_PACKAGING_TEST"]);
+const enabled = Boolean(process.env["CAMP_PACKAGING_TEST"]);
 
 const repo = fileURLToPath(new URL("../../../", import.meta.url));
 const packages = ["schema", "sdk", "cli"] as const;
@@ -22,7 +22,7 @@ describe.skipIf(!enabled)("the packed packages", () => {
   const tarballs = join(root, "tarballs");
   const consumer = join(root, "consumer");
   const tar = {} as Record<(typeof packages)[number], string>;
-  const installedBin = join(consumer, "node_modules", ...brand.npmScope.split("/"), "cli", "bin", "nd.js");
+  const installedBin = join(consumer, "node_modules", ...brand.npmScope.split("/"), "cli", "bin", "camp.js");
   // A clean environment: no saved logins and no server, whatever the machine running the test has.
   const env = { ...process.env, [envNames.configDir]: join(root, "config"), [envNames.server]: "", [envNames.token]: "" };
   const nd = (...args: string[]) => execFileSync(process.execPath, [installedBin, ...args], { cwd: consumer, env, encoding: "utf8" });
@@ -59,7 +59,7 @@ describe.skipIf(!enabled)("the packed packages", () => {
       }
       expect(entries(tar[p])).toEqual(expect.arrayContaining(["package/LICENSE", "package/README.md", "package/package.json"]));
     }
-    expect(entries(tar.cli)).toContain("package/bin/nd.js");
+    expect(entries(tar.cli)).toContain("package/bin/camp.js");
   });
 
   it("carries the MIT licence text and says so in the manifest", () => {
@@ -75,7 +75,7 @@ describe.skipIf(!enabled)("the packed packages", () => {
       expect(m["exports"]).toEqual({ "./*": { types: "./dist/*.d.ts", default: "./dist/*.js" } });
       for (const range of Object.values((m["dependencies"] ?? {}) as Record<string, string>)) expect(range).not.toMatch(/^workspace:/);
     }
-    expect(packedManifest(tar.cli)["bin"]).toEqual({ [brand.cliCommand]: "./bin/nd.js" });
+    expect(packedManifest(tar.cli)["bin"]).toEqual({ [brand.cliCommand]: "./bin/camp.js" });
   });
 
   it("starts, and reports the version in the installed package's manifest", () => {
@@ -89,7 +89,7 @@ describe.skipIf(!enabled)("the packed packages", () => {
   });
 
   it("lists in --help every command the sources have", () => {
-    const fromSources = execFileSync(process.execPath, [join(repo, "packages", "cli", "bin", "nd.js"), "--help"], { env, encoding: "utf8" });
+    const fromSources = execFileSync(process.execPath, [join(repo, "packages", "cli", "bin", "camp.js"), "--help"], { env, encoding: "utf8" });
     const expected = commandNames(fromSources);
     expect(expected).toEqual(expect.arrayContaining(["login", "version"]));
     const installed = nd("--help");

@@ -1,9 +1,9 @@
 import { and, eq } from "drizzle-orm";
-import type { ForbiddenReason } from "@nomad-deploy/schema/error-details";
-import { ApiException, apiError, type ApiError } from "@nomad-deploy/schema/errors";
-import type { ProjectRole } from "@nomad-deploy/schema/entities/project-role";
-import type { TokenScope } from "@nomad-deploy/schema/entities/token";
-import { routes, type AnyRoute, type OperationId } from "@nomad-deploy/schema/routes/registry";
+import type { ForbiddenReason } from "@onenomad/schema/error-details";
+import { ApiException, apiError, type ApiError } from "@onenomad/schema/errors";
+import type { ProjectRole } from "@onenomad/schema/entities/project-role";
+import type { TokenScope } from "@onenomad/schema/entities/token";
+import { routes, type AnyRoute, type OperationId } from "@onenomad/schema/routes/registry";
 import type { DbOrTx } from "../db/client.ts";
 import { projectMember } from "../db/schema.ts";
 import type { SessionWithUser } from "./sessions.ts";

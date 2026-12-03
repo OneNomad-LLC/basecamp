@@ -1,8 +1,8 @@
 import { Validator } from "@seriousme/openapi-schema-validator";
 import { describe, expect, it } from "vitest";
-import { sessionCookieName } from "@nomad-deploy/schema/brand";
-import { generateOpenApi } from "@nomad-deploy/schema/openapi";
-import { routeList } from "@nomad-deploy/schema/routes/registry";
+import { sessionCookieName } from "@onenomad/schema/brand";
+import { generateOpenApi } from "@onenomad/schema/openapi";
+import { routeList } from "@onenomad/schema/routes/registry";
 
 // C6: what a third party needs to generate a working client from the document.
 
@@ -30,7 +30,7 @@ describe("the document", () => {
   });
 
   it("names the session cookie as the server sets it, from one constant", () => {
-    expect(sessionCookieName).toBe("nd_session");
+    expect(sessionCookieName).toBe("camp_session");
     expect(doc.components.securitySchemes.sessionCookie).toMatchObject({ type: "apiKey", in: "cookie", name: sessionCookieName });
   });
 

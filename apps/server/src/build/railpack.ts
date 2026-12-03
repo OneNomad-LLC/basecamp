@@ -79,7 +79,7 @@ export const BUILDER_PIDS_LIMIT = 4096;
  * What the builder container is allowed (task 1.52; the reasoning is in docs/builder-confinement.md).
  *  - seccomp: Docker's default profile plus the few calls rootless BuildKit needs (builder-seccomp.json). Not "unconfined".
  *  - AppArmor: the installer loads a profile for the builder (install/builder.apparmor) and names it in
- *    ND_BUILDER_APPARMOR. Unset (a host without AppArmor, a developer machine): Docker's own default applies.
+ *    CAMP_BUILDER_APPARMOR. Unset (a host without AppArmor, a developer machine): Docker's own default applies.
  *  - network: its own bridge, so a build step cannot reach the platform's containers (database, this server, Caddy's
  *    admin address). The installer also adds firewall rules for that bridge that block the cloud metadata address and
  *    the host's own ports (install/install.sh, "builder firewall"); no Docker network option does either.
@@ -112,8 +112,8 @@ export function builderSeccomp(): Promise<string> {
 export async function builderConfinement(): Promise<BuilderConfinement> {
   return {
     seccomp: await builderSeccomp(),
-    network: process.env.ND_BUILDER_NETWORK || DEFAULT_BUILDER_NETWORK,
-    apparmor: process.env.ND_BUILDER_APPARMOR || undefined,
+    network: process.env.CAMP_BUILDER_NETWORK || DEFAULT_BUILDER_NETWORK,
+    apparmor: process.env.CAMP_BUILDER_APPARMOR || undefined,
   };
 }
 

@@ -1,8 +1,8 @@
 import { and, count, desc, eq, like } from "drizzle-orm";
-import { ApiException, apiError } from "@nomad-deploy/schema/errors";
-import { idPrefixes, newId, type Id } from "@nomad-deploy/schema/ids";
-import { buildSettingsSchema, type UpdateAppInput } from "@nomad-deploy/schema/entities/app";
-import { routes } from "@nomad-deploy/schema/routes/registry";
+import { ApiException, apiError } from "@onenomad/schema/errors";
+import { idPrefixes, newId, type Id } from "@onenomad/schema/ids";
+import { buildSettingsSchema, type UpdateAppInput } from "@onenomad/schema/entities/app";
+import { routes } from "@onenomad/schema/routes/registry";
 import { routeAuditAction, recordAudit } from "../audit.ts";
 import type { Db } from "../db/client.ts";
 import { app, deployment, environment, server } from "../db/schema.ts";

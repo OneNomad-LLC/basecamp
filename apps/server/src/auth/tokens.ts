@@ -1,10 +1,10 @@
 import { randomBytes } from "node:crypto";
 import { and, desc, eq, gt, isNull, lt, or, sql } from "drizzle-orm";
-import { brand } from "@nomad-deploy/schema/brand";
-import { ApiException, apiError } from "@nomad-deploy/schema/errors";
-import { defaultTokenScopes, tokenScopes } from "@nomad-deploy/schema/entities/token";
-import type { Token, TokenScope } from "@nomad-deploy/schema/entities/token";
-import { idPrefixes, newId } from "@nomad-deploy/schema/ids";
+import { brand } from "@onenomad/schema/brand";
+import { ApiException, apiError } from "@onenomad/schema/errors";
+import { defaultTokenScopes, tokenScopes } from "@onenomad/schema/entities/token";
+import type { Token, TokenScope } from "@onenomad/schema/entities/token";
+import { idPrefixes, newId } from "@onenomad/schema/ids";
 import type { DbOrTx } from "../db/client.ts";
 import { hashSecret } from "./hash.ts";
 import { token, user } from "../db/schema.ts";
@@ -72,6 +72,7 @@ export async function createToken(db: DbOrTx, input: CreateTokenParams): Promise
 }
 
 /** Null for any unknown, revoked or expired token. Refreshes last-used at most once a minute. */
+// shortcut: tokens are found by hash alone, so an old `ndt_` token (made before the rename to `camp_`) still works; no prefix is checked. Add a prefix check only with that case kept.
 export async function verifyToken(db: DbOrTx, raw: string): Promise<TokenPrincipal | null> {
   const now = new Date();
   const [row] = await db.select({ t: token, isOwner: user.isOwner }).from(token)

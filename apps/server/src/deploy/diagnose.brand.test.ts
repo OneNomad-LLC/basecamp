@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 // A renamed product changes brand.ts alone: with another CLI name, no result may still say "nd".
-vi.mock("@nomad-deploy/schema/brand", () => ({ brand: { cliCommand: "zzcli" }, redeployCommand: "zzcli deploy --prod" })); // brand.ts exports both, so a rename changes that file alone
+vi.mock("@onenomad/schema/brand", () => ({ brand: { cliCommand: "zzcli" }, redeployCommand: "zzcli deploy --prod" })); // brand.ts exports both, so a rename changes that file alone
 
 const { diagnose } = await import("./diagnose.ts");
 

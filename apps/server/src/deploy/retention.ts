@@ -1,6 +1,6 @@
 import { and, eq, inArray, isNotNull } from "drizzle-orm";
 import { deleteUpload } from "../build/upload.ts";
-import type { StoredStep } from "@nomad-deploy/schema/entities/deployment";
+import type { StoredStep } from "@onenomad/schema/entities/deployment";
 import type { Db, DbOrTx } from "../db/client.ts";
 import { deployment, environment } from "../db/schema.ts";
 import { expireLog } from "../logs/store.ts";

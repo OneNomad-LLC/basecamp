@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { Readable } from "node:stream";
 import { afterEach, describe, expect, it } from "vitest";
-import { idPrefixes, newId } from "@nomad-deploy/schema/ids";
+import { idPrefixes, newId } from "@onenomad/schema/ids";
 import { defaultUnpackLimits, extractUpload } from "../../../apps/server/src/build/upload.ts";
 import { createConfigStore } from "../src/config.ts";
 import { assertFits, packLimits, planPack, writeArchive, type PackPlan } from "../src/pack.ts";
@@ -95,12 +95,12 @@ describe("what is sent", () => {
 describe("what is always left out", () => {
   it("leaves out .git, node_modules and the tool's own folder at any depth, each with its rule", async () => {
     const root = folder({
-      "keep.txt": "k", ".git/config": "c", "node_modules/x/index.js": "i", ".nd/link.json": "{}",
-      "pkg/node_modules/y.js": "y", "pkg/.git": "gitdir: elsewhere", "pkg/ok.js": "ok", "pkg/.nd/link.json": "{}",
+      "keep.txt": "k", ".git/config": "c", "node_modules/x/index.js": "i", ".camp/link.json": "{}",
+      "pkg/node_modules/y.js": "y", "pkg/.git": "gitdir: elsewhere", "pkg/ok.js": "ok", "pkg/.camp/link.json": "{}",
     });
     const plan = await planPack(root);
     expect(paths(plan)).toEqual(["keep.txt", "pkg/ok.js"]);
-    expect(Object.keys(leftOut(plan)).sort()).toEqual([".git", ".nd", "node_modules", "pkg/.git", "pkg/.nd", "pkg/node_modules"]);
+    expect(Object.keys(leftOut(plan)).sort()).toEqual([".camp", ".git", "node_modules", "pkg/.camp", "pkg/.git", "pkg/node_modules"]);
     expect(leftOut(plan)[".git"]).toMatch(/built in/);
   });
 
@@ -227,16 +227,16 @@ describe("ignore files", () => {
     expect(paths(await planPack(root))).toEqual([".gitignore", "keep.txt", "x.js"]);
   });
 
-  it("reads .ndignore too, and it overrides .gitignore in the same folder", async () => {
+  it("reads .campignore too, and it overrides .gitignore in the same folder", async () => {
     const root = folder({
-      ".gitignore": "dist/\n*.map\n", ".ndignore": "!dist/\nlarge-assets/\n",
+      ".gitignore": "dist/\n*.map\n", ".campignore": "!dist/\nlarge-assets/\n",
       "dist/app.js": "built, needed on the server", "dist/app.js.map": "map", "large-assets/a.bin": "b", "src/x.js": "x",
     });
     const plan = await planPack(root);
-    expect(paths(plan)).toEqual([".gitignore", ".ndignore", "dist/app.js", "src/x.js"]);
-    expect(leftOut(plan)["large-assets"]).toBe(".ndignore: large-assets/");
+    expect(paths(plan)).toEqual([".campignore", ".gitignore", "dist/app.js", "src/x.js"]);
+    expect(leftOut(plan)["large-assets"]).toBe(".campignore: large-assets/");
     expect(leftOut(plan)["dist/app.js.map"]).toBe(".gitignore: *.map");
-    expect(plan.ignoreFilesRead).toEqual([".gitignore", ".ndignore"]);
+    expect(plan.ignoreFilesRead).toEqual([".gitignore", ".campignore"]);
   });
 });
 
@@ -250,8 +250,8 @@ describe("where the packer differs from git, each verified (C21)", () => {
   });
 
   it("a UTF-8 byte-order mark at the start of an ignore file does not break its first pattern (git skips it)", async () => {
-    const root = folder({ ".gitignore": "\uFEFFdist/\nnotes.txt\n", ".ndignore": "\uFEFFextra.txt\n", "dist/a.js": "a", "notes.txt": "n", "extra.txt": "e", "keep.js": "k" });
-    expect(paths(await planPack(root))).toEqual([".gitignore", ".ndignore", "keep.js"]);
+    const root = folder({ ".gitignore": "\uFEFFdist/\nnotes.txt\n", ".campignore": "\uFEFFextra.txt\n", "dist/a.js": "a", "notes.txt": "n", "extra.txt": "e", "keep.js": "k" });
+    expect(paths(await planPack(root))).toEqual([".campignore", ".gitignore", "keep.js"]);
   });
 
   describe("ignore files in the folders above, when the folder is inside a repository", () => {

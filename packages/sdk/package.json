@@ -1,5 +1,5 @@
 {
-  "name": "@nomad-deploy/sdk",
+  "name": "@onenomad/sdk",
   "version": "0.0.0",
   "private": true,
   "license": "MIT",
@@ -17,7 +17,7 @@
     "build": "node -e \"fs.rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.build.json"
   },
   "dependencies": {
-    "@nomad-deploy/schema": "workspace:*",
+    "@onenomad/schema": "workspace:*",
     "zod": "4.6.7"
   }
 }

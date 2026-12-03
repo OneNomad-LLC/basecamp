@@ -1,14 +1,14 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import type { ProjectRole } from "@nomad-deploy/schema/entities/project-role";
-import { projectSchema } from "@nomad-deploy/schema/entities/project";
-import { dryRunPlanSchema, pageOf } from "@nomad-deploy/schema/routes/define";
-import { routes } from "@nomad-deploy/schema/routes/registry";
+import type { ProjectRole } from "@onenomad/schema/entities/project-role";
+import { projectSchema } from "@onenomad/schema/entities/project";
+import { dryRunPlanSchema, pageOf } from "@onenomad/schema/routes/define";
+import { routes } from "@onenomad/schema/routes/registry";
 import { app, auditEvent, deployment, environment, project, projectMember } from "../src/db/schema.ts";
 import { seedOrganisation, seedProject, seedServer } from "./db.ts";
 import { withTestApp, type Credentials, type SignedIn } from "./app.ts";
 import { seedDeployable, seedDeployment } from "./deploy-seed.ts";
 import { eq } from "drizzle-orm";
-import { idPrefixes, newId } from "@nomad-deploy/schema/ids";
+import { idPrefixes, newId } from "@onenomad/schema/ids";
 
 const t = withTestApp();
 const page = pageOf(projectSchema);

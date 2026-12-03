@@ -1,6 +1,6 @@
 import { afterAll, afterEach, describe, expect, it } from "vitest";
-import { brand } from "@nomad-deploy/schema/brand";
-import { idPrefixes, newId } from "@nomad-deploy/schema/ids";
+import { brand } from "@onenomad/schema/brand";
+import { idPrefixes, newId } from "@onenomad/schema/ids";
 import { cleanTempDirs, runCli, sendJson, startFakeServer } from "../src/testing.ts";
 
 // C2, from the CLI's side: a failure whose log tail was withheld (`logsHidden`) is not shown as "no lines".
@@ -21,7 +21,7 @@ const deployment = (failure: Record<string, unknown>) => ({
 async function show(failure: Record<string, unknown>) {
   const s = await startFakeServer((_req, res) => sendJson(res, 200, deployment(failure)));
   closers.push(s.close);
-  return runCli(["deployments", "get", id], { env: { ND_SERVER: s.url, ND_TOKEN: `${brand.tokenPrefix}logaccesstesttokenxxxxxxxxxx1` } });
+  return runCli(["deployments", "get", id], { env: { CAMP_SERVER: s.url, CAMP_TOKEN: `${brand.tokenPrefix}logaccesstesttokenxxxxxxxxxx1` } });
 }
 
 describe("deployments get on a failure", () => {

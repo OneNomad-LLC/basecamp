@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { deploymentStatuses, type Deployment, type DeploymentStatus } from "@nomad-deploy/schema/entities/deployment";
+import { deploymentStatuses, type Deployment, type DeploymentStatus } from "@onenomad/schema/entities/deployment";
 import { api, problemOf, type Problem } from "../api.ts";
 import { statusLabel } from "../format.ts";
 import { navigate, useLocation } from "../router.tsx";

@@ -1,4 +1,4 @@
-import { deploymentStatuses, type Deployment } from "@nomad-deploy/schema/entities/deployment";
+import { deploymentStatuses, type Deployment } from "@onenomad/schema/entities/deployment";
 import type { Command } from "commander";
 import { brief, cancelIt, followToOutcome, showState } from "../deploy-outcome.ts";
 import { actorLabel, ago, deploymentIdArg, describeDeployment, kindLabel } from "../deployment-view.ts";
@@ -10,7 +10,7 @@ import { resolveProject } from "../resolve.ts";
 import { resolveAppOrOnly } from "../target-app.ts";
 import { parseDuration } from "./deploy.ts";
 
-const projectNote = "The project comes from --project, then ND_PROJECT; with neither, the only project you can see is used. With no app named, the only app in the project is used.";
+const projectNote = "The project comes from --project, then CAMP_PROJECT; with neither, the only project you can see is used. With no app named, the only app in the project is used.";
 
 export default function register(program: Command, ctx: Context): void {
   const deployments = program.command("deployments").description("List deployments, show one (with why it failed), build one again, or cancel one that is still running");

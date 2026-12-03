@@ -16,7 +16,7 @@ async function run(argv: string[], env: Record<string, string | undefined> = {})
   let err = "";
   const code = await runAdmin(argv, {
     stdout: (s) => { out += s; }, stderr: (s) => { err += s; },
-    env: { ND_DATABASE_URL: t.url, ND_DATA_DIR: "/tmp/nd", ND_PUBLIC_BASE_URL: `${BASE}/`, ...env },
+    env: { CAMP_DATABASE_URL: t.url, CAMP_DATA_DIR: "/tmp/nd", CAMP_PUBLIC_BASE_URL: `${BASE}/`, ...env },
   });
   return { code, out, err };
 }
@@ -87,7 +87,7 @@ describe("token create", () => {
   it("prints the secret on stdout once in human mode", async () => {
     await ownerExists();
     const r = await run(["token", "create", "--name", "agent"]);
-    expect(r.out.match(/ndt_/g)).toHaveLength(1);
+    expect(r.out.match(/camp_/g)).toHaveLength(1);
     expect(r.err).toBe("");
   });
 
@@ -141,13 +141,13 @@ describe("status, help and errors", () => {
   });
 
   it("missing environment is a usage error", async () => {
-    const r = await run(["status", "--json"], { ND_PUBLIC_BASE_URL: undefined });
+    const r = await run(["status", "--json"], { CAMP_PUBLIC_BASE_URL: undefined });
     expect(r.code).toBe(exitCodes.usage);
-    expect(one(r.err).error.message).toContain("ND_PUBLIC_BASE_URL");
+    expect(one(r.err).error.message).toContain("CAMP_PUBLIC_BASE_URL");
   });
 
   it("an unreachable database exits 4", async () => {
-    const env = { ND_DATABASE_URL: "postgres://u:p@127.0.0.1:1/none" };
+    const env = { CAMP_DATABASE_URL: "postgres://u:p@127.0.0.1:1/none" };
     const r = await run(["setup-link", "--json"], env);
     expect(r.code).toBe(exitCodes.databaseUnreachable);
     expect(one(r.err).error.message).toContain("database");

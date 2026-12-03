@@ -1,8 +1,8 @@
-import { deploymentStatuses, type Deployment } from "@nomad-deploy/schema/entities/deployment";
-import { isKnown } from "@nomad-deploy/schema/open-enum";
-import type { LogLine } from "@nomad-deploy/schema/routes/logs";
-import type { Client } from "@nomad-deploy/sdk/client";
-import { isNomadStreamClosedError } from "@nomad-deploy/sdk/errors";
+import { deploymentStatuses, type Deployment } from "@onenomad/schema/entities/deployment";
+import { isKnown } from "@onenomad/schema/open-enum";
+import type { LogLine } from "@onenomad/schema/routes/logs";
+import type { Client } from "@onenomad/sdk/client";
+import { isNomadStreamClosedError } from "@onenomad/sdk/errors";
 import { accessLost, isTransient } from "./errors.ts";
 import { sleep } from "./sleep.ts";
 import { createLogDedupe } from "./log-stream.ts";

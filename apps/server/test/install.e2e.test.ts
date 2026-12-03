@@ -13,7 +13,7 @@ import { slowDescribe } from "./slow.ts";
 // a random prefix, and everything is removed afterwards). It builds the server image and the builder image
 // and pulls Postgres and Caddy: a couple of minutes the first time. Not in the default run (one switch for every
 // slow test, see test/slow.ts):
-//   ND_SLOW_TESTS=1 pnpm exec vitest run apps/server/test/install.e2e.test.ts
+//   CAMP_SLOW_TESTS=1 pnpm exec vitest run apps/server/test/install.e2e.test.ts
 // The install and data directories are host (Docker VM) paths mounted at the same path in the container, so
 // the daemon and the script agree on them.
 //
@@ -48,12 +48,12 @@ const docker = (args: string[], input?: string) => spawnSync("docker", args, { e
 function install(extra: string[], net = adminNet, build = true) {
   const r = docker([
     "run", "--rm", "-v", "/var/run/docker.sock:/var/run/docker.sock", "-v", `${root}:/src:ro`, "-v", `${hostDir}:${hostDir}`,
-    "-e", `ND_INSTALL_NAME=${id}`, "-e", `ND_INSTALL_DIR=${hostDir}/opt`, "-e", `ND_INSTALL_HTTP_PORT=${httpPort}`,
-    "-e", `ND_INSTALL_HTTPS_PORT=${Number(httpPort) + 1}`, "-e", `ND_INSTALL_ADMIN_NET=${net}`,
+    "-e", `CAMP_INSTALL_NAME=${id}`, "-e", `CAMP_INSTALL_DIR=${hostDir}/opt`, "-e", `CAMP_INSTALL_HTTP_PORT=${httpPort}`,
+    "-e", `CAMP_INSTALL_HTTPS_PORT=${Number(httpPort) + 1}`, "-e", `CAMP_INSTALL_ADMIN_NET=${net}`,
     // The installed server would clear unused image layers on the whole daemon at each start, breaking builds of other tests (B19).
-    "-e", "ND_PRUNE_IMAGE_LAYERS=false",
+    "-e", "CAMP_PRUNE_IMAGE_LAYERS=false",
     // The script runs in a container here, so iptables rules would land in the container, not on the host. The rules are tested in builder-confinement.test.ts.
-    "-e", "ND_INSTALL_BUILDER_HOST_RULES=skip",
+    "-e", "CAMP_INSTALL_BUILDER_HOST_RULES=skip",
     testImage, "sh", "/src/install/install.sh", "--json", ...(build ? ["--build-from", "/src"] : []), "--data-dir", `${hostDir}/data`, ...extra,
   ]);
   return { code: r.status, err: r.stderr, json: JSON.parse(r.stdout.trim().split("\n").at(-1) ?? "{}") as Record<string, unknown> };
@@ -140,10 +140,10 @@ const src = "/app/apps/server/src/";
 const { createDb, closeDb } = await import(src + "db/client.ts");
 const s = await import(src + "db/schema.ts");
 const { enqueueBuild } = await import(src + "build/build.job.ts");
-const { newId, idPrefixes } = await import("@nomad-deploy/schema/ids");
-const { deploymentStepNames } = await import("@nomad-deploy/schema/entities/deployment");
+const { newId, idPrefixes } = await import("@onenomad/schema/ids");
+const { deploymentStepNames } = await import("@onenomad/schema/entities/deployment");
 const { eq } = await import("drizzle-orm");
-const db = createDb(process.env.ND_DATABASE_URL);
+const db = createDb(process.env.CAMP_DATABASE_URL);
 const [a] = await db.select().from(s.app).where(eq(s.app.id, ${JSON.stringify(appId)}));
 const [env] = await db.select().from(s.environment).where(eq(s.environment.appId, a.id));
 const [owner] = await db.select().from(s.user).where(eq(s.user.organisationId, a.organisationId));
@@ -233,7 +233,7 @@ slowDescribe("install.sh, a real install", () => {
     expect(docker(["port", postgres]).stdout.trim()).toBe("");
     const status = docker(["exec", server, "node", "src/admin/cli.ts", "status", "--json"]);
     expect(JSON.parse(status.stdout)).toMatchObject({ ok: true, setupComplete: false });
-    // B19: the installer carried ND_PRUNE_IMAGE_LAYERS through the env file and compose, so the server cleared no layers at start.
+    // B19: the installer carried CAMP_PRUNE_IMAGE_LAYERS through the env file and compose, so the server cleared no layers at start.
     const serverLog = docker(["logs", server]);
     expect(serverLog.stdout + serverLog.stderr).toContain("Not clearing unused image layers");
 
@@ -360,7 +360,7 @@ console.log(r.status);`)).toBe("200");
     upgradeImage = upgraded;
     expect(docker(["build", "-q", "-t", upgraded, "-"], "FROM nomad-server:local\nLABEL nd.test=upgrade\n").status).toBe(0);
     const onVm = (script: string) => docker(["run", "--rm", "-v", "/tmp:/t", "alpine", "sh", "-c", script]).stdout;
-    onVm(`mkdir -p /t/${id}/data/backups; for d in 1 2 3 4 5 6; do echo old > /t/${id}/data/backups/nomad-2020010$d-000000.dump; done; sed -i "s#^ND_IMAGE=.*#ND_IMAGE=${upgraded}#" /t/${id}/opt/.env`);
+    onVm(`mkdir -p /t/${id}/data/backups; for d in 1 2 3 4 5 6; do echo old > /t/${id}/data/backups/nomad-2020010$d-000000.dump; done; sed -i "s#^CAMP_IMAGE=.*#CAMP_IMAGE=${upgraded}#" /t/${id}/opt/.env`);
 
     const r = install([], adminNet, false); // no --build-from: it reuses the image named in the env file
     expect(r.code, r.err.slice(-1500)).toBe(0);
@@ -398,7 +398,7 @@ console.log(r.status);`)).toBe("200");
 /** Where Caddy sends the public address, read from Caddy's admin API from inside the server container (the only place that can). */
 function controlRoute(): string {
   return inServer(`
-const base = process.env.ND_CADDY_ADMIN_URL;
+const base = process.env.CAMP_CADDY_ADMIN_URL;
 const r = await fetch(base + "/id/nd-control", { headers: { origin: new URL(base).origin, connection: "close" } });
 console.log(r.ok ? (await r.json()).handle[0].upstreams[0].dial : "missing");`);
 }

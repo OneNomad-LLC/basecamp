@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ApiException } from "@nomad-deploy/schema/errors";
+import { ApiException } from "@onenomad/schema/errors";
 import { assertPasswordPolicy, hashPassword, verifyPassword } from "./password.ts";
 
 describe("password hashing", () => {

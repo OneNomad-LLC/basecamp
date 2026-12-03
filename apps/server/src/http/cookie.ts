@@ -1,5 +1,5 @@
 import type { FastifyReply } from "fastify";
-import { sessionCookieName } from "@nomad-deploy/schema/brand";
+import { sessionCookieName } from "@onenomad/schema/brand";
 import type { Config } from "./deps.ts";
 
 /** Cookie settings for a public base URL: `Secure` exactly when it is https. */

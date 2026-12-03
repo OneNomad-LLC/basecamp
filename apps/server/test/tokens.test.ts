@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { brand } from "@nomad-deploy/schema/brand";
-import { idPrefixes, newId } from "@nomad-deploy/schema/ids";
-import type { ProjectRole } from "@nomad-deploy/schema/entities/project-role";
-import { tokenCreatedSchema, tokenListItemSchema, tokenSchema } from "@nomad-deploy/schema/entities/token";
-import { dryRunPlanSchema, pageOf } from "@nomad-deploy/schema/routes/define";
-import { routes } from "@nomad-deploy/schema/routes/registry";
+import { brand } from "@onenomad/schema/brand";
+import { idPrefixes, newId } from "@onenomad/schema/ids";
+import type { ProjectRole } from "@onenomad/schema/entities/project-role";
+import { tokenCreatedSchema, tokenListItemSchema, tokenSchema } from "@onenomad/schema/entities/token";
+import { dryRunPlanSchema, pageOf } from "@onenomad/schema/routes/define";
+import { routes } from "@onenomad/schema/routes/registry";
 import { createToken } from "../src/auth/tokens.ts";
 import { auditEvent, projectMember, token } from "../src/db/schema.ts";
 import { seedProject } from "./db.ts";

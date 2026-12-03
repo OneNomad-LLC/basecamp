@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { brand } from "@nomad-deploy/schema/brand";
-import { defaultTokenScopes, elevatedTokenScopes, type TokenCreated, type TokenListItem, type TokenScope } from "@nomad-deploy/schema/entities/token";
+import { brand } from "@onenomad/schema/brand";
+import { defaultTokenScopes, elevatedTokenScopes, type TokenCreated, type TokenListItem, type TokenScope } from "@onenomad/schema/entities/token";
 import { api, problemOf, useLoad, type Problem } from "../api.ts";
 import { ago, scopeLabel } from "../format.ts";
 import { navigate, useLocation } from "../router.tsx";
@@ -174,7 +174,7 @@ export function Tokens() {
           <h2 className="reveal-title" id="reveal-title"><Icon name="circle-check" />Token created</h2>
           <p>Copy <span className="mono">{created.name}</span> now. It is shown once, and only its fingerprint is stored.</p>
           <Cmd text={created.secret} />
-          <p>Give it to your agent as <span className="mono">ND_TOKEN</span> with <span className="mono">ND_SERVER={location.origin}</span>, or run <span className="mono">{brand.cliCommand} login {location.origin} --token-stdin</span> and paste it.</p>
+          <p>Give it to your agent as <span className="mono">CAMP_TOKEN</span> with <span className="mono">CAMP_SERVER={location.origin}</span>, or run <span className="mono">{brand.cliCommand} login {location.origin} --token-stdin</span> and paste it.</p>
         </section>
       )}
 

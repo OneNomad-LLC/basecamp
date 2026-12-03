@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import { beforeEach, expect, it } from "vitest";
-import { routes } from "@nomad-deploy/schema/routes/registry";
+import { routes } from "@onenomad/schema/routes/registry";
 import { project } from "../src/db/schema.ts";
 import { withTestApp } from "./app.ts";
 

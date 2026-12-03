@@ -1,6 +1,6 @@
 import { useState } from "react";
-import type { App } from "@nomad-deploy/schema/entities/app";
-import type { Project } from "@nomad-deploy/schema/entities/project";
+import type { App } from "@onenomad/schema/entities/app";
+import type { Project } from "@onenomad/schema/entities/project";
 import { api, problemOf, type Problem } from "../api.ts";
 import { navigate } from "../router.tsx";
 import { appPath, projectPath } from "../shell.tsx";

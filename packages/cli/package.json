@@ -1,11 +1,11 @@
 {
-  "name": "@nomad-deploy/cli",
+  "name": "@onenomad/cli",
   "version": "0.0.0",
   "private": true,
   "license": "MIT",
   "type": "module",
   "engines": { "node": ">=24" },
-  "bin": { "nd": "./bin/nd.js" },
+  "bin": { "camp": "./bin/camp.js" },
   "exports": {
     "./*": "./src/*.ts"
   },
@@ -18,8 +18,8 @@
     "build": "node -e \"fs.rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.build.json"
   },
   "dependencies": {
-    "@nomad-deploy/schema": "workspace:*",
-    "@nomad-deploy/sdk": "workspace:*",
+    "@onenomad/schema": "workspace:*",
+    "@onenomad/sdk": "workspace:*",
     "commander": "15.1.0",
     "ignore": "7.0.17",
     "open": "11.0.4",

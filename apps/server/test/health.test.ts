@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { routeList } from "@nomad-deploy/schema/routes/registry";
+import { routeList } from "@onenomad/schema/routes/registry";
 import { closeDb, createDb } from "../src/db/client.ts";
 import { createServer, unhandledRoutes } from "../src/http/server.ts";
 import { withTestApp } from "./app.ts";

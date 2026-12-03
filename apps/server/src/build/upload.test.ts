@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { PassThrough, Readable } from "node:stream";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { create } from "tar";
-import { idPrefixes, newId } from "@nomad-deploy/schema/ids";
+import { idPrefixes, newId } from "@onenomad/schema/ids";
 import type { Principal } from "../auth/authorize.ts";
 import { app, sourceUpload } from "../db/schema.ts";
 import { seedOrganisation, seedProject, seedServer, seedUser, withTestDb } from "../../test/db.ts";

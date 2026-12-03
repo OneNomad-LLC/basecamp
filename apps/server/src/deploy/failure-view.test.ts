@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { StoredFailure } from "@nomad-deploy/schema/entities/deployment";
+import type { StoredFailure } from "@onenomad/schema/entities/deployment";
 import { diagnose, LOG_HIDDEN, matchers } from "./diagnose.ts";
 import { failureView } from "./failure-view.ts";
 

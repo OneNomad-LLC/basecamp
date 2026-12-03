@@ -1,5 +1,5 @@
 import { createContext, useContext, type ReactNode } from "react";
-import type { User } from "@nomad-deploy/schema/entities/user";
+import type { User } from "@onenomad/schema/entities/user";
 
 // Who is signed in, and the organisation's name for the sidebar (both from authMe).
 

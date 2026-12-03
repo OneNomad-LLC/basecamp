@@ -6,9 +6,10 @@ import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { eq } from "drizzle-orm";
 import { entries } from "tar";
-import type { ErrorDetailInput, UploadUnsafeReason } from "@nomad-deploy/schema/error-details";
-import { ApiException, apiError } from "@nomad-deploy/schema/errors";
-import { idPrefixes, isId, newId, type Id } from "@nomad-deploy/schema/ids";
+import type { ErrorDetailInput, UploadUnsafeReason } from "@onenomad/schema/error-details";
+import { brand } from "@onenomad/schema/brand";
+import { ApiException, apiError } from "@onenomad/schema/errors";
+import { idPrefixes, isId, newId, type Id } from "@onenomad/schema/ids";
 import { routeAuditAction, recordAudit } from "../audit.ts";
 import type { Principal } from "../auth/authorize.ts";
 import type { Db, DbOrTx } from "../db/client.ts";
@@ -36,7 +37,7 @@ export const defaultUnpackLimits: UnpackLimits = {
 /** `reason` is the stable code (clients branch on it); `sentence` says it to a person. */
 const unsafe = (reason: UploadUnsafeReason, sentence: string, detail: Omit<ErrorDetailInput<"upload_unsafe">, "reason"> = {}) =>
   new ApiException(apiError("upload_unsafe", { reason, ...detail }, {
-    hint: `${sentence}. Pack the folder again with \`nd deploy\` and leave out anything that is not plain files and folders.`,
+    hint: `${sentence}. Pack the folder again with \`${brand.cliCommand} deploy\` and leave out anything that is not plain files and folders.`,
   }));
 
 export const uploadPath = (dataDir: string, uploadId: string): string => {

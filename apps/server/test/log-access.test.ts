@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
-import { deploymentSchema } from "@nomad-deploy/schema/entities/deployment";
-import { routes } from "@nomad-deploy/schema/routes/registry";
+import { deploymentSchema } from "@onenomad/schema/entities/deployment";
+import { routes } from "@onenomad/schema/routes/registry";
 import { deployment, projectMember } from "../src/db/schema.ts";
 import { diagnose } from "../src/deploy/diagnose.ts";
 import { withTestApp, type Credentials } from "./app.ts";

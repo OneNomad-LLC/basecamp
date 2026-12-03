@@ -1,8 +1,8 @@
 import { fileURLToPath } from "node:url";
 import { beforeEach, describe, expect, it } from "vitest";
 import { z } from "zod";
-import { idPrefixes, newId } from "@nomad-deploy/schema/ids";
-import { routes } from "@nomad-deploy/schema/routes/registry";
+import { idPrefixes, newId } from "@onenomad/schema/ids";
+import { routes } from "@onenomad/schema/routes/registry";
 import { mapError } from "../src/http/errors.ts";
 import { createServer } from "../src/http/server.ts";
 import { seedProject } from "./db.ts";
@@ -132,10 +132,10 @@ describe("who is calling", () => {
 
   it("treats an invalid credential as none, and does not fall back to the cookie behind a bad token", async () => {
     const owner = await t.signedInOwner();
-    expect((await me({ cookie: "nd_session=garbage" })).statusCode).toBe(401);
-    expect((await me({ authorization: "Bearer ndt_garbage" })).statusCode).toBe(401);
+    expect((await me({ cookie: "camp_session=garbage" })).statusCode).toBe(401);
+    expect((await me({ authorization: "Bearer camp_garbage" })).statusCode).toBe(401);
     expect((await me({ authorization: "Bearer something-else" })).statusCode).toBe(401);
-    expect((await me({ ...owner.headers, authorization: "Bearer ndt_garbage" })).statusCode).toBe(401);
+    expect((await me({ ...owner.headers, authorization: "Bearer camp_garbage" })).statusCode).toBe(401);
     // A13: a Bearer header without our token prefix is still the caller's credential, so the cookie does not rescue it either.
     expect((await me({ ...owner.headers, authorization: "Bearer something-else" })).statusCode).toBe(401);
   });

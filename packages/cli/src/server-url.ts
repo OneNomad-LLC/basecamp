@@ -1,5 +1,5 @@
 import { isIP } from "node:net";
-import { brand } from "@nomad-deploy/schema/brand";
+import { brand } from "@onenomad/schema/brand";
 import { normalizeServerUrl } from "./config.ts";
 import { usageError } from "./errors.ts";
 

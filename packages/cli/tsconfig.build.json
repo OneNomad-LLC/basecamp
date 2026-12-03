@@ -3,8 +3,8 @@
   // The sibling packages are read from their build output, so they must be built first (`pnpm build` does that).
   "compilerOptions": {
     "paths": {
-      "@nomad-deploy/schema/*": ["../schema/dist/*"],
-      "@nomad-deploy/sdk/*": ["../sdk/dist/*"]
+      "@onenomad/schema/*": ["../schema/dist/*"],
+      "@onenomad/sdk/*": ["../sdk/dist/*"]
     }
   }
 }

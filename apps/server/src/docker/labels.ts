@@ -4,11 +4,11 @@ export const LABEL_MANAGED = "dev.nomad-deploy.managed";
 export const LABEL_APP = "dev.nomad-deploy.app";
 export const LABEL_DEPLOYMENT = "dev.nomad-deploy.deployment";
 export const LABEL_PORT = "dev.nomad-deploy.port";
-/** Set only while the test suite runs (ND_TEST_RUN holds the suite process's id), so a later run can sweep what an interrupted one left behind. */
+/** Set only while the test suite runs (CAMP_TEST_RUN holds the suite process's id), so a later run can sweep what an interrupted one left behind. */
 export const LABEL_TEST_RUN = "dev.nomad-deploy.test-run";
 
 export function testRunLabels(env: NodeJS.ProcessEnv = process.env): Record<string, string> {
-  return env.ND_TEST_RUN ? { [LABEL_TEST_RUN]: env.ND_TEST_RUN } : {};
+  return env.CAMP_TEST_RUN ? { [LABEL_TEST_RUN]: env.CAMP_TEST_RUN } : {};
 }
 
 /** Which app (and optionally which deployment) a Docker object belongs to. */

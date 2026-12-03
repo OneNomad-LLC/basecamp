@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm";
-import { routes } from "@nomad-deploy/schema/routes/registry";
+import { routes } from "@onenomad/schema/routes/registry";
 import { loadActorLabels } from "../auth/actors.ts";
 import { canReadLogs } from "../auth/authorize.ts";
 import { app } from "../db/schema.ts";

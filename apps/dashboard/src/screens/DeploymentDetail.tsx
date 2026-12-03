@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import type { Deployment } from "@nomad-deploy/schema/entities/deployment";
+import type { Deployment } from "@onenomad/schema/entities/deployment";
 import { api, problemOf, useLoad, type Problem } from "../api.ts";
 import { ago, duration, failureTitle, inProgress } from "../format.ts";
 import { Link } from "../router.tsx";

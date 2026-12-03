@@ -1,6 +1,6 @@
 import { afterAll, afterEach, describe, expect, it } from "vitest";
-import { brand } from "@nomad-deploy/schema/brand";
-import { appLimits } from "@nomad-deploy/schema/entities/app";
+import { brand } from "@onenomad/schema/brand";
+import { appLimits } from "@onenomad/schema/entities/app";
 import { exitCodes } from "../src/errors.ts";
 import { cleanTempDirs, runCli, sendJson, startFakeServer } from "../src/testing.ts";
 
@@ -14,7 +14,7 @@ const TOKEN = `${brand.tokenPrefix}applimitstesttokenxxxxxxxxxx1`;
 async function cli(argv: string[]) {
   const s = await startFakeServer((_req, res) => sendJson(res, 500, { code: "internal", message: "no", hint: "no", status: 500 }));
   closers.push(s.close);
-  const r = await runCli(argv, { env: { ND_SERVER: s.url, ND_TOKEN: TOKEN, ND_PROJECT: "site" } });
+  const r = await runCli(argv, { env: { CAMP_SERVER: s.url, CAMP_TOKEN: TOKEN, CAMP_PROJECT: "site" } });
   return { r, sent: s.requests.length };
 }
 

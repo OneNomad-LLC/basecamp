@@ -1,5 +1,5 @@
 {
-  "name": "@nomad-deploy/schema",
+  "name": "@onenomad/schema",
   "version": "0.0.0",
   "private": true,
   "license": "MIT",

@@ -1,7 +1,7 @@
 import { Writable } from "node:stream";
 import Fastify from "fastify";
 import { beforeEach, describe, expect, it } from "vitest";
-import { routes } from "@nomad-deploy/schema/routes/registry";
+import { routes } from "@onenomad/schema/routes/registry";
 import { createSetupLink } from "../src/auth/setup.ts";
 import { createSession } from "../src/auth/sessions.ts";
 import { createToken } from "../src/auth/tokens.ts";

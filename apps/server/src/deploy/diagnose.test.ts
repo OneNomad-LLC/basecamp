@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { brand } from "@nomad-deploy/schema/brand";
-import { deploymentFailureSchema } from "@nomad-deploy/schema/entities/deployment";
-import { newId } from "@nomad-deploy/schema/ids";
+import { brand } from "@onenomad/schema/brand";
+import { deploymentFailureSchema } from "@onenomad/schema/entities/deployment";
+import { newId } from "@onenomad/schema/ids";
 import { diagnose, diagnosisKinds, matchers, printedAddress, type DiagnoseFacts } from "./diagnose.ts";
 
 const nd = brand.cliCommand;

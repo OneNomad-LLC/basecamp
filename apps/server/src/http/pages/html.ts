@@ -1,5 +1,5 @@
-import { brand } from "@nomad-deploy/schema/brand";
-import { defaultTokenScopes, elevatedTokenScopes, type TokenScope } from "@nomad-deploy/schema/entities/token";
+import { brand } from "@onenomad/schema/brand";
+import { defaultTokenScopes, elevatedTokenScopes, type TokenScope } from "@onenomad/schema/entities/token";
 import { PASSWORD_MIN_LENGTH } from "../../auth/password.ts";
 
 // The page markup, as strings, because the product name must come from brand and must not be typed here.

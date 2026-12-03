@@ -1,23 +1,23 @@
 import { describe, expect, it } from "vitest";
-import { newId } from "@nomad-deploy/schema/ids";
-import { actorSchema } from "@nomad-deploy/schema/entities/actor";
-import { appSchema, createAppInputSchema, updateAppInputSchema } from "@nomad-deploy/schema/entities/app";
-import { auditEventSchema } from "@nomad-deploy/schema/entities/audit-event";
-import { deploymentSchema, deploymentStatuses, deploymentStepNames } from "@nomad-deploy/schema/entities/deployment";
-import { environmentSchema } from "@nomad-deploy/schema/entities/environment";
-import { organisationSchema } from "@nomad-deploy/schema/entities/organisation";
-import { projectMemberSchema, setProjectMemberRoleInputSchema } from "@nomad-deploy/schema/entities/project-member";
-import { projectRoles } from "@nomad-deploy/schema/entities/project-role";
-import { createProjectInputSchema, projectSchema } from "@nomad-deploy/schema/entities/project";
-import { serverSchema } from "@nomad-deploy/schema/entities/server";
+import { newId } from "@onenomad/schema/ids";
+import { actorSchema } from "@onenomad/schema/entities/actor";
+import { appSchema, createAppInputSchema, updateAppInputSchema } from "@onenomad/schema/entities/app";
+import { auditEventSchema } from "@onenomad/schema/entities/audit-event";
+import { deploymentSchema, deploymentStatuses, deploymentStepNames } from "@onenomad/schema/entities/deployment";
+import { environmentSchema } from "@onenomad/schema/entities/environment";
+import { organisationSchema } from "@onenomad/schema/entities/organisation";
+import { projectMemberSchema, setProjectMemberRoleInputSchema } from "@onenomad/schema/entities/project-member";
+import { projectRoles } from "@onenomad/schema/entities/project-role";
+import { createProjectInputSchema, projectSchema } from "@onenomad/schema/entities/project";
+import { serverSchema } from "@onenomad/schema/entities/server";
 import {
   createTokenInputSchema,
   defaultTokenScopes,
   elevatedTokenScopes,
   tokenCreatedSchema,
   tokenSchema,
-} from "@nomad-deploy/schema/entities/token";
-import { userSchema } from "@nomad-deploy/schema/entities/user";
+} from "@onenomad/schema/entities/token";
+import { userSchema } from "@onenomad/schema/entities/user";
 
 const org = newId("org");
 const usr = newId("usr");

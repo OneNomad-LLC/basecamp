@@ -1,7 +1,7 @@
-import { errorCodes, type ErrorCode } from "@nomad-deploy/schema/errors";
-import { isKnown } from "@nomad-deploy/schema/open-enum";
-import { brand } from "@nomad-deploy/schema/brand";
-import { isNomadApiError, isNomadNetworkError, isNomadUnexpectedResponseError } from "@nomad-deploy/sdk/errors";
+import { errorCodes, type ErrorCode } from "@onenomad/schema/errors";
+import { isKnown } from "@onenomad/schema/open-enum";
+import { brand } from "@onenomad/schema/brand";
+import { isNomadApiError, isNomadNetworkError, isNomadUnexpectedResponseError } from "@onenomad/sdk/errors";
 
 // Exit codes: a small, stable table. Scripts and agents branch on these, so never renumber.
 // Shown in `--help`. Add new codes at the end only.
@@ -72,7 +72,7 @@ export function exitCodeForApiError(code: string, status = 500): ExitCode {
 }
 export const allApiErrorCodes: readonly ErrorCode[] = errorCodes;
 
-/** Error codes that only the CLI produces (the server's are in @nomad-deploy/schema/errors). */
+/** Error codes that only the CLI produces (the server's are in @onenomad/schema/errors). */
 export type CliErrorCode =
   | "usage_error"
   | "no_server"

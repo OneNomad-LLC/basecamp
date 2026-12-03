@@ -13,12 +13,12 @@ import {
   timestamp,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
-import type { AppSource, StoredBuildSettings } from "@nomad-deploy/schema/entities/app";
-import type { StoredFailure, DeploymentStatus, StoredStep } from "@nomad-deploy/schema/entities/deployment";
-import type { EnvironmentKind } from "@nomad-deploy/schema/entities/environment";
-import type { ProjectRole } from "@nomad-deploy/schema/entities/project-role";
-import type { ServerStatus } from "@nomad-deploy/schema/entities/server";
-import type { TokenScope } from "@nomad-deploy/schema/entities/token";
+import type { AppSource, StoredBuildSettings } from "@onenomad/schema/entities/app";
+import type { StoredFailure, DeploymentStatus, StoredStep } from "@onenomad/schema/entities/deployment";
+import type { EnvironmentKind } from "@onenomad/schema/entities/environment";
+import type { ProjectRole } from "@onenomad/schema/entities/project-role";
+import type { ServerStatus } from "@onenomad/schema/entities/server";
+import type { TokenScope } from "@onenomad/schema/entities/token";
 
 // Conventions: ids are the text ids from newId(); every table carries organisation_id; timestamps are timestamptz.
 // shortcut: organisation_id is not tied to the parent's organisation by a composite key, so the service layer must

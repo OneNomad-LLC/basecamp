@@ -1,7 +1,7 @@
 import { isIP } from "node:net";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { brand } from "@nomad-deploy/schema/brand";
+import { brand } from "@onenomad/schema/brand";
 
 // Start-up settings, read from environment variables that begin with brand.envPrefix.
 // Required: DATABASE_URL, DATA_DIR, PUBLIC_BASE_URL. Everything else has a default.
@@ -24,10 +24,10 @@ export interface Settings {
    * with certificates Caddy gets by itself. Null: IP mode, plain http at an IPv4 address, apps under sslip.io.
    */
   appsDomain: string | null;
-  /** This server's own IPv4 address (ND_SERVER_IP), recorded at setup. Domain mode only: in IP mode the address is the public URL's. */
+  /** This server's own IPv4 address (CAMP_SERVER_IP), recorded at setup. Domain mode only: in IP mode the address is the public URL's. */
   serverIp: string | null;
   tlsIssuer: TlsIssuer;
-  /** Contact address given to the certificate authority (ND_ACME_EMAIL). Optional. */
+  /** Contact address given to the certificate authority (CAMP_ACME_EMAIL). Optional. */
   acmeEmail: string | null;
   caddyAdminUrl: string;
   /**
@@ -45,13 +45,13 @@ export interface Settings {
   maxUploadBytes: number;
   logLevel: string;
   /**
-   * Whether the server clears unused image layers on the Docker daemon when it starts (ND_PRUNE_IMAGE_LAYERS, default
+   * Whether the server clears unused image layers on the Docker daemon when it starts (CAMP_PRUNE_IMAGE_LAYERS, default
    * true). Right on a server that has Docker to itself. Turn it off where other software or other servers share the
    * daemon (a developer machine, a CI runner): a layer it clears can be the one another build has just taken from the
    * cache, and that build then fails with "lease does not exist", "CreateDiff: NotFound" or "unable to find image".
    */
   pruneImageLayers: boolean;
-  /** The built dashboard (ND_DASHBOARD_DIR), served at /. Default: apps/dashboard/dist beside this package. When it has no index.html, the plain pages answer instead. */
+  /** The built dashboard (CAMP_DASHBOARD_DIR), served at /. Default: apps/dashboard/dist beside this package. When it has no index.html, the plain pages answer instead. */
   dashboardDir: string;
 }
 

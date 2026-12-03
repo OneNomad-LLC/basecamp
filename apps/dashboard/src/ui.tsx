@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
-import type { Actor as ActorValue } from "@nomad-deploy/schema/entities/actor";
+import type { Actor as ActorValue } from "@onenomad/schema/entities/actor";
 import type { Problem } from "./api.ts";
 import { hue, statusLabel, statusTone } from "./format.ts";
 import { icons } from "./icons.ts";

@@ -1,6 +1,6 @@
-import { apiErrorSchema } from "@nomad-deploy/schema/errors";
-import { dryRunPlanSchema, fillPath, type DryRunPlan, type RouteBody, type RouteParams, type RouteQuery, type RouteResponse, type StreamEvent } from "@nomad-deploy/schema/routes/define";
-import { routeList, type AnyRoute } from "@nomad-deploy/schema/routes/registry";
+import { apiErrorSchema } from "@onenomad/schema/errors";
+import { dryRunPlanSchema, fillPath, type DryRunPlan, type RouteBody, type RouteParams, type RouteQuery, type RouteResponse, type StreamEvent } from "@onenomad/schema/routes/define";
+import { routeList, type AnyRoute } from "@onenomad/schema/routes/registry";
 import type { z } from "zod";
 import {
   NomadApiError, NomadContractError, NomadError, NomadInvalidTokenError, NomadInvalidUrlError, NomadNetworkError, NomadRedirectError, NomadStreamClosedError, NomadTimeoutError, NomadUnexpectedResponseError,
@@ -8,7 +8,7 @@ import {
 import { encodeUpload, type UploadFile } from "./multipart.ts";
 import { parseSse } from "./sse.ts";
 
-// Everything here is derived from the route contract in @nomad-deploy/schema. A route added to the
+// Everything here is derived from the route contract in @onenomad/schema. A route added to the
 // contract's routeList gets a typed method with no change in this file.
 
 export interface ClientOptions {

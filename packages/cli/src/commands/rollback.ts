@@ -1,5 +1,5 @@
-import { deploymentFailureSchema } from "@nomad-deploy/schema/entities/deployment";
-import { isNomadApiError, isNomadTimeoutError } from "@nomad-deploy/sdk/errors";
+import { deploymentFailureSchema } from "@onenomad/schema/entities/deployment";
+import { isNomadApiError, isNomadTimeoutError } from "@onenomad/sdk/errors";
 import type { Command } from "commander";
 import { canPrompt, confirmByName } from "../confirm.ts";
 import { deploymentIdArg, describeFailure } from "../deployment-view.ts";
@@ -93,7 +93,7 @@ export default function register(program: Command, ctx: Context): void {
       "  7  rollback_target_unusable, with `detail.reason`: not_in_this_app (the id is not this app's), never_live (it never served traffic), image_removed (retention deleted its image), image_missing (the image is gone from the server), no_previous (nothing earlier to go back to), no_environment (the app was never deployed), did_not_start (the old version failed its health check: traffic did not move, and the reason, last lines, next action and the deployment still serving are shown).   10  the server does not answer in 120 seconds: the outcome is unknown, so run `deployments list` before trying again.",
       "  4  the token lacks the `rollback` scope; 5  app or deployment not found.",
       "Press Ctrl-C to stop waiting (exit 130); a rollback that has started still finishes on the server.",
-      "The project comes from --project, then ND_PROJECT; with neither, the only project you can see is used.",
+      "The project comes from --project, then CAMP_PROJECT; with neither, the only project you can see is used.",
     ].join("\n"),
   );
 }

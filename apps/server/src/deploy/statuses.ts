@@ -1,4 +1,4 @@
-import type { DeploymentStatus } from "@nomad-deploy/schema/entities/deployment";
+import type { DeploymentStatus } from "@onenomad/schema/entities/deployment";
 
 // The sets of deployment statuses the server reasons about, in one place. Who owns a row in each state is in deploy.job.ts.
 

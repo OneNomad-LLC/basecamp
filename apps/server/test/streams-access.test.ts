@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { fillPath } from "@nomad-deploy/schema/routes/define";
-import { routes } from "@nomad-deploy/schema/routes/registry";
+import { fillPath } from "@onenomad/schema/routes/define";
+import { routes } from "@onenomad/schema/routes/registry";
 import { revokeSession } from "../src/auth/sessions.ts";
 import { revokeToken } from "../src/auth/tokens.ts";
 import { seedDeployable, seedDeployment } from "./deploy-seed.ts";

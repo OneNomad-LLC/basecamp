@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { redeployCommand } from "@nomad-deploy/schema/brand";
-import { defaultBuildMemoryLimitMb, defaultBuildTimeoutMinutes, type App, type UpdateAppInput } from "@nomad-deploy/schema/entities/app";
-import { isNomadApiError } from "@nomad-deploy/sdk/errors";
+import { redeployCommand } from "@onenomad/schema/brand";
+import { defaultBuildMemoryLimitMb, defaultBuildTimeoutMinutes, type App, type UpdateAppInput } from "@onenomad/schema/entities/app";
+import { isNomadApiError } from "@onenomad/sdk/errors";
 import { api, problemOf, type Problem } from "../api.ts";
 import { navigate } from "../router.tsx";
 import { projectPath, Shell } from "../shell.tsx";

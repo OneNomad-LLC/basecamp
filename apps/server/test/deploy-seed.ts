@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
-import type { DeploymentStatus } from "@nomad-deploy/schema/entities/deployment";
-import { idPrefixes, newId } from "@nomad-deploy/schema/ids";
+import type { DeploymentStatus } from "@onenomad/schema/entities/deployment";
+import { idPrefixes, newId } from "@onenomad/schema/ids";
 import type { Db } from "../src/db/client.ts";
 import { app, deployment, environment, project, sourceUpload } from "../src/db/schema.ts";
 import { seedProject, seedServer } from "./db.ts";

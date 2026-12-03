@@ -1,4 +1,4 @@
-import { brand } from "@nomad-deploy/schema/brand";
+import { brand } from "@onenomad/schema/brand";
 import { envNames } from "./config.ts";
 import { usageError } from "./errors.ts";
 import type { Context } from "./main.ts";
@@ -13,7 +13,7 @@ export const chooseProjectHow = `Choose one with --project <slug>, or set ${envN
 
 /**
  * The project to act on, as a reference the API accepts (an id or a slug).
- * Order: the --project flag, then the ND_PROJECT variable. With neither, if the caller can see exactly one
+ * Order: the --project flag, then the CAMP_PROJECT variable. With neither, if the caller can see exactly one
  * project, that one is used and a line on stderr says so. Otherwise a usage error says how to choose.
  * There is no saved default project yet: the config file does not hold one.
  */

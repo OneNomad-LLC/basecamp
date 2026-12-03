@@ -1,8 +1,8 @@
 import { afterAll, afterEach, describe, expect, it } from "vitest";
-import { brand } from "@nomad-deploy/schema/brand";
-import { idPrefixes, newId } from "@nomad-deploy/schema/ids";
-import { createClient } from "@nomad-deploy/sdk/client";
-import { isNomadApiError } from "@nomad-deploy/sdk/errors";
+import { brand } from "@onenomad/schema/brand";
+import { idPrefixes, newId } from "@onenomad/schema/ids";
+import { createClient } from "@onenomad/sdk/client";
+import { isNomadApiError } from "@onenomad/sdk/errors";
 import { exitCodes } from "../src/errors.ts";
 import { cleanTempDirs, runCli, sendJson, startFakeServer } from "../src/testing.ts";
 
@@ -40,7 +40,7 @@ async function server(handler: Parameters<typeof startFakeServer>[0]) {
   closers.push(s.close);
   return s;
 }
-const cli = (url: string, argv: string[]) => runCli(argv, { env: { ND_SERVER: url, ND_TOKEN: TOKEN, ND_PROJECT: "site" } });
+const cli = (url: string, argv: string[]) => runCli(argv, { env: { CAMP_SERVER: url, CAMP_TOKEN: TOKEN, CAMP_PROJECT: "site" } });
 
 describe("an error code this client does not know", () => {
   const body = { code: "quota_exceeded", message: "Your plan allows 3 apps.", hint: "Upgrade the plan or delete an app.", status: 402 };
@@ -109,7 +109,7 @@ describe("a deployment with values this client does not know", () => {
     expect(r.stdout).toContain("gremlins_in_the_wires");
   });
 
-  it("is a failed deploy, naming the status, when it is the final status after `nd deploy`", async () => {
+  it("is a failed deploy, naming the status, when it is the final status after `camp deploy`", async () => {
     const s = await server((req, res) => {
       const path = new URL(req.url ?? "/", "http://x").pathname;
       if (req.method === "POST" && path.endsWith("/uploads")) return sendJson(res, 201, { id: newId(idPrefixes.sourceUpload), organisationId: org, appId: app.id, sizeBytes: 1, fileCount: 1, createdAt: stamp });
@@ -119,7 +119,7 @@ describe("a deployment with values this client does not know", () => {
     });
     const dir = (await import("../src/testing.ts")).makeTempDir("nd-oe-");
     (await import("node:fs")).writeFileSync(`${dir}/index.html`, "hi");
-    const r = await runCli(["deploy", dir, "--app", "web", "--prod", "--timeout", "30s"], { env: { ND_SERVER: s.url, ND_TOKEN: TOKEN, ND_PROJECT: "site" } });
+    const r = await runCli(["deploy", dir, "--app", "web", "--prod", "--timeout", "30s"], { env: { CAMP_SERVER: s.url, CAMP_TOKEN: TOKEN, CAMP_PROJECT: "site" } });
     expect(r.code).toBe(exitCodes.operationFailed);
     expect(r.stderr).toContain("hibernating");
     expect(r.stderr).not.toContain("is live");

@@ -1,4 +1,4 @@
-import { brand } from "@nomad-deploy/schema/brand";
+import { brand } from "@onenomad/schema/brand";
 import type { Command } from "commander";
 import { usageError } from "./errors.ts";
 import type { Context } from "./main.ts";

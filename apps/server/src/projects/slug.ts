@@ -1,4 +1,4 @@
-import { ApiException, apiError } from "@nomad-deploy/schema/errors";
+import { ApiException, apiError } from "@onenomad/schema/errors";
 
 /** "Café Web App!" becomes "cafe-web-app". Never empty, never longer than 55 so a suffix still fits in 63. */
 export function slugify(name: string, fallback: string): string {

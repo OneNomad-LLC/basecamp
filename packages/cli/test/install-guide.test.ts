@@ -3,8 +3,8 @@ import { cpSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
-import { brand } from "@nomad-deploy/schema/brand";
-import { apiError } from "@nomad-deploy/schema/errors";
+import { brand } from "@onenomad/schema/brand";
+import { apiError } from "@onenomad/schema/errors";
 import { runAdmin, exitCodes as adminCodes } from "../../../apps/server/src/admin/cli.ts";
 import { exitCodes } from "../src/errors.ts";
 import { cleanTempDirs, makeTempDir, runCli, sendJson, startFakeServer } from "../src/testing.ts";
@@ -36,11 +36,11 @@ function words(line: string): string[] {
   return [...line.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map((m) => m[1] ?? m[2] ?? m[3] ?? "");
 }
 
-describe("the install guide: the nd commands", () => {
+describe("the install guide: the camp commands", () => {
   const commands = shLines
     .flatMap((l) => l.split(/&&|\|\||;|\|/))
     .map((s) => s.trim())
-    .filter((s) => s.startsWith("nd ") && !s.startsWith("nd()"));
+    .filter((s) => s.startsWith("camp ") && !s.startsWith("camp()"));
 
   it("has commands to check", () => {
     expect(commands.length).toBeGreaterThan(12);
@@ -56,12 +56,12 @@ describe("the install guide: the nd commands", () => {
           command
             .replace(/\s\d?>\s*\S+/g, "")
             .replace(/\s<\s*\S+/g, "")
-            .replace(/"?\$ND_SERVER"?/g, fake.url)
+            .replace(/"?\$CAMP_SERVER"?/g, fake.url)
             .replace(/"?\$\{?[A-Z_]+\}?"?/g, "x")
             .replace(/<[^>]*>/g, "x"),
         ).slice(1);
         if (argv[0] === "deploy") argv.splice(1, 0, sample); // never pack the working folder
-        const r = await runCli(argv, { env: { ND_SERVER: fake.url, ND_TOKEN: `${brand.tokenPrefix}x`.padEnd(24, "x") }, stdinText: "token" });
+        const r = await runCli(argv, { env: { CAMP_SERVER: fake.url, CAMP_TOKEN: `${brand.tokenPrefix}x`.padEnd(24, "x") }, stdinText: "token" });
         const usage = r.code === 2 && /unknown (option|command)|missing required argument|too many arguments|argument missing|required option|invalid argument|excess arguments/i.test(r.stderr);
         expect(usage, `${command}\n${r.stderr}`).toBe(false);
       }
@@ -120,7 +120,7 @@ describe("the install guide: domain mode (task 1.49)", () => {
   });
 
   it("lists the certificate failure kind, and every kind the guide names exists", async () => {
-    const { diagnosisKinds } = await import("@nomad-deploy/schema/entities/deployment");
+    const { diagnosisKinds } = await import("@onenomad/schema/entities/deployment");
     expect(diagnosisKinds).toContain("certificate_not_issued");
     expect(guide).toContain("`failure.kind` is `certificate_not_issued`");
     for (const m of guide.matchAll(/`failure\.kind` is `([a-z_]+)`/g)) expect(diagnosisKinds as readonly string[], m[1]).toContain(m[1]);
@@ -132,14 +132,14 @@ describe("the install guide: domain mode (task 1.49)", () => {
   });
 });
 
-describe("the install guide: nd-admin and the CLI's exit codes", () => {
+describe("the install guide: camp-admin and the CLI's exit codes", () => {
   it("uses only subcommands and flags the admin command has", async () => {
     let help = "";
     await runAdmin(["--help"], { stdout: (s) => (help += s), stderr: () => {}, env: {} });
     expect(help).toContain("token create");
     let used = 0;
-    for (const line of shLines.filter((l) => l.includes("nd-admin"))) {
-      for (const m of line.matchAll(/nd-admin\s+((?:--[a-z]+|[a-z-]+|"[^"]*")(?:\s+(?:--[a-z]+|[a-z-]+|"[^"]*"))*)/g)) {
+    for (const line of shLines.filter((l) => l.includes("camp-admin"))) {
+      for (const m of line.matchAll(/camp-admin\s+((?:--[a-z]+|[a-z-]+|"[^"]*")(?:\s+(?:--[a-z]+|[a-z-]+|"[^"]*"))*)/g)) {
         const [sub, ...rest] = m[1]!.split(/\s+/);
         expect(["setup-link", "status", "token"], line).toContain(sub);
         if (sub === "token") expect(rest[0], line).toBe("create");
@@ -150,8 +150,8 @@ describe("the install guide: nd-admin and the CLI's exit codes", () => {
     expect(used).toBeGreaterThan(4);
   });
 
-  it("lists exactly the nd-admin exit codes, plus the wrapper's 126 and 127", () => {
-    expect(codesIn(section("#### nd-admin exit codes")).sort((a, b) => a - b)).toEqual([...Object.values(adminCodes), 126, 127].sort((a, b) => a - b));
+  it("lists exactly the camp-admin exit codes, plus the wrapper's 126 and 127", () => {
+    expect(codesIn(section("#### camp-admin exit codes")).sort((a, b) => a - b)).toEqual([...Object.values(adminCodes), 126, 127].sort((a, b) => a - b));
   });
 
   it("lists exactly the CLI's exit codes, plus 130", () => {
@@ -181,7 +181,7 @@ describe("the install guide: placeholders and secrets", () => {
       expect(line, line).not.toMatch(/<[A-Z][A-Z0-9-]*>/); // only a sh-future block or the clone line may hold one
     }
     for (const line of shLines) {
-      expect(line, line).not.toMatch(/echo[^|]*\$\{?(ND_TOKEN|RESULT|SETUP_URL)|printenv|cat [^|]*secret\.key|cat [^|]*\.env\b/);
+      expect(line, line).not.toMatch(/echo[^|]*\$\{?(CAMP_TOKEN|RESULT|SETUP_URL)|printenv|cat [^|]*secret\.key|cat [^|]*\.env\b/);
     }
   });
 });
@@ -205,7 +205,7 @@ describe("the install guide: running the CLI on a fresh server", () => {
   it("pipes nothing from the network into a shell, and never points the saved login at another folder", () => {
     for (const line of shLines) {
       expect(line, line).not.toMatch(/curl[^|]*\|\s*(sudo\s+)?(sh|bash)\b/);
-      expect(line, line).not.toMatch(/ND_CONFIG_DIR/); // the default folder is outside every app folder; see section 6.1
+      expect(line, line).not.toMatch(/CAMP_CONFIG_DIR/); // the default folder is outside every app folder; see section 6.1
     }
   });
 });

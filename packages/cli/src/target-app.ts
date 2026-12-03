@@ -1,10 +1,10 @@
-import { brand, redeployCommand } from "@nomad-deploy/schema/brand";
+import { brand, redeployCommand } from "@onenomad/schema/brand";
 import { usageError } from "./errors.ts";
 import { linkApplies, usableLink } from "./folder-link.ts";
 import type { Context } from "./main.ts";
 import { resolveApp, resolveProject } from "./resolve.ts";
 
-// Which app a command acts on when the person may leave it out (`nd logs`, `nd rollback`, `nd deployments list`).
+// Which app a command acts on when the person may leave it out (`camp logs`, `camp rollback`, `camp deployments list`).
 // Not in `commands/`: the loader treats every file there as a command.
 
 const nd = brand.cliCommand;

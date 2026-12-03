@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { brand } from "@nomad-deploy/schema/brand";
-import type { App } from "@nomad-deploy/schema/entities/app";
-import type { Deployment } from "@nomad-deploy/schema/entities/deployment";
-import type { Project, ProjectListItem } from "@nomad-deploy/schema/entities/project";
+import { brand } from "@onenomad/schema/brand";
+import type { App } from "@onenomad/schema/entities/app";
+import type { Deployment } from "@onenomad/schema/entities/deployment";
+import type { Project, ProjectListItem } from "@onenomad/schema/entities/project";
 import { api, useLoad } from "../api.ts";
 import { inProgress, statusLabel, statusTone } from "../format.ts";
 import { Link } from "../router.tsx";

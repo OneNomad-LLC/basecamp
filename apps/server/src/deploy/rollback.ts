@@ -1,11 +1,11 @@
 import { isDeepStrictEqual } from "node:util";
 import { and, desc, eq } from "drizzle-orm";
-import { brand } from "@nomad-deploy/schema/brand";
-import { buildSettingsSchema } from "@nomad-deploy/schema/entities/app";
-import { deploymentStepNames } from "@nomad-deploy/schema/entities/deployment";
-import type { ErrorDetailInput, RollbackReason } from "@nomad-deploy/schema/error-details";
-import { ApiException, apiError } from "@nomad-deploy/schema/errors";
-import { idPrefixes, newId } from "@nomad-deploy/schema/ids";
+import { brand } from "@onenomad/schema/brand";
+import { buildSettingsSchema } from "@onenomad/schema/entities/app";
+import { deploymentStepNames } from "@onenomad/schema/entities/deployment";
+import type { ErrorDetailInput, RollbackReason } from "@onenomad/schema/error-details";
+import { ApiException, apiError } from "@onenomad/schema/errors";
+import { idPrefixes, newId } from "@onenomad/schema/ids";
 import { routeAuditAction, recordAudit } from "../audit.ts";
 import type { Principal } from "../auth/authorize.ts";
 import type { Db, DbOrTx } from "../db/client.ts";

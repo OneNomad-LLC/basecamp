@@ -1,7 +1,7 @@
 import { and, eq, or } from "drizzle-orm";
-import { ApiException, apiError } from "@nomad-deploy/schema/errors";
-import { buildSettingsSchema, type App } from "@nomad-deploy/schema/entities/app";
-import type { Project } from "@nomad-deploy/schema/entities/project";
+import { ApiException, apiError } from "@onenomad/schema/errors";
+import { buildSettingsSchema, type App } from "@onenomad/schema/entities/app";
+import type { Project } from "@onenomad/schema/entities/project";
 import type { DbOrTx } from "../db/client.ts";
 import { app, project } from "../db/schema.ts";
 import { KEEP_PREVIOUS_LIVE_DEPLOYMENTS } from "../deploy/statuses.ts";

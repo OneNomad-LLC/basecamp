@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import { expect, test } from "vitest";
-import { newId } from "@nomad-deploy/schema/ids";
+import { newId } from "@onenomad/schema/ids";
 import * as schema from "../src/db/schema.ts";
 import { withTestDb } from "./db.ts";
 

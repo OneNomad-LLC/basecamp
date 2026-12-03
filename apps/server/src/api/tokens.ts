@@ -1,7 +1,7 @@
 import { and, desc, eq, inArray } from "drizzle-orm";
-import { ApiException, apiError } from "@nomad-deploy/schema/errors";
-import { elevatedTokenScopes, type TokenListItem } from "@nomad-deploy/schema/entities/token";
-import { routes } from "@nomad-deploy/schema/routes/registry";
+import { ApiException, apiError } from "@onenomad/schema/errors";
+import { elevatedTokenScopes, type TokenListItem } from "@onenomad/schema/entities/token";
+import { routes } from "@onenomad/schema/routes/registry";
 import { recordAudit, routeAuditAction } from "../audit.ts";
 import { createToken, revokeToken, toTokenEntity } from "../auth/tokens.ts";
 import { project, projectMember, token, user } from "../db/schema.ts";

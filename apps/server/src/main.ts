@@ -62,9 +62,9 @@ async function main() {
 
   // Before the worker claims any job, so no build of ours is running: removing an image keeps its untagged layers
   // (see removeImage), and this is where they are reclaimed. Only here, never from a job: a layer an old build left
-  // can be the cache hit of a build that is starting. Not where the Docker daemon is shared: ND_PRUNE_IMAGE_LAYERS=false.
+  // can be the cache hit of a build that is starting. Not where the Docker daemon is shared: CAMP_PRUNE_IMAGE_LAYERS=false.
   if (s.pruneImageLayers) await pruneDanglingLayers().catch((e: unknown) => app.log.warn({ reason: reasonOf(e) }, "Could not remove unused image layers."));
-  else app.log.info("Not clearing unused image layers at start (ND_PRUNE_IMAGE_LAYERS is false); they stay until someone runs docker image prune.");
+  else app.log.info("Not clearing unused image layers at start (CAMP_PRUNE_IMAGE_LAYERS is false); they stay until someone runs docker image prune.");
 
   const stopWorker = new AbortController();
   const worker = runWorker({

@@ -1,10 +1,10 @@
 import { eq } from "drizzle-orm";
-import { brand } from "@nomad-deploy/schema/brand";
-import { elevatedTokenScopes } from "@nomad-deploy/schema/entities/token";
-import { userSchema } from "@nomad-deploy/schema/entities/user";
-import { ApiException, apiError } from "@nomad-deploy/schema/errors";
-import { idPrefixes, type Id } from "@nomad-deploy/schema/ids";
-import { routes } from "@nomad-deploy/schema/routes/registry";
+import { brand } from "@onenomad/schema/brand";
+import { elevatedTokenScopes } from "@onenomad/schema/entities/token";
+import { userSchema } from "@onenomad/schema/entities/user";
+import { ApiException, apiError } from "@onenomad/schema/errors";
+import { idPrefixes, type Id } from "@onenomad/schema/ids";
+import { routes } from "@onenomad/schema/routes/registry";
 import { sessionPrincipal } from "../auth/authorize.ts";
 import { CLI_LOGIN_LIFETIME_MS, CLI_LOGIN_POLL_INTERVAL_SECONDS, createCliLoginStore } from "../auth/cli-login.ts";
 import { hashPassword, verifyPassword } from "../auth/password.ts";

@@ -3,8 +3,8 @@ import { writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
-import { ApiException } from "@nomad-deploy/schema/errors";
-import { idPrefixes, newId } from "@nomad-deploy/schema/ids";
+import { ApiException } from "@onenomad/schema/errors";
+import { idPrefixes, newId } from "@onenomad/schema/ids";
 import { rawTar } from "../../test/tarfix.ts";
 import { extractUpload, uploadPath } from "./upload.ts";
 

@@ -5,10 +5,10 @@ import { normalizeServerUrl } from "./config.ts";
 import type { Context } from "./main.ts";
 import { toolFolder } from "./pack.ts";
 
-// The link between a folder and an app, written by `nd deploy` and read by every command that may leave the app out.
+// The link between a folder and an app, written by `camp deploy` and read by every command that may leave the app out.
 // The one place it is read and judged. Not in `commands/`: the loader treats every file there as a command.
 
-/** `<folder>/.nd/link.json`. Ids and the server address only: no token, nothing secret. Written once, after the first deploy. */
+/** `<folder>/.camp/link.json`. Ids and the server address only: no token, nothing secret. Written once, after the first deploy. */
 const linkSchema = z.object({ version: z.literal(1), server: z.string(), project: z.string(), projectSlug: z.string(), app: z.string(), appSlug: z.string() });
 export type Link = z.infer<typeof linkSchema>;
 export const linkPath = (dir: string): string => join(dir, toolFolder, "link.json");
@@ -37,7 +37,7 @@ export function usableLink(ctx: Context, dir: string, stored: StoredLink = readL
   return stored.link;
 }
 
-/** A link applies only when no project was chosen (`--project`, ND_PROJECT) or the one chosen is the link's. */
+/** A link applies only when no project was chosen (`--project`, CAMP_PROJECT) or the one chosen is the link's. */
 export const linkApplies = (ctx: Context, link: Link): boolean => {
   const explicit = ctx.config.project;
   return !explicit || explicit === link.project || explicit === link.projectSlug;

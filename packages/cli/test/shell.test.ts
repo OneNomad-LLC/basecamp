@@ -1,9 +1,9 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
-import { apiError, errorCodes } from "@nomad-deploy/schema/errors";
-import { NomadApiError, NomadContractError } from "@nomad-deploy/sdk/errors";
-import { brand } from "@nomad-deploy/schema/brand";
+import { apiError, errorCodes } from "@onenomad/schema/errors";
+import { NomadApiError, NomadContractError } from "@onenomad/sdk/errors";
+import { brand } from "@onenomad/schema/brand";
 import { exitCodeForApiError, exitCodes } from "../src/errors.ts";
 import { cleanTempDirs, makeTempDir, runCli, sendJson, startFakeServer } from "../src/testing.ts";
 
@@ -123,7 +123,7 @@ describe("errors and exit codes", () => {
   const apiFail = (code: Parameters<typeof apiError>[0]) => ({
     projectsList: async () => { throw new NomadApiError(apiError(code), "req_123"); },
   });
-  const withClient = (client: object) => ({ commandsDir: commandsDir(`await ctx.client().projectsList();`), client, env: { ND_SERVER: "http://x.test", ND_TOKEN: SECRET } });
+  const withClient = (client: object) => ({ commandsDir: commandsDir(`await ctx.client().projectsList();`), client, env: { CAMP_SERVER: "http://x.test", CAMP_TOKEN: SECRET } });
 
   it("prints an API error's code, message, hint and request id, with the mapped exit code", async () => {
     const r = await runCli(["probe"], withClient(apiFail("not_found")));
@@ -163,13 +163,13 @@ describe("errors and exit codes", () => {
     const server = await startFakeServer(() => {});
     const url = server.url;
     await server.close(); // now nothing listens there
-    const r = await runCli(["version", "--json"], { env: { ND_SERVER: url } });
+    const r = await runCli(["version", "--json"], { env: { CAMP_SERVER: url } });
     // `version` does not fail when the server is down.
     expect(r.code).toBe(0);
     expect(r.json()).toMatchObject({ server: { url, reachable: false } });
 
     const failing = commandsDir(`await ctx.client().projectsList();`);
-    const e = await runCli(["probe", "--json"], { commandsDir: failing, env: { ND_SERVER: url, ND_TOKEN: SECRET } });
+    const e = await runCli(["probe", "--json"], { commandsDir: failing, env: { CAMP_SERVER: url, CAMP_TOKEN: SECRET } });
     expect(e.code).toBe(exitCodes.unreachable);
     const err = e.json<{ error: { code: string; message: string; hint: string; detail: { url: string } } }>().error;
     expect(err.code).toBe("server_unreachable");
@@ -183,7 +183,7 @@ describe("errors and exit codes", () => {
     closers.push(stalled.close);
     const commands = commandsDir(`await ctx.client().projectsList();`);
     const started = Date.now();
-    const r = await runCli(["probe", "--json"], { commandsDir: commands, env: { ND_SERVER: stalled.url, ND_TOKEN: SECRET }, limits: { requestTimeoutMs: 300 } });
+    const r = await runCli(["probe", "--json"], { commandsDir: commands, env: { CAMP_SERVER: stalled.url, CAMP_TOKEN: SECRET }, limits: { requestTimeoutMs: 300 } });
     expect(Date.now() - started).toBeLessThan(5000);
     expect(r.code).toBe(exitCodes.timedOut);
     expect(r.json<{ error: { code: string; message: string; hint: string } }>().error).toMatchObject({ code: "timed_out", message: expect.stringContaining("not known whether"), hint: expect.stringContaining("before running it again") });
@@ -192,7 +192,7 @@ describe("errors and exit codes", () => {
   it("C9: the default limits are 30 s for a call and 120 s idle for an upload", async () => {
     const seen: Array<Record<string, unknown>> = [];
     const commands = commandsDir(`ctx.client({ anonymous: true }); ctx.client();`);
-    await runCli(["probe"], { commandsDir: commands, env: { ND_SERVER: "http://x.test", ND_TOKEN: SECRET }, createClient: (o) => { seen.push(o as unknown as Record<string, unknown>); return {} as never; } });
+    await runCli(["probe"], { commandsDir: commands, env: { CAMP_SERVER: "http://x.test", CAMP_TOKEN: SECRET }, createClient: (o) => { seen.push(o as unknown as Record<string, unknown>); return {} as never; } });
     expect(seen.length).toBe(2);
     for (const o of seen) expect(o).toMatchObject({ timeoutMs: 30_000, uploadIdleTimeoutMs: 120_000 });
   });
@@ -201,7 +201,7 @@ describe("errors and exit codes", () => {
     let agent = "";
     const server = await startFakeServer((req, res) => { agent = String(req.headers["user-agent"]); sendJson(res, 200, { status: "ok", version: "9", checks: {} }); });
     closers.push(server.close);
-    await runCli(["version"], { env: { ND_SERVER: server.url } });
+    await runCli(["version"], { env: { CAMP_SERVER: server.url } });
     expect(agent).toMatch(new RegExp(`^${brand.cliCommand}-cli/\\d+\\.\\d+\\.\\d+`));
   });
 
@@ -209,7 +209,7 @@ describe("errors and exit codes", () => {
     const stalled = await startFakeServer(() => {});
     closers.push(stalled.close);
     const started = Date.now();
-    const r = await runCli(["version"], { env: { ND_SERVER: stalled.url }, signal: AbortSignal.timeout(150) });
+    const r = await runCli(["version"], { env: { CAMP_SERVER: stalled.url }, signal: AbortSignal.timeout(150) });
     expect(Date.now() - started).toBeLessThan(3000);
     expect(r.code).toBe(130);
   });
@@ -226,7 +226,7 @@ describe("errors and exit codes", () => {
     const commands = commandsDir(`await ctx.client().projectsList();`);
     const html = await startFakeServer((_req, res) => { res.writeHead(502, { "content-type": "text/html" }); res.end("<html>Bad gateway</html>"); });
     closers.push(html.close);
-    const r = await runCli(["probe", "--json"], { commandsDir: commands, env: { ND_SERVER: html.url, ND_TOKEN: SECRET } });
+    const r = await runCli(["probe", "--json"], { commandsDir: commands, env: { CAMP_SERVER: html.url, CAMP_TOKEN: SECRET } });
     expect(r.code).toBe(exitCodes.unexpected);
     expect(r.json<{ error: { code: string; hint: string } }>().error).toMatchObject({ code: "version_mismatch", hint: expect.stringContaining("different versions") });
 
@@ -236,7 +236,7 @@ describe("errors and exit codes", () => {
 
   it("says to log in when there is no token or no server, without calling the server", async () => {
     const commands = commandsDir(`await ctx.client().projectsList();`);
-    const noToken = await runCli(["probe", "--json"], { commandsDir: commands, env: { ND_SERVER: "http://x.test" } });
+    const noToken = await runCli(["probe", "--json"], { commandsDir: commands, env: { CAMP_SERVER: "http://x.test" } });
     expect(noToken.code).toBe(exitCodes.notSignedIn);
     expect(noToken.json<{ error: { code: string; hint: string } }>().error).toMatchObject({ code: "not_signed_in", hint: expect.stringContaining(`${brand.cliCommand} login --server http://x.test`) });
     // An agent cannot make its first token with `tokens create` (the server refuses token management to tokens): the hint names what works.
@@ -267,7 +267,7 @@ describe("errors and exit codes", () => {
     expect(quiet.code).toBe(exitCodes.unexpected);
     expect(quiet.stderr).toContain("kaboom");
     expect(quiet.stderr).not.toMatch(/\n\s+at /);
-    const debug = await runCli(["probe"], { commandsDir: commands, env: { ND_DEBUG: "1" } });
+    const debug = await runCli(["probe"], { commandsDir: commands, env: { CAMP_DEBUG: "1" } });
     expect(debug.stderr).toMatch(/\n\s+at /);
   });
 });
@@ -281,7 +281,7 @@ describe("the token is a secret", () => {
     for (const argv of [["probe"], ["probe", "--json"]]) {
       for (const via of ["env", "flag"] as const) {
         const r = await runCli(via === "flag" ? [...argv, "--token", SECRET] : argv, {
-          commandsDir: leaky, env: { ND_DEBUG: "1", ...(via === "env" && { ND_TOKEN: SECRET }) },
+          commandsDir: leaky, env: { CAMP_DEBUG: "1", ...(via === "env" && { CAMP_TOKEN: SECRET }) },
         });
         expect(r.stdout + r.stderr).not.toContain(SECRET);
         expect(r.stdout + r.stderr).toContain("[redacted]");
@@ -291,7 +291,7 @@ describe("the token is a secret", () => {
 
   it("is left out of the resolved config a command may print", async () => {
     const commands = commandsDir(`ctx.out.result({ config: ctx.config });`);
-    const r = await runCli(["probe", "--json"], { commandsDir: commands, env: { ND_TOKEN: SECRET, ND_SERVER: "http://x.test" } });
+    const r = await runCli(["probe", "--json"], { commandsDir: commands, env: { CAMP_TOKEN: SECRET, CAMP_SERVER: "http://x.test" } });
     expect(r.stdout).not.toContain(SECRET);
     expect(r.json<{ config: Record<string, unknown> }>().config).toMatchObject({ server: "http://x.test", tokenSource: "env" });
   });
@@ -300,7 +300,7 @@ describe("the token is a secret", () => {
     const server = await startFakeServer((_req, res) => sendJson(res, 200, { items: [], nextCursor: null }));
     closers.push(server.close);
     const commands = commandsDir(`await ctx.client().projectsList(); ctx.out.result({ ok: true });`);
-    const r = await runCli(["probe", "--json"], { commandsDir: commands, env: { ND_SERVER: server.url, ND_TOKEN: SECRET } });
+    const r = await runCli(["probe", "--json"], { commandsDir: commands, env: { CAMP_SERVER: server.url, CAMP_TOKEN: SECRET } });
     expect(r.code).toBe(0);
     expect(server.requests[0]?.authorization).toBe(`Bearer ${SECRET}`);
   });
@@ -339,7 +339,7 @@ describe("--help and --version", () => {
     for (const flag of ["--json", "--dry-run", "--server <url>", "--token <token>", "--project <id-or-slug>", "--no-color", "--quiet", "-h, --help", "--version"]) {
       expect(r.stdout, flag).toContain(flag);
     }
-    for (const name of ["ND_SERVER", "ND_TOKEN", "ND_PROJECT", "ND_CONFIG_DIR", "ND_DEBUG", "NO_COLOR"]) expect(r.stdout, name).toContain(name);
+    for (const name of ["CAMP_SERVER", "CAMP_TOKEN", "CAMP_PROJECT", "CAMP_CONFIG_DIR", "CAMP_DEBUG", "NO_COLOR"]) expect(r.stdout, name).toContain(name);
     for (const n of Object.values(exitCodes)) expect(r.stdout).toMatch(new RegExp(`^  ${n}  `, "m"));
     expect(r.stdout).toContain("version");
   });

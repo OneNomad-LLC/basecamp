@@ -1,9 +1,9 @@
 import { randomBytes, randomInt } from "node:crypto";
-import { ApiException, apiError } from "@nomad-deploy/schema/errors";
-import type { TokenScope } from "@nomad-deploy/schema/entities/token";
+import { ApiException, apiError } from "@onenomad/schema/errors";
+import type { TokenScope } from "@onenomad/schema/entities/token";
 import { hashSecret } from "./hash.ts";
 
-// Pending `nd login` requests (device-style flow), kept in memory.
+// Pending `camp login` requests (device-style flow), kept in memory.
 // shortcut: lost on restart and not shared between processes, so a login in flight when the server restarts
 // must be started again (the CLI says so). Move to a table (owned by task 1.6) when there is more than one
 // server process, or when restarts during a 10 minute login window matter.

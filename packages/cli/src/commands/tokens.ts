@@ -1,5 +1,5 @@
-import { tokenScopes, tokenScopeSchema, type TokenListItem, type TokenScope } from "@nomad-deploy/schema/entities/token";
-import { idPrefixes, isId, type Id } from "@nomad-deploy/schema/ids";
+import { tokenScopes, tokenScopeSchema, type TokenListItem, type TokenScope } from "@onenomad/schema/entities/token";
+import { idPrefixes, isId, type Id } from "@onenomad/schema/ids";
 import type { Command } from "commander";
 import { parseDurationMs } from "../duration.ts";
 import { envNames } from "../config.ts";

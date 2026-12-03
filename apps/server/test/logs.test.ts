@@ -1,8 +1,8 @@
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
-import type { DeploymentStatus } from "@nomad-deploy/schema/entities/deployment";
-import { logLineSchema } from "@nomad-deploy/schema/routes/logs";
-import { routes } from "@nomad-deploy/schema/routes/registry";
+import type { DeploymentStatus } from "@onenomad/schema/entities/deployment";
+import { logLineSchema } from "@onenomad/schema/routes/logs";
+import { routes } from "@onenomad/schema/routes/registry";
 import { openLogFollowers } from "../src/api/logs.ts";
 import { deployment, projectMember } from "../src/db/schema.ts";
 import { appendLog, closeLog, expireLog, type LogTarget } from "../src/logs/store.ts";
@@ -61,7 +61,7 @@ describe("read logs", () => {
       const res = await t.call(route, { as: owner, params: { deployment: row.id as never } });
       expect(res.statusCode).toBe(404);
       expect(res.json()).toMatchObject({ code: "not_found", detail: { reason: "log_removed" }, message: expect.stringMatching(/removed/) });
-      expect(res.json().hint).toContain("nd deployments get");
+      expect(res.json().hint).toContain("camp deployments get");
     }
     const dep = await t.call(routes.deploymentsGet, { as: owner, params: { deployment: row.id as never } });
     expect(dep.statusCode).toBe(200);

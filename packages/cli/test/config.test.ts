@@ -1,8 +1,8 @@
 import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { brand } from "@nomad-deploy/schema/brand";
-import { configDir, createConfigStore, emptyConfig, normalizeServerUrl, resolveSettings } from "../src/config.ts";
+import { brand } from "@onenomad/schema/brand";
+import { configDir, createConfigStore, emptyConfig, legacyConfigDir, normalizeServerUrl, resolveSettings, withLegacyEnv } from "../src/config.ts";
 import { CliError } from "../src/errors.ts";
 import { cleanTempDirs, makeTempDir, runCli, sendJson, startFakeServer } from "../src/testing.ts";
 
@@ -19,7 +19,26 @@ describe("where the config lives", () => {
     expect(configDir({ XDG_CONFIG_HOME: "relative" }, "linux", "/home/a")).toBe(join("/home/a", ".config", app));
   });
   it("can be moved with the config dir variable", () => {
-    expect(configDir({ ND_CONFIG_DIR: "/somewhere" }, "linux", "/home/a")).toBe("/somewhere");
+    expect(configDir({ CAMP_CONFIG_DIR: "/somewhere" }, "linux", "/home/a")).toBe("/somewhere");
+  });
+});
+
+describe("what the old name left behind", () => {
+  it("reads old ND_ variables as their CAMP_ names, the new name winning", () => {
+    expect(withLegacyEnv({ ND_TOKEN: "old", ND_SERVER: "s", CAMP_SERVER: "new", OTHER: "x" })).toMatchObject({ CAMP_TOKEN: "old", CAMP_SERVER: "new", OTHER: "x" });
+  });
+  it("finds the old config folder, unless the folder was set by hand", () => {
+    expect(legacyConfigDir({}, "linux", "/home/a")).toBe(join("/home/a", ".config", "nd"));
+    expect(legacyConfigDir({ CAMP_CONFIG_DIR: "/somewhere" }, "linux", "/home/a")).toBeNull();
+  });
+  it("reads a saved login from the old folder until the new one has its own, and writes to the new one, old login included", () => {
+    const [oldDir, newDir] = [join(makeTempDir(), "nd"), join(makeTempDir(), "camp")];
+    createConfigStore(oldDir).saveServer("https://one.example.com", "tok1");
+    const store = createConfigStore(newDir, oldDir);
+    expect(store.read().servers["https://one.example.com"]).toEqual({ token: "tok1" });
+    store.saveServer("https://two.example.com", "tok2");
+    expect(createConfigStore(newDir).read().current).toBe("https://two.example.com");
+    expect(Object.keys(createConfigStore(newDir).read().servers)).toHaveLength(2); // the old login came along
   });
 });
 
@@ -95,7 +114,7 @@ describe("precedence: flag, then environment, then the saved file", () => {
     expect(s.token).toBe("saved-token");
   });
   it("lets the environment beat the saved file, and a flag beat the environment", () => {
-    const env = { ND_SERVER: "https://env.example.com", ND_TOKEN: "env-token", ND_PROJECT: "env-proj" };
+    const env = { CAMP_SERVER: "https://env.example.com", CAMP_TOKEN: "env-token", CAMP_PROJECT: "env-proj" };
     const e = resolveSettings({ flags: {}, env, file });
     expect(e).toMatchObject({ server: "https://env.example.com", serverSource: "env", tokenSource: "env", project: "env-proj" });
     const f = resolveSettings({ flags: { server: "https://flag.example.com", token: "flag-token", project: "flag-proj" }, env, file });
@@ -123,7 +142,7 @@ describe("a saved login is used by the CLI", () => {
     try {
       const dir = makeTempDir();
       createConfigStore(dir).saveServer(saved.url, "saved-secret-token");
-      const probe = (argv: string[]) => runCli(["--json", ...argv], { env: { ND_CONFIG_DIR: dir } });
+      const probe = (argv: string[]) => runCli(["--json", ...argv], { env: { CAMP_CONFIG_DIR: dir } });
       expect((await probe(["version"])).json()).toMatchObject({ server: { url: saved.url, version: "1.0.0" } });
       expect((await probe(["version", "--server", other.url])).json()).toMatchObject({ server: { url: other.url, version: "2.0.0" } });
       expect(saved.requests.length + other.requests.length).toBe(2);

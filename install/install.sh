@@ -1,5 +1,5 @@
 #!/bin/sh
-# Nomad Deploy installer. Turns a fresh Linux server into a working platform: Docker, then the server,
+# Nomad Basecamp installer. Turns a fresh Linux server into a working platform: Docker, then the server,
 # Postgres and Caddy as containers, then prints a one-time setup link.
 #
 # POSIX sh, not bash, on purpose: the usual way to run an installer is `curl ... | sudo sh`, and `sh` is dash
@@ -17,7 +17,7 @@ set -eu
 # question), so this is empty and the script says so. Once one exists, put the pinned reference here,
 # for example ghcr.io/example/nomad-server:0.1.0.
 DEFAULT_IMAGE=""
-MIN_MEM_MB=1800        # "2 GB" servers report about 1.9 GB of usable memory
+MIN_MEM_MB=3500        # "4 GB" servers report 3.7 to 3.9 GB of usable memory (about 3,800 MB); "2 GB" ones about 1,950 and "3 GB" ones about 2,900: both refused
 MIN_DISK_MB=10240      # free space where Docker keeps its images
 MIN_DATA_DISK_MB=1024  # free space where the data directory goes
 MIN_DOCKER_MAJOR=24
@@ -25,19 +25,19 @@ READY_WAIT_SECONDS=180
 CERT_WAIT_SECONDS=120  # domain mode: how long the dashboard's certificate may take (one issuance, and Caddy's first retry)
 KEEP_DUMPS=5           # database dumps kept in <data dir>/backups, newest first
 
-# Deployment-time names and paths. The ND_INSTALL_* variables exist so the script can be tested; an
+# Deployment-time names and paths. The CAMP_INSTALL_* variables exist so the script can be tested; an
 # operator does not need them.
-INSTALL_DIR="${ND_INSTALL_DIR:-/opt/nomad}"            # compose file and env file
-BIN_DIR="${ND_INSTALL_BIN:-/usr/local/bin}"            # where nd-admin goes
+INSTALL_DIR="${CAMP_INSTALL_DIR:-/opt/nomad}"            # compose file and env file
+BIN_DIR="${CAMP_INSTALL_BIN:-/usr/local/bin}"            # where camp-admin goes
 # Four more settings are saved in the env file and settled by settle_saved_settings (below): the name prefix of every
-# container, network and volume (ND_INSTALL_NAME, default nomad), the two published ports (ND_INSTALL_HTTP_PORT, 80, and
-# ND_INSTALL_HTTPS_PORT, 443) and the first three bytes of the private /29 Caddy's admin API lives on
-# (ND_INSTALL_ADMIN_NET, default 10.255.77).
+# container, network and volume (CAMP_INSTALL_NAME, default nomad), the two published ports (CAMP_INSTALL_HTTP_PORT, 80, and
+# CAMP_INSTALL_HTTPS_PORT, 443) and the first three bytes of the private /29 Caddy's admin API lives on
+# (CAMP_INSTALL_ADMIN_NET, default 10.255.77).
 # Server settings saved there too, which may change on any run (they only change what the server does at its next start):
-# ND_PRUNE_IMAGE_LAYERS (default true; false where other software shares this server's Docker, because the server's start-up
-# clear of unused layers is daemon-wide), ND_TLS_ISSUER (domain mode: acme, acme-staging or internal; default acme), the
+# CAMP_PRUNE_IMAGE_LAYERS (default true; false where other software shares this server's Docker, because the server's start-up
+# clear of unused layers is daemon-wide), CAMP_TLS_ISSUER (domain mode: acme, acme-staging or internal; default acme), the
 # public URL (--public-url, so IP mode can become domain mode on a re-run), --server-ip and --acme-email. The test overrides
-# ND_INSTALL_HOSTS (a file of "<ipv4> <name>" lines that stands in for DNS) is a test override like the ND_INSTALL_* ones.
+# CAMP_INSTALL_HOSTS (a file of "<ipv4> <name>" lines that stands in for DNS) is a test override like the CAMP_INSTALL_* ones.
 DEFAULT_DATA_DIR="/var/lib/nomad"
 
 # Exit codes. Documented in --help; keep both in step.
@@ -92,7 +92,7 @@ usage() {
   cat <<'EOF'
 Usage: install.sh [options]
 
-Installs Nomad Deploy on this server: Docker (if missing), then the server, Postgres and Caddy as
+Installs Nomad Basecamp on this server: Docker (if missing), then the server, Postgres and Caddy as
 containers, then prints a one-time setup link for the owner. Never asks a question. Safe to run again.
 
 Options:
@@ -117,7 +117,7 @@ Options:
   -h, --help           Show this help.
 
 Setting (environment variable, saved in /opt/nomad/.env, may change on any run):
-  ND_TLS_ISSUER        Domain mode: where certificates come from. acme (the default: Let's Encrypt), acme-staging
+  CAMP_TLS_ISSUER        Domain mode: where certificates come from. acme (the default: Let's Encrypt), acme-staging
                        (Let's Encrypt's rehearsal directory: certificates no browser trusts, a much higher rate limit)
                        or internal (Caddy's own authority: no DNS check, no outside traffic; for tests and for trying it
                        without DNS; browsers will not trust the certificates).
@@ -140,19 +140,19 @@ Exit codes:
   10  not running as root: run it with sudo
   11  unsupported operating system (supported: Ubuntu 22.04 and 24.04, Debian 12)
   12  unsupported CPU architecture (supported: x86-64 and arm64)
-  13  too little memory (minimum 2 GB)
+  13  too little memory (minimum 4 GB)
   14  too little free disk space (minimum 10 GB for Docker, 1 GB for the data directory)
   15  port 80 or 443 is already in use by something else
   16  Docker is missing and could not be installed (or would not start)
   17  Docker is too old (24 or newer), or its compose plugin is missing
   18  no server image: pass --image <ref> or --build-from <path>
   19  cannot work out this server's address: pass --public-url (and, for a domain, --server-ip)
-  20  a required file is missing (compose.yml or nd-admin next to this script, or the Dockerfile)
+  20  a required file is missing (compose.yml or camp-admin next to this script, or the Dockerfile)
   21  the server image could not be pulled or built
   22  the containers did not start
   23  the server did not become healthy in time
   24  the automatic builder image could not be prepared
-  25  could not install nd-admin or get the setup link
+  25  could not install camp-admin or get the setup link
   26  another run of this installer is already going (wait for it; only one runs at a time)
   27  Docker on this server comes from snap, which cannot work (remove it; the installer then installs Docker itself)
   28  this update would change Postgres to another major version, which cannot read the existing data (nothing was changed)
@@ -166,7 +166,7 @@ Exit codes:
 What it does, in order: checks the machine; installs Docker from Docker's official apt repository if it is
 missing; creates the private networks and volumes; writes /opt/nomad/.env (readable by root only) and
 compose.yml; starts Postgres, the server and Caddy; waits for the server's health route; prepares the
-automatic builder image; installs nd-admin into /usr/local/bin; prints the setup link. The only network
+automatic builder image; installs camp-admin into /usr/local/bin; prints the setup link. The only network
 traffic is Docker's apt repository, image pulls, and the builder image. Nothing is reported anywhere. (In IP mode
 app addresses resolve through the public sslip.io DNS service: a lookup of a name, nothing about this server is sent.
 In domain mode this server asks DNS about the domain, and Caddy asks Let's Encrypt for one certificate per name.)
@@ -268,43 +268,47 @@ run() { "$@" </dev/null >&2; }   # a child command: stdout to stderr, never read
 
 env_get() { # key  (from the existing env file)
   [ -f "$ENV_FILE" ] || return 0
-  sed -n "s/^$1=//p" "$ENV_FILE" | tail -n 1
+  # shortcut: an env file written before the rename to Nomad Basecamp saves its keys as ND_<name>; read those when the CAMP_<name>
+  # key is missing (this run rewrites the file with the new keys). Drop it once every install has been run through this version.
+  env_v="$(sed -n "s/^$1=//p" "$ENV_FILE" | tail -n 1)"
+  [ -n "$env_v" ] || env_v="$(sed -n "s/^ND_${1#CAMP_}=//p" "$ENV_FILE" | tail -n 1)"
+  printf '%s\n' "$env_v"
 }
-# A setting that tests override through ND_INSTALL_* and that is saved in the env file. Nothing given: the saved value
+# A setting that tests override through CAMP_INSTALL_* and that is saved in the env file. Nothing given: the saved value
 # wins, then the default, so a re-run does not quietly put the default back. A different value given for an existing
 # install is refused: applying it would recreate containers on another range, port or name while the old ones run.
 # "Installed" means the server has started at least once (the marker is written when it first answers) or its container
 # exists. A run that stopped before that, for example on a range that clashes with another Docker network, saved its
 # settings but never ran anything on them, so a retry may change them: that is the documented way out of exit 22.
-install_started() { [ -f "$INSTALL_DIR/.started" ] || { have docker && docker inspect "$(env_get ND_NAME)-server" </dev/null >/dev/null 2>&1; }; }
+install_started() { [ -f "$INSTALL_DIR/.started" ] || { have docker && docker inspect "$(env_get CAMP_NAME)-server" </dev/null >/dev/null 2>&1; }; }
 settle() { # label variable given default env-key  (sets SETTLED)
   saved="$(env_get "$5")"
   if [ -n "$3" ] && [ -n "$saved" ] && [ "$3" != "$saved" ]; then
     if install_started; then
       fail_now usage $EX_USAGE "This server is already installed with $1 $saved, not $3." \
-        "Run it without setting $2. To change it: stop the containers (docker compose -p $(env_get ND_NAME) --env-file $ENV_FILE down; the data volumes are kept), edit $5 in $ENV_FILE, and run this again."
+        "Run it without setting $2. To change it: stop the containers (docker compose -p $(env_get CAMP_NAME) --env-file $ENV_FILE down; the data volumes are kept), edit $5 in $ENV_FILE, and run this again."
     fi
     say "note: an earlier run saved $1 $saved but never started the server, so $3 replaces it."
   fi
   SETTLED="${3:-${saved:-$4}}"
 }
 settle_saved_settings() {
-  settle "the name prefix" ND_INSTALL_NAME "${ND_INSTALL_NAME:-}" nomad ND_NAME; NAME="$SETTLED"
-  settle "HTTP port" ND_INSTALL_HTTP_PORT "${ND_INSTALL_HTTP_PORT:-}" 80 ND_HTTP_PORT; HTTP_PORT="$SETTLED"
-  settle "HTTPS port" ND_INSTALL_HTTPS_PORT "${ND_INSTALL_HTTPS_PORT:-}" 443 ND_HTTPS_PORT; HTTPS_PORT="$SETTLED"
-  settle "the private admin network range" ND_INSTALL_ADMIN_NET "${ND_INSTALL_ADMIN_NET:-}" 10.255.77 ND_ADMIN_NET; ADMIN_NET="$SETTLED"
+  settle "the name prefix" CAMP_INSTALL_NAME "${CAMP_INSTALL_NAME:-}" nomad CAMP_NAME; NAME="$SETTLED"
+  settle "HTTP port" CAMP_INSTALL_HTTP_PORT "${CAMP_INSTALL_HTTP_PORT:-}" 80 CAMP_HTTP_PORT; HTTP_PORT="$SETTLED"
+  settle "HTTPS port" CAMP_INSTALL_HTTPS_PORT "${CAMP_INSTALL_HTTPS_PORT:-}" 443 CAMP_HTTPS_PORT; HTTPS_PORT="$SETTLED"
+  settle "the private admin network range" CAMP_INSTALL_ADMIN_NET "${CAMP_INSTALL_ADMIN_NET:-}" 10.255.77 CAMP_ADMIN_NET; ADMIN_NET="$SETTLED"
   # Not refused when it differs: changing it only changes what the server does at its next start. Given wins, then saved, then true.
-  PRUNE_LAYERS="${ND_PRUNE_IMAGE_LAYERS:-$(env_get ND_PRUNE_IMAGE_LAYERS)}"; PRUNE_LAYERS="${PRUNE_LAYERS:-true}"
+  PRUNE_LAYERS="${CAMP_PRUNE_IMAGE_LAYERS:-${ND_PRUNE_IMAGE_LAYERS:-$(env_get CAMP_PRUNE_IMAGE_LAYERS)}}"; PRUNE_LAYERS="${PRUNE_LAYERS:-true}"
   case "$PRUNE_LAYERS" in
     true|false) ;;
-    *) fail_now usage $EX_USAGE "ND_PRUNE_IMAGE_LAYERS must be true or false, but it is \"$PRUNE_LAYERS\"." \
-         "Set ND_PRUNE_IMAGE_LAYERS=false where other software shares this server's Docker, or leave it unset." ;;
+    *) fail_now usage $EX_USAGE "CAMP_PRUNE_IMAGE_LAYERS must be true or false, but it is \"$PRUNE_LAYERS\"." \
+         "Set CAMP_PRUNE_IMAGE_LAYERS=false where other software shares this server's Docker, or leave it unset." ;;
   esac
   # The same for where certificates come from. Only domain mode uses it; it is saved either way, so a later move to a domain keeps it.
-  TLS_ISSUER="${ND_TLS_ISSUER:-$(env_get ND_TLS_ISSUER)}"; TLS_ISSUER="${TLS_ISSUER:-acme}"
+  TLS_ISSUER="${CAMP_TLS_ISSUER:-${ND_TLS_ISSUER:-$(env_get CAMP_TLS_ISSUER)}}"; TLS_ISSUER="${TLS_ISSUER:-acme}"
   case "$TLS_ISSUER" in
     acme|acme-staging|internal) ;;
-    *) fail_now usage $EX_USAGE "ND_TLS_ISSUER must be acme, acme-staging or internal, but it is \"$TLS_ISSUER\"." \
+    *) fail_now usage $EX_USAGE "CAMP_TLS_ISSUER must be acme, acme-staging or internal, but it is \"$TLS_ISSUER\"." \
          "Leave it unset for Let's Encrypt, or set acme-staging to rehearse without its rate limit, or internal for Caddy's own test authority (no DNS needed, browsers will not trust it)." ;;
   esac
 }
@@ -369,14 +373,14 @@ check_root() {
 }
 
 check_os() {
-  OS_RELEASE="${ND_INSTALL_OS_RELEASE:-/etc/os-release}"
+  OS_RELEASE="${CAMP_INSTALL_OS_RELEASE:-/etc/os-release}"
   OS_ID="$(os_get ID)"; OS_VERSION="$(os_get VERSION_ID)"; OS_CODENAME="$(os_get VERSION_CODENAME)"
   case "$OS_ID:$OS_VERSION" in
     ubuntu:22.04|ubuntu:24.04|debian:12) ok "operating system ${OS_ID} ${OS_VERSION} (${OS_CODENAME})" ;;
     *) check_fail unsupported_os $EX_OS "Unsupported operating system: ${OS_ID:-unknown} ${OS_VERSION:-unknown}." \
          "Use a fresh Ubuntu 22.04, Ubuntu 24.04 or Debian 12 server." ;;
   esac
-  ARCH="${ND_INSTALL_ARCH:-$(uname -m)}"
+  ARCH="${CAMP_INSTALL_ARCH:-$(uname -m)}"
   case "$ARCH" in
     x86_64|amd64|aarch64|arm64) ok "architecture $ARCH" ;;
     *) check_fail unsupported_arch $EX_ARCH "Unsupported CPU architecture: $ARCH." "Use an x86-64 or arm64 server." ;;
@@ -384,12 +388,12 @@ check_os() {
 }
 
 check_memory() {
-  mem="${ND_INSTALL_MEM_MB:-$(awk '/^MemTotal:/ { print int($2 / 1024) }' /proc/meminfo 2>/dev/null || true)}"
+  mem="${CAMP_INSTALL_MEM_MB:-$(awk '/^MemTotal:/ { print int($2 / 1024) }' /proc/meminfo 2>/dev/null || true)}"
   if [ -z "$mem" ]; then
     check_fail memory_unknown $EX_MEMORY "Cannot read how much memory this server has." "Check that /proc/meminfo is readable, or use a normal Linux server."
   elif [ "$mem" -lt "$MIN_MEM_MB" ]; then
-    check_fail too_little_memory $EX_MEMORY "This server has ${mem} MB of memory; the minimum is 2 GB." \
-      "Use a server with at least 2 GB of memory (or add swap and a larger plan). Nothing was changed."
+    check_fail too_little_memory $EX_MEMORY "This server has ${mem} MB of memory; the minimum is 4 GB." \
+      "Use a server with at least 4 GB of memory (or add swap and a larger plan). Nothing was changed."
   else ok "memory ${mem} MB"; fi
 }
 
@@ -400,8 +404,8 @@ free_mb() { # path: free MB on the filesystem holding the nearest existing paren
 }
 check_disk() {
   docker_root="/var/lib/docker"; [ -d "$docker_root" ] || docker_root="/var/lib"
-  d1="${ND_INSTALL_DISK_MB:-$(free_mb "$docker_root")}"
-  d2="${ND_INSTALL_DISK_MB:-$(free_mb "$DATA_DIR")}"
+  d1="${CAMP_INSTALL_DISK_MB:-$(free_mb "$docker_root")}"
+  d2="${CAMP_INSTALL_DISK_MB:-$(free_mb "$DATA_DIR")}"
   if [ -z "$d1" ] || [ -z "$d2" ]; then
     check_fail disk_unknown $EX_DISK "Cannot read the free disk space." "Check that df works on this server."
   elif [ "$d1" -lt "$MIN_DISK_MB" ]; then
@@ -537,21 +541,21 @@ resolve_sources() {
   for d in "$HERE" "${BUILD_FROM:+$BUILD_FROM/install}"; do
     [ -n "$d" ] || continue
     if [ -z "$SRC_COMPOSE" ] && [ -f "$d/compose.yml" ]; then SRC_COMPOSE="$d/compose.yml"; fi
-    if [ -z "$SRC_ADMIN" ] && [ -f "$d/nd-admin" ]; then SRC_ADMIN="$d/nd-admin"; fi
+    if [ -z "$SRC_ADMIN" ] && [ -f "$d/camp-admin" ]; then SRC_ADMIN="$d/camp-admin"; fi
   done
   if [ -z "$SRC_COMPOSE" ] || [ -z "$SRC_ADMIN" ]; then
-    check_fail files_missing $EX_FILES "compose.yml and nd-admin were not found next to this script${BUILD_FROM:+ or in $BUILD_FROM/install}." \
-      "Run install.sh from a copy of the install/ folder (it holds install.sh, compose.yml and nd-admin), not on its own."
+    check_fail files_missing $EX_FILES "compose.yml and camp-admin were not found next to this script${BUILD_FROM:+ or in $BUILD_FROM/install}." \
+      "Run install.sh from a copy of the install/ folder (it holds install.sh, compose.yml and camp-admin), not on its own."
   else ok "install files found in $(dirname "$SRC_COMPOSE")"; fi
 
   # The image: a flag wins, then what the last install used, then the built-in default.
-  IMAGE="$(env_get ND_IMAGE)"
+  IMAGE="$(env_get CAMP_IMAGE)"
   IMAGE_MODE="reuse"
   if [ -n "$IMAGE_FLAG" ]; then IMAGE="$IMAGE_FLAG"; IMAGE_MODE="pull"
   elif [ -n "$BUILD_FROM" ]; then
     IMAGE="nomad-server:local"; IMAGE_MODE="build"
     if [ ! -f "$BUILD_FROM/apps/server/Dockerfile" ]; then
-      check_fail files_missing $EX_FILES "$BUILD_FROM/apps/server/Dockerfile does not exist." "--build-from must point at a checkout of the Nomad Deploy source."
+      check_fail files_missing $EX_FILES "$BUILD_FROM/apps/server/Dockerfile does not exist." "--build-from must point at a checkout of the Nomad Basecamp source."
     fi
   elif [ -z "$IMAGE" ] && [ -n "$DEFAULT_IMAGE" ]; then IMAGE="$DEFAULT_IMAGE"; IMAGE_MODE="pull"
   fi
@@ -578,7 +582,7 @@ ipv4_ok() { # a.b.c.d, each part 0 to 255, nothing else
 
 resolve_public_url() {
   PUBLIC_URL="$PUBLIC_URL_FLAG"
-  [ -n "$PUBLIC_URL" ] || PUBLIC_URL="$(env_get ND_PUBLIC_BASE_URL)"
+  [ -n "$PUBLIC_URL" ] || PUBLIC_URL="$(env_get CAMP_PUBLIC_BASE_URL)"
   if [ -z "$PUBLIC_URL" ]; then
     addr="$(default_route_address)"
     if [ -z "$addr" ]; then
@@ -668,7 +672,7 @@ resolve_mode_settings() {
     return
   fi
   APPS_ADDRESS="https://<app>-<project>[-<hash>].${PUBLIC_HOST}"
-  SERVER_IP="${SERVER_IP_FLAG:-$(env_get ND_SERVER_IP)}"
+  SERVER_IP="${SERVER_IP_FLAG:-$(env_get CAMP_SERVER_IP)}"
   if [ -z "$SERVER_IP" ]; then
     addr="$(default_route_address)"
     if [ -z "$addr" ] || private_ip "$addr"; then
@@ -678,7 +682,7 @@ resolve_mode_settings() {
     else SERVER_IP="$addr"; fi
   fi
   ipv4_ok "$SERVER_IP" || { check_fail usage $EX_USAGE "--server-ip \"$SERVER_IP\" is not an IPv4 address." "Example: --server-ip 203.0.113.7"; SERVER_IP="0.0.0.0"; }
-  ACME_EMAIL="${ACME_EMAIL_FLAG:-$(env_get ND_ACME_EMAIL)}"
+  ACME_EMAIL="${ACME_EMAIL_FLAG:-$(env_get CAMP_ACME_EMAIL)}"
   if [ -n "$ACME_EMAIL" ]; then
     case "$ACME_EMAIL" in
       *@*.*) plain_value "$ACME_EMAIL" || { check_fail usage $EX_USAGE "--acme-email \"$ACME_EMAIL\" has a space, a quote, a backslash or a dollar sign." "Example: --acme-email ops@example.com"; ACME_EMAIL=""; } ;;
@@ -691,9 +695,9 @@ resolve_mode_settings() {
 # The IPv4 (or, with "6", the IPv6) addresses a name has, one per line, as this server's resolver sees them. The test override
 # is a file of "<address> <name>" lines.
 resolve_addresses() { # name [6]
-  if [ -n "${ND_INSTALL_HOSTS:-}" ]; then
-    if [ "${2:-4}" = 6 ]; then awk -v n="$1" '$2 == n && $1 ~ /:/ { print $1 }' "$ND_INSTALL_HOSTS" 2>/dev/null
-    else awk -v n="$1" '$2 == n && $1 !~ /:/ { print $1 }' "$ND_INSTALL_HOSTS" 2>/dev/null; fi
+  if [ -n "${CAMP_INSTALL_HOSTS:-}" ]; then
+    if [ "${2:-4}" = 6 ]; then awk -v n="$1" '$2 == n && $1 ~ /:/ { print $1 }' "$CAMP_INSTALL_HOSTS" 2>/dev/null
+    else awk -v n="$1" '$2 == n && $1 !~ /:/ { print $1 }' "$CAMP_INSTALL_HOSTS" 2>/dev/null; fi
     return 0
   fi
   if [ "${2:-4}" = 6 ]; then getent ahostsv6 "$1" </dev/null 2>/dev/null | awk '$1 !~ /^::ffff:/ { print $1 }' | sort -u
@@ -714,10 +718,10 @@ check_dns() {
   [ "$MODE" = domain ] || return 0
   if [ "$TLS_ISSUER" = internal ]; then
     DNS_CHECK=skipped
-    ok "DNS check skipped: ND_TLS_ISSUER=internal makes certificates without a certificate authority, so nothing here proves $PUBLIC_HOST reaches this server"
+    ok "DNS check skipped: CAMP_TLS_ISSUER=internal makes certificates without a certificate authority, so nothing here proves $PUBLIC_HOST reaches this server"
     return
   fi
-  if [ -z "${ND_INSTALL_HOSTS:-}" ] && ! have getent; then
+  if [ -z "${CAMP_INSTALL_HOSTS:-}" ] && ! have getent; then
     check_fail dns $EX_DNS "Cannot check DNS: this server has no getent command." "Install libc-bin (it is part of every Ubuntu and Debian), then run this again."
     return
   fi
@@ -737,7 +741,7 @@ check_dns() {
 }
 
 resolve_data_dir() {
-  existing="$(env_get ND_DATA_DIR)"
+  existing="$(env_get CAMP_DATA_DIR)"
   DATA_DIR="${DATA_DIR_FLAG:-${existing:-$DEFAULT_DATA_DIR}}"
   case "$DATA_DIR" in
     /*) ;;
@@ -748,7 +752,7 @@ resolve_data_dir() {
     "Use a plain path, for example --data-dir /srv/nomad."
   if [ -n "$existing" ] && [ "$existing" != "$DATA_DIR" ]; then
     fail_now usage $EX_USAGE "This server is already installed with data in $existing, not $DATA_DIR." \
-      "Run it without --data-dir. To move the data, stop the containers, move the directory, edit ND_DATA_DIR in $ENV_FILE, and run this again."
+      "Run it without --data-dir. To move the data, stop the containers, move the directory, edit CAMP_DATA_DIR in $ENV_FILE, and run this again."
   fi
   KEY_FILE="$DATA_DIR/secrets/secret.key"
 }
@@ -767,7 +771,7 @@ builder_apparmor_on() { [ "$(cat /sys/module/apparmor/parameters/enabled 2>/dev/
 # Docker's own default profile (docker-default) with one difference: `deny mount` becomes `mount` and `pivot_root`,
 # which rootless BuildKit needs inside the user namespace it creates. Everything else docker-default denies stays denied.
 install_builder_apparmor() {
-  [ "${ND_INSTALL_BUILDER_HOST_RULES:-}" != skip ] || return 0
+  [ "${CAMP_INSTALL_BUILDER_HOST_RULES:-}" != skip ] || return 0
   builder_apparmor_on || { ok "AppArmor is not active on this server: the builder keeps Docker's default confinement"; return 0; }
   have apparmor_parser || fail_now builder_apparmor $EX_START "AppArmor is active but apparmor_parser is not installed, so the builder's profile cannot be loaded." \
     "Install it (apt-get install apparmor), then run this again."
@@ -845,9 +849,9 @@ create_builder_network() {
 # out credentials) and the host's own listening ports through the bridge's gateway. Two rules for the builder's interface
 # only (other containers are not touched): drop traffic to the link-local range (DOCKER-USER, which Docker never flushes),
 # and drop everything the builder sends to the host itself (INPUT). Replies to the builder's own connections are not INPUT.
-# ND_INSTALL_BUILDER_HOST_RULES=skip leaves them and the AppArmor profile out (the install tests, which run this script inside a container).
+# CAMP_INSTALL_BUILDER_HOST_RULES=skip leaves them and the AppArmor profile out (the install tests, which run this script inside a container).
 install_builder_firewall() {
-  if [ "${ND_INSTALL_BUILDER_HOST_RULES:-}" = skip ]; then warn "ND_INSTALL_BUILDER_HOST_RULES=skip: builds on this server can reach the cloud metadata address and the server's own ports"; return 0; fi
+  if [ "${CAMP_INSTALL_BUILDER_HOST_RULES:-}" = skip ]; then warn "CAMP_INSTALL_BUILDER_HOST_RULES=skip: builds on this server can reach the cloud metadata address and the server's own ports"; return 0; fi
   have iptables || fail_now builder_firewall $EX_START "iptables is not installed, so the builder cannot be walled off from the cloud metadata address." \
     "Install it (apt-get install iptables), then run this again."
   fw="$INSTALL_DIR/builder-firewall.sh"
@@ -895,25 +899,25 @@ write_files() {
   chmod 755 "$INSTALL_DIR"
 
   install_builder_apparmor
-  PASSWORD="$(env_get ND_POSTGRES_PASSWORD)"
+  PASSWORD="$(env_get CAMP_POSTGRES_PASSWORD)"
   [ -n "$PASSWORD" ] || PASSWORD="$(random_hex)"
   new="$INSTALL_DIR/.env.new"
   ( umask 077
     cat > "$new" <<EOF
 # Written by install.sh. Readable by root only: it holds the database password. Do not share it.
-ND_NAME=$NAME
-ND_IMAGE=$IMAGE
-ND_POSTGRES_PASSWORD=$PASSWORD
-ND_PUBLIC_BASE_URL=$PUBLIC_URL
-ND_DATA_DIR=$DATA_DIR
-ND_HTTP_PORT=$HTTP_PORT
-ND_HTTPS_PORT=$HTTPS_PORT
-ND_ADMIN_NET=$ADMIN_NET
-ND_PRUNE_IMAGE_LAYERS=$PRUNE_LAYERS
-ND_TLS_ISSUER=$TLS_ISSUER
-ND_SERVER_IP=$SERVER_IP
-ND_ACME_EMAIL=$ACME_EMAIL
-ND_BUILDER_APPARMOR=$BUILDER_APPARMOR
+CAMP_NAME=$NAME
+CAMP_IMAGE=$IMAGE
+CAMP_POSTGRES_PASSWORD=$PASSWORD
+CAMP_PUBLIC_BASE_URL=$PUBLIC_URL
+CAMP_DATA_DIR=$DATA_DIR
+CAMP_HTTP_PORT=$HTTP_PORT
+CAMP_HTTPS_PORT=$HTTPS_PORT
+CAMP_ADMIN_NET=$ADMIN_NET
+CAMP_PRUNE_IMAGE_LAYERS=$PRUNE_LAYERS
+CAMP_TLS_ISSUER=$TLS_ISSUER
+CAMP_SERVER_IP=$SERVER_IP
+CAMP_ACME_EMAIL=$ACME_EMAIL
+CAMP_BUILDER_APPARMOR=$BUILDER_APPARMOR
 EOF
   )
   if [ -f "$ENV_FILE" ] && cmp -s "$new" "$ENV_FILE"; then rm -f "$new"; ok "env file unchanged"
@@ -1011,12 +1015,12 @@ wait_healthy() { # container
   return 1
 }
 
-# Caddy has no route to the server itself, only to apps, so the server's own address is routed here once, to the server's fixed address on the admin network (so Caddy is seen at one known address, which ND_TRUST_PROXY names)
+# Caddy has no route to the server itself, only to apps, so the server's own address is routed here once, to the server's fixed address on the admin network (so Caddy is seen at one known address, which CAMP_TRUST_PROXY names)
 # (by host name). shortcut: written by the installer and not by the server; move it into the server's
 # start-up when it learns the public address matters for more than this.
 set_control_route() {
-  docker exec -e ND_CTRL_HOST="$PUBLIC_HOST" -e ND_CTRL_DIAL="${ADMIN_NET}.3:3000" "$SERVER" node -e '
-const base = process.env.ND_CADDY_ADMIN_URL, host = process.env.ND_CTRL_HOST, dial = process.env.ND_CTRL_DIAL;
+  docker exec -e CAMP_CTRL_HOST="$PUBLIC_HOST" -e CAMP_CTRL_DIAL="${ADMIN_NET}.3:3000" "$SERVER" node -e '
+const base = process.env.CAMP_CADDY_ADMIN_URL, host = process.env.CAMP_CTRL_HOST, dial = process.env.CAMP_CTRL_DIAL;
 const h = { origin: new URL(base).origin, connection: "close" };
 const req = async (m, p, b) => { const r = await fetch(base + p, { method: m, headers: b ? { ...h, "content-type": "application/json" } : h, body: b && JSON.stringify(b) }); return { s: r.status, t: await r.text() }; };
 const route = { "@id": "nd-control", match: [{ host: [host] }], handle: [{ handler: "reverse_proxy", upstreams: [{ dial }] }], terminal: true };
@@ -1042,11 +1046,11 @@ process.exit(1);
 wait_certificate() {
   [ "$MODE" = domain ] || return 0
   step "Waiting for the certificate for ${PUBLIC_HOST} (up to ${CERT_WAIT_SECONDS} seconds the first time)"
-  docker exec -e ND_CERT_HOST="$PUBLIC_HOST" -e ND_CERT_WAIT="$CERT_WAIT_SECONDS" "$SERVER" node -e '
+  docker exec -e CAMP_CERT_HOST="$PUBLIC_HOST" -e CAMP_CERT_WAIT="$CERT_WAIT_SECONDS" "$SERVER" node -e '
 import("./src/http/env.ts").then(async ({ readSettings }) => {
   const s = readSettings(process.env);
   const { waitUntilHealthy } = await import("./src/deploy/health.ts");
-  const o = await waitUntilHealthy({ url: s.caddyHttpsUrl + "/v1/health", host: process.env.ND_CERT_HOST, tls: { trusted: s.tlsIssuer === "acme" }, startupMs: Number(process.env.ND_CERT_WAIT) * 1000, intervalMs: 1000, requestTimeoutMs: 5000 });
+  const o = await waitUntilHealthy({ url: s.caddyHttpsUrl + "/v1/health", host: process.env.CAMP_CERT_HOST, tls: { trusted: s.tlsIssuer === "acme" }, startupMs: Number(process.env.CAMP_CERT_WAIT) * 1000, intervalMs: 1000, requestTimeoutMs: 5000 });
   console.error(o.result === "healthy" ? "certificate in place" : "last try saw " + JSON.stringify(o.saw));
   process.exit(o.result === "healthy" ? 0 : 1);
 }, (e) => { console.error(e instanceof Error ? e.message : e); process.exit(1); });
@@ -1071,7 +1075,7 @@ finish() { # setup_url setup_complete version changed
       "$(json_str "$PUBLIC_URL")" "$(mode_json)" "$(json_or_null "$1")" "$2" "$(json_str "$KEY_FILE")" "$(json_str "$DATA_DIR")" "$(json_or_null "$3")" "$4"
     return
   fi
-  printf '\nNomad Deploy is running.\n\n'
+  printf '\nNomad Basecamp is running.\n\n'
   printf '  Dashboard:  %s\n' "$PUBLIC_URL"
   printf '  Apps:       %s\n' "$APPS_ADDRESS"
   if [ "$2" = true ]; then
@@ -1085,11 +1089,11 @@ finish() { # setup_url setup_complete version changed
   printf '              secret is lost with it, and no one can recover them.\n'
   printf '  Data:       %s (uploads, logs). The database is in the Docker volume %s_pgdata.\n' "$DATA_DIR" "$NAME"
   if [ "$2" = true ]; then
-    printf '\nNext: create a token for the CLI or an agent: nd-admin token create --name <name>\n'
-    printf 'More on this server: nd-admin status\n'
+    printf '\nNext: create a token for the CLI or an agent: camp-admin token create --name <name>\n'
+    printf 'More on this server: camp-admin status\n'
   else
     printf '\nNext: open the setup link, create the owner account, then log the CLI in.\n'
-    printf 'More on this server: nd-admin status   |   nd-admin token create --name <name>\n'
+    printf 'More on this server: camp-admin status   |   camp-admin token create --name <name>\n'
   fi
 }
 
@@ -1186,7 +1190,7 @@ main() {
       plan "wait up to ${CERT_WAIT_SECONDS}s for the certificate for ${PUBLIC_HOST}; if the server is already set up and was installed by IP address, its apps move to their new addresses when it restarts (their old addresses stop answering)"
     fi
     plan "prepare the automatic builder image (downloads BuildKit and Railpack, once)"
-    plan "install nd-admin to $BIN_DIR/nd-admin"
+    plan "install camp-admin to $BIN_DIR/camp-admin"
     plan "print the setup link (or say setup is complete)"
     dry_run_report
   fi
@@ -1209,7 +1213,7 @@ main() {
   before_pg="$(container_state "$POSTGRES")"; before_server="$(container_state "$SERVER")"; before_caddy="$(container_state "$CADDY")"
   step "Starting Postgres"
   compose up -d postgres ||
-    fail_now start $EX_START "Could not start Postgres." "Read the output above. If it names the network ${ADMIN_NET}.0/29, set ND_INSTALL_ADMIN_NET to a free private range and run again."
+    fail_now start $EX_START "Could not start Postgres." "Read the output above. If it names the network ${ADMIN_NET}.0/29, set CAMP_INSTALL_ADMIN_NET to a free private range and run again."
   step "Starting the server (it runs its database migrations)"
   backup_before_upgrade
   compose up -d server || fail_now start $EX_START "Could not start the server container." "Read the output above, then run this again."
@@ -1218,7 +1222,7 @@ main() {
 
   step "Waiting for the server to answer its health route"
   wait_healthy "$SERVER" || fail_now not_ready $EX_NOT_READY "The server did not become healthy within ${READY_WAIT_SECONDS} seconds." \
-    "Read the server's log above (docker logs ${SERVER}). A common cause is a bad ND_ setting or an unreachable database. Run this again after fixing it."
+    "Read the server's log above (docker logs ${SERVER}). A common cause is a bad CAMP_ setting or an unreachable database. Run this again after fixing it."
   set_control_route || fail_now not_ready $EX_NOT_READY "Caddy did not accept the route to the server." "Check 'docker logs ${CADDY}' and 'docker logs ${SERVER}', then run this again."
   docker exec "$SERVER" test -f /secrets/secret.key </dev/null || fail_now not_ready $EX_NOT_READY "The server started but has not created its encryption key." "Check 'docker logs ${SERVER}'."
   : > "$INSTALL_DIR/.started" # from here on the saved name, ports and range are the install's (see settle)
@@ -1233,30 +1237,35 @@ main() {
     "Check, in this order: that ports 80 and 443 reach this server from the internet (the cloud provider's firewall: this installer cannot see it); that ${PUBLIC_HOST} still resolves to ${SERVER_IP} from outside, with a DNS only record; and Caddy's own account of why: 'docker logs ${CADDY} 2>&1 | grep -i -E \"obtain|acme|error\" | tail -n 20' (a rate limit is named there). Then run this again: it is safe to repeat, and it only retries the certificate. Nothing else is wrong with the install."
   [ "$MODE" != domain ] || ok "certificate for ${PUBLIC_HOST} in place"
 
-  step "Installing nd-admin"
+  step "Installing camp-admin"
   mkdir -p "$BIN_DIR"
-  if [ -f "$BIN_DIR/nd-admin" ] && cmp -s "$SRC_ADMIN" "$BIN_DIR/nd-admin"; then ok "nd-admin unchanged"
+  if [ -f "$BIN_DIR/camp-admin" ] && cmp -s "$SRC_ADMIN" "$BIN_DIR/camp-admin"; then ok "camp-admin unchanged"
   else
-    { cp "$SRC_ADMIN" "$BIN_DIR/nd-admin" && chmod 755 "$BIN_DIR/nd-admin"; } ||
-      fail_now admin $EX_ADMIN "Could not install nd-admin into $BIN_DIR." "Check that the directory is writable."
-    ok "nd-admin installed at $BIN_DIR/nd-admin"
+    { cp "$SRC_ADMIN" "$BIN_DIR/camp-admin" && chmod 755 "$BIN_DIR/camp-admin"; } ||
+      fail_now admin $EX_ADMIN "Could not install camp-admin into $BIN_DIR." "Check that the directory is writable."
+    ok "camp-admin installed at $BIN_DIR/camp-admin"
+  fi
+
+  # The wrapper was called nd-admin before the rename. Remove it only if this installer put it there.
+  if [ -f "$BIN_DIR/nd-admin" ] && grep -q 'run the server-only admin command inside the running server container' "$BIN_DIR/nd-admin"; then
+    rm -f "$BIN_DIR/nd-admin"; ok "removed the old nd-admin (it is camp-admin now)"
   fi
 
   step "Getting the setup link"
-  admin() { ND_SERVER_CONTAINER="$SERVER" "$BIN_DIR/nd-admin" "$@" </dev/null; }
-  status_json="$(admin status --json 2>/dev/null)" || fail_now admin $EX_ADMIN "nd-admin status failed." "Run 'nd-admin status' by hand to see why, then run this again."
+  admin() { CAMP_SERVER_CONTAINER="$SERVER" "$BIN_DIR/camp-admin" "$@" </dev/null; }
+  status_json="$(admin status --json 2>/dev/null)" || fail_now admin $EX_ADMIN "camp-admin status failed." "Run 'camp-admin status' by hand to see why, then run this again."
   SETUP_URL=""; SETUP_COMPLETE=false
   case "$status_json" in *'"setupComplete":true'*) SETUP_COMPLETE=true ;; esac
   if [ "$SETUP_COMPLETE" = false ]; then
-    link_json="$(admin setup-link --json 2>/dev/null)" || fail_now admin $EX_ADMIN "nd-admin setup-link failed." "Run 'nd-admin setup-link' by hand to see why."
+    link_json="$(admin setup-link --json 2>/dev/null)" || fail_now admin $EX_ADMIN "camp-admin setup-link failed." "Run 'camp-admin setup-link' by hand to see why."
     case "$link_json" in
       *'"status":"setup_complete"'*) SETUP_COMPLETE=true ;;
       *) SETUP_URL="$(json_field "$link_json" url)"
-         [ -n "$SETUP_URL" ] || fail_now admin $EX_ADMIN "nd-admin printed no setup link." "Run 'nd-admin setup-link' by hand to see why." ;;
+         [ -n "$SETUP_URL" ] || fail_now admin $EX_ADMIN "camp-admin printed no setup link." "Run 'camp-admin setup-link' by hand to see why." ;;
     esac
   fi
 
-  VERSION="$(docker exec "$SERVER" node -e 'fetch("http://127.0.0.1:"+(process.env.ND_PORT||3000)+"/v1/health").then((r)=>r.text()).then(console.log)' </dev/null 2>/dev/null | sed -n 's/.*"version":"\([^"]*\)".*/\1/p')"
+  VERSION="$(docker exec "$SERVER" node -e 'fetch("http://127.0.0.1:"+(process.env.CAMP_PORT||3000)+"/v1/health").then((r)=>r.text()).then(console.log)' </dev/null 2>/dev/null | sed -n 's/.*"version":"\([^"]*\)".*/\1/p')"
 
   changed=""
   [ "$before_pg" = "$(container_state "$POSTGRES")" ] || changed="${changed}${changed:+,}\"postgres\""

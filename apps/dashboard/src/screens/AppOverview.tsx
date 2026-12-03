@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { brand, redeployCommand } from "@nomad-deploy/schema/brand";
-import type { Deployment } from "@nomad-deploy/schema/entities/deployment";
+import { brand, redeployCommand } from "@onenomad/schema/brand";
+import type { Deployment } from "@onenomad/schema/entities/deployment";
 import { api, useLoad } from "../api.ts";
 import { ago, failureTitle } from "../format.ts";
 import { Link } from "../router.tsx";

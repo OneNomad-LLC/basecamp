@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
-import { brand } from "@nomad-deploy/schema/brand";
-import { idPrefixes, isId, newId } from "@nomad-deploy/schema/ids";
+import { brand } from "@onenomad/schema/brand";
+import { idPrefixes, isId, newId } from "@onenomad/schema/ids";
 
 describe("newId", () => {
   test("carries its prefix and is lowercase and URL-safe", () => {
@@ -48,6 +48,6 @@ describe("isId", () => {
 });
 
 test("brand constants are present", () => {
-  expect(brand.cliCommand).toBe("nd");
+  expect(brand.cliCommand).toBe("camp");
   expect(brand.tokenPrefix.length).toBeGreaterThan(0);
 });

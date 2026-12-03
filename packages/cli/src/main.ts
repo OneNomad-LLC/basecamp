@@ -2,14 +2,14 @@ import { readdirSync, readFileSync } from "node:fs";
 import { homedir as osHomedir } from "node:os";
 import { extname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { brand } from "@nomad-deploy/schema/brand";
-import { createClient, type Client, type ClientOptions } from "@nomad-deploy/sdk/client";
+import { brand } from "@onenomad/schema/brand";
+import { createClient, type Client, type ClientOptions } from "@onenomad/sdk/client";
 import {
   isNomadApiError, isNomadContractError, isNomadInvalidTokenError, isNomadInvalidUrlError, isNomadNetworkError, isNomadRedirectError, isNomadTimeoutError, isNomadUnexpectedResponseError,
-} from "@nomad-deploy/sdk/errors";
+} from "@onenomad/sdk/errors";
 import { Command, CommanderError } from "commander";
 import {
-  configDir, createConfigStore, envNames, resolveSettings, type ConfigStore, type Settings,
+  configDir, createConfigStore, envNames, legacyConfigDir, resolveSettings, withLegacyEnv, type ConfigStore, type Settings,
 } from "./config.ts";
 import {
   CliError, exitCodeForApiError, exitCodeMeanings, exitCodes, noServer, notSignedIn, usageError, type ExitCode,
@@ -17,7 +17,7 @@ import {
 import { createOutput, type ErrorReport, type Io, type Output } from "./output.ts";
 
 // The shell: global flags, command loading, error printing and exit codes. `run` returns the exit code and never calls process.exit, except that a closed output pipe ends the process quietly (see endQuietlyWhenClosed);
-// bin/nd.js passes its return value to the operating system. Everything it touches is injected, so tests run
+// bin/camp.js passes its return value to the operating system. Everything it touches is injected, so tests run
 // the whole CLI in-process.
 //
 // HOW TO WRITE A COMMAND: add ONE file under src/commands/. Its default export receives the commander program
@@ -262,7 +262,7 @@ export function describeError(e: unknown): { report: ErrorReport; exitCode: Exit
 export const closedPipeExitCode = 141;
 
 /**
- * A reader that exits early (`nd --help | head -1`) makes the next write fail with EPIPE, an unhandled stream error
+ * A reader that exits early (`camp --help | head -1`) makes the next write fail with EPIPE, an unhandled stream error
  * that prints a stack trace. Nobody is listening, so end quietly. Every line the CLI prints goes through the two
  * process streams, so this is the one place that needs to know.
  */
@@ -280,7 +280,7 @@ export async function run(argv: readonly string[], deps: RunDeps = {}): Promise<
     stdout: deps.stdout ?? process.stdout,
     stderr: deps.stderr ?? process.stderr,
     stdin: deps.stdin ?? process.stdin,
-    env: deps.env ?? process.env,
+    env: withLegacyEnv(deps.env ?? process.env),
     now: deps.now ?? (() => new Date()),
   };
   const makeClient = deps.createClient ?? createClient;
@@ -303,7 +303,8 @@ export async function run(argv: readonly string[], deps: RunDeps = {}): Promise<
 
   let settings: Settings | undefined;
   const config = (): Settings => (settings ??= resolveSettings({ flags: flags(), env: io.env, file: store.read() }));
-  const store = createConfigStore(configDir(io.env, deps.platform, deps.homedir ?? osHomedir()));
+  const home = deps.homedir ?? osHomedir();
+  const store = createConfigStore(configDir(io.env, deps.platform, home), legacyConfigDir(io.env, deps.platform, home));
   const out = createOutput(
     io,
     () => ({ json: flags().json, quiet: flags().quiet, noColor: !flags().color, debug }),

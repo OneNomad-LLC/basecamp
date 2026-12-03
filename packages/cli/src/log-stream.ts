@@ -1,8 +1,8 @@
-import { brand } from "@nomad-deploy/schema/brand";
-import type { LogLine } from "@nomad-deploy/schema/routes/logs";
-import type { routes } from "@nomad-deploy/schema/routes/registry";
-import type { StreamEvent } from "@nomad-deploy/schema/routes/define";
-import { isNomadNetworkError, isNomadStreamClosedError } from "@nomad-deploy/sdk/errors";
+import { brand } from "@onenomad/schema/brand";
+import type { LogLine } from "@onenomad/schema/routes/logs";
+import type { routes } from "@onenomad/schema/routes/registry";
+import type { StreamEvent } from "@onenomad/schema/routes/define";
+import { isNomadNetworkError, isNomadStreamClosedError } from "@onenomad/sdk/errors";
 import { parseDurationMs } from "./duration.ts";
 import { accessLost, isTransient, operationFailed, usageError } from "./errors.ts";
 import { sleep } from "./sleep.ts";

@@ -8,15 +8,15 @@ import { sweepTestLeftovers } from "./apps/server/test/sweep.ts";
  * database test file shares (see apps/server/test/db.ts). Returns the function that stops it.
  */
 export default async function setup(project: TestProject): Promise<() => Promise<void>> {
-  const full = ["1", "true"].includes(process.env.ND_SLOW_TESTS ?? "");
+  const full = ["1", "true"].includes(process.env.CAMP_SLOW_TESTS ?? "");
   console.log(
     full
-      ? "\n[nomad-deploy] FULL run: slow tests included (ND_SLOW_TESTS is set).\n"
-      : "\n[nomad-deploy] DEFAULT run: tests named [slow: set ND_SLOW_TESTS=1] are skipped (automatic-builder builds, the real install). Run them with ND_SLOW_TESTS=1.\n",
+      ? "\n[nomad-deploy] FULL run: slow tests included (CAMP_SLOW_TESTS is set).\n"
+      : "\n[nomad-deploy] DEFAULT run: tests named [slow: set CAMP_SLOW_TESTS=1] are skipped (automatic-builder builds, the real install). Run them with CAMP_SLOW_TESTS=1.\n",
   );
 
   // Containers and networks the tests create carry this run's id (see testRunLabels), so a later run can tell them from anything else.
-  process.env.ND_TEST_RUN = String(process.pid);
+  process.env.CAMP_TEST_RUN = String(process.pid);
   const swept = await sweepTestLeftovers();
   if (swept.containers || swept.networks) {
     console.log(`[nomad-deploy] Removed ${swept.containers} container(s) and ${swept.networks} network(s) left by an earlier test run.`);

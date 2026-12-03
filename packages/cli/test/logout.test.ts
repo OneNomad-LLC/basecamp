@@ -1,11 +1,11 @@
 import { afterAll, afterEach, describe, expect, it } from "vitest";
-import { brand } from "@nomad-deploy/schema/brand";
-import { apiError } from "@nomad-deploy/schema/errors";
-import { idPrefixes, newId } from "@nomad-deploy/schema/ids";
+import { brand } from "@onenomad/schema/brand";
+import { apiError } from "@onenomad/schema/errors";
+import { idPrefixes, newId } from "@onenomad/schema/ids";
 import { createConfigStore } from "../src/config.ts";
 import { cleanTempDirs, makeTempDir, runCli, sendJson, startFakeServer } from "../src/testing.ts";
 
-// C13: `nd logout` ends the token on the server before it forgets it, and says plainly when it could not.
+// C13: `camp logout` ends the token on the server before it forgets it, and says plainly when it could not.
 
 afterAll(cleanTempDirs);
 const closers: Array<() => Promise<void>> = [];
@@ -14,7 +14,7 @@ afterEach(async () => { await Promise.all(closers.splice(0).map((c) => c())); })
 const SAVED = `${brand.tokenPrefix}savedtokenforlogouttest00001`;
 const org = newId(idPrefixes.organisation);
 const revokedToken = {
-  id: newId(idPrefixes.token), organisationId: org, userId: newId(idPrefixes.user), name: "nd (CLI)", scopes: ["deploy"], projectIds: null, createdFrom: "api",
+  id: newId(idPrefixes.token), organisationId: org, userId: newId(idPrefixes.user), name: "camp (CLI)", scopes: ["deploy"], projectIds: null, createdFrom: "api",
   createdAt: "2026-01-01T00:00:00.000Z", lastUsedAt: null, expiresAt: null, revokedAt: "2026-01-02T00:00:00.000Z",
 };
 
@@ -24,7 +24,7 @@ async function loggedIn(handler: Parameters<typeof startFakeServer>[0]) {
   const dir = makeTempDir();
   const store = createConfigStore(dir);
   store.saveServer(s.url, SAVED);
-  return { s, dir, store, run: (argv: string[], env: Record<string, string> = {}) => runCli(argv, { env: { ND_CONFIG_DIR: dir, ...env } }) };
+  return { s, dir, store, run: (argv: string[], env: Record<string, string> = {}) => runCli(argv, { env: { CAMP_CONFIG_DIR: dir, ...env } }) };
 }
 
 describe("logout", () => {

@@ -1,6 +1,6 @@
 import type { FastifyError, FastifyReply, FastifyRequest } from "fastify";
 import { ZodError } from "zod";
-import { ApiException, apiError, toApiError, type ApiError } from "@nomad-deploy/schema/errors";
+import { ApiException, apiError, toApiError, type ApiError } from "@onenomad/schema/errors";
 import { logError } from "../logger.ts";
 
 export type Issue = { in: "params" | "query" | "body"; path: string; message: string };

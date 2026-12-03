@@ -1,5 +1,5 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
-import { ApiException, apiError } from "@nomad-deploy/schema/errors";
+import { ApiException, apiError } from "@onenomad/schema/errors";
 import { deleteAppUploads } from "../build/upload.ts";
 import type { Db } from "../db/client.ts";
 import { deployment, environment, job } from "../db/schema.ts";

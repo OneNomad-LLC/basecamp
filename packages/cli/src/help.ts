@@ -1,4 +1,4 @@
-import { brand } from "@nomad-deploy/schema/brand";
+import { brand } from "@onenomad/schema/brand";
 import type { Command } from "commander";
 import { exitCodeMeanings, type ExitCode } from "./errors.ts";
 
@@ -6,7 +6,7 @@ import { exitCodeMeanings, type ExitCode } from "./errors.ts";
 
 export const nd = brand.cliCommand;
 
-/** The exit codes a command can end with besides 0 and the usual 1, 3 and 8 (see `nd --help` for the full table). */
+/** The exit codes a command can end with besides 0 and the usual 1, 3 and 8 (see `camp --help` for the full table). */
 export function helpAfter(cmd: Command, example: string | readonly string[], codes: readonly ExitCode[], extra?: string): Command {
   const examples = (typeof example === "string" ? [example] : example).map((e) => `  ${e}`);
   const exits = codes.map((c) => `  ${c}  ${exitCodeMeanings[c]}`);

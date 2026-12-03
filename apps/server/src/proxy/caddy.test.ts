@@ -3,7 +3,7 @@ import { request } from "node:http";
 import { createServer } from "node:net";
 import Docker from "dockerode";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { ApiException } from "@nomad-deploy/schema/errors";
+import { ApiException } from "@onenomad/schema/errors";
 import { ensureBaseConfig, getRoute, listRoutes, removeRoute, setRoute } from "./caddy.ts";
 
 // Pinned: change on purpose, and keep the install script's Caddy image in step.

@@ -1,21 +1,21 @@
 import { Validator } from "@seriousme/openapi-schema-validator";
 import { describe, expect, it } from "vitest";
-import { generateOpenApi } from "@nomad-deploy/schema/openapi";
-import { fillPath, toFastifyPath, dryRunPlanSchema } from "@nomad-deploy/schema/routes/define";
-import { routeList, routes } from "@nomad-deploy/schema/routes/registry";
-import * as auth from "@nomad-deploy/schema/routes/auth";
-import * as apps from "@nomad-deploy/schema/routes/apps";
-import * as deployments from "@nomad-deploy/schema/routes/deployments";
-import * as health from "@nomad-deploy/schema/routes/health";
-import * as logs from "@nomad-deploy/schema/routes/logs";
-import * as projects from "@nomad-deploy/schema/routes/projects";
-import * as rollback from "@nomad-deploy/schema/routes/rollback";
-import * as tokens from "@nomad-deploy/schema/routes/tokens";
-import * as uploads from "@nomad-deploy/schema/routes/uploads";
-import { newId } from "@nomad-deploy/schema/ids";
-import { idSchema } from "@nomad-deploy/schema/entities/common";
-import { errorCodes } from "@nomad-deploy/schema/errors";
-import { tokenScopes } from "@nomad-deploy/schema/entities/token";
+import { generateOpenApi } from "@onenomad/schema/openapi";
+import { fillPath, toFastifyPath, dryRunPlanSchema } from "@onenomad/schema/routes/define";
+import { routeList, routes } from "@onenomad/schema/routes/registry";
+import * as auth from "@onenomad/schema/routes/auth";
+import * as apps from "@onenomad/schema/routes/apps";
+import * as deployments from "@onenomad/schema/routes/deployments";
+import * as health from "@onenomad/schema/routes/health";
+import * as logs from "@onenomad/schema/routes/logs";
+import * as projects from "@onenomad/schema/routes/projects";
+import * as rollback from "@onenomad/schema/routes/rollback";
+import * as tokens from "@onenomad/schema/routes/tokens";
+import * as uploads from "@onenomad/schema/routes/uploads";
+import { newId } from "@onenomad/schema/ids";
+import { idSchema } from "@onenomad/schema/entities/common";
+import { errorCodes } from "@onenomad/schema/errors";
+import { tokenScopes } from "@onenomad/schema/entities/token";
 
 describe("route registry", () => {
   it("gives every route a unique operation id, and the keyed registry matches the list", () => {

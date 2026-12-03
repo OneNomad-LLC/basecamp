@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { brand } from "@nomad-deploy/schema/brand";
+import { brand } from "@onenomad/schema/brand";
 import { api, useLoad } from "../api.ts";
 import { ago, statusLabel } from "../format.ts";
 import { Link } from "../router.tsx";

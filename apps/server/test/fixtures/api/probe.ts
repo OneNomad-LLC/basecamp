@@ -1,5 +1,5 @@
-import { ApiException, apiError } from "@nomad-deploy/schema/errors";
-import { routes } from "@nomad-deploy/schema/routes/registry";
+import { ApiException, apiError } from "@onenomad/schema/errors";
+import { routes } from "@onenomad/schema/routes/registry";
 import type { Registrar } from "../../../src/http/handle.ts";
 
 // Test-only handlers on real contract routes. The `x-case` request header picks the behaviour,

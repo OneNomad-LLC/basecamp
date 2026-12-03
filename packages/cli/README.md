@@ -1,13 +1,13 @@
-# @nomad-deploy/cli
+# @onenomad/cli
 
-The `nd` command: deploy and operate apps from the terminal. Every command accepts `--json`; commands that
+The `camp` command: deploy and operate apps from the terminal. Every command accepts `--json`; commands that
 change something accept `--dry-run`.
 
 ## Install
 
 ```sh
-npm install --global @nomad-deploy/cli
-nd --help
+npm install --global @onenomad/cli
+camp --help
 ```
 
 Needs Node 24 or newer.
@@ -15,11 +15,11 @@ Needs Node 24 or newer.
 ## Example
 
 ```sh
-nd login https://deploy.example.com
-nd projects list --json
+camp login https://deploy.example.com
+camp projects list --json
 ```
 
-Agents and scripts set `ND_SERVER` and `ND_TOKEN` instead of logging in. `nd --help` lists the environment
+Agents and scripts set `CAMP_SERVER` and `CAMP_TOKEN` instead of logging in. `camp --help` lists the environment
 variables and exit codes.
 
 ## Names
@@ -35,8 +35,8 @@ until then. Then, from the repository root:
 1. `pnpm build` builds schema, sdk and cli to `dist/`, in that order.
 2. `pnpm --filter "./packages/*" exec pnpm pack --pack-destination <folder>` makes the three tarballs. `pnpm pack`
    applies `publishConfig` (exports point at `dist/`) and turns `workspace:*` into the real version.
-3. Verify: `ND_PACKAGING_TEST=1 pnpm test packages/cli/test/packaging.test.ts` installs the tarballs into an empty
-   folder outside the repository and runs `nd`. Needs the network.
+3. Verify: `CAMP_PACKAGING_TEST=1 pnpm test packages/cli/test/packaging.test.ts` installs the tarballs into an empty
+   folder outside the repository and runs `camp`. Needs the network.
 4. Publish schema, then sdk, then cli, with `pnpm publish` in each package after removing `"private": true`,
    with the account and scope chosen in Q-13. Bump `version` in all three first, together.
 

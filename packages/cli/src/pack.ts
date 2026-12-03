@@ -2,7 +2,7 @@ import { createReadStream } from "node:fs";
 import { existsSync, realpathSync } from "node:fs";
 import { lstat, readdir, readFile, stat } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
-import { brand } from "@nomad-deploy/schema/brand";
+import { brand } from "@onenomad/schema/brand";
 import ignore, { type Ignore } from "ignore";
 import { create, WriteEntry } from "tar";
 import { configFileSchema } from "./config.ts";
@@ -16,13 +16,13 @@ import { CliError, exitCodes } from "./errors.ts";
 //   writeArchive streams the planned files into a .tar.gz on disk; nothing is held in memory, whatever the size.
 //
 // The rules, in the order they are applied to each entry (first match wins):
-//   1. Always left out: any entry named `.git`, `node_modules` or the tool's own folder (`.nd`), at any depth.
+//   1. Always left out: any entry named `.git`, `node_modules` or the tool's own folder (`.camp`), at any depth.
 //   2. This tool's own saved login, NEVER sent (not even with --include-secrets): the config folder wherever it is
 //      (`configDir`), and any small .json file with the shape of the tool's config file (`isSavedLogin`).
 //   3. Files that may hold secrets (`secretByName`, `secretByContent`) unless `includeSecrets`: an uploaded secret is a leaked
 //      secret. `.env.example`, `.env.sample`, `.env.template` and `.env.dist` are allowed, because they hold no values by convention.
-//   4. Ignore files: `.gitignore` and `.ndignore` in the root and in every sub-folder that is not itself left out. A file
-//      applies to its own folder and below, deeper files override shallower ones, `.ndignore` overrides `.gitignore` in
+//   4. Ignore files: `.gitignore` and `.campignore` in the root and in every sub-folder that is not itself left out. A file
+//      applies to its own folder and below, deeper files override shallower ones, `.campignore` overrides `.gitignore` in
 //      the same folder (so it can re-include with `!pattern`), and patterns follow git's rules (the `ignore` package),
 //      case-sensitively on Linux and not on Windows and macOS, as git's defaults are. When the folder is inside a repository
 //      (a `.git` above it), the ignore files of the folders from the repository root down to its parent apply first, as in git;
@@ -158,7 +158,7 @@ export interface PackPlan {
 interface Layer {
   /** A path relative to the packed root, as the path relative to the folder this layer's ignore files sit in (patterns are relative to it). */
   local(rel: string): string;
-  /** .gitignore then .ndignore of that folder, as one rule list, so a later rule overrides an earlier one (`!pattern` re-includes). */
+  /** .gitignore then .campignore of that folder, as one rule list, so a later rule overrides an earlier one (`!pattern` re-includes). */
   ig: Ignore;
 }
 

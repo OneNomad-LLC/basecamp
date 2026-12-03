@@ -1,8 +1,8 @@
 import { hostname } from "node:os";
-import { brand } from "@nomad-deploy/schema/brand";
-import { isApprovedLogin } from "@nomad-deploy/schema/routes/auth";
-import { assertUsableToken, createClient } from "@nomad-deploy/sdk/client";
-import { isNomadApiError, isNomadContractError, isNomadNetworkError, isNomadUnexpectedResponseError } from "@nomad-deploy/sdk/errors";
+import { brand } from "@onenomad/schema/brand";
+import { isApprovedLogin } from "@onenomad/schema/routes/auth";
+import { assertUsableToken, createClient } from "@onenomad/sdk/client";
+import { isNomadApiError, isNomadContractError, isNomadNetworkError, isNomadUnexpectedResponseError } from "@onenomad/sdk/errors";
 import type { Command } from "commander";
 import open from "open";
 import { envNames } from "../config.ts";
@@ -11,7 +11,7 @@ import type { Context } from "../main.ts";
 import { parseServerInput, sendsTokenInClear } from "../server-url.ts";
 import { sleep } from "../sleep.ts";
 
-// `nd login`: two ways in.
+// `camp login`: two ways in.
 //   Browser: start a login on the server, show the link and code, wait for a person to approve, receive a token.
 //   Token:   verify a token that already exists (an agent's, or CI's) and save it. No browser, no person.
 // Either way the token is saved only after the server has accepted it, and it is never printed.
@@ -101,7 +101,7 @@ export default function register(program: Command, ctx: Context): void {
       "after",
       [
         "",
-        "Which server: the argument, else --server, else the ND_SERVER variable, else the server last signed in to.",
+        "Which server: the argument, else --server, else the CAMP_SERVER variable, else the server last signed in to.",
         "",
         "Two ways to sign in:",
         "  Browser (a person is there):",
@@ -111,7 +111,7 @@ export default function register(program: Command, ctx: Context): void {
         "    machine. Waits as long as the server allows (10 minutes), then exits 3. Denied exits 4. Ctrl-C exits 130 and saves nothing.",
         "  Token (an agent, CI, or no browser anywhere): signs in with a token that already exists, with no person involved.",
         `    ${nd} login https://deploy.example.com --token-stdin < token-file       (recommended: the token never shows in a process list)`,
-        `    ND_TOKEN=... ${nd} login https://deploy.example.com                     (the environment variable is the next best)`,
+        `    CAMP_TOKEN=... ${nd} login https://deploy.example.com                     (the environment variable is the next best)`,
         `    ${nd} login https://deploy.example.com --token <token>                  (the token shows in process lists and shell history; avoid)`,
         `    Make a token on the server itself with \`${adminCommand} token create --name <name>\`.`,
         "",

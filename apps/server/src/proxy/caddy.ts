@@ -1,5 +1,5 @@
-import { apiError, ApiException } from "@nomad-deploy/schema/errors";
-import { brand } from "@nomad-deploy/schema/brand";
+import { apiError, ApiException } from "@onenomad/schema/errors";
+import { brand } from "@onenomad/schema/brand";
 
 // Caddy's admin API can change what the whole server serves, and it has no login. It must only be
 // reachable from this machine (127.0.0.1 or a private Docker network), never on a public interface.

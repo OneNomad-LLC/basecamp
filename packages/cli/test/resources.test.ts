@@ -1,9 +1,9 @@
 import { readFileSync } from "node:fs";
 import { PassThrough } from "node:stream";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
-import { apiError } from "@nomad-deploy/schema/errors";
-import { brand } from "@nomad-deploy/schema/brand";
-import { idPrefixes, newId } from "@nomad-deploy/schema/ids";
+import { apiError } from "@onenomad/schema/errors";
+import { brand } from "@onenomad/schema/brand";
+import { idPrefixes, newId } from "@onenomad/schema/ids";
 import { diagnose, type DiagnoseFacts } from "../../../apps/server/src/deploy/diagnose.ts";
 import { parseExpiry } from "../src/commands/tokens.ts";
 import { cleanTempDirs, runCli, sendJson, startFakeServer, type Result } from "../src/testing.ts";
@@ -54,7 +54,7 @@ async function fake(table: Record<string, Handler>) {
   });
   closers.push(s.close);
   const cli = (argv: string[], options: { env?: Record<string, string | undefined>; tty?: boolean; stdin?: PassThrough } = {}): Promise<Result> =>
-    runCli(argv, { env: { ND_SERVER: s.url, ND_TOKEN: TOKEN, ...options.env }, ...(options.tty !== undefined && { tty: options.tty }), ...(options.stdin && { stdin: options.stdin }) });
+    runCli(argv, { env: { CAMP_SERVER: s.url, CAMP_TOKEN: TOKEN, ...options.env }, ...(options.tty !== undefined && { tty: options.tty }), ...(options.stdin && { stdin: options.stdin }) });
   return { cli, calls, url: s.url };
 }
 
@@ -204,11 +204,11 @@ describe("apps and which project", () => {
     "DELETE /v1/projects/my-site/apps/web": (c) => [200, c.query.get("dryRun") ? plan("Would stop web and remove 3 deployments.") : { id: web.id, deleted: true }],
   });
 
-  it("takes the project from --project, then ND_PROJECT", async () => {
+  it("takes the project from --project, then CAMP_PROJECT", async () => {
     const s = await fake(base());
     expect((await s.cli(["apps", "list", "--project", "my-site"])).code).toBe(0);
-    expect((await s.cli(["apps", "list"], { env: { ND_PROJECT: "my-site" } })).code).toBe(0);
-    expect((await s.cli(["apps", "list", "--project", "my-site"], { env: { ND_PROJECT: "other" } })).code).toBe(0);
+    expect((await s.cli(["apps", "list"], { env: { CAMP_PROJECT: "my-site" } })).code).toBe(0);
+    expect((await s.cli(["apps", "list", "--project", "my-site"], { env: { CAMP_PROJECT: "other" } })).code).toBe(0);
     expect(s.calls.every((c) => c.path === "/v1/projects/my-site/apps")).toBe(true);
   });
 
@@ -227,7 +227,7 @@ describe("apps and which project", () => {
     expect(r.code).toBe(2);
     expect(r.stderr).toContain("my-site, blog");
     expect(r.stderr).toContain("--project <slug>");
-    expect(r.stderr).toContain("ND_PROJECT");
+    expect(r.stderr).toContain("CAMP_PROJECT");
     const none = await fake({ "GET /v1/projects": () => page([]) });
     const n = await none.cli(["apps", "get", "web"]);
     expect(n.code).toBe(2);
@@ -369,7 +369,7 @@ describe("apps and which project", () => {
 describe("tokens", () => {
   const created = tokenOf({ name: "agent" });
   const refusal = apiError("forbidden", { reason: "person_only", needs: "person" }, {
-    hint: `This needs a person signed in to the dashboard. Tokens cannot do it. To make a token on the server itself, run "nd-admin token create --name <name>".`,
+    hint: `This needs a person signed in to the dashboard. Tokens cannot do it. To make a token on the server itself, run "camp-admin token create --name <name>".`,
   });
 
   it("create prints the secret exactly once, marked as shown once", async () => {
@@ -393,7 +393,7 @@ describe("tokens", () => {
     const site = project("My site", "my-site");
     const other = newId(idPrefixes.project);
     const s = await fake({ "GET /v1/projects/my-site": () => [200, site], "POST /v1/tokens": () => [201, { ...created, secret: SECRET }] });
-    const r = await s.cli(["tokens", "create", "--name", "agent", "--scope", "deploy", "--scope", "logs:read,rollback", "--for-project", other, "--project", "my-site", "--expires", "30d"], { env: { ND_PROJECT: "ignored-env" } });
+    const r = await s.cli(["tokens", "create", "--name", "agent", "--scope", "deploy", "--scope", "logs:read,rollback", "--for-project", other, "--project", "my-site", "--expires", "30d"], { env: { CAMP_PROJECT: "ignored-env" } });
     expect(r.code).toBe(0);
     const body = s.calls.at(-1)!.body as { scopes: string[]; projectIds: string[]; expiresAt: string };
     expect(body.scopes).toEqual(["deploy", "logs:read", "rollback"]);
@@ -474,7 +474,7 @@ describe("tokens", () => {
       expect(r.code, argv.join(" ")).toBe(4);
       expect(r.stderr).toContain(refusal.message);
       expect(r.stderr).toContain(`next:  ${refusal.hint}`);
-      expect(r.stderr).toContain("nd-admin token create");
+      expect(r.stderr).toContain("camp-admin token create");
     }
     const json = await s.cli(["tokens", "list", "--json"]);
     expect(json.json<{ error: { code: string; hint: string; detail: unknown } }>().error).toMatchObject({ code: "forbidden", hint: refusal.hint, detail: { needs: "person" } });
@@ -514,7 +514,7 @@ describe("the commands the failure diagnosis prints", () => {
     { ...base, container: running, check: { port: 3000, path: "/", saw: { status: 403 } } },
     { ...base, container: running, check: { port: 3000, path: "/", saw: "timeout" }, lastLines: ["Compiling..."] },
   ];
-  // Every `nd apps ...` command in the text, up to the next `&&`, backtick or full stop that ends a sentence.
+  // Every `camp apps ...` command in the text, up to the next `&&`, backtick or full stop that ends a sentence.
   const printed = (): string[] => {
     const found = new Set<string>();
     for (const facts of cases) {
@@ -541,7 +541,7 @@ describe("the commands the failure diagnosis prints", () => {
     const commands = printed();
     expect(commands.length).toBeGreaterThanOrEqual(4);
     for (const command of commands) {
-      const argv = command.replace("<path>", "/health").split(" ").slice(1); // drop `nd`
+      const argv = command.replace("<path>", "/health").split(" ").slice(1); // drop `camp`
       s.calls.length = 0;
       const r = await s.cli(argv);
       expect(r.code, `${command}\n${r.stderr}`).toBe(0);

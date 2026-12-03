@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
-import { ApiException } from "@nomad-deploy/schema/errors";
-import { tokenSchema } from "@nomad-deploy/schema/entities/token";
+import { ApiException } from "@onenomad/schema/errors";
+import { tokenSchema } from "@onenomad/schema/entities/token";
 import { seedOrganisation, seedProject, seedUser, withTestDb } from "../../test/db.ts";
 import { token } from "../db/schema.ts";
 import { createToken, listTokens, revokeToken, revokeTokensForUser, verifyToken } from "./tokens.ts";
@@ -30,12 +30,20 @@ describe("tokens", () => {
   it("creates then verifies, returning a valid entity and principal", async () => {
     const { org, u, base } = await setup();
     const { secret, ...entity } = await createToken(t.db, base);
-    expect(secret.startsWith("ndt_")).toBe(true);
+    expect(secret.startsWith("camp_")).toBe(true);
     expect(() => tokenSchema.parse(entity)).not.toThrow();
     expect(await verifyToken(t.db, secret)).toEqual({
       tokenId: entity.id, userId: u.id, organisationId: org.id,
       scopes: ["deploy", "logs:read"], projectIds: null, isOwner: true,
     });
+  });
+
+  it("still accepts a token made before the rename, which starts with the old prefix", async () => {
+    const { base } = await setup();
+    const { id } = await createToken(t.db, base);
+    const old = ["ndt", "old-secret"].join("_");
+    await t.db.update(token).set({ tokenHash: createHash("sha256").update(old).digest("hex") }).where(eq(token.id, id));
+    expect((await verifyToken(t.db, old))?.tokenId).toBe(id);
   });
 
   it("stores a hash, not the secret", async () => {
@@ -50,7 +58,7 @@ describe("tokens", () => {
     const { base } = await setup();
     const { secret } = await createToken(t.db, base);
     expect(await verifyToken(t.db, secret + "x")).toBeNull();
-    expect(await verifyToken(t.db, "ndt_nope")).toBeNull();
+    expect(await verifyToken(t.db, "camp_nope")).toBeNull();
   });
 
   it("rejects revoked and expired tokens", async () => {
@@ -97,7 +105,7 @@ describe("tokens", () => {
     const list = await listTokens(t.db, { organisationId: org.id, userId: u.id });
     expect(list.map((x) => x.id)).toEqual([b.id, a.id]);
     list.forEach((x) => tokenSchema.parse(x));
-    expect(JSON.stringify(list)).not.toMatch(/hash|ndt_/i);
+    expect(JSON.stringify(list)).not.toMatch(/hash|camp_/i);
   });
 
   it("refuses unknown scopes, naming the scope", async () => {

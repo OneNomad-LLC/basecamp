@@ -1,9 +1,9 @@
-# The three containers of a Nomad Deploy server: the server, Postgres and Caddy.
+# The three containers of a Nomad Basecamp server: the server, Postgres and Caddy.
 # install.sh copies this file to the install directory and runs it with the values in the env file next to it.
 # Do not run it by hand without that env file: docker compose --env-file /opt/nomad/.env -p nomad -f /opt/nomad/compose.yml ...
 #
 # Pinned versions. Change them here, in one place each.
-#   postgres 17.6, caddy 2.11.2, the server image from ND_IMAGE (set by install.sh).
+#   postgres 17.6, caddy 2.11.2, the server image from CAMP_IMAGE (set by install.sh).
 #
 # Networks (none of these is reachable from outside the host except Caddy's ports 80 and 443):
 #   db     server <-> Postgres. Internal: no route out, nothing else joins it.
@@ -11,11 +11,11 @@
 #          Caddy's admin API (it can change what the whole server serves and has no login) listens on .2 only,
 #          so the apps network cannot reach it; and Caddy sends visitors to the server at .3:3000, so every
 #          request that comes through Caddy reaches the server from the one known address .2, which is the only
-#          address the server believes forwarded headers from (ND_TRUST_PROXY).
-#   apps   ${ND_NAME}-apps, created by install.sh. Caddy, the server and the app containers the server starts.
+#          address the server believes forwarded headers from (CAMP_TRUST_PROXY).
+#   apps   ${CAMP_NAME}-apps, created by install.sh. Caddy, the server and the app containers the server starts.
 #          The server must be here: its deploy job health-checks a new container at its address on this network.
 #          Apps cannot reach Postgres (db) or Caddy's admin API (admin); they can reach the server's API port.
-name: ${ND_NAME:-nomad}
+name: ${CAMP_NAME:-nomad}
 
 # The same rotation the server gives the app containers it starts (apps/server/src/docker/containers.ts LOG_ROTATION):
 # the server logs every request and its health check calls it every 10 seconds, so without a limit the log of the
@@ -29,17 +29,17 @@ x-logging: &logging
 services:
   postgres:
     image: postgres:17.6-alpine
-    container_name: ${ND_NAME:?}-postgres
+    container_name: ${CAMP_NAME:?}-postgres
     restart: unless-stopped
     logging: *logging
     # Docker's default is 10 seconds, then it kills the database. A reboot or an update should let it finish its shutdown checkpoint.
     stop_grace_period: 60s
-    # Small on purpose: the whole platform has to idle well inside 2 GB.
+    # Small on purpose: the whole platform has to idle well inside 4 GB.
     command: ["postgres", "-c", "shared_buffers=64MB", "-c", "max_connections=50"]
     environment:
       POSTGRES_USER: nomad
       POSTGRES_DB: nomad
-      POSTGRES_PASSWORD: ${ND_POSTGRES_PASSWORD:?}
+      POSTGRES_PASSWORD: ${CAMP_POSTGRES_PASSWORD:?}
     volumes:
       - pgdata:/var/lib/postgresql/data
     networks: [db]
@@ -53,46 +53,46 @@ services:
       retries: 20
 
   server:
-    image: ${ND_IMAGE:?}
-    container_name: ${ND_NAME:?}-server
+    image: ${CAMP_IMAGE:?}
+    container_name: ${CAMP_NAME:?}-server
     restart: unless-stopped
     logging: *logging
     depends_on:
       postgres:
         condition: service_healthy
     environment:
-      ND_DATABASE_URL: postgres://nomad:${ND_POSTGRES_PASSWORD:?}@postgres:5432/nomad
-      ND_DATA_DIR: /var/lib/nomad
-      ND_KEY_FILE: /secrets/secret.key
-      ND_PUBLIC_BASE_URL: ${ND_PUBLIC_BASE_URL:?}
-      ND_HOST: 0.0.0.0
-      ND_PORT: "3000"
+      CAMP_DATABASE_URL: postgres://nomad:${CAMP_POSTGRES_PASSWORD:?}@postgres:5432/nomad
+      CAMP_DATA_DIR: /var/lib/nomad
+      CAMP_KEY_FILE: /secrets/secret.key
+      CAMP_PUBLIC_BASE_URL: ${CAMP_PUBLIC_BASE_URL:?}
+      CAMP_HOST: 0.0.0.0
+      CAMP_PORT: "3000"
       # Only Caddy's address on the admin network. Never "true" here: app containers can reach this port directly
       # and would forge the caller's address in rate limits and the audit log.
-      ND_TRUST_PROXY: ${ND_ADMIN_NET:?}.2
-      ND_CADDY_ADMIN_URL: http://${ND_ADMIN_NET:?}.2:2019
-      ND_APPS_NETWORK: ${ND_NAME:?}-apps
+      CAMP_TRUST_PROXY: ${CAMP_ADMIN_NET:?}.2
+      CAMP_CADDY_ADMIN_URL: http://${CAMP_ADMIN_NET:?}.2:2019
+      CAMP_APPS_NETWORK: ${CAMP_NAME:?}-apps
       # The automatic builder's own network and AppArmor profile, both made by install.sh (see docs/builder-confinement.md).
-      ND_BUILDER_NETWORK: ${ND_NAME:?}-build
-      ND_BUILDER_APPARMOR: ${ND_BUILDER_APPARMOR:-}
-      ND_PRUNE_IMAGE_LAYERS: ${ND_PRUNE_IMAGE_LAYERS:-true}
-      # Domain mode (an https ND_PUBLIC_BASE_URL): the server's IPv4 address, where certificates come from (acme is Let's
+      CAMP_BUILDER_NETWORK: ${CAMP_NAME:?}-build
+      CAMP_BUILDER_APPARMOR: ${CAMP_BUILDER_APPARMOR:-}
+      CAMP_PRUNE_IMAGE_LAYERS: ${CAMP_PRUNE_IMAGE_LAYERS:-true}
+      # Domain mode (an https CAMP_PUBLIC_BASE_URL): the server's IPv4 address, where certificates come from (acme is Let's
       # Encrypt, acme-staging its rehearsal directory, internal Caddy's own test authority) and a contact address for the
       # authority. Empty in IP mode, where the server ignores them. See install.sh.
-      ND_SERVER_IP: ${ND_SERVER_IP:-}
-      ND_TLS_ISSUER: ${ND_TLS_ISSUER:-acme}
-      ND_ACME_EMAIL: ${ND_ACME_EMAIL:-}
+      CAMP_SERVER_IP: ${CAMP_SERVER_IP:-}
+      CAMP_TLS_ISSUER: ${CAMP_TLS_ISSUER:-acme}
+      CAMP_ACME_EMAIL: ${CAMP_ACME_EMAIL:-}
     volumes:
       # The only container with the Docker socket: it builds and starts the app containers.
       - /var/run/docker.sock:/var/run/docker.sock
       # Uploads and logs.
-      - ${ND_DATA_DIR:?}/data:/var/lib/nomad
+      - ${CAMP_DATA_DIR:?}/data:/var/lib/nomad
       # The encryption key, on its own so it is never inside the database volume.
-      - ${ND_DATA_DIR:?}/secrets:/secrets
+      - ${CAMP_DATA_DIR:?}/secrets:/secrets
     networks:
       db: {}
       admin:
-        ipv4_address: ${ND_ADMIN_NET:?}.3
+        ipv4_address: ${CAMP_ADMIN_NET:?}.3
       # What an app container can now reach that it could not before: this server's API port (3000), by the name
       # "server" or its address. It is the same API the public address serves, and every route that matters still
       # needs a session or a token, so reaching it is not a hole. What stays out of reach: Postgres (db network,
@@ -102,7 +102,7 @@ services:
 
   caddy:
     image: caddy:2.11.2-alpine
-    container_name: ${ND_NAME:?}-caddy
+    container_name: ${CAMP_NAME:?}-caddy
     restart: unless-stopped
     logging: *logging
     # First start reads this boot config (admin API on the admin network's address only). After that Caddy
@@ -110,18 +110,18 @@ services:
     # certificates' issuer, and the certificates themselves, the ACME account and Caddy's own test authority are in
     # the caddy_data volume: removing that volume loses them (Caddy asks again; mind the authority's rate limits).
     environment:
-      ND_CADDY_BOOT: '{"admin":{"listen":"${ND_ADMIN_NET:?}.2:2019","origins":["${ND_ADMIN_NET:?}.2:2019"]}}'
-    entrypoint: ["sh", "-c", 'printf "%s" "$$ND_CADDY_BOOT" > /tmp/boot.json && exec caddy run --config /tmp/boot.json --resume']
+      CAMP_CADDY_BOOT: '{"admin":{"listen":"${CAMP_ADMIN_NET:?}.2:2019","origins":["${CAMP_ADMIN_NET:?}.2:2019"]}}'
+    entrypoint: ["sh", "-c", 'printf "%s" "$$CAMP_CADDY_BOOT" > /tmp/boot.json && exec caddy run --config /tmp/boot.json --resume']
     ports:
-      - "${ND_HTTP_PORT:-80}:80"
-      - "${ND_HTTPS_PORT:-443}:443"
+      - "${CAMP_HTTP_PORT:-80}:80"
+      - "${CAMP_HTTPS_PORT:-443}:443"
     volumes:
       - caddy_data:/data
       - caddy_config:/config
     networks:
       apps: {}
       admin:
-        ipv4_address: ${ND_ADMIN_NET:?}.2
+        ipv4_address: ${CAMP_ADMIN_NET:?}.2
 
 networks:
   db:
@@ -130,10 +130,10 @@ networks:
     internal: true
     ipam:
       config:
-        - subnet: ${ND_ADMIN_NET:?}.0/29
+        - subnet: ${CAMP_ADMIN_NET:?}.0/29
   apps:
     external: true
-    name: ${ND_NAME:?}-apps
+    name: ${CAMP_NAME:?}-apps
 
 volumes:
   pgdata: {}

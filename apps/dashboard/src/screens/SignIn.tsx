@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { brand } from "@nomad-deploy/schema/brand";
+import { brand } from "@onenomad/schema/brand";
 import { api, problemOf, type Problem } from "../api.ts";
 import { safeNext } from "../format.ts";
 import { navigate, useLocation } from "../router.tsx";

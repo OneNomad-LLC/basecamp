@@ -1,4 +1,4 @@
-import { ApiException, apiError } from "@nomad-deploy/schema/errors";
+import { ApiException, apiError } from "@onenomad/schema/errors";
 
 // A small fixed-window limiter, one per server. In memory: it resets on restart and is per process,
 // which is right for one server and sign-in protection. Upgrade when the API runs as several processes.

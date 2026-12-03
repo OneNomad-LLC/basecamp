@@ -43,7 +43,7 @@ export default function register(program: Command, ctx: Context): void {
   helpAfter(
     projects
       .command("get")
-      .description("Show one project (default: the project --project, ND_PROJECT or the only one chooses)")
+      .description("Show one project (default: the project --project, CAMP_PROJECT or the only one chooses)")
       .argument("[project]", "project slug or id")
       .action(async (ref: string | undefined) => {
         const p = await ctx.client().projectsGet({ params: { project: ref ?? (await resolveProject(ctx)) }, signal: ctx.signal });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { createAppInputSchema, updateAppInputSchema, appLimits, rootDirectoryProblem } from "@nomad-deploy/schema/entities/app";
-import { createProjectInputSchema } from "@nomad-deploy/schema/entities/project";
+import { createAppInputSchema, updateAppInputSchema, appLimits, rootDirectoryProblem } from "@onenomad/schema/entities/app";
+import { createProjectInputSchema } from "@onenomad/schema/entities/project";
 
 // C17: what the API accepts for an app is what the server can honour.
 
@@ -75,6 +75,6 @@ describe("source", () => {
     const r = create({ source: { type: "github", repo: "acme/web" } });
     expect(r.success).toBe(false);
     expect(messages(r).join(" ")).toMatch(/later version/);
-    expect(messages(r).join(" ")).toContain("nd deploy");
+    expect(messages(r).join(" ")).toContain("camp deploy");
   });
 });

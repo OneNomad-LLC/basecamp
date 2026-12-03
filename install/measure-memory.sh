@@ -22,7 +22,7 @@ usage() {
   cat <<'EOF'
 Usage: measure-memory.sh [--name <prefix>] [--seconds <n>] [--interval <n>] [--json]
 
-  --name      container name prefix, the installer's ND_INSTALL_NAME (default: nomad)
+  --name      container name prefix, the installer's CAMP_INSTALL_NAME (default: nomad)
   --seconds   how long to sample (default: 120)
   --interval  seconds between samples; each docker stats call itself takes about 2 s (default: 5)
   --json      print one JSON document instead of the table

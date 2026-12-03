@@ -1,4 +1,4 @@
-import type { LogLine } from "@nomad-deploy/schema/routes/logs";
+import type { LogLine } from "@onenomad/schema/routes/logs";
 import type { Command } from "commander";
 import { deploymentIdArg } from "../deployment-view.ts";
 import { exitCodes, usageError } from "../errors.ts";
@@ -106,7 +106,7 @@ export default function register(program: Command, ctx: Context): void {
       "--deployment reads that deployment's log whether or not the app is running, so it works on a deployment that failed. Without it you get the app's live version; with nothing running the server answers 409 (exit 11) and says what to do.",
       "--follow on a deployment ends by itself with the deployment: exit 0 if it did not fail, exit 7 if it failed or was cancelled. Following the running app ends on Ctrl-C (exit 130) or when the app is replaced or stops (exit 0). A stream that drops is reopened from the last line seen, up to 5 times in a row.",
       "--json prints one JSON object per line: {\"event\":\"log\",\"data\":{\"timestamp\",\"stream\",\"line\"}} for each line, then a last {\"event\":\"end\",\"data\":{\"reason\",\"ok\"}}.",
-      "Needs the `logs:read` scope. The project comes from --project, then ND_PROJECT; with neither, the only project you can see is used. With no app named, the only app in the project is used.",
+      "Needs the `logs:read` scope. The project comes from --project, then CAMP_PROJECT; with neither, the only project you can see is used. With no app named, the only app in the project is used.",
     ].join("\n"),
   );
 }

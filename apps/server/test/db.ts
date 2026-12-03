@@ -1,8 +1,8 @@
 import { randomBytes } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, inject } from "vitest";
-import { idPrefixes, newId } from "@nomad-deploy/schema/ids";
-import type { ProjectRole } from "@nomad-deploy/schema/entities/project-role";
+import { idPrefixes, newId } from "@onenomad/schema/ids";
+import type { ProjectRole } from "@onenomad/schema/entities/project-role";
 import { closeDb, createDb, type Db, type DbOrTx } from "../src/db/client.ts";
 import * as schema from "../src/db/schema.ts";
 import { TEMPLATE_DB } from "./pg-template.ts";

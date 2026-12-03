@@ -1,7 +1,7 @@
-import { isKnownActor, type Actor } from "@nomad-deploy/schema/entities/actor";
-import type { Deployment, DeploymentFailure } from "@nomad-deploy/schema/entities/deployment";
-import { brand } from "@nomad-deploy/schema/brand";
-import { idPrefixes, isId, type Id } from "@nomad-deploy/schema/ids";
+import { isKnownActor, type Actor } from "@onenomad/schema/entities/actor";
+import type { Deployment, DeploymentFailure } from "@onenomad/schema/entities/deployment";
+import { brand } from "@onenomad/schema/brand";
+import { idPrefixes, isId, type Id } from "@onenomad/schema/ids";
 import { usageError } from "./errors.ts";
 
 // How a deployment reads to a person: age, who made it, what kind it is, its steps and, when it failed, the whole

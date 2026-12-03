@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { conflictReasons, errorDetailSchemas, forbiddenReasons, notFoundReasons, rollbackReasons, uploadUnsafeReasons, validationReasons } from "@nomad-deploy/schema/error-details";
-import { apiError, detailOf, errorCodes } from "@nomad-deploy/schema/errors";
-import { generateOpenApi } from "@nomad-deploy/schema/openapi";
-import { routeList } from "@nomad-deploy/schema/routes/registry";
+import { conflictReasons, errorDetailSchemas, forbiddenReasons, notFoundReasons, rollbackReasons, uploadUnsafeReasons, validationReasons } from "@onenomad/schema/error-details";
+import { apiError, detailOf, errorCodes } from "@onenomad/schema/errors";
+import { generateOpenApi } from "@onenomad/schema/openapi";
+import { routeList } from "@onenomad/schema/routes/registry";
 
 describe("declared errors", () => {
   it("declares forbidden on every route that needs a sign-in or changes something", () => {

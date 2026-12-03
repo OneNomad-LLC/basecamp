@@ -1,7 +1,7 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir as osHomedir } from "node:os";
 import { join } from "node:path";
-import { brand } from "@nomad-deploy/schema/brand";
+import { brand } from "@onenomad/schema/brand";
 import { z } from "zod";
 import { CliError, exitCodes, usageError } from "./errors.ts";
 
@@ -29,14 +29,31 @@ export const emptyConfig = (): ConfigFile => ({ version: 1, current: null, serve
 
 type Env = Record<string, string | undefined>;
 
+/** The command, environment prefix and config folder name before the rename to Nomad Basecamp. */
+const legacy = { cliCommand: "nd", envPrefix: "ND_" } as const;
+
+/** shortcut: the old ND_ names keep working by being copied under their CAMP_ names (the new name wins); drop this once saved logins and agents have moved. */
+export function withLegacyEnv(env: Env): Env {
+  const out = { ...env };
+  for (const [k, v] of Object.entries(env)) {
+    const renamed = brand.envPrefix + k.slice(legacy.envPrefix.length);
+    if (k.startsWith(legacy.envPrefix) && out[renamed] === undefined) out[renamed] = v;
+  }
+  return out;
+}
+
+/** Where the previous name kept its saved logins, or null when the config folder is set by hand (then there is nothing older to find). */
+export function legacyConfigDir(env: Env, platform?: NodeJS.Platform, home?: string): string | null {
+  return env[envNames.configDir] ? null : configDir(env, platform, home, legacy.cliCommand);
+}
+
 /**
- * Linux: $XDG_CONFIG_HOME/nd or ~/.config/nd. macOS: ~/Library/Application Support/nd.
- * Windows: %APPDATA%\nd. `<ENV_PREFIX>CONFIG_DIR` overrides all of them. The folder name is the CLI command from brand.
+ * Linux: $XDG_CONFIG_HOME/camp or ~/.config/camp. macOS: ~/Library/Application Support/camp.
+ * Windows: %APPDATA%\camp.`<ENV_PREFIX>CONFIG_DIR` overrides all of them. The folder name is the CLI command from brand.
  */
-export function configDir(env: Env, platform: NodeJS.Platform = process.platform, home: string = osHomedir()): string {
+export function configDir(env: Env, platform: NodeJS.Platform = process.platform, home: string = osHomedir(), app: string = brand.cliCommand): string {
   const override = env[envNames.configDir];
   if (override) return override;
-  const app = brand.cliCommand;
   if (platform === "win32") return join(env["APPDATA"] || join(home, "AppData", "Roaming"), app);
   if (platform === "darwin") return join(home, "Library", "Application Support", app);
   const xdg = env["XDG_CONFIG_HOME"];
@@ -69,21 +86,24 @@ export interface ConfigStore {
   removeServer(url: string): ConfigFile;
 }
 
-export function createConfigStore(dir: string): ConfigStore {
+export function createConfigStore(dir: string, oldDir: string | null = null): ConfigStore {
   const path = join(dir, "config.json");
+  const oldPath = oldDir ? join(oldDir, "config.json") : null;
   const read = (): ConfigFile => {
-    if (!existsSync(path)) return emptyConfig();
+    // Nothing saved under the new name yet: read the login the old name saved. The next write goes to the new folder.
+    const from = existsSync(path) || !oldPath || !existsSync(oldPath) ? path : oldPath;
+    if (!existsSync(from)) return emptyConfig();
     const damaged = (why: string) =>
       new CliError({
         code: "config_invalid",
-        message: `The saved settings at ${path} could not be read: ${why}.`,
+        message: `The saved settings at ${from} could not be read: ${why}.`,
         hint: `Delete that file and sign in again with \`${brand.cliCommand} login\`.`,
         exitCode: exitCodes.unexpected,
-        detail: { path },
+        detail: { path: from },
       });
     let raw: unknown;
     try {
-      raw = JSON.parse(readFileSync(path, "utf8"));
+      raw = JSON.parse(readFileSync(from, "utf8"));
     } catch {
       throw damaged("it is not valid JSON");
     }

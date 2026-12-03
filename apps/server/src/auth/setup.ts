@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { and, asc, eq, gt, isNull, sql } from "drizzle-orm";
-import { ApiException, apiError } from "@nomad-deploy/schema/errors";
-import { idPrefixes, newId } from "@nomad-deploy/schema/ids";
+import { ApiException, apiError } from "@onenomad/schema/errors";
+import { idPrefixes, newId } from "@onenomad/schema/ids";
 import { recordAudit } from "../audit.ts";
 import { sessionPrincipal } from "./authorize.ts";
 import { hashSecret } from "./hash.ts";
@@ -13,7 +13,7 @@ import { createSession } from "./sessions.ts";
 
 // An owner may not open the link for a while after an install (a script run, then a coffee, then
 // a handover), so a few minutes is too short; a link that never expires is a standing risk on a
-// public server. 24 hours, and the install script or `nd-admin` prints a fresh one any time.
+// public server. 24 hours, and the install script or `camp-admin` prints a fresh one any time.
 export const SETUP_LINK_LIFETIME_MS = 24 * 60 * 60 * 1000;
 
 export const PLACEHOLDER_ORGANISATION_NAME = "My organisation";

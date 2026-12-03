@@ -23,7 +23,7 @@ async function setCookieHeader(publicBaseUrl: string, clear = false): Promise<st
 describe("session cookie", () => {
   it("is HttpOnly, SameSite=Lax, and named from the brand", async () => {
     const header = await setCookieHeader("http://localhost:3000");
-    expect(header).toMatch(/^nd_session=tok;/);
+    expect(header).toMatch(/^camp_session=tok;/);
     expect(header).toContain("HttpOnly");
     expect(header).toContain("SameSite=Lax");
     expect(header).toContain("Path=/");
@@ -36,7 +36,7 @@ describe("session cookie", () => {
 
   it("is cleared with the same attributes", async () => {
     const header = await setCookieHeader("https://deploy.example.com", true);
-    expect(header).toMatch(/^nd_session=;/);
+    expect(header).toMatch(/^camp_session=;/);
     expect(header).toContain("Expires=Thu, 01 Jan 1970");
     expect(header).toContain("Secure");
   });

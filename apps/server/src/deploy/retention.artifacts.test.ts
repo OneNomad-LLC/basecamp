@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
-import type { StoredStep } from "@nomad-deploy/schema/entities/deployment";
+import type { StoredStep } from "@onenomad/schema/entities/deployment";
 import { seedOrganisation, seedUser, withTestDb } from "../../test/db.ts";
 import { seedDeployable, seedDeployment, seedUploadRow } from "../../test/deploy-seed.ts";
 import { uploadPath } from "../build/upload.ts";

@@ -1,4 +1,4 @@
-# @nomad-deploy/schema
+# @onenomad/schema
 
 The shared definitions behind the server, the SDK and the CLI: ids, entities, error codes and the HTTP routes,
 all as zod schemas, plus the OpenAPI document built from them. Most people want the SDK or the CLI instead.
@@ -6,7 +6,7 @@ all as zod schemas, plus the OpenAPI document built from them. Most people want 
 ## Install
 
 ```sh
-npm install @nomad-deploy/schema
+npm install @onenomad/schema
 ```
 
 Needs Node 24 or newer. Import by subpath; there is no root import.
@@ -14,8 +14,8 @@ Needs Node 24 or newer. Import by subpath; there is no root import.
 ## Example
 
 ```js
-import { isApiError, errorCodes } from "@nomad-deploy/schema/errors";
-import { brand } from "@nomad-deploy/schema/brand";
+import { isApiError, errorCodes } from "@onenomad/schema/errors";
+import { brand } from "@onenomad/schema/brand";
 
 console.log(brand.productName, errorCodes.length);
 console.log(isApiError({ code: "not_found" })); // false: the full error body is required
@@ -30,7 +30,7 @@ This package is the public API of the product: the dashboard, the CLI and AI age
 - **A client must tolerate a value it does not know in any enumerated field of a response**, and in an error's `code`. This covers deployment statuses, step names and statuses, failure kinds, token scopes, log streams, end reasons, health states, the `type` of an actor, the `status` of a CLI login poll and every error code. Show it as it is, treat it as the nearest known kind, but never fail because of it.
 - **A server may add such a value without that being a breaking change.** Removing a value, renaming one, or changing what one means is a breaking change.
 - **A client must never be sent a value in a request enum that it did not choose.** Request schemas (a token's scopes, the `status` filter of a list, the scopes a CLI login asks for) stay closed lists: a server refuses a value it does not list with `validation_failed`.
-- The mechanism is one helper, `openEnum(values)` in `@nomad-deploy/schema/open-enum`. The field's type is the known values or any other string (`Open<"a" | "b">`); it parses any non-empty string; the known values stay exported as a list for code that switches on them; `isKnown(list, value)` narrows a string to them. OpenAPI shows such a field as a string with `x-known-values` and a note that others may appear. A generated client therefore sees a plain string, not an enum that rejects.
+- The mechanism is one helper, `openEnum(values)` in `@onenomad/schema/open-enum`. The field's type is the known values or any other string (`Open<"a" | "b">`); it parses any non-empty string; the known values stay exported as a list for code that switches on them; `isKnown(list, value)` narrows a string to them. OpenAPI shows such a field as a string with `x-known-values` and a note that others may appear. A generated client therefore sees a plain string, not an enum that rejects.
 - A tagged union in a response (the CLI login poll, an actor) is open the same way: its last member takes any other tag, and a client that gets it treats it as "something I do not understand", not as one of the known members.
 
 ### Timestamps
@@ -54,7 +54,7 @@ This package is the public API of the product: the dashboard, the CLI and AI age
 ### Errors and their details
 
 - Every error has `code`, `message`, `hint` and `status`, and sometimes `detail`. `message` and `hint` are for a person; branch on `code`, and on `detail.reason` where the code has one. Both are open (see "Unknown values"): handle a code or reason you do not know by its HTTP status.
-- `detail` has a documented shape per code, in `@nomad-deploy/schema/error-details` and as the `...Detail` components of the OpenAPI document. The SDK reads it typed: `e.detailFor("rate_limited")?.retryAfterSeconds`. The codes with a `reason` are `forbidden`, `conflict`, `not_found`, `validation_failed`, `upload_unsafe` and `rollback_target_unusable`.
+- `detail` has a documented shape per code, in `@onenomad/schema/error-details` and as the `...Detail` components of the OpenAPI document. The SDK reads it typed: `e.detailFor("rate_limited")?.retryAfterSeconds`. The codes with a `reason` are `forbidden`, `conflict`, `not_found`, `validation_failed`, `upload_unsafe` and `rollback_target_unusable`.
 - A plain `not_found` has no detail on purpose: it must not say whether the thing exists. `forbidden` can come back from any route that needs a sign-in or changes something.
 - `validation_failed` lists the fields in `detail.issues` (`in`, `path`, `message`).
 
