@@ -27,6 +27,13 @@ export interface Settings {
   trustProxy: boolean | string[];
   maxUploadBytes: number;
   logLevel: string;
+  /**
+   * Whether the server clears unused image layers on the Docker daemon when it starts (ND_PRUNE_IMAGE_LAYERS, default
+   * true). Right on a server that has Docker to itself. Turn it off where other software or other servers share the
+   * daemon (a developer machine, a CI runner): a layer it clears can be the one another build has just taken from the
+   * cache, and that build then fails with "lease does not exist", "CreateDiff: NotFound" or "unable to find image".
+   */
+  pruneImageLayers: boolean;
 }
 
 export class SettingsError extends Error {}
@@ -83,6 +90,12 @@ export function readSettings(env: Record<string, string | undefined>): Settings 
   } catch {
     throw new SettingsError(`${name("PUBLIC_BASE_URL")} must be a full URL such as https://deploy.example.com, but it is "${publicBaseUrl}".`);
   }
+  const pruneImageLayers = (): boolean => {
+    const raw = optional("PRUNE_IMAGE_LAYERS");
+    if (raw === undefined || raw === "true") return true;
+    if (raw === "false") return false;
+    throw new SettingsError(`${name("PRUNE_IMAGE_LAYERS")} must be true or false, but it is "${raw}".`);
+  };
   const caddyAdminUrl = optional("CADDY_ADMIN_URL") ?? "http://127.0.0.1:2019";
   const caddyHttpUrl = (): string | null => {
     const explicit = optional("CADDY_HTTP_URL");
@@ -107,5 +120,6 @@ export function readSettings(env: Record<string, string | undefined>): Settings 
     trustProxy: parseTrustProxy(optional("TRUST_PROXY")),
     maxUploadBytes: integer("MAX_UPLOAD_BYTES", 512 * 1024 * 1024),
     logLevel: optional("LOG_LEVEL") ?? "info",
+    pruneImageLayers: pruneImageLayers(),
   };
 }
