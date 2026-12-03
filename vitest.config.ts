@@ -22,6 +22,7 @@ const containerTests = [
   "apps/server/test/measure-memory.test.ts",
   "apps/server/test/projects.test.ts",
   "apps/server/test/start-prune.test.ts",
+  "apps/server/test/sweep.test.ts",
   "apps/server/test/teardown.test.ts",
   "e2e/core-loop.test.ts",
 ];

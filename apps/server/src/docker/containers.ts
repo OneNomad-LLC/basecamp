@@ -1,6 +1,6 @@
 import { docker } from "./client.ts";
 import { DockerError, isNotFound, mapDockerError } from "./errors.ts";
-import { LABEL_PORT, type Owner, isManaged, ownerFilter, ownerFromLabels, ownerLabels } from "./labels.ts";
+import { LABEL_PORT, type Owner, isManaged, testRunLabels, ownerFilter, ownerFromLabels, ownerLabels } from "./labels.ts";
 
 export interface RunContainerOptions {
   image: string;
@@ -53,7 +53,7 @@ export async function runContainer(options: RunContainerOptions): Promise<string
       name,
       Image: image,
       Env: Object.entries(options.env ?? {}).map(([k, v]) => `${k}=${v}`),
-      Labels: ownerLabels(owner, { ...options.labels, ...(port ? { [LABEL_PORT]: String(port) } : {}) }),
+      Labels: ownerLabels(owner, { ...options.labels, ...testRunLabels(), ...(port ? { [LABEL_PORT]: String(port) } : {}) }),
       ...(options.command ? { Cmd: options.command } : {}),
       ...(portKey ? { ExposedPorts: { [portKey]: {} } } : {}),
       HostConfig: {

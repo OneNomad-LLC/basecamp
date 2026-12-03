@@ -1,6 +1,6 @@
 import { docker } from "./client.ts";
 import { DockerError, mapDockerError } from "./errors.ts";
-import { LABEL_MANAGED } from "./labels.ts";
+import { LABEL_MANAGED, testRunLabels } from "./labels.ts";
 
 export interface EnsureNetworkOptions {
   /**
@@ -26,7 +26,7 @@ export async function ensureNetwork(name: string, options: EnsureNetworkOptions 
       Name: name,
       Driver: "bridge",
       Internal: options.internal ?? false,
-      Labels: { [LABEL_MANAGED]: "true" },
+      Labels: { ...testRunLabels(), [LABEL_MANAGED]: "true" },
     });
     return created.id;
   } catch (err) {
