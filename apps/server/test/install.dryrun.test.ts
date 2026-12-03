@@ -211,3 +211,41 @@ describe("install.sh --public-url", () => {
     expect(r.json).toMatchObject({ publicUrl: "http://203.0.113.7" });
   });
 });
+
+describe("install.sh, settings it saves in the env file", () => {
+  // A previous install, as the script wrote it: only the env file is needed for a dry run.
+  const saved = "ND_NAME=nomad\\nND_IMAGE=example/x:1\\nND_POSTGRES_PASSWORD=pw\\nND_PUBLIC_BASE_URL=http://203.0.113.7\\nND_DATA_DIR=/var/lib/nomad\\nND_HTTP_PORT=8080\\nND_HTTPS_PORT=8443\\nND_ADMIN_NET=10.9.9\\n";
+  const rerun = (env: Record<string, string> = {}) =>
+    run("ubuntu:24.04", [], { env, shell: `mkdir -p /opt/nomad && printf '${saved}' > /opt/nomad/.env && sh /install/install.sh --dry-run --json` });
+
+  it("keeps the saved range, ports and name when nothing is given", () => {
+    const r = rerun();
+    expect(r.code).toBe(0);
+    const plan = (r.json.plan as string[]).join("\n");
+    expect(plan).toContain("the private admin network 10.9.9.0/29");
+    expect(plan).toContain("ports 8080 and 8443");
+    expect(plan).toContain("the name nomad");
+  });
+
+  it("accepts the same value again", () => {
+    expect(rerun({ ND_INSTALL_ADMIN_NET: "10.9.9", ND_INSTALL_HTTP_PORT: "8080" }).code).toBe(0);
+  });
+
+  for (const [variable, value, label] of [
+    ["ND_INSTALL_ADMIN_NET", "10.8.8", "the private admin network range 10.9.9, not 10.8.8"],
+    ["ND_INSTALL_HTTP_PORT", "9090", "HTTP port 8080, not 9090"],
+    ["ND_INSTALL_HTTPS_PORT", "9443", "HTTPS port 8443, not 9443"],
+    ["ND_INSTALL_NAME", "other", "the name prefix nomad, not other"],
+  ] as const) {
+    it(`refuses a different ${variable} with exit 2 and says how to change it`, () => {
+      const r = rerun({ [variable]: value });
+      expect(r.code).toBe(2);
+      expect(r.json).toMatchObject({ ok: false, error: { code: "usage" } });
+      expect((r.json.error as { message: string }).message).toContain(label);
+      const hint = (r.json.error as { hint: string }).hint;
+      expect(hint).toContain(`without setting ${variable}`);
+      expect(hint).toContain("docker compose -p nomad");
+      expect(hint).toContain("down");
+    });
+  }
+});

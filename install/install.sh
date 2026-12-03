@@ -25,12 +25,12 @@ READY_WAIT_SECONDS=180
 
 # Deployment-time names and paths. The ND_INSTALL_* variables exist so the script can be tested; an
 # operator does not need them.
-NAME="${ND_INSTALL_NAME:-nomad}"                       # prefix of every container, network and volume
 INSTALL_DIR="${ND_INSTALL_DIR:-/opt/nomad}"            # compose file and env file
 BIN_DIR="${ND_INSTALL_BIN:-/usr/local/bin}"            # where nd-admin goes
-HTTP_PORT="${ND_INSTALL_HTTP_PORT:-80}"
-HTTPS_PORT="${ND_INSTALL_HTTPS_PORT:-443}"
-ADMIN_NET="${ND_INSTALL_ADMIN_NET:-10.255.77}"         # first three bytes of the private /29 Caddy's admin API lives on
+# Four more settings are saved in the env file and settled by settle_saved_settings (below): the name prefix of every
+# container, network and volume (ND_INSTALL_NAME, default nomad), the two published ports (ND_INSTALL_HTTP_PORT, 80, and
+# ND_INSTALL_HTTPS_PORT, 443) and the first three bytes of the private /29 Caddy's admin API lives on
+# (ND_INSTALL_ADMIN_NET, default 10.255.77).
 DEFAULT_DATA_DIR="/var/lib/nomad"
 
 # Exit codes. Documented in --help; keep both in step.
@@ -166,6 +166,23 @@ run() { "$@" </dev/null >&2; }   # a child command: stdout to stderr, never read
 env_get() { # key  (from the existing env file)
   [ -f "$ENV_FILE" ] || return 0
   sed -n "s/^$1=//p" "$ENV_FILE" | tail -n 1
+}
+# A setting that tests override through ND_INSTALL_* and that is saved in the env file. Nothing given: the saved value
+# wins, then the default, so a re-run does not quietly put the default back. A different value given for an existing
+# install is refused: applying it would recreate containers on another range, port or name while the old ones run.
+settle() { # label variable given default env-key  (sets SETTLED)
+  saved="$(env_get "$5")"
+  if [ -n "$3" ] && [ -n "$saved" ] && [ "$3" != "$saved" ]; then
+    fail_now usage $EX_USAGE "This server is already installed with $1 $saved, not $3." \
+      "Run it without setting $2. To change it: stop the containers (docker compose -p $(env_get ND_NAME) --env-file $ENV_FILE down; the data volumes are kept), edit $5 in $ENV_FILE, and run this again."
+  fi
+  SETTLED="${3:-${saved:-$4}}"
+}
+settle_saved_settings() {
+  settle "the name prefix" ND_INSTALL_NAME "${ND_INSTALL_NAME:-}" nomad ND_NAME; NAME="$SETTLED"
+  settle "HTTP port" ND_INSTALL_HTTP_PORT "${ND_INSTALL_HTTP_PORT:-}" 80 ND_HTTP_PORT; HTTP_PORT="$SETTLED"
+  settle "HTTPS port" ND_INSTALL_HTTPS_PORT "${ND_INSTALL_HTTPS_PORT:-}" 443 ND_HTTPS_PORT; HTTPS_PORT="$SETTLED"
+  settle "the private admin network range" ND_INSTALL_ADMIN_NET "${ND_INSTALL_ADMIN_NET:-}" 10.255.77 ND_ADMIN_NET; ADMIN_NET="$SETTLED"
 }
 os_get() { # key
   sed -n "s/^$1=//p" "$OS_RELEASE" 2>/dev/null | tail -n 1 | tr -d '"'
@@ -614,6 +631,7 @@ dry_run_report() {
 main() {
   parse_args "$@"
   ENV_FILE="$INSTALL_DIR/.env"
+  settle_saved_settings
   SERVER="${NAME}-server"; POSTGRES="${NAME}-postgres"; CADDY="${NAME}-caddy"; APPS_NET="${NAME}-apps"
   if [ "$DRY_RUN" = 1 ]; then step "Dry run: checking this server, changing nothing"; else step "Checking this server"; fi
 
@@ -631,7 +649,7 @@ main() {
   if [ "$DRY_RUN" = 1 ]; then
     installed=""; [ -f "$ENV_FILE" ] && installed=1
     if [ -n "$installed" ]; then
-      plan "keep the existing database password and encryption key; only change what differs, with docker compose up -d"
+      plan "keep the existing database password and encryption key, the name ${NAME}, ports ${HTTP_PORT} and ${HTTPS_PORT} and the private admin network ${ADMIN_NET}.0/29; only change what differs, with docker compose up -d"
     else
       plan "create the directories $DATA_DIR/data and $DATA_DIR/secrets (mode 700) and $INSTALL_DIR"
       plan "write $ENV_FILE (mode 600, with a new random database password that is never printed) and $INSTALL_DIR/compose.yml"
