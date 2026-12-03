@@ -37,6 +37,8 @@ export const diagnosisKinds = [
   "proxy_unavailable",
   "image_missing",
   "out_of_memory",
+  "build_out_of_memory",
+  "build_timeout",
   "no_build_method",
   "lockfile_missing",
   "lockfile_out_of_step",

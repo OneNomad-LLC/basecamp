@@ -1,7 +1,7 @@
 import { and, count, desc, eq, like } from "drizzle-orm";
 import { ApiException, apiError } from "@nomad-deploy/schema/errors";
 import { idPrefixes, newId } from "@nomad-deploy/schema/ids";
-import type { UpdateAppInput } from "@nomad-deploy/schema/entities/app";
+import { buildSettingsSchema, type UpdateAppInput } from "@nomad-deploy/schema/entities/app";
 import { routes } from "@nomad-deploy/schema/routes/registry";
 import { routeAuditAction, recordAudit } from "../audit.ts";
 import type { Db } from "../db/client.ts";
@@ -34,7 +34,8 @@ function changesOf(row: AppRow, input: UpdateAppInput): { set: Partial<typeof ap
   if (input.buildSettings !== undefined) {
     // The contract's build settings input has no defaults: only the fields sent are here.
     const sent = Object.fromEntries(Object.entries(input.buildSettings).filter(([, v]) => v !== undefined));
-    note("buildSettings", row.buildSettings, { ...row.buildSettings, ...sent });
+    const before = buildSettingsSchema.parse(row.buildSettings); // a row saved before the build limits existed lacks them
+    note("buildSettings", before, { ...before, ...sent });
   }
   return { set, changes };
 }

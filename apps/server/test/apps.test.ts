@@ -68,6 +68,19 @@ describe("appsCreate", () => {
     expect(appSchema.parse((await create(owner, other.id, { name: "Api" })).json()).slug).toBe("api");
   });
 
+  it("a new app has the build limits unset (the server defaults apply), and they can be set, within bounds", async () => {
+    const owner = await t.signedInOwner();
+    const shop = await seedShop(owner);
+    const plain = appSchema.parse((await create(owner, shop.slug, { name: "Plain" })).json());
+    expect(plain.buildSettings).toMatchObject({ buildMemoryLimitMb: null, buildTimeoutMinutes: null });
+    const set = appSchema.parse((await create(owner, shop.slug, { name: "Big", memoryLimitMb: 128, buildSettings: { buildMemoryLimitMb: 2048, buildTimeoutMinutes: 45 } as CreateBody["buildSettings"] })).json());
+    expect(set).toMatchObject({ memoryLimitMb: 128, buildSettings: { buildMemoryLimitMb: 2048, buildTimeoutMinutes: 45 } });
+    for (const buildSettings of [{ buildMemoryLimitMb: 255 }, { buildMemoryLimitMb: 65537 }, { buildMemoryLimitMb: 512.5 }, { buildTimeoutMinutes: 0 }, { buildTimeoutMinutes: 361 }]) {
+      const res = await create(owner, shop.slug, { name: "Bad", buildSettings: buildSettings as CreateBody["buildSettings"] });
+      expect(res.json().code, JSON.stringify(buildSettings)).toBe("validation_failed");
+    }
+  });
+
   it("refuses bad settings and says there is no server when the organisation has none", async () => {
     const owner = await t.signedInOwner();
     const p = await seedProject(t.db, owner.organisationId);
@@ -173,6 +186,30 @@ describe("appsUpdate", () => {
     // sending what is already set changes nothing and writes no audit row
     expect((await update(owner, { port: 8080 })).json()).toMatchObject({ appliesOnNextDeploy: false, note: null });
     expect(await t.db.select().from(auditEvent).where(eq(auditEvent.action, "app.update"))).toHaveLength(2);
+  });
+
+  it("sets and clears the build limits as a true partial, validates them, and reads an old row (saved without them) as the defaults", async () => {
+    const owner = await t.signedInOwner();
+    const shop = await seedShop(owner);
+    await create(owner, shop.slug, { name: "Web", buildSettings: { builder: "auto", rootDirectory: "web", installCommand: null, buildCommand: "make", startCommand: null } as CreateBody["buildSettings"] });
+    // An app saved before the build limits existed: its stored settings lack both keys.
+    await t.db.update(app).set({ buildSettings: { builder: "auto", rootDirectory: "web", installCommand: null, buildCommand: "make", startCommand: null } });
+    const old = await t.call(routes.appsGet, { as: owner, params: { project: "shop", app: "web" } });
+    expect(appSchema.parse(old.json()).buildSettings).toEqual({ builder: "auto", rootDirectory: "web", installCommand: null, buildCommand: "make", startCommand: null, buildMemoryLimitMb: null, buildTimeoutMinutes: null });
+    // Setting one limit leaves the other settings, and the other limit, alone.
+    const one = await update(owner, { buildSettings: { buildMemoryLimitMb: 2048 } });
+    expect(appSchema.parse(one.json()).buildSettings).toMatchObject({ rootDirectory: "web", buildCommand: "make", buildMemoryLimitMb: 2048, buildTimeoutMinutes: null });
+    expect(one.json()).toMatchObject({ appliesOnNextDeploy: true });
+    expect(appSchema.parse((await update(owner, { buildSettings: { buildTimeoutMinutes: 60 } })).json()).buildSettings).toMatchObject({ buildMemoryLimitMb: 2048, buildTimeoutMinutes: 60 });
+    // Sending what is already set changes nothing; null goes back to the default.
+    expect((await update(owner, { buildSettings: { buildTimeoutMinutes: 60 } })).json()).toMatchObject({ appliesOnNextDeploy: false });
+    expect(appSchema.parse((await update(owner, { buildSettings: { buildMemoryLimitMb: null } })).json()).buildSettings).toMatchObject({ buildMemoryLimitMb: null, buildTimeoutMinutes: 60 });
+    for (const buildSettings of [{ buildMemoryLimitMb: 100 }, { buildMemoryLimitMb: 70000 }, { buildTimeoutMinutes: 0 }, { buildTimeoutMinutes: 1000 }, { buildTimeoutMinutes: 1.5 }]) {
+      expect((await update(owner, { buildSettings })).json().code, JSON.stringify(buildSettings)).toBe("validation_failed");
+    }
+    // Clearing a limit on an old row that never had it is not a change.
+    await t.db.update(app).set({ buildSettings: { builder: "auto", rootDirectory: "web", installCommand: null, buildCommand: "make", startCommand: null } });
+    expect((await update(owner, { buildSettings: { buildTimeoutMinutes: null } })).json()).toMatchObject({ appliesOnNextDeploy: false });
   });
 
   it("a dry run lists the changes, says they apply on the next deploy, and changes nothing", async () => {

@@ -32,6 +32,14 @@ describe("savedSettingsNote", () => {
     expect(note).not.toContain("dockerfile");
   });
 
+  it("does not report a difference for a snapshot made before the build limits existed", () => {
+    const before = { builder: "auto", rootDirectory: ".", installCommand: null, buildCommand: null, startCommand: null };
+    const now = { ...before, buildMemoryLimitMb: null, buildTimeoutMinutes: null };
+    expect(savedSettingsNote({ ...saved, buildSettings: before }, { ...saved, buildSettings: now as never })).toBeNull();
+    // ... but a limit that was really changed since is reported
+    expect(savedSettingsNote({ ...saved, buildSettings: before }, { ...saved, buildSettings: { ...now, buildMemoryLimitMb: 2048 } as never })).toContain("buildSettings");
+  });
+
   it("the answer's schema carries the note beside the deployment", () => {
     expect(rolledBackDeploymentSchema.shape.note.safeParse(null).success).toBe(true);
     expect(rolledBackDeploymentSchema.shape.note.safeParse("x").success).toBe(true);

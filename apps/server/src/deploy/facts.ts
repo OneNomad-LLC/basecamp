@@ -1,4 +1,5 @@
 import { and, eq, ne } from "drizzle-orm";
+import { defaultBuildMemoryLimitMb, defaultBuildTimeoutMinutes, type StoredBuildSettings } from "@nomad-deploy/schema/entities/app";
 import type { DbOrTx } from "../db/client.ts";
 import { app, deployment } from "../db/schema.ts";
 import type { DiagnoseFacts } from "./diagnose.ts";
@@ -27,6 +28,31 @@ export function settingsOf(dep: Pick<DeploymentRow, "configSnapshot">, theApp: A
   };
 }
 
+/** The limits one build ran under: the app's own settings, else the server's defaults. */
+export interface BuildLimitSettings {
+  memoryLimitMb: number;
+  timeoutMinutes: number;
+}
+
+export function buildLimitsFor(settings: Pick<StoredBuildSettings, "buildMemoryLimitMb" | "buildTimeoutMinutes">): BuildLimitSettings {
+  return {
+    memoryLimitMb: settings.buildMemoryLimitMb ?? defaultBuildMemoryLimitMb,
+    timeoutMinutes: settings.buildTimeoutMinutes ?? defaultBuildTimeoutMinutes,
+  };
+}
+
+/** What a build ran under, as recorded in its snapshot (`buildLimits`), else what the app's settings give now. */
+export function buildLimitsOf(dep: Pick<DeploymentRow, "configSnapshot">, theApp: AppRow): BuildLimitSettings {
+  const now = buildLimitsFor(theApp.buildSettings);
+  const s = dep.configSnapshot?.["buildLimits"];
+  if (typeof s !== "object" || s === null) return now;
+  const { memoryLimitMb, timeoutMinutes } = s as Record<string, unknown>;
+  return {
+    memoryLimitMb: typeof memoryLimitMb === "number" ? memoryLimitMb : now.memoryLimitMb,
+    timeoutMinutes: typeof timeoutMinutes === "number" ? timeoutMinutes : now.timeoutMinutes,
+  };
+}
+
 /** The deployment serving traffic in this environment other than `exceptId`, or null. */
 export async function liveDeploymentId(db: DbOrTx, environmentId: string, exceptId: string): Promise<string | null> {
   const [live] = await db.select({ id: deployment.id }).from(deployment)
@@ -34,7 +60,7 @@ export async function liveDeploymentId(db: DbOrTx, environmentId: string, except
   return live?.id ?? null;
 }
 
-export type BaseFacts = Pick<DiagnoseFacts, "deploymentId" | "appSlug" | "port" | "memoryLimitMb" | "liveDeploymentId">;
+export type BaseFacts = Pick<DiagnoseFacts, "deploymentId" | "appSlug" | "port" | "memoryLimitMb" | "buildMemoryLimitMb" | "liveDeploymentId">;
 
 /** Everything `diagnose` needs that does not depend on which step failed. */
 export async function loadBaseFacts(db: DbOrTx, dep: DeploymentRow, theApp: AppRow): Promise<BaseFacts> {
@@ -44,6 +70,7 @@ export async function loadBaseFacts(db: DbOrTx, dep: DeploymentRow, theApp: AppR
     appSlug: theApp.slug,
     port: settings.port,
     memoryLimitMb: settings.memoryLimitMb,
+    buildMemoryLimitMb: buildLimitsOf(dep, theApp).memoryLimitMb,
     liveDeploymentId: await liveDeploymentId(db, dep.environmentId, dep.id),
   };
 }

@@ -1,6 +1,6 @@
 import { and, eq, lt, or, type AnyColumn, type SQL } from "drizzle-orm";
 import { ApiException, apiError } from "@nomad-deploy/schema/errors";
-import type { App } from "@nomad-deploy/schema/entities/app";
+import { buildSettingsSchema, type App } from "@nomad-deploy/schema/entities/app";
 import type { Project } from "@nomad-deploy/schema/entities/project";
 import type { DbOrTx } from "../db/client.ts";
 import { app, project } from "../db/schema.ts";
@@ -47,7 +47,7 @@ export const toProject = (r: ProjectRow): Project => ({
 export const toApp = (r: AppRow, url: string | null = null): App => ({
   id: r.id as App["id"], organisationId: r.organisationId as App["organisationId"],
   projectId: r.projectId as App["projectId"], serverId: r.serverId as App["serverId"],
-  name: r.name, slug: r.slug, source: r.source, buildSettings: r.buildSettings, port: r.port,
+  name: r.name, slug: r.slug, source: r.source, buildSettings: buildSettingsSchema.parse(r.buildSettings), port: r.port,
   healthCheckPath: r.healthCheckPath, cpuLimit: r.cpuLimit, memoryLimitMb: r.memoryLimitMb, url,
   createdAt: r.createdAt.toISOString(),
 });

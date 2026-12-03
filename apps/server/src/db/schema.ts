@@ -13,7 +13,7 @@ import {
   timestamp,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
-import type { AppSource, BuildSettings } from "@nomad-deploy/schema/entities/app";
+import type { AppSource, StoredBuildSettings } from "@nomad-deploy/schema/entities/app";
 import type { DeploymentFailure, DeploymentStatus, DeploymentStep } from "@nomad-deploy/schema/entities/deployment";
 import type { EnvironmentKind } from "@nomad-deploy/schema/entities/environment";
 import type { ProjectRole } from "@nomad-deploy/schema/entities/project-role";
@@ -83,7 +83,7 @@ export const app = pgTable("app", {
   name: text("name").notNull(),
   slug: text("slug").notNull(), // not in the public App shape; the service derives it from the name
   source: jsonb("source").$type<AppSource>().notNull(),
-  buildSettings: jsonb("build_settings").$type<BuildSettings>().notNull(),
+  buildSettings: jsonb("build_settings").$type<StoredBuildSettings>().notNull(),
   port: integer("port").notNull().default(3000),
   healthCheckPath: text("health_check_path").notNull().default("/"),
   cpuLimit: doublePrecision("cpu_limit").notNull().default(1), // cores

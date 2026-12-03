@@ -75,6 +75,8 @@ The server did not give the memory back in the following few minutes (172 to 189
 
 ### 3. During a build
 
+**Changed after this was measured (2026-12-03, task 1.48): the default build limit is now 1,024 MiB, separate from the app's own limit, and a build has a time limit (30 minutes by default). Everything below was measured under the old behaviour (the app's limit, 512 MiB by default, no time limit); the measured numbers are unchanged.**
+
 Automatic builder (Railpack in a rootless BuildKit container), default limits: 1 CPU, memory limit 512 MiB with swap disabled, from the app's own settings. The VM shows the builder 16 CPUs, which matters for Next.js (see below). Builder figures from the builder's own cgroup, polled about every 3 s while it ran. Platform columns are median / highest over the same window. MiB.
 
 | | node-api, plain Node (512 cap) | Next.js fixture (512 cap) | Next.js fixture (1024 cap) |

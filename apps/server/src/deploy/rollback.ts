@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { and, desc, eq } from "drizzle-orm";
 import { brand } from "@nomad-deploy/schema/brand";
+import { buildSettingsSchema } from "@nomad-deploy/schema/entities/app";
 import { deploymentStepNames } from "@nomad-deploy/schema/entities/deployment";
 import { ApiException, apiError } from "@nomad-deploy/schema/errors";
 import { idPrefixes, newId } from "@nomad-deploy/schema/ids";
@@ -239,7 +240,12 @@ export async function rollBack(ctx: RollbackContext, req: RollbackRequest): Prom
   }));
 }
 
-const SCALAR_SETTINGS = ["port", "healthCheckPath", "cpuLimit", "memoryLimitMb"] as const;
+function normalised(settings: unknown): unknown {
+  const parsed = buildSettingsSchema.safeParse(settings);
+  return parsed.success ? parsed.data : settings;
+}
+
+const SCALAR_SETTINGS =["port", "healthCheckPath", "cpuLimit", "memoryLimitMb"] as const;
 
 /**
  * A rollback restores a version, not its settings: the old version runs with the settings in its snapshot, while the
@@ -252,9 +258,10 @@ export function savedSettingsNote(snapshot: Record<string, unknown> | null, theA
     const was = snapshot?.[key];
     if (was !== undefined && was !== theApp[key]) differing.push(`${key} ${String(was)} (saved: ${String(theApp[key])})`);
   }
-  // Build settings are a nested object: named, not printed.
+  // Build settings are a nested object: named, not printed. Both sides go through the schema first, so a snapshot made
+  // before a setting existed (the key is absent) equals a saved value that is that setting's default (null).
   const build = snapshot?.["buildSettings"];
-  if (build !== undefined && !isDeepStrictEqual(build, theApp.buildSettings)) differing.push("buildSettings (the saved ones differ)");
+  if (build !== undefined && !isDeepStrictEqual(normalised(build), normalised(theApp.buildSettings))) differing.push("buildSettings (the saved ones differ)");
   if (differing.length === 0) return null;
   return `This version runs with the settings it was deployed with: ${differing.join(", ")}. A rollback restores a version, not its settings, so the next deploy uses the saved ones. If the old settings are the right ones, change them with \`${nd} apps set\` before you deploy again.`;
 }

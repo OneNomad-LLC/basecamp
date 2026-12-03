@@ -9,7 +9,7 @@ import { app, deployment } from "../db/schema.ts";
 import { removeImage } from "../docker/images.ts";
 import type { Deps } from "../http/deps.ts";
 import { diagnose } from "../deploy/diagnose.ts";
-import { loadBaseFacts } from "../deploy/facts.ts";
+import { buildLimitsFor, loadBaseFacts } from "../deploy/facts.ts";
 import { enqueue, registerHandler, type JobInfo } from "../jobs/queue.ts";
 import { appendLog, lastLines, type LogTarget } from "../logs/store.ts";
 import { BuildStepError, executePlan, planBuild } from "./plan.ts";
@@ -34,6 +34,8 @@ export const imageTag = (appId: string, deploymentId: string): string => `nomad/
 export interface BuildContext {
   db: Db;
   dataDir: string;
+  /** Tests only: a time limit in milliseconds that replaces the app's (or the server's) limit in minutes. */
+  timeoutMs?: number;
 }
 
 /** `*.job.ts` convention: the default export receives the server deps and registers the handler. */
@@ -89,7 +91,9 @@ function buildStepOf(err: unknown): string | undefined {
 
 /** What to tell the log about an error that is not already in the build output, so the diagnosis can quote it. */
 function explain(err: unknown): string | null {
-  if (err instanceof BuildStepError) return null; // its output is already in the log
+  // The automatic builder's output is already in the log. A Dockerfile build's failing line (with the exit code, 137 when
+  // a step was killed for memory) is only in the error, so the log gets it.
+  if (err instanceof BuildStepError) return err.method === "dockerfile" ? err.message : null;
   if (err instanceof ApiException) return `${err.error.message} ${err.error.hint}`;
   return "The server hit an unexpected error while building. Check the server logs, then deploy again.";
 }
@@ -117,6 +121,9 @@ export async function runBuild(ctx: BuildContext, job: Pick<JobInfo, "payload">,
   // Two builds of one app share a cache volume, so the second waits (still "queued") for the first.
   const unlock = await lockApp(db, theApp.id, signal);
   const workDir = join(dataDir, "builds", deploymentId);
+  // The limits this build runs under: the app's own build settings, else the server's defaults. Not the running app's limits.
+  const buildLimits = buildLimitsFor(theApp.buildSettings);
+  const timeoutMs = ctx.timeoutMs ?? buildLimits.timeoutMinutes * 60_000;
   const tag = imageTag(theApp.id, deploymentId);
   let startedAt = new Date();
   const cancel = async () => {
@@ -130,20 +137,34 @@ export async function runBuild(ctx: BuildContext, job: Pick<JobInfo, "payload">,
     log("system", "Build cancelled.");
   };
 
+  // The time limit stops the build the way a cancel does: through this signal, which the builder watches. The outer
+  // `signal` stays the user's cancel, so the two can be told apart afterwards.
+  const stop = new AbortController();
+  const onCancel = () => stop.abort(signal.reason);
+  signal.addEventListener("abort", onCancel, { once: true });
+  if (signal.aborted) onCancel();
+  let timedOut = false;
+  let timer: NodeJS.Timeout | undefined;
+
   try {
     if (!unlock) return await cancel();
     // Claim: only a queued deployment starts building, so a cancel that landed while we waited wins.
+    // The clock starts here: the wait for the app's lock above (another build of this app) is not this build's time.
     startedAt = new Date();
     const claimed = await db.update(deployment).set({
       status: "building", startedAt: sql`now()`,
       steps: stepsWith({ status: "running", startedAt: iso(startedAt) }, "pending"),
-      configSnapshot: dep.configSnapshot ?? {
-        port: theApp.port, healthCheckPath: theApp.healthCheckPath, cpuLimit: theApp.cpuLimit,
-        memoryLimitMb: theApp.memoryLimitMb, buildSettings: theApp.buildSettings,
+      configSnapshot: {
+        ...(dep.configSnapshot ?? {
+          port: theApp.port, healthCheckPath: theApp.healthCheckPath, cpuLimit: theApp.cpuLimit,
+          memoryLimitMb: theApp.memoryLimitMb, buildSettings: theApp.buildSettings,
+        }),
+        buildLimits,
       },
     }).where(and(eq(deployment.id, deploymentId), eq(deployment.status, "queued"))).returning({ id: deployment.id });
     if (claimed.length === 0) return;
     log("system", "Build started.");
+    timer = setTimeout(() => { timedOut = true; stop.abort(new Error("The build ran past its time limit.")); }, timeoutMs);
 
     try {
       if (!dep.sourceUploadId) throw new Error("This deployment has no uploaded source to build.");
@@ -156,9 +177,9 @@ export async function runBuild(ctx: BuildContext, job: Pick<JobInfo, "payload">,
       await executePlan(plan, {
         contextDir: workDir, tag,
         owner: { appId: theApp.id, deploymentId },
-        limits: { cpus: theApp.cpuLimit, memoryBytes: theApp.memoryLimitMb * 1024 * 1024 },
+        limits: { cpus: theApp.cpuLimit, memoryBytes: buildLimits.memoryLimitMb * 1024 * 1024 },
         onOutput: (line) => log("stdout", line),
-        signal,
+        signal: stop.signal,
       });
       if (signal.aborted) {
         await removeImage(tag).catch(() => undefined);
@@ -166,13 +187,14 @@ export async function runBuild(ctx: BuildContext, job: Pick<JobInfo, "payload">,
       }
     } catch (err) {
       if (signal.aborted) return await cancel();
-      const why = explain(err);
+      const why = timedOut ? null : explain(err); // the stop that ended it says "cancelled": the reason below says why
       if (why) log("system", why);
       await Promise.all(writes);
       const lines = (await lastLines(target, LAST_LINES, "build")).map((r) => r.text);
       const buildStep = buildStepOf(err);
       const failure = diagnose({
         ...(await loadBaseFacts(db, dep, theApp)), step: "build", lastLines: lines, secrets, ...(buildStep ? { buildStep } : {}),
+        ...(timedOut ? { buildTimeout: { ranSeconds: (Date.now() - startedAt.getTime()) / 1000, limitSeconds: timeoutMs / 1000 } } : {}),
       });
       log("system", failure.reason);
       await db.update(deployment).set({
@@ -192,6 +214,8 @@ export async function runBuild(ctx: BuildContext, job: Pick<JobInfo, "payload">,
       if (moved.length > 0) await enqueue(tx, { organisationId: dep.organisationId, type: DEPLOY_JOB_TYPE, payload: { deploymentId } });
     });
   } finally {
+    clearTimeout(timer);
+    signal.removeEventListener("abort", onCancel);
     await Promise.all(writes);
     await rm(workDir, { recursive: true, force: true });
     await unlock?.();

@@ -25,7 +25,7 @@ const stamp = "2026-01-01T00:00:00.000Z";
 const project = (name: string, slug: string) => ({ id: newId(idPrefixes.project), organisationId: org, name, slug, createdAt: stamp });
 const appOf = (projectId: string, over: Record<string, unknown> = {}) => ({
   id: newId(idPrefixes.app), organisationId: org, projectId, serverId: newId(idPrefixes.server), name: "Web", slug: "web",
-  source: { type: "upload" }, buildSettings: { builder: "auto", rootDirectory: ".", installCommand: null, buildCommand: null, startCommand: null },
+  source: { type: "upload" }, buildSettings: { builder: "auto", rootDirectory: ".", installCommand: null, buildCommand: null, startCommand: null, buildMemoryLimitMb: null, buildTimeoutMinutes: null },
   port: 3000, healthCheckPath: "/", cpuLimit: 1, memoryLimitMb: 512, url: null, createdAt: stamp, ...over,
 });
 const tokenOf = (over: Record<string, unknown> = {}) => ({
@@ -269,6 +269,8 @@ describe("apps and which project", () => {
     const s = await fake({ ...base(), [`GET /v1/projects/my-site/apps/${web.id}`]: () => [200, web] });
     const text = (await s.cli(["apps", "get", "web", "--project", "my-site"])).stdout;
     expect(text).toContain("health check: /");
+    expect(text).toContain("build memory: 1024 MB (default)");
+    expect(text).toContain("build limit:  30 minutes (default)");
     expect(text).toContain("url:          (not live)");
     expect((await s.cli(["apps", "get", web.id, "--project", "my-site", "--json"])).json()).toEqual(web);
   });
@@ -291,6 +293,18 @@ describe("apps and which project", () => {
       expect(json.json<{ appliesOnNextDeploy: boolean; changed: unknown; next: string }>()).toMatchObject({ appliesOnNextDeploy: true, changed: { port: 9000 }, next: `${nd} deploy --prod` });
     });
 
+    it("sets the build memory and the build time limit, each its own flag; an empty value goes back to the default", async () => {
+      const s = await fake(base());
+      const r = await s.cli(["apps", "set", "web", "--project", "my-site", "--build-memory", "2048", "--build-timeout", "45"]);
+      expect(r.code).toBe(0);
+      expect(s.calls[0]!.body).toEqual({ buildSettings: { buildMemoryLimitMb: 2048, buildTimeoutMinutes: 45 } });
+      await s.cli(["apps", "set", "web", "--project", "my-site", "--build-memory", "", "--build-timeout", ""]);
+      expect(s.calls[1]!.body).toEqual({ buildSettings: { buildMemoryLimitMb: null, buildTimeoutMinutes: null } });
+      const created = await s.cli(["apps", "create", "API", "--project", "my-site", "--build-memory", "1536"]);
+      expect(created.code).toBe(0);
+      expect(s.calls[2]!.body).toEqual({ name: "API", buildSettings: { buildMemoryLimitMb: 1536 } });
+    });
+
     it("an empty command goes back to the detected one, and --name renames", async () => {
       const s = await fake(base());
       await s.cli(["apps", "set", "web", "--project", "my-site", "--build-command", "", "--name", "Renamed"]);
@@ -299,7 +313,7 @@ describe("apps and which project", () => {
 
     it("refuses an empty change and bad values before calling the server, with a next step", async () => {
       const s = await fake(base());
-      for (const argv of [["--memory", "12"], ["--port", "70000"], ["--port", "abc"], ["--health-path", "health"], ["--cpu", "0"], ["--builder", "x"], []]) {
+      for (const argv of [["--memory", "12"], ["--build-memory", "100"], ["--build-memory", "x"], ["--build-timeout", "0"], ["--build-timeout", "9999"], ["--port", "70000"], ["--port", "abc"], ["--health-path", "health"], ["--cpu", "0"], ["--builder", "x"], []]) {
         const r = await s.cli(["apps", "set", "web", "--project", "my-site", ...argv]);
         expect(r.code, argv.join(" ")).toBe(2);
         expect(r.stderr).toContain("next:");
@@ -471,6 +485,9 @@ describe("the commands the failure diagnosis prints", () => {
   const cases: DiagnoseFacts[] = [
     { ...base, container: running, check: { port: 3000, path: "/", saw: "refused" }, lastLines: ["Example app listening on port 8080"] },
     { ...base, container: { exited: true, exitCode: 137, oomKilled: true }, lastLines: ["Killed"] },
+    // A build over its memory limit, and a build stopped at its time limit.
+    { ...base, step: "build", buildStep: "out of memory", buildMemoryLimitMb: 1024, lastLines: ["Killed"] },
+    { ...base, step: "build", buildStep: "build: npm run build", buildMemoryLimitMb: 1024, buildTimeout: { ranSeconds: 1800, limitSeconds: 1800 }, lastLines: ["Creating an optimized production build"] },
     { ...base, container: running, check: { port: 3000, path: "/x", saw: { status: 404 } } },
     { ...base, container: running, check: { port: 3000, path: "/", saw: { status: 403 } } },
     { ...base, container: running, check: { port: 3000, path: "/", saw: "timeout" }, lastLines: ["Compiling..."] },
@@ -490,15 +507,15 @@ describe("the commands the failure diagnosis prints", () => {
   it("covers every apps command diagnose.ts can print, so a new form cannot slip past this test", () => {
     const source = readFileSync(new URL("../../../apps/server/src/deploy/diagnose.ts", import.meta.url), "utf8");
     const inSource = new Set([...source.matchAll(/cmd\("apps", "set", [^,]+, "(--[a-z-]+)"/g)].map((m) => m[1]));
-    expect([...inSource].sort()).toEqual(["--health-path", "--memory", "--port"]);
+    expect([...inSource].sort()).toEqual(["--build-memory", "--build-timeout", "--health-path", "--memory", "--port"]);
     const flags = new Set(printed().map((c) => /(--[a-z-]+)/.exec(c)![1]));
-    expect([...flags].sort()).toEqual(["--health-path", "--memory", "--port"]);
+    expect([...flags].sort()).toEqual(["--build-memory", "--build-timeout", "--health-path", "--memory", "--port"]);
   });
 
   it("accepts each printed command (a <placeholder> filled in) and sends the right body", async () => {
     const site = project("My site", "my-site");
     const s = await fake({ "GET /v1/projects": () => page([site]), [`GET /v1/projects/${site.id}/apps`]: () => page([]), [`PATCH /v1/projects/${site.id}/apps/web`]: (c) => [200, { ...appOf(site.id, c.body as Record<string, unknown>), ...later }] });
-    const expected: Record<string, unknown> = { "--port": { port: 8080 }, "--memory": { memoryLimitMb: 1024 }, "--health-path": { healthCheckPath: "/" } };
+    const expected: Record<string, unknown> = { "--port": { port: 8080 }, "--memory": { memoryLimitMb: 1024 }, "--build-memory": { buildSettings: { buildMemoryLimitMb: 2048 } }, "--build-timeout": { buildSettings: { buildTimeoutMinutes: 60 } }, "--health-path": { healthCheckPath: "/" } };
     const commands = printed();
     expect(commands.length).toBeGreaterThanOrEqual(4);
     for (const command of commands) {
@@ -510,6 +527,8 @@ describe("the commands the failure diagnosis prints", () => {
       const flag = /(--[a-z-]+)/.exec(command)![1]!;
       const want = command.includes("<path>") ? { healthCheckPath: "/health" } : expected[flag];
       if (flag === "--memory" || flag === "--port") expect(patch.body).toEqual({ [flag === "--port" ? "port" : "memoryLimitMb"]: Number(command.split(" ").at(-1)) });
+      else if (flag === "--build-memory") expect(patch.body).toEqual({ buildSettings: { buildMemoryLimitMb: Number(command.split(" ").at(-1)) } });
+      else if (flag === "--build-timeout") expect(patch.body).toEqual({ buildSettings: { buildTimeoutMinutes: Number(command.split(" ").at(-1)) } });
       else expect(patch.body).toEqual(want);
       expect(r.stderr).toContain("only one you can see"); // no --project given: the sole project is used
     }

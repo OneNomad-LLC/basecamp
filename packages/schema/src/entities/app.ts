@@ -16,14 +16,28 @@ export type AppSource = z.infer<typeof appSourceSchema>;
 const builder = z.enum(["auto", "dockerfile"]);
 const rootDirectory = z.string();
 const command = z.string().min(1).nullable();
+// A build's own limits, separate from the running app's. null means "use the server default" below, so an app saved
+// before these existed (its stored settings lack them) behaves the same as one that never set them.
+export const defaultBuildMemoryLimitMb = 1024;
+export const defaultBuildTimeoutMinutes = 30;
+export const buildMemoryLimitBounds = { min: 256, max: 65536 } as const; // MB
+export const buildTimeoutBounds = { min: 1, max: 360 } as const; // minutes
+const buildMemoryLimitMb = z.number().int().min(buildMemoryLimitBounds.min).max(buildMemoryLimitBounds.max).nullable();
+const buildTimeoutMinutes = z.number().int().min(buildTimeoutBounds.min).max(buildTimeoutBounds.max).nullable();
+
 export const buildSettingsSchema = z.object({
   builder: builder.default("auto"),
   rootDirectory: rootDirectory.default("."),
   installCommand: command.default(null),
   buildCommand: command.default(null),
   startCommand: command.default(null),
+  buildMemoryLimitMb: buildMemoryLimitMb.default(null),
+  buildTimeoutMinutes: buildTimeoutMinutes.default(null),
 });
 export type BuildSettings = z.infer<typeof buildSettingsSchema>;
+/** What the database may hold: rows saved before the two build limits existed lack them. */
+export type StoredBuildSettings = Omit<BuildSettings, "buildMemoryLimitMb" | "buildTimeoutMinutes"> &
+  Partial<Pick<BuildSettings, "buildMemoryLimitMb" | "buildTimeoutMinutes">>;
 // Not `buildSettingsSchema.partial()`: that still fills each missing field with its default, which would reset
 // what an update left out. Here a field that is not sent stays undefined.
 export const updateBuildSettingsSchema = z.object({
@@ -32,6 +46,8 @@ export const updateBuildSettingsSchema = z.object({
   installCommand: command.optional(),
   buildCommand: command.optional(),
   startCommand: command.optional(),
+  buildMemoryLimitMb: buildMemoryLimitMb.optional(),
+  buildTimeoutMinutes: buildTimeoutMinutes.optional(),
 });
 
 const port = z.number().int().min(1).max(65535);

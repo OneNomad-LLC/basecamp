@@ -1,4 +1,7 @@
-import type { App, UpdateAppInput } from "@nomad-deploy/schema/entities/app";
+import {
+  buildMemoryLimitBounds, buildTimeoutBounds, defaultBuildMemoryLimitMb, defaultBuildTimeoutMinutes,
+  type App, type UpdateAppInput,
+} from "@nomad-deploy/schema/entities/app";
 import type { Command } from "commander";
 import { confirmByName, needsPrompt } from "../confirm.ts";
 import { exitCodes, usageError } from "../errors.ts";
@@ -28,6 +31,8 @@ interface SettingFlags {
   installCommand?: string;
   buildCommand?: string;
   startCommand?: string;
+  buildMemory?: string;
+  buildTimeout?: string;
 }
 
 const whole = (flag: string, raw: string, min: number, max: number, unit = ""): number => {
@@ -49,7 +54,9 @@ function addSettingFlags(cmd: Command): Command {
     .option("--root-dir <path>", "the folder, inside what you deploy, that holds the app (default .)")
     .option("--install-command <cmd>", "install command; an empty string goes back to the detected one")
     .option("--build-command <cmd>", "build command; an empty string goes back to the detected one")
-    .option("--start-command <cmd>", "start command; an empty string goes back to the detected one");
+    .option("--start-command <cmd>", "start command; an empty string goes back to the detected one")
+    .option("--build-memory <mb>", `memory limit for building, in MB (${buildMemoryLimitBounds.min} to ${buildMemoryLimitBounds.max}, default ${defaultBuildMemoryLimitMb}); separate from --memory. An empty string goes back to the default`)
+    .option("--build-timeout <minutes>", `a build still running after this many minutes is stopped (${buildTimeoutBounds.min} to ${buildTimeoutBounds.max}, default ${defaultBuildTimeoutMinutes}). An empty string goes back to the default`);
 }
 
 /** Turn the flags into the update body, with exactly the settings the person gave. */
@@ -75,6 +82,8 @@ function settingsBody(opts: SettingFlags): UpdateAppInput {
   if (opts.installCommand !== undefined) build.installCommand = opts.installCommand || null;
   if (opts.buildCommand !== undefined) build.buildCommand = opts.buildCommand || null;
   if (opts.startCommand !== undefined) build.startCommand = opts.startCommand || null;
+  if (opts.buildMemory !== undefined) build.buildMemoryLimitMb = opts.buildMemory === "" ? null : whole("--build-memory", opts.buildMemory, buildMemoryLimitBounds.min, buildMemoryLimitBounds.max, " (MB)");
+  if (opts.buildTimeout !== undefined) build.buildTimeoutMinutes = opts.buildTimeout === "" ? null : whole("--build-timeout", opts.buildTimeout, buildTimeoutBounds.min, buildTimeoutBounds.max, " (minutes)");
   if (Object.keys(build).length) body.buildSettings = build;
   return body;
 }
@@ -94,6 +103,8 @@ const describe = (a: App): string =>
     `  install:      ${a.buildSettings.installCommand ?? "(detected)"}`,
     `  build:        ${a.buildSettings.buildCommand ?? "(detected)"}`,
     `  start:        ${a.buildSettings.startCommand ?? "(detected)"}`,
+    `  build memory: ${a.buildSettings.buildMemoryLimitMb ?? defaultBuildMemoryLimitMb} MB${a.buildSettings.buildMemoryLimitMb === null ? " (default)" : ""}`,
+    `  build limit:  ${a.buildSettings.buildTimeoutMinutes ?? defaultBuildTimeoutMinutes} minutes${a.buildSettings.buildTimeoutMinutes === null ? " (default)" : ""}`,
   ].join("\n");
 
 const projectNote = "The project comes from --project, then ND_PROJECT; with neither, the only project you can see is used.";
@@ -169,7 +180,7 @@ export default function register(program: Command, ctx: Context): void {
   ctx.supportsDryRun(set);
   helpAfter(
     set,
-    [`${nd} apps set web --port 8080`, `${nd} apps set web --memory 1024`, `${nd} apps set web --health-path /health --dry-run`],
+    [`${nd} apps set web --port 8080`, `${nd} apps set web --memory 1024`, `${nd} apps set web --build-memory 2048 --build-timeout 45`, `${nd} apps set web --health-path /health --dry-run`],
     [exitCodes.usage, exitCodes.forbidden, exitCodes.notFound, exitCodes.validation],
     `Only the settings you give are sent; the rest are kept. A change does not touch the running app: it applies on the next deploy.\n${projectNote}`,
   );

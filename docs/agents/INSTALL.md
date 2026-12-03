@@ -779,7 +779,7 @@ How to read it:
 | Field | Meaning |
 |---|---|
 | `failure.step` | which of the four steps failed: `build`, `start container`, `health check` or `switch traffic` |
-| `failure.kind` | a short name for the cause: `wrong_port`, `localhost_only`, `health_path_not_found`, `out_of_memory`, `missing_module`, `lockfile_missing`, `compile_error`, `unrecognised`, and others. Branch on this, not on the reason text |
+| `failure.kind` | a short name for the cause: `wrong_port`, `localhost_only`, `health_path_not_found`, `out_of_memory` (the running app), `build_out_of_memory` (the build), `build_timeout` (the build ran too long), `missing_module`, `lockfile_missing`, `compile_error`, `unrecognised`, and others. Branch on this, not on the reason text |
 | `failure.reason` | the cause in plain words, and whether production is affected |
 | `failure.lastLines` | the end of the log, with secrets masked |
 | `failure.nextAction` | what to do, in a sentence |
@@ -908,7 +908,10 @@ Run the command, read the exit code, find the row. Where a row says "stop", chan
 | `nd` prints `not_signed_in`, `token_invalid` | The token was revoked, or the login file is gone | make a new token |
 | `nd` sits at "Using project ..." with several projects | Two projects exist | pass `--project <slug>` |
 | A deploy never ends, `nd deployments get` shows `starting` | The server was installed with a domain name or a port in its address, by an installer from before it refused them (section 3) | not fixable today with this address: run the installer again with `--public-url http://<IPv4>` (section 3) and deploy again |
-| Build log ends with a killed process, or `out_of_memory` | A 2 GB server runs out of memory while building | ask the person before changing the server. If they agree, add swap. UNVERIFIED: `sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile` |
+| `failure.kind` is `build_out_of_memory`, or the build log ends with a killed process | The build went over its own memory limit. A build has its own limit, 1,024 MB unless the app sets another, and the app's `--memory` does not change it | run `failure.command`: it raises the build limit and deploys again (`nd apps set <app> --build-memory 2048 && nd deploy --prod`). The server needs that memory free while it builds: on a 2 GB server a 1,024 MB build leaves little for running apps, so ask the person before going past 1,024 MB |
+| `failure.kind` is `build_timeout` | The build ran past its time limit (30 minutes unless the app sets another) and the server stopped it. Usually the build is short of memory and is thrashing instead of failing, or it is waiting for input or the network | read the end of the log with `failure.command` (`nd logs <app> --deployment <id>`). If it stops in the middle of a compile or bundle step, raise the build memory limit as in the row above. If it stops at an install or download, or at a prompt, fix that in the build. If the build is only slow, allow more time with `nd apps set <app> --build-timeout 60` and deploy again |
+| `failure.kind` is `out_of_memory` | The running app was killed for using more than its memory limit (`nd apps set <app> --memory <mb>`, default 512) | run `failure.command`. This is not the build: a build has its own limit |
+| The server itself runs out of memory while building, even within the limits above | A 2 GB server has little room for a build | ask the person before changing the server. If they agree, add swap. UNVERIFIED: `sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile` |
 | `nd` stack trace with `EPIPE` | You piped `nd --help` into `head` | harmless; write to a file instead |
 | Setup page shows "Not secure" | The page is plain http today | expected until phase 2. Tell the person (section 5) |
 | An app address does not resolve | Your machine cannot resolve `sslip.io` | use `--resolve` (section 7) or another machine |

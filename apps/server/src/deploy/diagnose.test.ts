@@ -389,12 +389,48 @@ describe("build failures", () => {
     expect(d.kind).toBe("dockerfile_step_failed");
   });
 
-  it("out_of_memory in the build", () => {
-    const d = diagnose(build("out of memory", ["Killed"], { memoryLimitMb: 512 }));
-    expect(d.kind).toBe("out_of_memory");
+  it("build_out_of_memory: names the build limit and the command that raises it, not the app's", () => {
+    const d = diagnose(build("out of memory", ["Killed"], { memoryLimitMb: 64, buildMemoryLimitMb: 1024 }));
+    expect(d.kind).toBe("build_out_of_memory");
     expect(d.reason).toContain("build ran out of memory");
-    expect(d.reason).toContain("512 MB");
-    expect(d.nextAction).toContain("1024 MB");
+    expect(d.reason).toContain("build memory limit is 1024 MB");
+    expect(d.reason).not.toContain("64 MB");
+    expect(d.nextAction).toContain("2048 MB");
+    expect(d.command).toBe(`${nd} apps set web --build-memory 2048 && ${nd} deploy --prod`);
+  });
+
+  it("build_out_of_memory: a Dockerfile step killed with exit code 137, and the default limit when none is recorded", () => {
+    const d = diagnose(build("Step 3/4 : RUN make", ["The command '/bin/sh -c make' returned a non-zero code: 137"]));
+    expect(d.kind).toBe("build_out_of_memory");
+    expect(d.reason).toContain("1024 MB");
+  });
+
+  it("build_out_of_memory: the raised limit never goes past the largest allowed", () => {
+    expect(diagnose(build("out of memory", [], { buildMemoryLimitMb: 60000 })).command).toContain("--build-memory 65536 ");
+  });
+
+  it("build_timeout: says how long it ran and the limit, the two likely causes, and points at the log", () => {
+    const d = diagnose(build("build: npm run build", ["Creating an optimized production build"], { buildMemoryLimitMb: 512, buildTimeout: { ranSeconds: 1800.4, limitSeconds: 1800 } }));
+    expect(d.kind).toBe("build_timeout");
+    expect(d.step).toBe("build");
+    expect(d.reason).toContain("ran for 30 minutes and was stopped at its time limit of 30 minutes");
+    expect(d.nextAction).toMatch(/short of memory/);
+    expect(d.nextAction).toMatch(/waiting for input or for the network/);
+    expect(d.nextAction).toContain(`${nd} apps set web --build-memory 1024 && ${nd} deploy --prod`);
+    expect(d.nextAction).toContain(`${nd} apps set web --build-timeout 60`);
+    expect(d.command).toBe(`${nd} logs web --deployment dep_new`);
+    expect(d.reason).toContain("Production is unaffected: dep_old");
+  });
+
+  it("build_timeout: wins over a cancel-shaped step (the stop can land before the builder started), and short limits read in seconds", () => {
+    const d = diagnose(build("cancelled", [], { buildTimeout: { ranSeconds: 5.2, limitSeconds: 5 } }));
+    expect(d.kind).toBe("build_timeout");
+    expect(d.reason).toContain("ran for 5 seconds and was stopped at its time limit of 5 seconds");
+  });
+
+  it("out_of_memory stays the run-time kind: a build step that is not out of memory is not mistaken for it", () => {
+    expect(diagnose(deploy({ container: exited(137, true) })).kind).toBe("out_of_memory");
+    expect(diagnose(build("Step 2/3 : RUN false", ["The command returned a non-zero code: 1"])).kind).toBe("dockerfile_step_failed");
   });
 
   it("cancelled: not an error, and says by whom", () => {

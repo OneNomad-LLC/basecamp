@@ -1,5 +1,6 @@
 import { brand } from "@nomad-deploy/schema/brand";
 import type { DeploymentFailure, DeploymentStepName, DiagnosisKind } from "@nomad-deploy/schema/entities/deployment";
+import { buildMemoryLimitBounds, defaultBuildMemoryLimitMb } from "@nomad-deploy/schema/entities/app";
 import { redact } from "../logs/store.ts";
 
 /**
@@ -38,6 +39,10 @@ export interface DiagnoseFacts {
   /** The app's configured port and memory limit. */
   port: number;
   memoryLimitMb: number;
+  /** The memory limit the build ran under (its own setting, not the app's). Absent: the server default. */
+  buildMemoryLimitMb?: number;
+  /** The build was stopped because it ran past its time limit: how long it ran and what the limit was. */
+  buildTimeout?: { ranSeconds: number; limitSeconds: number } | null;
   /** `BuildStepError.step` ("Step 3/5 : RUN npm ci", "build: npm run build", "out of memory", "cancelled", "detect"). */
   buildStep?: string | null;
   /** The last log lines of the failing step, already redacted by the log store. */
@@ -141,6 +146,36 @@ function raisedMemory(mb: number): number {
   return Math.max(mb * 2, 256);
 }
 
+const raisedBuildMemory = (mb: number): number => Math.min(Math.max(mb * 2, 1024), buildMemoryLimitBounds.max);
+
+/** "30 minutes", "1 minute", "45 seconds": whole minutes from a minute up, seconds below. */
+function lengthOf(seconds: number): string {
+  const s = Math.max(0, Math.round(seconds));
+  if (s < 60) return `${s} second${s === 1 ? "" : "s"}`;
+  const m = Math.round(s / 60);
+  return `${m} minute${m === 1 ? "" : "s"}`;
+}
+
+// The build was stopped by the server's own time limit (the same stop a cancel uses). Checked before "cancelled":
+// the stop can land before the builder started, which reads as a cancel.
+const matchBuildTimeout: Matcher = {
+  kind: "build_timeout",
+  match: (c) => {
+    const t = c.facts.buildTimeout;
+    if (!t || !isBuildFailure(c)) return null;
+    const mb = c.facts.buildMemoryLimitMb ?? defaultBuildMemoryLimitMb;
+    const next = raisedBuildMemory(mb);
+    const logs = logsCommand(c);
+    const raise = `${c.cmd("apps", "set", c.facts.appSlug, "--build-memory", String(next))} && ${c.redeploy}`;
+    const longer = c.cmd("apps", "set", c.facts.appSlug, "--build-timeout", "60");
+    return {
+      reason: `The build ran for ${lengthOf(t.ranSeconds)} and was stopped at its time limit of ${lengthOf(t.limitSeconds)}.`,
+      nextAction: `Two causes are likely. Most often the build is short of memory and is thrashing instead of failing: read the end of the log with \`${logs}\`, and if it stops in the middle of a compile or bundle step, raise the build memory limit (now ${mb} MB) with \`${raise}\`. Otherwise it is waiting for input or for the network (a prompt, a download that never ends): fix that in the build. If the build is only slow, allow more time with \`${longer}\`, then deploy again.`,
+      command: logs,
+    };
+  },
+};
+
 const matchCancelled: Matcher = {
   kind: "cancelled",
   match: (c) => {
@@ -206,18 +241,33 @@ const matchImageMissing: Matcher = {
   },
 };
 
+// A build over its own memory limit: the builder says so ("out of memory"), or a Dockerfile step was killed (exit code 137).
+const matchBuildOutOfMemory: Matcher = {
+  kind: "build_out_of_memory",
+  match: (c) => {
+    if (!isBuildFailure(c)) return null;
+    if (c.buildStep !== "out of memory" && !/Cannot allocate memory|OOMKilled|returned a non-zero code: 137\b|exit code: 137\b/.test(c.text)) return null;
+    const mb = c.facts.buildMemoryLimitMb ?? defaultBuildMemoryLimitMb;
+    const next = raisedBuildMemory(mb);
+    const command = `${c.cmd("apps", "set", c.facts.appSlug, "--build-memory", String(next))} && ${c.redeploy}`;
+    return {
+      reason: `The build ran out of memory and was stopped. The build memory limit is ${mb} MB; it is separate from the app's own memory limit.`,
+      nextAction: `Raise the build memory limit to ${next} MB and deploy again: \`${command}\`. If it still runs out, the build needs more than that: make sure the server has the memory to spare before raising it further.`,
+      command,
+    };
+  },
+};
+
+// The running app was killed for using more memory than its limit. A build that ran out has its own kind above.
 const matchOutOfMemory: Matcher = {
   kind: "out_of_memory",
   match: (c) => {
-    const killed = c.facts.container?.oomKilled === true;
-    const inBuild = isBuildFailure(c) && (c.buildStep === "out of memory" || /Cannot allocate memory|OOMKilled/.test(c.text));
-    if (!killed && !inBuild) return null;
+    if (c.facts.container?.oomKilled !== true) return null;
     const mb = c.facts.memoryLimitMb;
     const next = raisedMemory(mb);
-    const where = killed ? "the app ran out of memory and was stopped" : "the build ran out of memory and was stopped";
     const command = `${c.cmd("apps", "set", c.facts.appSlug, "--memory", String(next))} && ${c.redeploy}`;
     return {
-      reason: `The memory limit is ${mb} MB and ${where}.`,
+      reason: `The memory limit is ${mb} MB and the app ran out of memory and was stopped.`,
       nextAction: `Raise the limit to ${next} MB and deploy again: \`${command}\`. If it still runs out, the app needs more than that, or is using more than it should.`,
       command,
     };
@@ -556,11 +606,13 @@ const unrecognised: Matcher = {
 
 /** In precedence order: specific beats generic, and a visible cause beats an inferred one. */
 export const matchers: readonly Matcher[] = [
+  matchBuildTimeout,
   matchCancelled,
   matchServerRestarted,
   matchAddressUnavailable,
   matchProxyUnavailable,
   matchImageMissing,
+  matchBuildOutOfMemory,
   matchOutOfMemory,
   matchNoBuildMethod,
   matchLockfileMissing,
