@@ -20,6 +20,7 @@ import { getRoute, removeRoute, setRoute, type Route } from "../proxy/caddy.ts";
 import { diagnose, type ContainerFacts, type Diagnosis, type HealthCheckFacts } from "./diagnose.ts";
 import { loadBaseFacts, settingsOf } from "./facts.ts";
 import { waitUntilHealthy, type HealthOptions } from "./health.ts";
+import { applyRetention, applyRetentionEverywhere, type RetentionOptions } from "./retention.ts";
 
 // The deploy job: start the new container, wait for its health check, switch the route, stop the old container.
 // The promise it keeps: nothing before the route switch touches the version that is serving. The route changes
@@ -32,6 +33,9 @@ import { waitUntilHealthy, type HealthOptions } from "./health.ts";
 //   live      [health check: succeeded, switch traffic: succeeded], previous live one -> superseded, same transaction
 //   failed    the failing step is failed, later steps skipped, `failure` holds the whole diagnosis
 //   cancelled running and pending steps skipped, `failure` holds the "cancelled" diagnosis
+//   superseded without ever being live: a deployment created LATER was already live when this one reached the
+//             switch. It never replaces a newer one. The switch step is skipped, the container removed, no failure recorded.
+//             (A superseded row that was live has "switch traffic: succeeded"; this one does not. `wasLive` in retention.ts tells them apart.)
 // The log is closed in every outcome (by this job, or by the restart recovery below).
 //
 // A second run for the same deployment (after a crash, or a recovery re-queue):
@@ -66,6 +70,8 @@ export interface DeployContext {
    * (Docker Desktop on Windows or macOS, where container addresses are not reachable from the host).
    */
   reach?: "internal" | "published";
+  /** Image retention after a deployment ends. `false` turns it off (tests that share images between deployments). */
+  retention?: RetentionOptions | false;
 }
 
 /** Container addresses are reachable from a Linux host and from inside Docker; elsewhere (Docker Desktop) they are not. */
@@ -102,6 +108,14 @@ export default function registerDeployJob(deps: Pick<Deps, "db"> & { config: Pic
 // ---- small pieces --------------------------------------------------------------------------------------------
 
 class Cancelled extends Error {}
+/** A deployment created after this one is already live, so this one must not replace it. */
+class NewerLive extends Error {
+  liveId: string;
+  constructor(liveId: string) {
+    super("A newer deployment is live.");
+    this.liveId = liveId;
+  }
+}
 class HealthFailed extends Error {
   outcome: Awaited<ReturnType<typeof waitUntilHealthy>>;
   url: string | null;
@@ -239,6 +253,11 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
         if (signal.aborted) throw new Cancelled();
         const [cur] = await tx.select({ status: deployment.status }).from(deployment).where(eq(deployment.id, deploymentId));
         if (!cur || !(ACTIVE as readonly string[]).includes(cur.status)) throw new Cancelled();
+        // A deployment never replaces one that was created after it (a slow old deploy, or a rollback's newer row).
+        const [newer] = await tx.select({ id: deployment.id }).from(deployment)
+          .where(and(eq(deployment.environmentId, dep.environmentId), eq(deployment.status, "live"),
+            sql`${deployment.createdAt} > (select created_at from deployment where id = ${deploymentId})`));
+        if (newer) throw new NewerLive(newer.id);
         undo.previous = await getRoute(hostname, caddy);
         undo.changed = true;
         await setRoute(route, caddy);
@@ -302,6 +321,7 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
       await closeLog(target);
     } finally {
       await removeContainer(name, { force: true }).catch(() => undefined);
+      await sweep(); // the image of a failed deployment can never be rolled back to
     }
     throw new DeployFailedError(diagnosis, err);
   };
@@ -317,6 +337,26 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
       await closeLog(target);
     } finally {
       await removeContainer(name, { force: true }).catch(() => undefined);
+      await sweep();
+    }
+  };
+
+  /** Never fails: retention reports its own problems. */
+  const sweep = async (): Promise<void> => {
+    if (ctx.retention !== false) await applyRetention(db, { environmentId: dep.environmentId }, ctx.retention);
+  };
+
+  /** A newer deployment is live: end this one as superseded (not failed), without ever having served. */
+  const supersede = async (liveId: string): Promise<void> => {
+    try {
+      const after = steps.map((s) => (s.name === "switch traffic" ? patchStep([s], s.name, "skipped")[0]! : s));
+      await db.update(deployment).set({ status: "superseded", steps: after, finishedAt: sql`now()` })
+        .where(and(eq(deployment.id, deploymentId), inArray(deployment.status, ACTIVE)));
+      await log("switch traffic", "system", `A newer deployment (${liveId}) was already live, so this one was not switched in and received no traffic. The version that was serving, still is.`);
+      await closeLog(target);
+    } finally {
+      await removeContainer(name, { force: true }).catch(() => undefined);
+      await sweep();
     }
   };
 
@@ -366,6 +406,7 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
       superseded = await switchTraffic();
     }
   } catch (err) {
+    if (err instanceof NewerLive) return await supersede(err.liveId);
     if (err instanceof Cancelled || signal.aborted) return await cancel();
     return await fail(err);
   }
@@ -376,7 +417,11 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
   if (superseded.length > 0) await sleep(ctx.graceMs ?? DEFAULT_GRACE_MS, signal);
   // If the process dies before this, the old container keeps running until the next deploy of this app or the next
   // server start calls retireContainers: both find it by its deployment's status.
-  if (!signal.aborted) await retireContainers(db, { appId: theApp.id, stopTimeoutSeconds: ctx.stopTimeoutSeconds }).catch(() => undefined);
+  if (!signal.aborted) {
+    await retireContainers(db, { appId: theApp.id, stopTimeoutSeconds: ctx.stopTimeoutSeconds }).catch(() => undefined);
+    // After the old container is gone, so its image can go too once it is out of the kept ten. Cannot fail this deployment.
+    await sweep();
+  }
 }
 
 // ---- after a restart -------------------------------------------------------------------------------------------
@@ -387,11 +432,13 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
  *  1. fails every job still marked running (nothing can be running yet);
  *  2. fails a `building` deployment with no queued job: a build cannot resume. Its log is closed;
  *  3. re-queues the deploy job of a `starting` or `checking` deployment with no queued job: the handler is safe to run again;
- *  4. removes containers of superseded, failed and cancelled deployments (a grace period cut short by the restart).
+ *  4. removes containers of superseded, failed and cancelled deployments (a grace period cut short by the restart);
+ *  5. sweeps image retention for every environment (never throws; see retention.ts). A rollback in progress is an
+ *     ordinary `starting` or `checking` deployment, so step 3 covers it.
  * shortcut: assumes one server process; with several, step 1 would fail another process's running jobs. Upgrade by
  * keying it on the worker id when a second process can exist.
  */
-export async function recoverInterruptedWork(ctx: Pick<DeployContext, "db" | "dataDir" | "stopTimeoutSeconds">): Promise<{ failed: string[]; requeued: string[] }> {
+export async function recoverInterruptedWork(ctx: Pick<DeployContext, "db" | "dataDir" | "stopTimeoutSeconds" | "retention">): Promise<{ failed: string[]; requeued: string[] }> {
   const { db } = ctx;
   await failStaleJobs(db, 0);
   const stuck = await db.select().from(deployment).where(inArray(deployment.status, ["building", "starting", "checking"]));
@@ -421,5 +468,6 @@ export async function recoverInterruptedWork(ctx: Pick<DeployContext, "db" | "da
     failed.push(d.id);
   }
   await retireContainers(db, { stopTimeoutSeconds: ctx.stopTimeoutSeconds }).catch(() => undefined);
+  if (ctx.retention !== false) await applyRetentionEverywhere(db, ctx.retention);
   return { failed, requeued };
 }
