@@ -1000,10 +1000,23 @@ An accepted risk, decided for this first version: the apps you deploy run on the
 Tell the person all of this, in plain words:
 
 1. The dashboard address (`publicUrl`) and the sample app's address (`$APP_URL`). Say the dashboard is plain http until a later version.
-2. The key file path (`keyFile`) and that **it needs a backup off this server**. Without it every stored secret is lost. Do not copy it anywhere without being told where. When they say where, copy it with `sudo cp -p "$KEY_FILE" <destination>`, or over SSH without printing it. The database is in the Docker volume `nomad_pgdata`; nothing in this version backs it up.
+2. That **the server needs a backup off this server**, and what a usable backup is. The key alone is not enough. A usable backup has four things, and the command below makes all four in one private folder: the database (a `pg_dump` of the Docker volume `nomad_pgdata`), the secrets folder (it holds the encryption key `keyFile`; without the key every stored secret is lost), the data folder (uploads and logs), and the env file `/opt/nomad/.env` (it holds the database password; without it the database volume cannot be opened). Make the backup, then tell the person where it is and that it must be copied off this server. Do not copy it anywhere without being told where. It holds every secret: never print it.
 3. Your token: its name (`install-agent`), its id, its scopes (`deploy`, `logs:read`, `rollback`), that it covers all projects, and that it never expires. Say that only the owner can revoke it.
 4. What you deployed: the project `sample`, the app `sample-app`, which version is live (v2, after the rollback), and the folder `$HOME/sample-app` with `.nd/link.json` in it.
 5. What did not work or was not checked.
+
+The backup, one command. It makes a folder `/var/backups/nomad-<date>-<time>` that only root can read (mode 700) with `database.dump`, `env`, and `data-and-secrets.tar.gz` (the whole `/var/lib/nomad` folder, which holds the data folder and the secrets folder), and prints the folder's name. If the installer was given another `--data-dir`, use that folder in place of `/var/lib/nomad`. This was run for real against a Postgres container, and the dump was restored into a scratch database:
+
+```sh
+# on the server
+sudo sh -c 'umask 077; B="/var/backups/nomad-$(date +%Y%m%d-%H%M%S)"; mkdir -p "$B" && docker exec nomad-postgres pg_dump -U nomad -d nomad -Fc > "$B/database.dump" && cp -p /opt/nomad/.env "$B/env" && tar -czf "$B/data-and-secrets.tar.gz" -C /var/lib/nomad . && echo "backup in $B"'
+```
+
+```text
+backup in /var/backups/nomad-20261203-101500
+```
+
+The installer also dumps the database by itself before it replaces the server with a different version (section 9, "Updating"). This guide does not script a restore: to restore, a person puts the four things back and loads the dump with `pg_restore`. Do not try it on a running install.
 
 There is no uninstall command, and this guide does not add one. A person who wants to remove everything should know what exists, so they can remove it on purpose. These read-only commands list it:
 

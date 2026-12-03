@@ -168,6 +168,18 @@ describe("the install guide: running the CLI on a fresh server", () => {
   });
 });
 
+describe("the install guide: the backup", () => {
+  it("has one command that takes all four things a usable backup needs, in a folder only root can read", () => {
+    const line = shLines.find((l) => l.includes("pg_dump"));
+    expect(line, "a backup command").toBeDefined();
+    expect(line).toContain("umask 077"); // the database dump, the env file, and the data and secrets folder:
+    expect(line).toContain("docker exec nomad-postgres pg_dump");
+    expect(line).toContain("/opt/nomad/.env");
+    expect(line).toContain("-C /var/lib/nomad .");
+    expect(guide).toMatch(/four things/);
+  });
+});
+
 describe("the install guide: security notes", () => {
   it("states the accepted risk of apps reaching the metadata address and the host's ports", () => {
     const notes = section("### Security notes");
