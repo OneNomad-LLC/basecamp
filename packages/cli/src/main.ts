@@ -5,7 +5,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { brand } from "@nomad-deploy/schema/brand";
 import { createClient, type Client, type ClientOptions } from "@nomad-deploy/sdk/client";
 import {
-  isNomadApiError, isNomadContractError, isNomadInvalidTokenError, isNomadNetworkError, isNomadTimeoutError, isNomadUnexpectedResponseError,
+  isNomadApiError, isNomadContractError, isNomadInvalidTokenError, isNomadInvalidUrlError, isNomadNetworkError, isNomadRedirectError, isNomadTimeoutError, isNomadUnexpectedResponseError,
 } from "@nomad-deploy/sdk/errors";
 import { Command, CommanderError } from "commander";
 import {
@@ -178,6 +178,19 @@ export function describeError(e: unknown): { report: ErrorReport; exitCode: Exit
       exitCode: exitCodes.notSignedIn,
       report: { ...base, code: "token_invalid", message: e.message, hint: `Check ${envNames.token} or --token, or paste the token again. An agent needs a token made on the server: \`${brand.adminCommand} token create --name <name>\`.`, detail: { problem: e.problem } },
     };
+  }
+  if (isNomadRedirectError(e)) {
+    return {
+      exitCode: exitCodes.unreachable,
+      report: {
+        ...base, status: e.status, code: "redirected", message: e.message,
+        hint: `Use the address it points to (--server or ${envNames.server}). The usual cause is an http:// address for a server that answers on https://.`,
+        detail: { status: e.status, location: e.location },
+      },
+    };
+  }
+  if (isNomadInvalidUrlError(e)) {
+    return { exitCode: exitCodes.usage, report: { ...base, code: "usage_error", message: e.message, hint: `Check --server or ${envNames.server}.` } };
   }
   if (isNomadTimeoutError(e)) {
     // Checked before the network branch: a timeout is not "could not be reached". The server may well have acted on the request.

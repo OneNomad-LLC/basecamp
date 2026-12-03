@@ -447,6 +447,44 @@ describe("logs", () => {
     expect(s.calls).toHaveLength(6);
   });
 
+  it("C14: a stream the server closes because access was withdrawn stops the follow and says so, with no reconnect (exit 4)", async () => {
+    for (const argv of [["logs", "--deployment", depId, "--follow"], ["logs", "web", "--follow"]]) {
+      const revoke: Reply = (_q, res) => { res.writeHead(200, { "content-type": "text/event-stream" }); res.write(": connected\n\n"); res.write(`event: log\ndata: ${JSON.stringify(logLine(1, "last line"))}\n\n`); res.write(": access revoked\n\n"); res.end(); };
+      const s = await fake({ [`GET /v1/deployments/${depId}/logs/stream`]: revoke, [`GET ${appPath}/logs/stream`]: revoke });
+      const r = await s.cli(argv);
+      expect(r.code, argv.join(" ")).toBe(exitCodes.forbidden);
+      expect(r.stderr).toMatch(/access_lost/);
+      expect(r.stderr).toMatch(/withdrawn/);
+      expect(r.stderr).toContain(`${nd} whoami`);
+      expect(r.stderr).not.toContain("Reconnecting");
+      expect(s.calls).toHaveLength(1);
+      const j = await s.cli([...argv, "--json"]);
+      expect(j.lines<{ event: string; data: { error?: { code: string } } }>().at(-1)).toMatchObject({ event: "end", data: { ok: false, error: { code: "access_lost" } } });
+    }
+  });
+
+  it("C14: if the closing comment never arrives (a proxy ate it), the reconnect is refused with 401 and the follow stops there, not for ever", async () => {
+    let n = 0;
+    const s = await fake({
+      [`GET ${appPath}/logs/stream`]: (_q, res) => {
+        n++;
+        if (n === 1) { sse(res, [log(1, "line")]); res.end(); } else { const e = apiError("token_invalid"); sendJson(res, e.status, e); }
+      },
+    });
+    const r = await s.cli(["logs", "web", "--follow"]);
+    expect(r.code).toBe(exitCodes.notSignedIn);
+    expect(s.calls).toHaveLength(2);
+  });
+
+  it("C14: a stream that closes with no end and no comment is still a drop that is reopened (the existing reconnect)", async () => {
+    let n = 0;
+    const s = await fake({ [`GET ${appPath}/logs/stream`]: (_q, res) => { n++; sse(res, n === 1 ? [] : [log(1, "back"), ["end", { reason: "finished" }]]); res.end(); } });
+    const r = await s.cli(["logs", "web", "--follow", "--raw"]);
+    expect(r.code, r.stderr).toBe(0);
+    expect(r.stdout).toBe("back\n");
+    expect(r.stderr).toContain("Reconnecting (1 of 5)");
+  });
+
   it("does not retry a server that cannot be reached", async () => {
     const r = await runCli(["logs", "--deployment", depId, "--follow"], { env: { ND_SERVER: "http://127.0.0.1:1", ND_TOKEN: TOKEN } });
     expect(r.code).toBe(exitCodes.unreachable);

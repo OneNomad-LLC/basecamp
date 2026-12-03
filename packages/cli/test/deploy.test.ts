@@ -470,6 +470,15 @@ describe("a deploy that does not end well", () => {
     expect(w.connections()).toBeGreaterThan(2);
   }, 60_000);
 
+  it("C14: access withdrawn mid-follow: exit 4, access_lost, no reconnect, and the deployment is named as not cancelled", async () => {
+    const w = await world({ stream: ({ res }) => { res.writeHead(200, { "content-type": "text/event-stream" }); res.write(": connected\n\n: access revoked\n\n"); res.end(); return false; } });
+    const r = await w.cli(["deploy", site()]);
+    expect(r.code).toBe(4);
+    expect(r.stderr).toMatch(/access_lost/);
+    expect(r.stderr).toMatch(/was created and is NOT cancelled/);
+    expect(w.connections()).toBe(1);
+  });
+
   it("a token that cannot read logs: exit 4, and the deployment that was created is named as not cancelled", async () => {
     const w = await world({ stream: ({ res }) => { res.writeHead(403, { "content-type": "application/json" }); res.end(JSON.stringify(apiError("missing_scope"))); return false; } });
     const r = await w.cli(["deploy", site()]);

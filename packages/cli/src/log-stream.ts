@@ -2,8 +2,8 @@ import { brand } from "@nomad-deploy/schema/brand";
 import type { LogLine } from "@nomad-deploy/schema/routes/logs";
 import type { routes } from "@nomad-deploy/schema/routes/registry";
 import type { StreamEvent } from "@nomad-deploy/schema/routes/define";
-import { isNomadApiError, isNomadContractError, isNomadNetworkError, isNomadUnexpectedResponseError } from "@nomad-deploy/sdk/errors";
-import { operationFailed, usageError } from "./errors.ts";
+import { isNomadApiError, isNomadContractError, isNomadNetworkError, isNomadStreamClosedError, isNomadUnexpectedResponseError } from "@nomad-deploy/sdk/errors";
+import { accessLost, operationFailed, usageError } from "./errors.ts";
 import type { Context } from "./main.ts";
 import type { StreamWriter } from "./output.ts";
 
@@ -137,9 +137,10 @@ export async function followLog(
       connectedOnce = true;
     } catch (e) {
       if (ctx.signal.aborted) break;
+      if (isNomadStreamClosedError(e) && e.reason === "access_revoked") throw accessLost("this log"); // reopening would only be refused
       // The server's own refusals and answers this CLI cannot read are not drops. Neither is a server that was never reached.
       if (isNomadApiError(e) || isNomadContractError(e) || isNomadUnexpectedResponseError(e)) throw e;
-      if (isNomadNetworkError(e) && !connectedOnce) throw e;
+      if (isNomadNetworkError(e) && !connectedOnce && !isNomadStreamClosedError(e)) throw e; // a stream that opened and then closed was reached
       connectedOnce = true;
     }
     if (ctx.signal.aborted) break;

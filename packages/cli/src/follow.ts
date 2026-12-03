@@ -1,7 +1,8 @@
 import type { Deployment, DeploymentStatus } from "@nomad-deploy/schema/entities/deployment";
 import type { LogLine } from "@nomad-deploy/schema/routes/logs";
 import type { Client } from "@nomad-deploy/sdk/client";
-import { isNomadApiError, isNomadContractError } from "@nomad-deploy/sdk/errors";
+import { isNomadApiError, isNomadContractError, isNomadStreamClosedError } from "@nomad-deploy/sdk/errors";
+import { accessLost } from "./errors.ts";
 import { createLogDedupe } from "./log-stream.ts";
 
 // Follow one deployment to its end. Not in `commands/`: the loader treats every file there as a command.
@@ -87,6 +88,7 @@ export async function followDeployment(opts: FollowOptions): Promise<FollowResul
         onLine(line);
       }
     } catch (e) {
+      if (isNomadStreamClosedError(e) && e.reason === "access_revoked") throw accessLost(`deployment ${deploymentId}`); // reopening would only be refused
       if (!stop.aborted && !retryable(e)) throw e;
       // Dropped, or stopped on purpose: either way look at the deployment next.
     }

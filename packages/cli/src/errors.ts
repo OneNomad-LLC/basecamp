@@ -69,6 +69,8 @@ export type CliErrorCode =
   | "version_mismatch"
   | "operation_failed"
   | "timed_out"
+  | "access_lost"
+  | "redirected"
   | "config_invalid"
   | "unexpected_error";
 
@@ -110,6 +112,14 @@ export const noServer = () =>
     message: "No server is configured.",
     hint: `Run \`${nd} login --server <url>\`, pass --server <url>, or set ${brand.envPrefix}SERVER.`,
     exitCode: exitCodes.notSignedIn,
+  });
+/** A stream was closed by the server on purpose because the caller's access was withdrawn (a revoked token, a lost scope or project). */
+export const accessLost = (what: string) =>
+  new CliError({
+    code: "access_lost",
+    message: `Access to ${what} was withdrawn while following it: the server closed the stream on purpose, and following stopped.`,
+    hint: `Your token may have been revoked or may have lost the scope or project it needed. Check it with \`${nd} whoami\`, sign in again if needed, then run the command again. Nothing was cancelled.`,
+    exitCode: exitCodes.forbidden,
   });
 export const operationFailed = (message: string, hint: string, detail?: Record<string, unknown>) =>
   new CliError({ code: "operation_failed", message, hint, exitCode: exitCodes.operationFailed, detail });
