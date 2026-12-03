@@ -143,10 +143,27 @@ export async function removeImage(ref: string, options: { force?: boolean } = {}
     if (!isManaged(info.Config?.Labels)) {
       throw new DockerError("not_managed", `Image "${ref}" was not built by this product; leaving it alone.`);
     }
-    await img.remove({ force: options.force ?? false });
+    // noprune: by default Docker also deletes untagged parent layers nothing tagged uses. A build of another app
+    // that has just taken one of those layers from the cache then fails with "unable to find image sha256:...".
+    // Untagged layers are reclaimed by `pruneDanglingLayers` when no build can be running.
+    await img.remove({ force: options.force ?? false, noprune: true });
   } catch (err) {
     if (isNotFound(err)) return;
     throw mapDockerError(err, `image "${ref}"`);
+  }
+}
+
+/**
+ * Delete untagged layers left behind by builds and by `removeImage` (which keeps them, see there). Call it when the
+ * server starts, before it claims jobs. Only layers older than an hour, so a build running in another process is safe.
+ * shortcut: untagged layers pile up between server starts; upgrade to BuildKit for Dockerfile builds (its cache has no
+ * such race) or sweep on a timer when a server goes weeks between restarts.
+ */
+export async function pruneDanglingLayers(): Promise<void> {
+  try {
+    await docker().pruneImages({ filters: { dangling: ["true"], until: ["1h"] } });
+  } catch (err) {
+    throw mapDockerError(err, "image prune");
   }
 }
 

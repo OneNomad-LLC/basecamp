@@ -10,6 +10,7 @@ import { removeImage } from "../docker/images.ts";
 import { ensureNetwork, removeNetwork } from "../docker/networks.ts";
 import { ensureBuilderImage } from "./railpack.ts";
 import { type BuildPlan, BuildStepError, executePlan, planBuild } from "./plan.ts";
+import { slowIt } from "../../test/slow.ts";
 
 const fixtures = resolve(import.meta.dirname, "../../../../e2e/fixtures");
 const fx = (name: string) => join(fixtures, name);
@@ -161,7 +162,7 @@ describe("executePlan (real Docker)", () => {
     console.log(`dockerfile-app built in ${Date.now() - b.started}ms`);
   });
 
-  it("builds the Node API automatically under limits, runs it and answers /health", async () => {
+  slowIt("builds the Node API automatically under limits, runs it and answers /health", async () => {
     const b = await buildFixture("node-api");
     const id = await b.build;
     images.push(b.tag);
@@ -172,7 +173,7 @@ describe("executePlan (real Docker)", () => {
     console.log(`node-api built in ${Date.now() - b.started}ms`);
   }, 240_000);
 
-  it("passes the user's build command to the automatic builder", async () => {
+  slowIt("passes the user's build command to the automatic builder", async () => {
     // The broken fixture only fails because of its build script: overriding the command makes it build.
     const plan = await planBuild(fx("broken"), { buildCommand: "echo custom-build-ran" });
     const b = await buildFixture("broken", plan);
@@ -188,6 +189,27 @@ describe("executePlan (real Docker)", () => {
     const res = await fetchFrom(b.tag, b.owner, 80, "/health");
     expect(res.status).toBe(200);
     console.log(`static-site built in ${Date.now() - b.started}ms`);
+  }, 240_000);
+
+  // Two automatic builds run at once (the build group allows two). They once shared one temporary image name.
+  slowIt("two automatic builds at the same time each end up with their own app", async () => {
+    const one = { appId: `app_${rand()}`, deploymentId: `dep_${rand()}` };
+    const two = { appId: `app_${rand()}`, deploymentId: `dep_${rand()}` };
+    const tags = [`nd-test/par-a-${run}:1`, `nd-test/par-b-${run}:1`];
+    const mk = async (name: string, tag: string, owner: { appId: string; deploymentId: string }) =>
+      executePlan(await planBuild(fx(name)), { contextDir: fx(name), tag, owner, limits });
+    try {
+      const [a, b] = await Promise.all([mk("static-site", tags[0]!, one), mk("node-api", tags[1]!, two)]);
+      images.push(...tags);
+      expect(a).not.toBe(b);
+      const [ra, rb] = [
+        await (await fetchFrom(tags[0]!, one, 80, "/")).text(),
+        await (await fetchFrom(tags[1]!, two, 3000, "/")).text(),
+      ];
+      expect(ra).not.toBe(rb);
+    } finally {
+      for (const o of [one, two]) await docker().getVolume(`nomad-buildcache-${o.appId}`).remove().catch(() => undefined);
+    }
   }, 240_000);
 
   it("stops a running automatic build when the signal aborts, and leaves no builder container", async () => {
@@ -217,8 +239,8 @@ describe("executePlan (real Docker)", () => {
     }
   });
 
-  // Cold, this build takes over a minute (about 80s here), longer than the 60s test default, so it is opt-in.
-  it.skipIf(!process.env.NOMAD_BUILD_NEXTJS)("builds the Next.js fixture automatically and serves / and /health", async () => {
+  // Cold, this build takes over a minute (about 80s here), longer than the 60s test default.
+  slowIt("builds the Next.js fixture automatically and serves / and /health", async () => {
     const b = await buildFixture("nextjs");
     await b.build;
     images.push(b.tag);
@@ -227,7 +249,7 @@ describe("executePlan (real Docker)", () => {
     console.log(`nextjs built in ${Date.now() - b.started}ms`);
   }, 240_000);
 
-  it("fails the broken fixture with the failing step and the output recorded", async () => {
+  slowIt("fails the broken fixture with the failing step and the output recorded", async () => {
     const b = await buildFixture("broken");
     const err = await b.build.then(() => undefined, (e: unknown) => e);
     expect(err).toBeInstanceOf(BuildStepError);
