@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { errorCodes, type ErrorCode } from "../errors.ts";
+import { idSchema } from "../entities/common.ts";
+import type { IdPrefix } from "../ids.ts";
 import type { TokenScope } from "../entities/token.ts";
 
 // The contract's building block. A route is plain data: the server registers it, the SDK calls it,
@@ -30,7 +32,16 @@ type EmptyObject = typeof emptyObject;
 
 // `?dryRun=true` on every state-changing route (F20). The server answers 200 with a dryRunPlanSchema
 // body and changes nothing. Built into defineRoute so no route can forget or reinvent it.
-export const dryRunQueryShape = { dryRun: z.stringbool().optional().meta({ type: "boolean", description: "Say what would happen and change nothing." }) };
+/**
+ * A boolean in a query string. A caller passes a real boolean (`z.input` is `boolean`, so the SDK's types say so); on the wire it is the text
+ * `true` or `false`, and that is what the server parses. Anything else is a validation error.
+ */
+export const queryBoolean = (description: string): z.ZodType<boolean, boolean> =>
+  z
+    .preprocess((v) => (v === "true" ? true : v === "false" ? false : v), z.boolean())
+    .meta({ type: "boolean", description }) as unknown as z.ZodType<boolean, boolean>;
+
+export const dryRunQueryShape = { dryRun: queryBoolean("Say what would happen and change nothing.").optional() };
 
 export const dryRunActionSchema = z.object({
   action: z.string().describe("What would be done, for example `create app` or `start container`."),
@@ -53,7 +64,8 @@ export const pageQueryShape = {
 export const pageOf = <T extends z.ZodType>(item: T) =>
   z.object({ items: z.array(item), nextCursor: z.string().nullable() });
 
-export const deletedSchema = z.object({ id: z.string(), deleted: z.literal(true) });
+/** What a delete answers: the id of what was deleted, typed by its prefix. */
+export const deleted = <P extends IdPrefix>(prefix: P) => z.object({ id: idSchema(prefix), deleted: z.literal(true) });
 
 export const methodsThatChangeState = ["POST", "PATCH", "DELETE"] as const;
 

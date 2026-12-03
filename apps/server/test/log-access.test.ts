@@ -28,7 +28,7 @@ async function failed() {
   await t.db.update(deployment).set({ failure }).where(eq(deployment.id, row.id));
   return { owner, s, id: row.id, failure };
 }
-const get = (as: Credentials, id: string) => t.call(routes.deploymentsGet, { as, params: { deploymentId: id as never } });
+const get = (as: Credentials, id: string) => t.call(routes.deploymentsGet, { as, params: { deployment: id as never } });
 const list = (as: Credentials, s: Deployable) => t.call(routes.deploymentsList, { as, params: { project: s.project.slug, app: s.app.slug } });
 
 describe("a failed deployment's log tail", () => {

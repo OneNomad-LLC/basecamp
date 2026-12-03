@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { idPrefixes } from "../ids.ts";
 import { openEnum } from "../open-enum.ts";
+import { environmentKinds } from "./environment.ts";
 import { actorSchema } from "./actor.ts";
 import { idSchema, timestamp } from "./common.ts";
 
@@ -105,6 +106,8 @@ export const deploymentSchema = z.object({
   organisationId: idSchema(idPrefixes.organisation),
   appId: idSchema(idPrefixes.app),
   environmentId: idSchema(idPrefixes.environment),
+  /** What kind of environment this deployed to, so a client need not look the id up. Only `production` exists in this version. */
+  environmentKind: openEnum(environmentKinds),
   ref: z.string().min(1), // commit SHA or upload reference
   image: z.string().nullable(), // set once the build produces one
   status: openEnum(deploymentStatuses),

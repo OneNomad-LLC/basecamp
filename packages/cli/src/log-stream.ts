@@ -18,7 +18,7 @@ const nd = brand.cliCommand;
 /** Where the lines come from: a deployment's build and deploy log, or the running app. System lines are the platform's own. */
 export type LogSource = "build" | "runtime";
 
-export type LogEvent = StreamEvent<typeof routes.deploymentLogStream>;
+export type LogEvent = StreamEvent<typeof routes.deploymentsLogsStream>;
 
 /** The text for one line. `stderr` lines are tagged so a person can tell them apart; JSON carries the raw `stream`. */
 export function formatLogLine(line: LogLine, source: LogSource, raw: boolean): string {

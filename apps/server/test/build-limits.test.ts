@@ -67,7 +67,7 @@ const run = (id: string, over: { timeoutMs?: number } = {}, signal = new AbortCo
 
 /** The row as the API would show it: it must satisfy the public entity. */
 function expectValidEntity(r: Awaited<ReturnType<typeof row>>) {
-  const parsed = deploymentSchema.safeParse(toDeployment(r, null, true));
+  const parsed = deploymentSchema.safeParse(toDeployment(r, { url: null, logs: true, environmentKind: "production" }));
   expect(parsed.error?.issues).toBeUndefined();
 }
 

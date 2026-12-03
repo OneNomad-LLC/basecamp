@@ -126,7 +126,7 @@ describe("what is kept", () => {
     expect(r.failures).toEqual([]);
 
     // Marked rows still satisfy the public entity, as the API maps them.
-    expect(deploymentSchema.safeParse(toDeployment(await row(oldest.id), null, true)).success).toBe(true);
+    expect(deploymentSchema.safeParse(toDeployment(await row(oldest.id), { url: null, logs: true, environmentKind: "production" })).success).toBe(true);
 
     // Running it again changes nothing.
     const again = await applyRetention(t.db, { environmentId: s.envId }, { warn });

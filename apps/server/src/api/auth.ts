@@ -3,6 +3,7 @@ import { brand } from "@nomad-deploy/schema/brand";
 import { elevatedTokenScopes } from "@nomad-deploy/schema/entities/token";
 import { userSchema } from "@nomad-deploy/schema/entities/user";
 import { ApiException, apiError } from "@nomad-deploy/schema/errors";
+import { idPrefixes, type Id } from "@nomad-deploy/schema/ids";
 import { routes } from "@nomad-deploy/schema/routes/registry";
 import { sessionPrincipal } from "../auth/authorize.ts";
 import { CLI_LOGIN_LIFETIME_MS, CLI_LOGIN_POLL_INTERVAL_SECONDS, createCliLoginStore } from "../auth/cli-login.ts";
@@ -142,7 +143,7 @@ export default (handle: Registrar) => {
     if (!row) throw new ApiException(apiError("auth_required"));
     return {
       user: toUser(row),
-      token: p.kind === "token" ? { id: p.tokenId, scopes: [...p.scopes] } : null,
+      token: p.kind === "token" ? { id: p.tokenId as Id<typeof idPrefixes.token>, scopes: [...p.scopes] } : null,
     };
   });
 

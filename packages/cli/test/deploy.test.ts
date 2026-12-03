@@ -39,7 +39,7 @@ const stepsOf = (state: "pending" | "done" | "failed") => ["build", "start_conta
   name, status: state === "done" ? "succeeded" : state === "failed" ? (name === "build" ? "failed" : "skipped") : "pending", startedAt: null, finishedAt: null,
 }));
 const depOf = (appId: string, id: string, status: string, over: Record<string, unknown> = {}) => ({
-  id, organisationId: org, appId, environmentId: newId(idPrefixes.environment), ref: newId(idPrefixes.sourceUpload), image: null, status,
+  id, organisationId: org, appId, environmentId: newId(idPrefixes.environment), environmentKind: "production", ref: newId(idPrefixes.sourceUpload), image: null, status,
   url: status === "live" ? URL_OF : null, rolledBackFrom: null, steps: stepsOf(status === "live" ? "done" : status === "failed" ? "failed" : "pending"), failure: null,
   createdBy: { type: "token", tokenId: newId(idPrefixes.token), userId: newId(idPrefixes.user) }, createdAt: stamp, startedAt: null, finishedAt: null, ...over,
 });

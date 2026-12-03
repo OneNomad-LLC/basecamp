@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import type { ProjectRole } from "@nomad-deploy/schema/entities/project-role";
 import { projectSchema } from "@nomad-deploy/schema/entities/project";
-import { dryRunPlanSchema, deletedSchema, pageOf } from "@nomad-deploy/schema/routes/define";
+import { dryRunPlanSchema, pageOf } from "@nomad-deploy/schema/routes/define";
 import { routes } from "@nomad-deploy/schema/routes/registry";
 import { app, auditEvent, deployment, environment, project, projectMember } from "../src/db/schema.ts";
 import { seedOrganisation, seedProject, seedServer } from "./db.ts";
@@ -18,7 +18,7 @@ async function person(owner: SignedIn, projectId: string, role?: ProjectRole): P
   if (role) await t.db.insert(projectMember).values({ organisationId: owner.organisationId, projectId, userId: p.userId, role });
   return p;
 }
-const create = (as: Credentials, body: { name: string; slug?: string }, query: { dryRun?: string } = {}) =>
+const create = (as: Credentials, body: { name: string; slug?: string }, query: { dryRun?: boolean } = {}) =>
   t.call(routes.projectsCreate, { as, body, query });
 const counts = async () => ({
   projects: (await t.db.select().from(project)).length,
@@ -64,7 +64,7 @@ describe("projectsCreate", () => {
     const owner = await t.signedInOwner();
     await create(owner, { name: "Shop" });
     const before = await counts();
-    const res = await create(owner, { name: "Shop" }, { dryRun: "true" });
+    const res = await create(owner, { name: "Shop" }, { dryRun: true });
     expect(res.statusCode).toBe(200);
     const plan = dryRunPlanSchema.parse(res.json());
     expect(plan.wouldDo.map((w) => [w.action, w.target])).toEqual([["create project", "shop-2"], ["add project admin", owner.userId]]);
@@ -154,7 +154,7 @@ describe("projectsUpdate", () => {
     const owner = await t.signedInOwner();
     const p = projectSchema.parse((await create(owner, { name: "Shop" })).json());
     const before = await counts();
-    const res = await t.call(routes.projectsUpdate, { as: owner, params: { project: p.slug }, body: { name: "Store" }, query: { dryRun: "true" } });
+    const res = await t.call(routes.projectsUpdate, { as: owner, params: { project: p.slug }, body: { name: "Store" }, query: { dryRun: true } });
     expect(dryRunPlanSchema.parse(res.json()).wouldDo[0]).toMatchObject({ action: "rename project", detail: { from: "Shop", to: "Store" } });
     expect((await t.db.select().from(project))[0]!.name).toBe("Shop");
     expect(await counts()).toEqual(before);
@@ -193,14 +193,14 @@ describe("projectsDelete", () => {
     }
     return { project: p, apps };
   }
-  const del = (as: Credentials, ref: string, query: { dryRun?: string } = {}) => t.call(routes.projectsDelete, { as, params: { project: ref }, query });
+  const del = (as: Credentials, ref: string, query: { dryRun?: boolean } = {}) => t.call(routes.projectsDelete, { as, params: { project: ref }, query });
 
   it("deletes the project and its apps when nothing exists outside the database, and audits it", async () => {
     const owner = await t.signedInOwner();
     const tree = await seedTree(owner);
     const res = await del(owner, "shop");
     expect(res.statusCode).toBe(200);
-    expect(deletedSchema.parse(res.json())).toEqual({ id: tree.project.id, deleted: true });
+    expect(routes.projectsDelete.response.parse(res.json())).toEqual({ id: tree.project.id, deleted: true });
     expect(await t.db.select().from(project)).toHaveLength(0);
     expect(await t.db.select().from(app)).toHaveLength(0);
     expect(await t.db.select().from(environment)).toHaveLength(0);
@@ -219,7 +219,7 @@ describe("projectsDelete", () => {
       });
     }
     const before = await counts();
-    const res = await del(owner, "shop", { dryRun: "true" });
+    const res = await del(owner, "shop", { dryRun: true });
     expect(res.statusCode).toBe(200);
     const plan = dryRunPlanSchema.parse(res.json());
     const deletes = plan.wouldDo.filter((w) => w.action === "delete app").sort((a, b) => b.target.localeCompare(a.target));

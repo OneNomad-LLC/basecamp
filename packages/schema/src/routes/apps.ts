@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { appSchema, appUpdatedSchema, createAppInputSchema, updateAppInputSchema } from "../entities/app.ts";
-import { access, defineRoute, deletedSchema, pageOf, pageQueryShape } from "./define.ts";
+import { idPrefixes } from "../ids.ts";
+import { access, defineRoute, deleted, pageOf, pageQueryShape } from "./define.ts";
 import { projectParams } from "./projects.ts";
 
 /** An app is addressed by its slug within a project (an id also works). */
@@ -58,5 +59,5 @@ export const remove = defineRoute({
   summary: "Delete an app, stopping it and removing its deployments.",
   access: access.scope("delete"),
   params: appParams,
-  response: deletedSchema,
+  response: deleted(idPrefixes.app),
 });

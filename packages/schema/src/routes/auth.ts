@@ -3,6 +3,8 @@ import { tokenCreatedSchema, tokenScopeSchema, tokenScopes, defaultTokenScopes }
 import { userSchema } from "../entities/user.ts";
 import { timestamp } from "../entities/common.ts";
 import { openEnum } from "../open-enum.ts";
+import { idSchema } from "../entities/common.ts";
+import { idPrefixes } from "../ids.ts";
 import { access, defineRoute } from "./define.ts";
 
 // The one source of these limits: the server's password policy (apps/server/src/auth/password.ts) reads them from here.
@@ -61,7 +63,7 @@ export const me = defineRoute({
   response: z.object({
     user: userSchema,
     // null for a browser session, which carries the user's full permissions.
-    token: z.object({ id: z.string(), scopes: z.array(openEnum(tokenScopes)) }).nullable(),
+    token: z.object({ id: idSchema(idPrefixes.token), scopes: z.array(openEnum(tokenScopes)) }).nullable(),
   }),
 });
 

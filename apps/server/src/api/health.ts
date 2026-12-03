@@ -15,7 +15,7 @@ const LOOPBACK = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
 const limit = { max: 120, windowMs: 60_000 };
 
 export default (handle: Registrar) => {
-  handle(routes.health, async ({ deps, ip, rateLimit }) => {
+  handle(routes.healthGet, async ({ deps, ip, rateLimit }) => {
     if (!LOOPBACK.has(ip)) rateLimit({ key: `${ip}:health`, ...limit });
     const checks: Record<string, CheckResult> = {
       database: await settle(async () => { await deps.db.execute(sql`select 1`); return "ok"; }),

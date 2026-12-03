@@ -59,7 +59,7 @@ export default function register(program: Command, ctx: Context): void {
       .description("Show one deployment: status, the four steps and how long each took, its address, who made it and, if it failed, why and what to do")
       .argument("<id>", "deployment id (dep_...)")
       .action(async (id: string) => {
-        const d = await ctx.client().deploymentsGet({ params: { deploymentId: deploymentIdArg(id) }, signal: ctx.signal });
+        const d = await ctx.client().deploymentsGet({ params: { deployment: deploymentIdArg(id) }, signal: ctx.signal });
         ctx.out.result(d, describeDeployment(d, ctx.now()));
       }),
     [`${nd} deployments get dep_...`, `${nd} deployments get dep_... --json`],
@@ -72,7 +72,7 @@ export default function register(program: Command, ctx: Context): void {
     .description("Cancel a deployment that is still queued, building or starting. Traffic stays on the current version")
     .argument("<id>", "deployment id (dep_...)")
     .action(async (id: string) => {
-      const res = await ctx.client().deploymentsCancel({ params: { deploymentId: deploymentIdArg(id) }, dryRun: ctx.dryRun, signal: ctx.signal });
+      const res = await ctx.client().deploymentsCancel({ params: { deployment: deploymentIdArg(id) }, dryRun: ctx.dryRun, signal: ctx.signal });
       if ("dryRun" in res) return ctx.out.plan(res);
       const serving = res.failure?.servingDeploymentId;
       ctx.out.result(

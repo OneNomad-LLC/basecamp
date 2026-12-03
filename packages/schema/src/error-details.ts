@@ -55,7 +55,6 @@ export const validationReasons = [
   "invalid_request", // the usual one: fields of the request are wrong, listed in `issues`
   "password_policy", // the password is too short or too long (`field`)
   "bad_cursor", // the paging cursor is not one this server made (`field`)
-  "unsupported_environment", // only production can be deployed to (`field`)
   "bad_id", // an id in the path is not an id of that kind (`field`)
   "server_address", // the server's address is a name, not an IP, so no automatic address can be made (`serverIp`)
 ] as const;

@@ -48,7 +48,7 @@ const stepsOf = (states: [StepState, StepState, StepState, StepState], ago = 10)
     return { name, status, startedAt: started, finishedAt: finished };
   });
 const dep = (over: Record<string, unknown> = {}) => ({
-  id: newId(idPrefixes.deployment), organisationId: org, appId, environmentId: envId, ref: "abc1234", image: "nomad/app:img", status: "superseded",
+  id: newId(idPrefixes.deployment), organisationId: org, appId, environmentId: envId, environmentKind: "production", ref: "abc1234", image: "nomad/app:img", status: "superseded",
   url: null, rolledBackFrom: null, steps: stepsOf(["succeeded", "succeeded", "succeeded", "succeeded"]), failure: null, createdBy: { type: "user", userId },
   createdAt: minutesAgo(10), startedAt: minutesAgo(10), finishedAt: minutesAgo(9), ...over,
 });
@@ -733,7 +733,7 @@ describe("rollback", () => {
   it("asks the SDK to wait longer than the server's 90 seconds, then says the outcome is not known when it gives up", async () => {
     let asked: { timeoutMs?: number } | undefined;
     const client = {
-      rollback: (o: { timeoutMs?: number }) => { asked = o; return Promise.reject(new NomadTimeoutError("http://x.test", o.timeoutMs ?? 0)); },
+      appsRollback: (o: { timeoutMs?: number }) => { asked = o; return Promise.reject(new NomadTimeoutError("http://x.test", o.timeoutMs ?? 0)); },
     };
     const r = await runCli(["rollback", "web"], { client, env: { ND_SERVER: "http://x.test", ND_TOKEN: TOKEN, ND_PROJECT: "my-site" } });
     expect(asked?.timeoutMs).toBe(120_000);

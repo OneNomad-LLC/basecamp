@@ -33,10 +33,10 @@ export const recentLogsSchema = z.object({ lines: z.array(logLineSchema) });
 export const deploymentStreamEndSchema = z.object({ reason: openEnum(["finished", "failed", "cancelled"]) });
 /** Ends the running app's stream: `finished` when the container exits or the app is replaced. Read the app's deployments for why. */
 export const runtimeStreamEndSchema = z.object({ reason: openEnum(["finished"]) });
-export const deploymentLogs = defineRoute({
-  operationId: "deploymentLogs",
+export const deploymentsLogs = defineRoute({
+  operationId: "deploymentsLogs",
   method: "GET",
-  path: "/v1/deployments/{deploymentId}/logs",
+  path: "/v1/deployments/{deployment}/logs",
   summary: "Recent build and deploy log lines for a deployment.",
   access: access.scope("logs:read"),
   params: deploymentParams,
@@ -44,10 +44,10 @@ export const deploymentLogs = defineRoute({
   response: recentLogsSchema,
 });
 
-export const deploymentLogStream = defineRoute({
-  operationId: "deploymentLogStream",
+export const deploymentsLogsStream = defineRoute({
+  operationId: "deploymentsLogsStream",
   method: "GET",
-  path: "/v1/deployments/{deploymentId}/logs/stream",
+  path: "/v1/deployments/{deployment}/logs/stream",
   summary: "Follow a deployment's log live (server-sent events).",
   access: access.scope("logs:read"),
   params: deploymentParams,
@@ -55,8 +55,8 @@ export const deploymentLogStream = defineRoute({
   stream: { events: { log: logLineSchema, end: deploymentStreamEndSchema } },
 });
 
-export const runtimeLogs = defineRoute({
-  operationId: "runtimeLogs",
+export const appsLogs = defineRoute({
+  operationId: "appsLogs",
   method: "GET",
   path: "/v1/projects/{project}/apps/{app}/logs",
   summary: "Recent log lines from the running app. Answers 409 (conflict) when nothing is running.",
@@ -67,8 +67,8 @@ export const runtimeLogs = defineRoute({
   errors: ["conflict"],
 });
 
-export const runtimeLogStream = defineRoute({
-  operationId: "runtimeLogStream",
+export const appsLogsStream = defineRoute({
+  operationId: "appsLogsStream",
   method: "GET",
   path: "/v1/projects/{project}/apps/{app}/logs/stream",
   summary: "Follow the running app's log live (server-sent events). Answers 409 (conflict) when nothing is running.",

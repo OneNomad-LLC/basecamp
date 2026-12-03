@@ -36,7 +36,7 @@ async function openStream(as: Credentials) {
   const s = await seedDeployable(t.db, as.organisationId);
   // Still building: its log stays open, so the stream has no reason to end by itself.
   const d = await seedDeployment(t.db, s, as.userId, { status: "building" });
-  const url = base + fillPath(routes.deploymentLogStream.path, { deploymentId: d.id });
+  const url = base + fillPath(routes.deploymentsLogsStream.path, { deployment: d.id });
   const res = await fetch(url, { headers: { ...as.headers, accept: "text/event-stream" } });
   expect(res.status).toBe(200);
   return res;

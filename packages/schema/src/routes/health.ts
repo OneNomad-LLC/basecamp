@@ -3,7 +3,7 @@ import { openEnum } from "../open-enum.ts";
 import { access, defineRoute } from "./define.ts";
 
 export const health = defineRoute({
-  operationId: "health",
+  operationId: "healthGet",
   method: "GET",
   path: "/v1/health",
   summary: "Is the server up, and are its parts working. Always 200 while the API answers; read `status`.",

@@ -135,7 +135,7 @@ describe("setup", () => {
     const org = await ensureOrganisation(t.db);
     const link = await createSetupLink(t.db, { organisationId: org.id, createdFrom: "server" });
     const res = await t.call(routes.authSetup, {
-      query: { dryRun: "true" }, body: { setupToken: link.token, email: "o@example.test", password: PASSWORD },
+      query: { dryRun: true }, body: { setupToken: link.token, email: "o@example.test", password: PASSWORD },
       headers: { "x-forwarded-for": freshIp() },
     });
     expect(res.statusCode).toBe(200);
@@ -229,7 +229,7 @@ describe("sign in", () => {
   it("a dry run creates no session and checks nothing", async () => {
     await seedPerson("e@example.test");
     const res = await t.call(routes.authSignIn, {
-      query: { dryRun: "true" }, body: { email: "e@example.test", password: "wrong wrong wrong" }, headers: { "x-forwarded-for": freshIp() },
+      query: { dryRun: true }, body: { email: "e@example.test", password: "wrong wrong wrong" }, headers: { "x-forwarded-for": freshIp() },
     });
     expect(res.statusCode).toBe(200);
     expect(json(res).dryRun).toBe(true);
@@ -449,9 +449,9 @@ describe("CLI login", () => {
   it("dry runs of approve and poll change nothing", async () => {
     const owner = await t.signedInOwner();
     const s = await start();
-    const a = await t.call(routes.cliLoginApprove, { as: owner, query: { dryRun: "true" }, body: { userCode: s.userCode, scopes: ["deploy"], deny: false }, headers: { "x-forwarded-for": freshIp() } });
+    const a = await t.call(routes.cliLoginApprove, { as: owner, query: { dryRun: true }, body: { userCode: s.userCode, scopes: ["deploy"], deny: false }, headers: { "x-forwarded-for": freshIp() } });
     expect(json(a).dryRun).toBe(true);
-    const p = await t.call(routes.cliLoginPoll, { query: { dryRun: "true" }, body: { deviceCode: s.deviceCode }, headers: { "x-forwarded-for": freshIp() } });
+    const p = await t.call(routes.cliLoginPoll, { query: { dryRun: true }, body: { deviceCode: s.deviceCode }, headers: { "x-forwarded-for": freshIp() } });
     expect(json(p).dryRun).toBe(true);
     // still pending, so a real approve works
     expect((await call(routes.cliLoginApprove, { userCode: s.userCode }, { as: owner })).statusCode).toBe(200);

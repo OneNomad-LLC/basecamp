@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { appSchema } from "@nomad-deploy/schema/entities/app";
 import type { ProjectRole } from "@nomad-deploy/schema/entities/project-role";
 import { idPrefixes, newId } from "@nomad-deploy/schema/ids";
-import { deletedSchema, dryRunPlanSchema, pageOf } from "@nomad-deploy/schema/routes/define";
+import { dryRunPlanSchema, pageOf } from "@nomad-deploy/schema/routes/define";
 import { routes } from "@nomad-deploy/schema/routes/registry";
 import type { RouteBody } from "@nomad-deploy/schema/routes/define";
 import { app, auditEvent, deployment, environment, project, projectMember } from "../src/db/schema.ts";
@@ -26,7 +26,7 @@ async function seedShop(owner: SignedIn, slug = "shop") {
   await t.db.update(project).set({ slug }).where(eq(project.id, p.id));
   return { ...p, slug };
 }
-const create = (as: Credentials, proj: string, body: Partial<CreateBody> & { name: string }, query: { dryRun?: string } = {}) =>
+const create = (as: Credentials, proj: string, body: Partial<CreateBody> & { name: string }, query: { dryRun?: boolean } = {}) =>
   t.call(routes.appsCreate, { as, params: { project: proj }, body: body as CreateBody, query });
 const counts = async () => ({
   apps: (await t.db.select().from(app)).length,
@@ -93,7 +93,7 @@ describe("appsCreate", () => {
     const shop = await seedShop(owner);
     await create(owner, shop.slug, { name: "Web" });
     const before = await counts();
-    const res = await create(owner, shop.slug, { name: "Web" }, { dryRun: "true" });
+    const res = await create(owner, shop.slug, { name: "Web" }, { dryRun: true });
     expect(res.statusCode).toBe(200);
     const plan = dryRunPlanSchema.parse(res.json());
     expect(plan.wouldDo.map((w) => [w.action, w.target])).toEqual([["create app", "shop/web-2"], ["create environment", "shop/web-2"]]);
@@ -165,7 +165,7 @@ describe("appsList and appsGet", () => {
 
 describe("appsUpdate", () => {
   beforeEach(() => t.reset());
-  const update = (as: Credentials, body: RouteBody<typeof routes.appsUpdate>, query: { dryRun?: string } = {}) =>
+  const update = (as: Credentials, body: RouteBody<typeof routes.appsUpdate>, query: { dryRun?: boolean } = {}) =>
     t.call(routes.appsUpdate, { as, params: { project: "shop", app: "web" }, body, query });
 
   it("changes only what was sent, merges build settings, keeps the slug, and audits what changed", async () => {
@@ -217,7 +217,7 @@ describe("appsUpdate", () => {
     const shop = await seedShop(owner);
     await create(owner, shop.slug, { name: "Web" });
     const before = await counts();
-    const res = await update(owner, { memoryLimitMb: 1024 }, { dryRun: "true" });
+    const res = await update(owner, { memoryLimitMb: 1024 }, { dryRun: true });
     const plan = dryRunPlanSchema.parse(res.json());
     expect(plan.wouldDo[0]).toMatchObject({ action: "update app", target: "shop/web", detail: { memoryLimitMb: { from: 512, to: 1024 } } });
     expect(plan.warnings.join(" ")).toMatch(/next deploy/);
@@ -240,7 +240,7 @@ describe("appsUpdate", () => {
 
 describe("appsDelete", () => {
   beforeEach(() => t.reset());
-  const del = (as: Credentials, query: { dryRun?: string } = {}) => t.call(routes.appsDelete, { as, params: { project: "shop", app: "web" }, query });
+  const del = (as: Credentials, query: { dryRun?: boolean } = {}) => t.call(routes.appsDelete, { as, params: { project: "shop", app: "web" }, query });
 
   async function seedWeb(owner: SignedIn, deployments = 0) {
     const shop = await seedShop(owner);
@@ -261,7 +261,7 @@ describe("appsDelete", () => {
     const other = await create(owner, shop.slug, { name: "Keep" });
     const res = await del(owner);
     expect(res.statusCode).toBe(200);
-    expect(deletedSchema.parse(res.json())).toEqual({ id: a.id, deleted: true });
+    expect(routes.appsDelete.response.parse(res.json())).toEqual({ id: a.id, deleted: true });
     expect((await t.db.select().from(app)).map((r) => r.slug)).toEqual([other.json().slug]);
     expect(await t.db.select().from(environment)).toHaveLength(1);
     const [audit] = await t.db.select().from(auditEvent).where(eq(auditEvent.action, "app.delete"));
@@ -273,7 +273,7 @@ describe("appsDelete", () => {
     const owner = await t.signedInOwner();
     await seedWeb(owner, 3);
     const before = await counts();
-    const res = await del(owner, { dryRun: "true" });
+    const res = await del(owner, { dryRun: true });
     expect(res.statusCode).toBe(200);
     const plan = dryRunPlanSchema.parse(res.json());
     expect(plan.summary).toMatch(/3 deployment/);

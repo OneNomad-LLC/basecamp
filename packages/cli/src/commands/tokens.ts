@@ -99,7 +99,7 @@ export default function register(program: Command, ctx: Context): void {
       .option("--everyone", "owner only: every token in the organisation, with whose it is (--all means every page, not every person)"),
   ).action(async (opts: PageFlags & { everyone?: boolean }) => {
     const client = ctx.client();
-    const page = await loadPages(opts, (query) => client.tokensList({ query: { ...query, ...(opts.everyone && { everyone: "true" }) }, signal: ctx.signal }));
+    const page = await loadPages(opts, (query) => client.tokensList({ query: { ...query, ...(opts.everyone && { everyone: true }) }, signal: ctx.signal }));
     showPage(ctx, page, opts.everyone ? [columns[0]!, { header: "OWNER", value: (t: TokenListItem) => t.owner.email }, ...columns.slice(1)] : columns, {
       empty: `You have no tokens. Create one: ${nd} tokens create --name <name>`,
       command: `tokens list${opts.everyone ? " --everyone" : ""}`,
@@ -113,7 +113,7 @@ export default function register(program: Command, ctx: Context): void {
     .argument("<token-id>", `the token's id (starts with ${idPrefixes.token}_); \`${nd} tokens list\` shows them`)
     .action(async (id: string) => {
       if (!isId(id, idPrefixes.token)) throw usageError(`"${id}" is not a token id.`, `A token id starts with ${idPrefixes.token}_. \`${nd} tokens list\` shows them.`);
-      const res = await ctx.client().tokensRevoke({ params: { tokenId: id }, dryRun: ctx.dryRun, signal: ctx.signal });
+      const res = await ctx.client().tokensRevoke({ params: { token: id }, dryRun: ctx.dryRun, signal: ctx.signal });
       if ("dryRun" in res) return ctx.out.plan(res);
       ctx.out.result(res, `Revoked token ${res.name} (${res.id}) at ${res.revokedAt ?? "now"}. It no longer works.`);
     });

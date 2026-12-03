@@ -48,7 +48,7 @@ const unreachable = (server: string, cause?: string) =>
 async function checkServer(ctx: Context, server: string): Promise<void> {
   ctx.out.info(`Checking ${server} ...`);
   try {
-    const health = await ctx.client({ anonymous: true, baseUrl: server }).health({ signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(10_000)]) });
+    const health = await ctx.client({ anonymous: true, baseUrl: server }).healthGet({ signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(10_000)]) });
     if (health.status === "degraded") ctx.out.warn(`${server} reports that some of its parts are not working (${Object.entries(health.checks).filter(([, v]) => v === "fail").map(([k]) => k).join(", ") || "see its health page"}). Signing in should still work.`);
   } catch (e) {
     if (ctx.signal.aborted) throw e;

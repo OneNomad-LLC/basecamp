@@ -186,7 +186,7 @@ describe("dry run", () => {
 
   it("gives handlers the flag on routes the shell authorises too", async () => {
     const owner = await t.signedInOwner();
-    const res = await t.call(routes.projectsCreate, { as: owner, query: { dryRun: "true" }, body: { name: "My project" } });
+    const res = await t.call(routes.projectsCreate, { as: owner, query: { dryRun: true }, body: { name: "My project" } });
     expect(res.statusCode).toBe(200);
     expect(json(res).dryRun).toBe(true);
     const real = await t.call(routes.projectsCreate, { as: owner, body: { name: "My project" } });

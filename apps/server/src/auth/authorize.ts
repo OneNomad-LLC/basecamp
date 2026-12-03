@@ -53,7 +53,7 @@ const roleRank: Record<ProjectRole, number> = { viewer: 1, developer: 2, admin: 
 // Typed over every operation id, so a route added to the registry without a line here fails typecheck;
 // the tests fail it too.
 export const routeRoles: Record<OperationId, NeededRole | null> = {
-  health: null,
+  healthGet: null,
   authSetup: null,
   authSignIn: null,
   authSignOut: null,
@@ -80,11 +80,11 @@ export const routeRoles: Record<OperationId, NeededRole | null> = {
   deploymentsList: "viewer",
   deploymentsGet: "viewer",
   deploymentsCancel: "developer",
-  deploymentLogs: "viewer",
-  deploymentLogStream: "viewer",
-  runtimeLogs: "viewer",
-  runtimeLogStream: "viewer",
-  rollback: "developer",
+  deploymentsLogs: "viewer",
+  deploymentsLogsStream: "viewer",
+  appsLogs: "viewer",
+  appsLogsStream: "viewer",
+  appsRollback: "developer",
 };
 
 // Elevated scopes also raise the role floor, so a policy line cannot accidentally let a developer
@@ -169,7 +169,7 @@ export function denialToError(d: Denial): ApiError {
  */
 export async function canReadLogs(db: DbOrTx, principal: Principal, target: Target): Promise<boolean> {
   try {
-    await authorize(db, principal, routes.deploymentLogs, target);
+    await authorize(db, principal, routes.deploymentsLogs, target);
     return true;
   } catch (e) {
     if (e instanceof ApiException) return false;

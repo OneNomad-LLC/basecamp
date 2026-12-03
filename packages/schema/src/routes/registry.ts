@@ -38,10 +38,10 @@ export const routeList = [
   deployments.list,
   deployments.get,
   deployments.cancel,
-  logs.deploymentLogs,
-  logs.deploymentLogStream,
-  logs.runtimeLogs,
-  logs.runtimeLogStream,
+  logs.deploymentsLogs,
+  logs.deploymentsLogsStream,
+  logs.appsLogs,
+  logs.appsLogsStream,
   rollback,
 ] as const;
 

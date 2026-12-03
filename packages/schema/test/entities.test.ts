@@ -58,6 +58,7 @@ const deployment = {
   organisationId: org,
   appId: app.id,
   environmentId: newId("env"),
+  environmentKind: "production",
   ref: "abc123",
   image: null,
   status: "queued",

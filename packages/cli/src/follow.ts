@@ -10,7 +10,7 @@ import { createLogDedupe } from "./log-stream.ts";
 // Follow one deployment to its end. Not in `commands/`: the loader treats every file there as a command.
 // Used by `deploy`; any command that waits for a deployment (rollback, a "watch" command) can reuse it.
 //
-//   1. Read `deploymentLogStream` and hand each new line to `onLine`, until the stream's `end` event.
+//   1. Read `deploymentsLogsStream` and hand each new line to `onLine`, until the stream's `end` event.
 //   2. Then read the deployment ONCE and judge by its `status`. The end reason is never the verdict:
 //      "finished" also covers a deployment that was replaced by a newer one.
 //   3. If the stream drops without `end`, read the deployment; when it is not final, reconnect with `since` set to the
@@ -50,7 +50,7 @@ export async function followDeployment(opts: FollowOptions): Promise<FollowResul
   let delay = opts.retryDelayMs ?? 250;
   const timer = AbortSignal.timeout(opts.timeoutMs);
   const stop = AbortSignal.any([opts.signal, timer]);
-  const params = { deploymentId };
+  const params = { deployment: deploymentId };
 
   // The server resends the lines at the `since` time; the dedupe drops those already shown.
   const dedupe = createLogDedupe();
@@ -71,7 +71,7 @@ export async function followDeployment(opts: FollowOptions): Promise<FollowResul
     let gotAnything = false;
     dedupe.reopened();
     try {
-      for await (const ev of client.deploymentLogStream({ params, ...(dedupe.newest && { query: { since: dedupe.newest } }), signal: stop })) {
+      for await (const ev of client.deploymentsLogsStream({ params, ...(dedupe.newest && { query: { since: dedupe.newest } }), signal: stop })) {
         gotAnything = true;
         if (ev.event === "end") { sawEnd = true; break; }
         const line = ev.data;

@@ -18,7 +18,7 @@ const baseUrl = async () => (listening ??= await t.listen()); // Fastify can onl
 const targetOf = (id: string): LogTarget => ({ dataDir: t.deps.config.dataDir, deploymentId: id });
 const add = (id: string, text: string, stream: "stdout" | "stderr" | "system" = "stdout") => appendLog(targetOf(id), { stream, step: "build", text });
 const read = (as: Credentials, id: string, query: { tail?: number; since?: string } = {}) =>
-  t.call(routes.deploymentLogs, { as, params: { deploymentId: id as never }, query: query as never });
+  t.call(routes.deploymentsLogs, { as, params: { deployment: id as never }, query: query as never });
 const until = async (fn: () => boolean, what: string, ms = 5000) => {
   const end = Date.now() + ms;
   while (!fn()) {
@@ -56,13 +56,13 @@ describe("read logs", () => {
     const { owner, row } = await setup("failed");
     await add(row.id, "one");
     await expireLog(targetOf(row.id));
-    for (const route of [routes.deploymentLogs, routes.deploymentLogStream]) {
-      const res = await t.call(route, { as: owner, params: { deploymentId: row.id as never } });
+    for (const route of [routes.deploymentsLogs, routes.deploymentsLogsStream]) {
+      const res = await t.call(route, { as: owner, params: { deployment: row.id as never } });
       expect(res.statusCode).toBe(404);
       expect(res.json()).toMatchObject({ code: "not_found", detail: { reason: "log_removed" }, message: expect.stringMatching(/removed/) });
       expect(res.json().hint).toContain("nd deployments get");
     }
-    const dep = await t.call(routes.deploymentsGet, { as: owner, params: { deploymentId: row.id as never } });
+    const dep = await t.call(routes.deploymentsGet, { as: owner, params: { deployment: row.id as never } });
     expect(dep.statusCode).toBe(200);
   });
 
@@ -200,7 +200,7 @@ describe("stream deployment logs", () => {
 describe("runtime logs", () => {
   it("answers conflict, with a hint, when nothing is running", async () => {
     const { owner, s } = await setup("failed");
-    const res = await t.call(routes.runtimeLogs, { as: owner, params: { project: s.project.slug, app: s.app.slug }, query: {} });
+    const res = await t.call(routes.appsLogs, { as: owner, params: { project: s.project.slug, app: s.app.slug }, query: {} });
     expect(res.statusCode).toBe(409);
     expect(res.json().hint).toContain("--deployment");
     const base = await baseUrl();
@@ -211,7 +211,7 @@ describe("runtime logs", () => {
   it("checks permissions", async () => {
     const { owner, s } = await setup("live");
     const stranger = await t.signedInOwner();
-    const call = (as: Credentials) => t.call(routes.runtimeLogs, { as, params: { project: s.project.slug, app: s.app.slug }, query: {} });
+    const call = (as: Credentials) => t.call(routes.appsLogs, { as, params: { project: s.project.slug, app: s.app.slug }, query: {} });
     expect((await call(stranger)).statusCode).toBe(404);
     expect((await call(await t.tokenFor(owner, { scopes: ["deploy"] }))).json().code).toBe("missing_scope");
   });

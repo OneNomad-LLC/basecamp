@@ -35,7 +35,7 @@ describe("responses accept values a newer server may add", () => {
 
   it("a deployment status, a step name and a failure kind", () => {
     const dep = {
-      id: newId("dep"), organisationId: newId("org"), appId: newId("app"), environmentId: newId("env"), ref: "r", image: null, status: "hibernating", url: null, rolledBackFrom: null,
+      id: newId("dep"), organisationId: newId("org"), appId: newId("app"), environmentId: newId("env"), environmentKind: "teleport", ref: "r", image: null, status: "hibernating", url: null, rolledBackFrom: null,
       steps: [{ name: "teleport", status: "warming", startedAt: null, finishedAt: null }],
       failure: { step: "teleport", kind: "gremlins", reason: "r", lastLines: [], nextAction: "n" },
       createdBy: { type: "user", userId: newId("usr") }, createdAt: "2026-12-03T10:00:00.000Z", startedAt: null, finishedAt: null,

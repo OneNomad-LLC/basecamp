@@ -105,7 +105,7 @@ export default (handle: Registrar) => {
     const { db } = ctx.deps;
     const caller = ctx.principal!;
     const [row] = await db.select().from(token)
-      .where(and(eq(token.id, ctx.params.tokenId), eq(token.organisationId, caller.organisationId)));
+      .where(and(eq(token.id, ctx.params.token), eq(token.organisationId, caller.organisationId)));
     // Someone else's token is invisible to everyone but the owner.
     if (!row || (row.userId !== caller.userId && !caller.isOwner)) throw new ApiException(apiError("not_found"));
     const principal = await ctx.authorize({ organisationId: row.organisationId, projectId: null });

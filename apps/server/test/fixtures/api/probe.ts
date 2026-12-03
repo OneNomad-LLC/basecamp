@@ -38,7 +38,7 @@ export default (handle: Registrar) => {
     return as({ performed: true });
   });
 
-  handle(routes.deploymentLogStream, async (ctx) => {
+  handle(routes.deploymentsLogsStream, async (ctx) => {
     await ctx.authorize({ organisationId: ctx.principal!.organisationId, projectId: null });
     if (ctx.request.headers["x-case"] === "no-stream") return;
     const s = ctx.stream();

@@ -46,8 +46,10 @@ function rolledBackFromOf(r: DeploymentRow): Deployment["rolledBackFrom"] {
  * The deployment row in the API's shape. A `failure` stored before `kind`, `command` and `servingDeploymentId` existed gets their defaults (the
  * schema defaults them the same way). `logs` is whether the caller may read this deployment's logs: without it the failure's log tail is empty and its
  * reason does not quote the log (see failure-view.ts). The caller decides with `canReadLogs`; there is no default, so no route can forget.
+ * `environmentKind` is the kind of the row's environment (`environmentKindOf`).
  */
-export function toDeployment(r: DeploymentRow, url: string | null, logs: boolean): Deployment {
+export function toDeployment(r: DeploymentRow, how: { url: string | null; logs: boolean; environmentKind: string }): Deployment {
+  const { url, logs, environmentKind } = how;
   // The ids are null once the user or token was deleted (the database sets them null); the row is still returned.
   const userId = r.actorUserId as Id<typeof idPrefixes.user> | null;
   const createdBy: Deployment["createdBy"] = r.actorType === "token"
@@ -55,10 +57,15 @@ export function toDeployment(r: DeploymentRow, url: string | null, logs: boolean
     : { type: "user", userId };
   return {
     id: r.id as Deployment["id"], organisationId: r.organisationId as Deployment["organisationId"],
-    appId: r.appId as Deployment["appId"], environmentId: r.environmentId as Deployment["environmentId"],
+    appId: r.appId as Deployment["appId"], environmentId: r.environmentId as Deployment["environmentId"], environmentKind,
     ref: r.ref, image: r.image, status: r.status, url, rolledBackFrom: rolledBackFromOf(r), steps: r.steps, failure: r.failure && toFailure(r.failure, logs), createdBy,
     createdAt: r.createdAt.toISOString(), startedAt: r.startedAt?.toISOString() ?? null, finishedAt: r.finishedAt?.toISOString() ?? null,
   };
+}
+
+/** The kind of an environment (production, in this version). One query per request, not per row: a list passes the map of its app. */
+export async function environmentKinds(db: DbOrTx, appId: string): Promise<Map<string, string>> {
+  return new Map((await db.select({ id: environment.id, kind: environment.kind }).from(environment).where(eq(environment.appId, appId))).map((e) => [e.id, e.kind]));
 }
 
 /** A deployment in the caller's organisation, with its app. A miss, and another organisation's row, are both not_found. */
@@ -83,14 +90,8 @@ export default (handle: Registrar) => {
     const { db, clock } = ctx.deps;
     const { project: proj, app: theApp } = await findProjectAndApp(db, ctx.principal!.organisationId, ctx.params.project, ctx.params.app);
     const principal = await ctx.authorize({ organisationId: theApp.organisationId, projectId: proj.id });
-    const { uploadId, environment: kind } = ctx.body;
-
-    if (kind !== "production") {
-      throw new ApiException(apiError("validation_failed", { reason: "unsupported_environment", field: "environment" }, {
-        message: "Only the production environment can be deployed to in this version.",
-        hint: "Leave `environment` out, or set it to production.",
-      }));
-    }
+    const { uploadId } = ctx.body;
+    const kind = "production"; // the only environment there is in this version; the request does not name one
     const [upload] = await db.select().from(sourceUpload)
       .where(and(eq(sourceUpload.id, uploadId), eq(sourceUpload.appId, theApp.id), eq(sourceUpload.organisationId, theApp.organisationId)));
     if (!upload) {
@@ -138,7 +139,7 @@ export default (handle: Registrar) => {
       await enqueueBuild(tx, { id, organisationId: theApp.organisationId });
       return created!;
     });
-    return toDeployment(row, null, false); // just queued: no failure yet, so nothing of the log to show
+    return toDeployment(row, { url: null, logs: false, environmentKind: kind }); // just queued: no failure yet, so nothing of the log to show
   });
 
   handle(routes.deploymentsList, async (ctx) => {
@@ -151,20 +152,22 @@ export default (handle: Registrar) => {
       .where(and(eq(deployment.appId, theApp.id), status ? eq(deployment.status, status) : undefined, afterCursor(deployment.createdAt, deployment.id, cursor)))
       .orderBy(desc(deployment.createdAt), desc(deployment.id)).limit(limit + 1);
     const urls = new Map(await Promise.all(rows.filter((r) => r.status === "live").map(async (r) => [r.id, await deploymentUrl(db, ctx.deps.config, r)] as const)));
-    return pageOfRows(rows, limit, (r) => toDeployment(r, urls.get(r.id) ?? null, logs));
+    const kinds = await environmentKinds(db, theApp.id);
+    return pageOfRows(rows, limit, (r) => toDeployment(r, { url: urls.get(r.id) ?? null, logs, environmentKind: kinds.get(r.environmentId) ?? "production" }));
   });
 
   handle(routes.deploymentsGet, async (ctx) => {
     const { db } = ctx.deps;
-    const { dep, app: theApp } = await findDeployment(db, ctx.principal!.organisationId, ctx.params.deploymentId);
+    const { dep, app: theApp } = await findDeployment(db, ctx.principal!.organisationId, ctx.params.deployment);
     const principal = await ctx.authorize({ organisationId: dep.organisationId, projectId: theApp.projectId });
     const logs = await canReadLogs(db, principal, { organisationId: dep.organisationId, projectId: theApp.projectId });
-    return toDeployment(dep, await deploymentUrl(db, ctx.deps.config, dep), logs);
+    const kind = (await environmentKinds(db, theApp.id)).get(dep.environmentId) ?? "production";
+    return toDeployment(dep, { url: await deploymentUrl(db, ctx.deps.config, dep), logs, environmentKind: kind });
   });
 
   handle(routes.deploymentsCancel, async (ctx) => {
     const { db } = ctx.deps;
-    const { dep, app: theApp } = await findDeployment(db, ctx.principal!.organisationId, ctx.params.deploymentId);
+    const { dep, app: theApp } = await findDeployment(db, ctx.principal!.organisationId, ctx.params.deployment);
     const principal = await ctx.authorize({ organisationId: dep.organisationId, projectId: theApp.projectId });
     if (!isInProgress(dep.status)) throw notCancellable(dep.status);
 
@@ -209,6 +212,7 @@ export default (handle: Registrar) => {
       await closeLog(target);
     }
     const logs = await canReadLogs(db, principal, { organisationId: dep.organisationId, projectId: theApp.projectId });
-    return toDeployment(now!, await deploymentUrl(db, ctx.deps.config, now!), logs);
+    const kind = (await environmentKinds(db, theApp.id)).get(now!.environmentId) ?? "production";
+    return toDeployment(now!, { url: await deploymentUrl(db, ctx.deps.config, now!), logs, environmentKind: kind });
   });
 };

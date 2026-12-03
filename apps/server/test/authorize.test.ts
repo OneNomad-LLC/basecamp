@@ -24,14 +24,14 @@ const token = (scopes: readonly TokenScope[], projectIds: readonly string[] | nu
 // One line per phase 1 route: who may call it, as the lowest project role ("none": any signed-in person
 // or public, no project involved).
 const sow: Record<string, ProjectRole | "owner" | "none"> = {
-  health: "none", authSetup: "none", authSignIn: "none", authSignOut: "none", authMe: "none",
+  healthGet: "none", authSetup: "none", authSignIn: "none", authSignOut: "none", authMe: "none",
   cliLoginStart: "none", cliLoginLookup: "none", cliLoginApprove: "none", cliLoginPoll: "none",
   tokensCreate: "none", tokensList: "none", tokensRevoke: "none",
   projectsCreate: "owner", projectsList: "none", projectsGet: "viewer", projectsUpdate: "admin", projectsDelete: "admin",
   appsCreate: "admin", appsList: "viewer", appsGet: "viewer", appsUpdate: "developer", appsDelete: "admin",
   uploadsCreate: "developer", deploymentsCreate: "developer", deploymentsList: "viewer", deploymentsGet: "viewer",
-  deploymentsCancel: "developer", deploymentLogs: "viewer", deploymentLogStream: "viewer",
-  runtimeLogs: "viewer", runtimeLogStream: "viewer", rollback: "developer",
+  deploymentsCancel: "developer", deploymentsLogs: "viewer", deploymentsLogsStream: "viewer",
+  appsLogs: "viewer", appsLogsStream: "viewer", appsRollback: "developer",
 };
 const rank = { viewer: 1, developer: 2, admin: 3 } as const;
 

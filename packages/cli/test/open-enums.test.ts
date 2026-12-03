@@ -27,7 +27,7 @@ const steps = [
   { name: "build", status: "succeeded", startedAt: stamp, finishedAt: stamp },
 ];
 const deployment = (id: string, status: string, over: Record<string, unknown> = {}) => ({
-  id, organisationId: org, appId: app.id, environmentId: newId(idPrefixes.environment), ref: newId(idPrefixes.sourceUpload), image: null, status,
+  id, organisationId: org, appId: app.id, environmentId: newId(idPrefixes.environment), environmentKind: "production", ref: newId(idPrefixes.sourceUpload), image: null, status,
   url: null, rolledBackFrom: null, steps, failure: null, createdBy: { type: "user", userId: newId(idPrefixes.user) },
   createdAt: stamp, startedAt: null, finishedAt: null, ...over,
 });
@@ -87,7 +87,7 @@ describe("a deployment with values this client does not know", () => {
   it("is returned by the SDK as it came, whatever the status, kind or step", async () => {
     const s = await server(handler("hibernating", true));
     const client = createClient({ baseUrl: s.url, token: TOKEN });
-    const d = await client.deploymentsGet({ params: { deploymentId: id as never } });
+    const d = await client.deploymentsGet({ params: { deployment: id as never } });
     expect(d.status).toBe("hibernating");
     expect(d.steps[0]).toMatchObject({ name: "teleport", status: "warming" });
     expect(d.failure).toMatchObject({ step: "teleport", kind: "gremlins_in_the_wires" });
@@ -136,8 +136,8 @@ describe("other response enums", () => {
       sendJson(res, 404, { code: "not_found", message: "no", hint: "no", status: 404 });
     });
     const client = createClient({ baseUrl: s.url, token: TOKEN });
-    expect((await client.health()).status).toBe("recovering");
+    expect((await client.healthGet()).status).toBe("recovering");
     expect((await client.authMe()).token?.scopes).toContain("teleport");
-    expect((await client.deploymentLogs({ params: { deploymentId: newId(idPrefixes.deployment) } })).lines[0]?.stream).toBe("audit");
+    expect((await client.deploymentsLogs({ params: { deployment: newId(idPrefixes.deployment) } })).lines[0]?.stream).toBe("audit");
   });
 });
