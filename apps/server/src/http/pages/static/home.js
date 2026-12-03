@@ -1,0 +1,15 @@
+/* global location */
+import { $, api, setFormError } from "./ui.js";
+
+$("address").textContent = location.origin;
+
+const me = await api("GET", "/v1/auth/me");
+if (me.ok) $("who").textContent = me.data.user.email;
+else if (me.error.code === "auth_required" || me.error.code === "session_expired") location.assign("/login");
+else $("who").textContent = "(could not load)";
+
+$("signout").addEventListener("click", async () => {
+  const r = await api("POST", "/v1/auth/sign-out");
+  if (r.ok || r.error.code === "auth_required") location.assign("/login");
+  else setFormError(`${r.error.message} ${r.error.hint ?? ""}`.trim());
+});
