@@ -621,7 +621,7 @@ describe("a deploy that fails before the switch leaves the old version serving",
     expect(r.finishedAt).not.toBeNull();
     expect(r.failure).toMatchObject({ step: "health_check", kind: "wrong_port", servingDeploymentId: first });
     expect(r.failure!.reason).toMatch(/4000/);
-    expect(r.failure!.nextAction).toMatch(/--port 4000/);
+    expect(r.failure!.command).toMatch(/--port 4000/);
     expect(r.failure!.lastLines.join("\n")).toMatch(/listening on port 4000/);
     expect((err as DeployFailedError).message).toBe(r.failure!.reason);
     expect(r.steps.map((x) => [x.name, x.status])).toEqual([["build", "succeeded"], ["start_container", "succeeded"], ["health_check", "failed"], ["switch_traffic", "skipped"]]);
