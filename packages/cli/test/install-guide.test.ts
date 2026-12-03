@@ -144,6 +144,14 @@ describe("the install guide: placeholders and secrets", () => {
   });
 });
 
+describe("the install guide: tokens", () => {
+  it("never runs a command that creates a token without capturing the secret", () => {
+    const creating = shLines.filter((l) => /token create/.test(l));
+    expect(creating.length).toBeGreaterThan(0);
+    for (const l of creating) expect(l, l).toMatch(/^[A-Z_]+="\$\(.*token create.*\)"$/); // a bare run prints the secret into the agent's transcript
+  });
+});
+
 describe("the sample app", () => {
   it("has its files, and a README of at most three lines", () => {
     const pkg = JSON.parse(readFileSync(join(sampleDir, "package.json"), "utf8")) as { scripts: { start: string }; dependencies?: object };

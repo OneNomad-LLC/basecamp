@@ -548,18 +548,13 @@ Before you sign in, `nd version --json` prints only `"cli"`. Every `nd` command 
 
 ### 6.2 Make your token
 
-On the server. The command creates a token for the owner, with the default scopes only. There is no flag for scopes.
-
-```sh
-# on the server
-sudo nd-admin token create --name "install-agent" --json
-```
+On the server. `nd-admin token create` makes a token for the owner, with the default scopes only. There is no flag for scopes. Its answer holds the token's secret, which is shown once. This is the shape of that answer, for reading only (do not run `nd-admin token create` on its own, bare: the secret would land in your transcript, and you would have to make a second token):
 
 ```json
-{"ok":true,"token":{"id":"tok_0q6bfv3vwcpayz2y7hgghv0jg5","name":"sample agent","scopes":["deploy","logs:read","rollback"],"projectIds":null,"expiresAt":null,"createdFrom":"server"},"secret":"ndt_<cut>","message":"Store the secret now: it is shown once and cannot be recovered."}
+{"ok":true,"token":{"id":"tok_0q6bfv3vwcpayz2y7hgghv0jg5","name":"install-agent","scopes":["deploy","logs:read","rollback"],"projectIds":null,"expiresAt":null,"createdFrom":"server"},"secret":"ndt_<cut>","message":"Store the secret now: it is shown once and cannot be recovered."}
 ```
 
-(The name in the capture is the name used there.) What the token can do:
+What the token can do:
 
 | Scope | Allows |
 |---|---|
@@ -571,7 +566,7 @@ It cannot delete a project or app (scope `delete`), manage domains (`domains`), 
 
 The token belongs to the owner and covers every project the owner can reach. Do not pass `--project`: a token made with `--project <slug>` cannot create projects (section 7 explains).
 
-Keep the secret in a shell variable. Never print it, never write it to a log, a file you leave behind, or the chat:
+Make the token and keep the secret in a shell variable in the same command. Never print it, never write it to a log, a file you leave behind, or the chat:
 
 ```sh
 # on the server
@@ -904,7 +899,7 @@ Run the command, read the exit code, find the row. Where a row says "stop", chan
 | Installer run a second time | Not a failure | it is safe. It keeps the database password and key, restarts only what changed, and prints a new setup link only if setup is not complete. When setup is complete it says so (`setupComplete` is `true`, `setupUrl` is `null`) and its last lines name the next step: `nd-admin token create --name <name>`. Real output with nothing to change: `"changed":[]`. A new link replaces the old one |
 | The person lost the setup link | | `sudo nd-admin setup-link --json`, and give them the new `url`. The old one stops working |
 | The person finished setup but you did not see it | | `sudo nd-admin status --json`: `setupComplete` is `true` |
-| You lost your token | The secret is shown once and cannot be read again | run `sudo nd-admin token create --name "install-agent" --json` again. The old token still works until the owner revokes it (only the owner can, in a browser). Tell the person its name and id |
+| You lost your token | The secret is shown once and cannot be read again | make a new one with the capturing command in section 6.2 (never `nd-admin token create` bare: it prints the secret). The old token still works until the owner revokes it (only the owner can, in a browser). Tell the person its name and id |
 | `nd` prints `not_signed_in`, `token_invalid` | The token was revoked, or the login file is gone | make a new token |
 | `nd` sits at "Using project ..." with several projects | Two projects exist | pass `--project <slug>` |
 | A deploy never ends, `nd deployments get` shows `starting` | The server was installed with a domain name or a port in its address, by an installer from before it refused them (section 3) | not fixable today with this address: run the installer again with `--public-url http://<IPv4>` (section 3) and deploy again |
