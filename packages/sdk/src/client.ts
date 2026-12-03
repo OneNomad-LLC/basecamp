@@ -2,7 +2,7 @@ import { apiErrorSchema } from "@nomad-deploy/schema/errors";
 import { dryRunPlanSchema, fillPath, type DryRunPlan, type RouteBody, type RouteParams, type RouteQuery, type RouteResponse, type StreamEvent } from "@nomad-deploy/schema/routes/define";
 import { routeList, type AnyRoute } from "@nomad-deploy/schema/routes/registry";
 import type { z } from "zod";
-import { NomadApiError, NomadContractError, NomadNetworkError, NomadTimeoutError, NomadUnexpectedResponseError } from "./errors.ts";
+import { NomadApiError, NomadContractError, NomadInvalidTokenError, NomadNetworkError, NomadTimeoutError, NomadUnexpectedResponseError } from "./errors.ts";
 import { encodeUpload, type UploadFile } from "./multipart.ts";
 import { parseSse } from "./sse.ts";
 
@@ -67,7 +67,17 @@ interface Opts { params?: Record<string, string>; query?: Record<string, unknown
 
 const excerpt = (text: string) => (text.length > 200 ? `${text.slice(0, 200)}...` : text).replace(/\s+/g, " ").trim();
 
+/** Throws a `NomadInvalidTokenError` (that never quotes the token) unless every character may go in a header: printable ASCII, no space. */
+export function assertUsableToken(token: string): void {
+  const at = [...token].findIndex((c) => c < "!" || c > "~");
+  if (at === -1 && token.length > 0) return;
+  const c = [...token][at] ?? "";
+  const kind = c === "\n" || c === "\r" ? "a line break" : c === " " || c === "\t" ? "a space" : c > "~" ? "a character outside plain ASCII" : "a control character";
+  throw new NomadInvalidTokenError(token.length === 0 ? "it is empty" : `it contains ${kind} at position ${at + 1}`);
+}
+
 export function createClient(options: ClientOptions): Client {
+  if (options.token) assertUsableToken(options.token);
   const base = options.baseUrl.replace(/\/+$/, "");
   const doFetch = options.fetch ?? ((...a: Parameters<typeof fetch>) => fetch(...a));
 

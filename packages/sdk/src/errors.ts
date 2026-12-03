@@ -70,7 +70,23 @@ export class NomadContractError extends NomadError {
   }
 }
 
-export const isNomadError = (e: unknown): e is NomadError => e instanceof NomadError;
+/**
+ * The token cannot be sent as an `Authorization` header (a line break from a bad paste, a space, a control or non-ASCII
+ * character). Thrown before anything is sent, and the message never contains the token or any part of it: handing the value
+ * to `fetch` would make it throw an error that quotes the whole header.
+ */
+export class NomadInvalidTokenError extends NomadError {
+  override readonly name = "NomadInvalidTokenError";
+  /** What is wrong and where, for example "it contains a line break at position 12". Never a character of the token. */
+  readonly problem: string;
+  constructor(problem: string) {
+    super(`The token cannot be used: ${problem}. Copy it again, whole, with nothing around it.`);
+    this.problem = problem;
+  }
+}
+export const isNomadInvalidTokenError = (e: unknown): e is NomadInvalidTokenError => e instanceof NomadInvalidTokenError;
+
+export const isNomadError =(e: unknown): e is NomadError => e instanceof NomadError;
 export const isNomadApiError = (e: unknown): e is NomadApiError => e instanceof NomadApiError;
 export const isNomadUnexpectedResponseError = (e: unknown): e is NomadUnexpectedResponseError => e instanceof NomadUnexpectedResponseError;
 export const isNomadNetworkError = (e: unknown): e is NomadNetworkError => e instanceof NomadNetworkError;

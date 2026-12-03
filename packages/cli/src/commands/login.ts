@@ -1,6 +1,6 @@
 import { hostname } from "node:os";
 import { brand } from "@nomad-deploy/schema/brand";
-import { createClient } from "@nomad-deploy/sdk/client";
+import { assertUsableToken, createClient } from "@nomad-deploy/sdk/client";
 import { isNomadApiError, isNomadContractError, isNomadNetworkError, isNomadUnexpectedResponseError } from "@nomad-deploy/sdk/errors";
 import type { Command } from "commander";
 import open from "open";
@@ -163,6 +163,8 @@ export default function register(program: Command, ctx: Context): void {
     } else if (ctx.io.env[envNames.token]) {
       [token, tokenFrom] = [ctx.io.env[envNames.token], envNames.token];
     }
+
+    if (token) assertUsableToken(token); // before anything is sent; the error never quotes the token
 
     await checkServer(ctx, server);
 

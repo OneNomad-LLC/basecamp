@@ -5,7 +5,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { brand } from "@nomad-deploy/schema/brand";
 import { createClient, type Client, type ClientOptions } from "@nomad-deploy/sdk/client";
 import {
-  isNomadApiError, isNomadContractError, isNomadNetworkError, isNomadUnexpectedResponseError,
+  isNomadApiError, isNomadContractError, isNomadInvalidTokenError, isNomadNetworkError, isNomadUnexpectedResponseError,
 } from "@nomad-deploy/sdk/errors";
 import { Command, CommanderError } from "commander";
 import {
@@ -165,6 +165,12 @@ export function describeError(e: unknown): { report: ErrorReport; exitCode: Exit
     return {
       exitCode: exitCodeForApiError(e.code),
       report: { code: e.code, message: e.message, hint: e.hint, status: e.status, detail: (e.detail as Record<string, unknown> | undefined) ?? null, requestId: e.requestId ?? null },
+    };
+  }
+  if (isNomadInvalidTokenError(e)) {
+    return {
+      exitCode: exitCodes.notSignedIn,
+      report: { ...base, code: "token_invalid", message: e.message, hint: `Check ${envNames.token} or --token, or paste the token again. An agent needs a token made on the server: \`${brand.adminCommand} token create --name <name>\`.`, detail: { problem: e.problem } },
     };
   }
   if (isNomadNetworkError(e)) {

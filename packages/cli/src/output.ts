@@ -134,7 +134,8 @@ export function createOutput(io: Io, getSettings: () => OutputSettings, secrets:
 
   const redact = (text: string): string => {
     let out = text;
-    for (const s of secrets()) if (s) out = out.split(s).join("[redacted]");
+    // Also the JSON-escaped form: an error detail is redacted after it was turned into JSON, where a line break reads `\n`.
+    for (const s of secrets()) if (s) for (const form of new Set([s, JSON.stringify(s).slice(1, -1)])) out = out.split(form).join("[redacted]");
     return out;
   };
   const stdout = (text: string) => void io.stdout.write(text.endsWith("\n") ? text : `${text}\n`);
