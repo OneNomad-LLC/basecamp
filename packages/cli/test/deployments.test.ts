@@ -7,6 +7,7 @@ import { deploymentStepNames } from "@nomad-deploy/schema/entities/deployment";
 import { apiError } from "@nomad-deploy/schema/errors";
 import { idPrefixes, newId } from "@nomad-deploy/schema/ids";
 import { diagnose, type DiagnoseFacts } from "../../../apps/server/src/deploy/diagnose.ts";
+import { NomadTimeoutError } from "@nomad-deploy/sdk/errors";
 import { exitCodes } from "../src/errors.ts";
 import { cleanTempDirs, runCli, sendJson, startFakeServer, type Result } from "../src/testing.ts";
 
@@ -46,7 +47,7 @@ const stepsOf = (states: [StepState, StepState, StepState, StepState], ago = 10)
   });
 const dep = (over: Record<string, unknown> = {}) => ({
   id: newId(idPrefixes.deployment), organisationId: org, appId, environmentId: envId, ref: "abc1234", image: "nomad/app:img", status: "superseded",
-  url: null, steps: stepsOf(["succeeded", "succeeded", "succeeded", "succeeded"]), failure: null, createdBy: { type: "user", userId },
+  url: null, rolledBackFrom: null, steps: stepsOf(["succeeded", "succeeded", "succeeded", "succeeded"]), failure: null, createdBy: { type: "user", userId },
   createdAt: minutesAgo(10), startedAt: minutesAgo(10), finishedAt: minutesAgo(9), ...over,
 });
 const live = (over: Record<string, unknown> = {}) => dep({ status: "live", url: "https://web.example.test", createdAt: minutesAgo(5), ...over });
@@ -60,8 +61,9 @@ const failedDep = () => {
     },
   });
 };
+const rollbackTarget = newId(idPrefixes.deployment);
 const rollbackDep = (over: Record<string, unknown> = {}) =>
-  live({ steps: stepsOf(["skipped", "succeeded", "succeeded", "succeeded"]), ref: "def5678", ...over });
+  live({ steps: stepsOf(["skipped", "succeeded", "succeeded", "succeeded"]), rolledBackFrom: rollbackTarget, ref: "def5678", ...over });
 
 const plan = (summary: string, warnings: string[] = []) => ({ dryRun: true, summary, wouldDo: [{ action: "start the old image", target: "my-site/web" }], warnings });
 
@@ -120,7 +122,7 @@ describe("deployments list", () => {
     const [head, ...rows] = r.stdout.trim().split("\n");
     expect(head).toMatch(/^ID\s+STATUS\s+KIND\s+AGE\s+BY\s+REF\s+URL$/);
     expect(rows[0]).toMatch(new RegExp(`^${liveNow.id}\\s+live \\(serving\\)\\s+build\\s+5m\\s+deleted user\\s+abc1234\\s+https://web.example.test$`));
-    expect(rows[1]).toMatch(/superseded\s+rollback\s+1h\s+token tok_\w+\s+def5678\s+-$/);
+    expect(rows[1]).toMatch(new RegExp(`superseded\\s+rollback to ${rollbackTarget}\\s+1h\\s+token tok_\\w+\\s+def5678\\s+-$`));
     expect(rows[2]).toMatch(/superseded\s+build\s+3d\s+usr_/);
     expect(r.stderr).toContain(`${nd} deployments list web --cursor n1`);
   });
@@ -245,7 +247,7 @@ describe("deployments get", () => {
     const d = rollbackDep({ createdBy: { type: "token", tokenId: null, userId: null } });
     const s = await fake({ [`GET /v1/deployments/${d.id}`]: [200, d] });
     const r = await s.cli(["deployments", "get", d.id]);
-    expect(r.stdout).toContain("kind:     rollback (build skipped");
+    expect(r.stdout).toContain(`kind:     rollback to ${rollbackTarget} (no build`);
     expect(r.stdout).toContain("by:       deleted token");
     expect(r.stdout).toMatch(/build\s+skipped\s+-/);
     const gone = dep({ createdBy: { type: "user", userId: null } });
@@ -623,19 +625,13 @@ describe("rollback", () => {
     expect((await s.cli(["rollback", "nothere"])).code).toBe(exitCodes.notFound);
   });
 
-  it("waits longer than the server's 90 seconds, then says the outcome is not known", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    let started = false;
+  it("asks the SDK to wait longer than the server's 90 seconds, then says the outcome is not known when it gives up", async () => {
+    let asked: { timeoutMs?: number } | undefined;
     const client = {
-      rollback: (o: { signal: AbortSignal }) => new Promise((_, reject) => { started = true; o.signal.addEventListener("abort", () => reject(o.signal.reason ?? new Error("aborted"))); }),
+      rollback: (o: { timeoutMs?: number }) => { asked = o; return Promise.reject(new NomadTimeoutError("http://x.test", o.timeoutMs ?? 0)); },
     };
-    let finished: Result | undefined;
-    const pending = runCli(["rollback", "web"], { client, env: { ND_SERVER: "http://x.test", ND_TOKEN: TOKEN, ND_PROJECT: "my-site" } }).then((r) => (finished = r));
-    await vi.waitFor(() => expect(started).toBe(true));
-    await vi.advanceTimersByTimeAsync(110_000);
-    expect(finished).toBeUndefined(); // 90 s is the server's bound: still waiting at 110
-    await vi.advanceTimersByTimeAsync(11_000);
-    const r = await pending;
+    const r = await runCli(["rollback", "web"], { client, env: { ND_SERVER: "http://x.test", ND_TOKEN: TOKEN, ND_PROJECT: "my-site" } });
+    expect(asked?.timeoutMs).toBe(120_000);
     expect(r.code).toBe(exitCodes.operationFailed);
     expect(r.stderr).toContain("did not answer within 120 seconds");
     expect(r.stderr).toContain(`${nd} deployments list`);

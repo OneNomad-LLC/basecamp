@@ -201,7 +201,8 @@ export const auditEvent = pgTable("audit_event", {
   organisationId: orgId(),
   projectId: text("project_id").references(() => project.id, { onDelete: "set null" }),
   actorType: text("actor_type").$type<"user" | "token">().notNull(),
-  actorUserId: text("actor_user_id").notNull(),
+  // Null for an attempt nobody was signed in for (a failed sign-in).
+  actorUserId: text("actor_user_id"),
   actorTokenId: text("actor_token_id"),
   origin: text("origin").$type<"api" | "server">().notNull(),
   action: text("action").notNull(),

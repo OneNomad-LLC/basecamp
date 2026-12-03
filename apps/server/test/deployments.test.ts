@@ -7,7 +7,7 @@ import { idPrefixes, newId } from "@nomad-deploy/schema/ids";
 import { dryRunPlanSchema } from "@nomad-deploy/schema/routes/define";
 import { routes } from "@nomad-deploy/schema/routes/registry";
 import { diagnose } from "../src/deploy/diagnose.ts";
-import { auditEvent, deployment, job, projectMember, token, user as userTable } from "../src/db/schema.ts";
+import { auditEvent, deployment, job, projectMember, server as serverTable, token, user as userTable } from "../src/db/schema.ts";
 import { appendLog } from "../src/logs/store.ts";
 import { withTestApp, type Credentials } from "./app.ts";
 import { seedDeployable, seedDeployment, seedUploadRow, type Deployable } from "./deploy-seed.ts";
@@ -359,6 +359,20 @@ describe("a creator who no longer exists", () => {
   });
 });
 
+describe("rolledBackFrom", () => {
+  it("names the deployment whose image a rollback reuses (from its snapshot), and is null for a built one, in get and list", async () => {
+    const { owner, s } = await setup();
+    const built = await seedDeployment(t.db, s, owner.userId, { status: "superseded", index: 0 });
+    const rolled = await seedDeployment(t.db, s, owner.userId, { status: "live", index: 1 });
+    await t.db.update(deployment).set({ configSnapshot: { port: 3000, rollback: { toDeploymentId: built.id, fromDeploymentId: null } } }).where(eq(deployment.id, rolled.id));
+    expect((await get(owner, rolled.id)).json().rolledBackFrom).toBe(built.id);
+    expect((await get(owner, built.id)).json().rolledBackFrom).toBeNull();
+    const page = (await list(owner, s)).json().items as { id: string; rolledBackFrom: string | null }[];
+    expect(page.map((d) => [d.id, d.rolledBackFrom])).toEqual([[rolled.id, built.id], [built.id, null]]);
+    valid((await get(owner, rolled.id)).json());
+  });
+});
+
 describe("live address", () => {
   // Server 203.0.113.10, project "proj", app "web", and the test server is served over plain http.
   const address = "http://web-proj.203-0-113-10.sslip.io";
@@ -383,6 +397,16 @@ describe("live address", () => {
     expect((await t.call(routes.appsGet, { as: owner, params })).json().url).toBe(address);
     const apps = (await t.call(routes.appsList, { as: owner, params: { project: s.project.slug } })).json().items as { url: string | null }[];
     expect(apps.map((a) => a.url)).toEqual([address]);
+  });
+
+  it("is null, not an error, when the server's address cannot make one (a domain name)", async () => {
+    const { owner, s } = await setup();
+    await t.db.update(serverTable).set({ address: "deploy.example.com" }).where(eq(serverTable.organisationId, owner.organisationId));
+    const live = await seedDeployment(t.db, s, owner.userId, { status: "live" });
+    expect((await get(owner, live.id)).json().url).toBeNull();
+    const params = { project: s.project.slug, app: s.app.slug };
+    expect((await t.call(routes.appsGet, { as: owner, params })).json().url).toBeNull();
+    expect((await list(owner, s)).statusCode).toBe(200);
   });
 
   it("a dry-run deploy names the same address", async () => {

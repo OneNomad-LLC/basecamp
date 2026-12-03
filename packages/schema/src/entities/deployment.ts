@@ -33,6 +33,7 @@ export type DeploymentStep = z.infer<typeof deploymentStepSchema>;
 export const diagnosisKinds = [
   "cancelled",
   "server_restarted",
+  "address_unavailable",
   "proxy_unavailable",
   "image_missing",
   "out_of_memory",
@@ -86,6 +87,8 @@ export const deploymentSchema = z.object({
   status: deploymentStatusSchema,
   // Where the app answers: a full URL, set while this deployment is live and null otherwise. Fetch it as it is.
   url: z.url().nullable(),
+  // The deployment whose image this one reuses, when it is a rollback; null for one that was built.
+  rolledBackFrom: idSchema(idPrefixes.deployment).nullable(),
   steps: z.array(deploymentStepSchema),
   failure: deploymentFailureSchema.nullable(),
   createdBy: actorSchema,

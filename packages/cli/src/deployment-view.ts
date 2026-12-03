@@ -39,10 +39,8 @@ export function actorLabel(actor: Actor): string {
   return actor.tokenId ? `token ${actor.tokenId}` : "deleted token";
 }
 
-/** A rollback is the only deployment whose build step is skipped: it reuses an earlier image. */
-export const isRollback = (d: Deployment): boolean => d.steps.some((s) => s.name === "build" && s.status === "skipped");
-
-export const kindLabel = (d: Deployment): string => (isRollback(d) ? "rollback" : "build");
+/** A rollback names the deployment whose image it reuses; a built deployment has none. */
+export const kindLabel = (d: Deployment): string => (d.rolledBackFrom ? `rollback to ${d.rolledBackFrom}` : "build");
 
 const lines = (indent: string, items: readonly string[]) => items.map((l) => `${indent}${l}`);
 
@@ -64,7 +62,7 @@ export function describeDeployment(d: Deployment, now: Date): string {
   const out = [
     `Deployment ${d.id}`,
     `  status:   ${d.status}${d.status === "live" ? " (serving traffic)" : ""}`,
-    `  kind:     ${isRollback(d) ? "rollback (build skipped: it reuses an earlier deployment's image)" : "build"}`,
+    `  kind:     ${d.rolledBackFrom ? `rollback to ${d.rolledBackFrom} (no build: it reuses that deployment's image)` : "build"}`,
     `  ref:      ${d.ref}`,
     `  url:      ${d.url ?? "-"}`,
     `  by:       ${actorLabel(d.createdBy)}`,

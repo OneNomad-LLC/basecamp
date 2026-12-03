@@ -2,7 +2,7 @@ import { apiErrorSchema } from "@nomad-deploy/schema/errors";
 import { dryRunPlanSchema, fillPath, type DryRunPlan, type RouteBody, type RouteParams, type RouteQuery, type RouteResponse, type StreamEvent } from "@nomad-deploy/schema/routes/define";
 import { routeList, type AnyRoute } from "@nomad-deploy/schema/routes/registry";
 import type { z } from "zod";
-import { NomadApiError, NomadContractError, NomadNetworkError, NomadUnexpectedResponseError } from "./errors.ts";
+import { NomadApiError, NomadContractError, NomadNetworkError, NomadTimeoutError, NomadUnexpectedResponseError } from "./errors.ts";
 import { encodeUpload, type UploadFile } from "./multipart.ts";
 import { parseSse } from "./sse.ts";
 
@@ -19,6 +19,8 @@ export interface ClientOptions {
   userAgent?: string;
   /** Check every response against the route's schema. Default true. Per-call `validate` wins. */
   validate?: boolean;
+  /** Give up on a request that has not been fully answered after this many milliseconds (a `NomadTimeoutError`). Default none. Streams are never timed out. */
+  timeoutMs?: number;
 }
 
 type Empty = Record<never, never>;
@@ -39,26 +41,29 @@ type BaseOptions<R extends AnyRoute> = {
 
 export type { StreamEvent };
 
+/** What a call that is not a stream also takes: how long to wait for the whole answer, overriding the client's `timeoutMs`. */
+type Timed<R extends AnyRoute> = BaseOptions<R> & { timeoutMs?: number };
+
 type Args<O> = Empty extends O ? [options?: O] : [options: O];
 
 /** A read: options in, response out. */
-type Read<R extends AnyRoute> = (...args: Args<BaseOptions<R>>) => Promise<RouteResponse<R>>;
+type Read<R extends AnyRoute> = (...args: Args<Timed<R>>) => Promise<RouteResponse<R>>;
 /** A state-changing route: `dryRun: true` answers with the plan instead and changes nothing. */
 type Write<R extends AnyRoute> = {
-  (options: BaseOptions<R> & { dryRun: true }): Promise<DryRunPlan>;
-  (...args: Args<BaseOptions<R> & { dryRun?: false }>): Promise<RouteResponse<R>>;
-  (options: BaseOptions<R> & { dryRun: boolean }): Promise<DryRunPlan | RouteResponse<R>>;
+  (options: Timed<R> & { dryRun: true }): Promise<DryRunPlan>;
+  (...args: Args<Timed<R> & { dryRun?: false }>): Promise<RouteResponse<R>>;
+  (options: Timed<R> & { dryRun: boolean }): Promise<DryRunPlan | RouteResponse<R>>;
 };
 /** A stream route: iterate for events; ends on the `end` event or when `signal` aborts. */
 type StreamMethod<R extends AnyRoute> = (...args: Args<BaseOptions<R>>) => AsyncIterable<StreamEvent<R>>;
 
 export type Method<R extends AnyRoute> = R["stream"] extends null ? (R["stateChanging"] extends true ? Write<R> : Read<R>) : StreamMethod<R>;
 
-export type CallOptions<R extends AnyRoute> = BaseOptions<R> & { dryRun?: boolean };
+export type CallOptions<R extends AnyRoute> = Timed<R> & { dryRun?: boolean };
 
 export type Client = { [R in AnyRoute as R["operationId"]]: Method<R> };
 
-interface Opts { params?: Record<string, string>; query?: Record<string, unknown>; body?: unknown; dryRun?: boolean; signal?: AbortSignal; validate?: boolean }
+interface Opts { params?: Record<string, string>; query?: Record<string, unknown>; body?: unknown; dryRun?: boolean; signal?: AbortSignal; validate?: boolean; timeoutMs?: number }
 
 const excerpt = (text: string) => (text.length > 200 ? `${text.slice(0, 200)}...` : text).replace(/\s+/g, " ").trim();
 
@@ -114,7 +119,29 @@ export function createClient(options: ClientOptions): Client {
     throw new NomadContractError(route.operationId, r.error.issues.map((i) => `${i.path.join(".") || "(body)"}: ${i.message}`), requestId);
   };
 
+  /** A call that is not a stream, bounded by `timeoutMs` (the call's, else the client's) over the whole answer, body included. */
   const call = async (route: AnyRoute, opts: Opts) => {
+    const ms = opts.timeoutMs ?? options.timeoutMs;
+    if (!ms) return callOnce(route, opts);
+    const ac = new AbortController();
+    let timedOut = false;
+    const outer = opts.signal;
+    const stop = () => ac.abort(outer?.reason);
+    if (outer?.aborted) stop();
+    outer?.addEventListener("abort", stop, { once: true });
+    const timer = setTimeout(() => { timedOut = true; ac.abort(); }, ms);
+    try {
+      return await callOnce(route, { ...opts, signal: ac.signal });
+    } catch (e) {
+      if (timedOut && !outer?.aborted) throw new NomadTimeoutError(new URL(base).origin, ms);
+      throw e;
+    } finally {
+      clearTimeout(timer);
+      outer?.removeEventListener("abort", stop);
+    }
+  };
+
+  const callOnce = async (route: AnyRoute, opts: Opts) => {
     const validate: boolean = opts.validate ?? options.validate ?? true;
     const { res, requestId } = await send(route, opts, "application/json");
     const text = await res.text();

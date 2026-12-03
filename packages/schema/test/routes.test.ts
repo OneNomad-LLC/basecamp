@@ -117,7 +117,7 @@ describe("route shapes", () => {
   it("carries the failure diagnosis on a deployment response", () => {
     const dep = {
       id: newId("dep"), organisationId: newId("org"), appId: newId("app"), environmentId: newId("env"),
-      ref: "upl", image: null, status: "failed", url: null,
+      ref: "upl", image: null, status: "failed", url: null, rolledBackFrom: null,
       steps: [{ name: "build", status: "failed", startedAt: null, finishedAt: null }],
       failure: { step: "build", reason: "npm ci failed", lastLines: ["error"], nextAction: "Fix package-lock.json" },
       createdBy: { type: "user", userId: newId("usr") },

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { autoAddress } from "./address.ts";
+import { autoAddress, bareHost } from "./address.ts";
 
 const base = { appSlug: "web", projectSlug: "tidewater", serverIp: "203.0.113.24" };
 const label = (host: string) => host.split(".")[0] ?? "";
@@ -59,5 +59,19 @@ describe("autoAddress", () => {
     for (const serverIp of ["", "example.com", "1.2.3", "fe80::1%eth0"]) {
       expect(() => autoAddress({ ...base, serverIp })).toThrow(/not an IP address/);
     }
+  });
+
+  it("reads a stored address that still carries a port or brackets (installs made before setup stored the bare host)", () => {
+    expect(bareHost("203.0.113.5:8080")).toBe("203.0.113.5");
+    expect(bareHost("[2001:db8::1]")).toBe("2001:db8::1");
+    expect(bareHost("[2001:db8::1]:8080")).toBe("2001:db8::1");
+    expect(bareHost("2001:db8::1")).toBe("2001:db8::1");
+    expect(bareHost("example.com:3000")).toBe("example.com");
+    expect(autoAddress({ ...base, serverIp: "203.0.113.24:8080" })).toBe(autoAddress(base));
+    expect(autoAddress({ ...base, serverIp: "[2001:db8::1]:443" })).toBe(autoAddress({ ...base, serverIp: "2001:db8::1" }));
+  });
+
+  it("says a domain name is not usable, with the name it was given and without the port", () => {
+    expect(() => autoAddress({ ...base, serverIp: "deploy.example.com:8443" })).toThrow(/"deploy\.example\.com" is not an IP address/);
   });
 });

@@ -4,7 +4,7 @@ import { idPrefixes, newId } from "@nomad-deploy/schema/ids";
 import { routeList } from "@nomad-deploy/schema/routes/registry";
 import { createClient } from "../src/client.ts";
 import {
-  isNomadApiError, isNomadContractError, isNomadNetworkError, isNomadUnexpectedResponseError, NomadApiError,
+  isNomadApiError, isNomadContractError, isNomadNetworkError, isNomadTimeoutError, isNomadUnexpectedResponseError, NomadApiError, type NomadTimeoutError,
 } from "../src/errors.ts";
 import type { UploadSource } from "../src/multipart.ts";
 import { parseSse } from "../src/sse.ts";
@@ -109,6 +109,59 @@ describe("errors", () => {
     expect(isNomadNetworkError(thrown)).toBe(true);
     expect(thrown).not.toBeInstanceOf(TypeError);
     expect((thrown as Error).message).toContain(url);
+  });
+
+  describe("timeouts", () => {
+    const never: Handler = () => {}; // a server that takes the request and never answers
+
+    it("a per-call timeoutMs ends a request nothing answers, with a NomadTimeoutError (a NomadNetworkError) that says so", async () => {
+      const { client } = await setup(never);
+      const started = Date.now();
+      const thrown = await client.health({ timeoutMs: 100 }).catch((e: unknown) => e);
+      expect(Date.now() - started).toBeLessThan(3000);
+      expect(isNomadTimeoutError(thrown)).toBe(true);
+      expect(isNomadNetworkError(thrown)).toBe(true);
+      expect((thrown as Error).message).toMatch(/no answer within \d+ seconds/);
+      expect((thrown as NomadTimeoutError).timeoutMs).toBe(100);
+    });
+
+    it("the client-wide default applies, and a call's own value wins", async () => {
+      const { client, wire } = await setup(never, { timeoutMs: 100 });
+      expect(isNomadTimeoutError(await client.health().catch((e: unknown) => e))).toBe(true);
+      const slow = client.health({ timeoutMs: 700 }).catch((e: unknown) => e);
+      await new Promise((r) => setTimeout(r, 300));
+      expect(wire.seen.length).toBe(2); // still waiting at 300 ms: the default did not cut it short
+      expect(isNomadTimeoutError(await slow)).toBe(true);
+    });
+
+    it("covers a body that stops part-way, and leaves a fast answer alone", async () => {
+      const { client } = await setup((req, res) => {
+        if (req.url.endsWith("/health")) { res.writeHead(200, { "content-type": "application/json" }); res.write('{"status":'); return; }
+        json(res, 200, project());
+      });
+      expect(isNomadTimeoutError(await client.health({ timeoutMs: 150 }).catch((e: unknown) => e))).toBe(true);
+      expect(await client.projectsList({ timeoutMs: 5000 }).catch((e: unknown) => e)).not.toSatisfy(isNomadTimeoutError);
+    });
+
+    it("an abort by the caller is still the caller's abort, not a timeout", async () => {
+      const { client } = await setup(never);
+      const ac = new AbortController();
+      const pending = client.health({ timeoutMs: 5000, signal: ac.signal }).catch((e: unknown) => e);
+      setTimeout(() => ac.abort(), 50);
+      expect(isNomadTimeoutError(await pending)).toBe(false);
+    });
+
+    it("never times out a stream", async () => {
+      const { client } = await setup(async (_req, res) => {
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        await new Promise((r) => setTimeout(r, 400));
+        res.write(`event: end\ndata: ${JSON.stringify({ reason: "finished" })}\n\n`);
+        res.end();
+      }, { timeoutMs: 100 });
+      const events = [];
+      for await (const e of client.deploymentLogStream({ params: { deploymentId: newId(idPrefixes.deployment) } })) events.push(e.event);
+      expect(events).toEqual(["end"]);
+    });
   });
 
   it("fails loudly when the response does not match the contract, and validation can be switched off", async () => {

@@ -1,6 +1,5 @@
 import { brand } from "@nomad-deploy/schema/brand";
 import { defaultTokenScopes, elevatedTokenScopes, type TokenScope } from "@nomad-deploy/schema/entities/token";
-import { adminCommand } from "../../admin/cli.ts";
 import { PASSWORD_MIN_LENGTH } from "../../auth/password.ts";
 
 // The page markup, as strings, because the product name must come from brand and must not be typed here.
@@ -30,16 +29,16 @@ ${o.main}
 </html>
 `;
 
-const field = (o: { id: string; label: string; type: "email" | "password"; autocomplete: string; hint?: string; extra?: string }) => `
+const field = (o: { id: string; label: string; type: "email" | "password" | "text"; autocomplete: string; optional?: boolean; hint?: string; extra?: string }) => `
 <div class="field">
 <label for="${o.id}">${o.label}</label>
 ${o.hint ? `<p class="hint" id="${o.id}-hint">${o.hint}</p>` : ""}
-<input id="${o.id}" name="${o.id}" type="${o.type}" autocomplete="${o.autocomplete}" required aria-describedby="${o.hint ? `${o.id}-hint ` : ""}${o.id}-error"${o.type === "email" ? ' autocapitalize="none" spellcheck="false"' : ""}${o.extra ? ` ${o.extra}` : ""}>
+<input id="${o.id}" name="${o.id}" type="${o.type}" autocomplete="${o.autocomplete}"${o.optional ? "" : " required"} aria-describedby="${o.hint ? `${o.id}-hint ` : ""}${o.id}-error"${o.type === "email" ? ' autocapitalize="none" spellcheck="false"' : ""}${o.extra ? ` ${o.extra}` : ""}>
 <p class="error" id="${o.id}-error" role="alert" hidden></p>
 </div>`;
 
 const formError = `<p class="error" id="form-error" role="alert" hidden></p>`;
-const newLinkCommand = `<code>${adminCommand} setup-link</code>`;
+const newLinkCommand = `<code>${brand.adminCommand} setup-link</code>`;
 
 export const setupPage = () => doc({
   title: "Set up",
@@ -55,6 +54,7 @@ export const setupPage = () => doc({
 <p>On the server, run ${newLinkCommand} to print a new link, then open that link.</p>
 </section>
 <form id="setup-form" novalidate>
+${field({ id: "organisationName", label: "Name of your organisation (optional)", type: "text", autocomplete: "organization", optional: true, extra: 'maxlength="100"' })}
 ${field({ id: "email", label: "Your email", type: "email", autocomplete: "username" })}
 ${field({
     id: "password", label: "Password", type: "password", autocomplete: "new-password",

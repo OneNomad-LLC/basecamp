@@ -15,6 +15,7 @@ import type { Deps } from "../http/deps.ts";
 import { DEFAULT_APPS_NETWORK } from "../http/env.ts";
 import { enqueue, failStaleJobs, registerHandler, type JobInfo } from "../jobs/queue.ts";
 import { appendLog, closeLog, lastLines, readRuntimeLogs, type LogStep, type LogTarget } from "../logs/store.ts";
+import { reasonOf, type Logger } from "../logger.ts";
 import { autoAddress } from "../proxy/address.ts";
 import { getRoute, removeRoute, setRoute, type Route } from "../proxy/caddy.ts";
 import { diagnose, type ContainerFacts, type Diagnosis, type HealthCheckFacts } from "./diagnose.ts";
@@ -70,6 +71,8 @@ export interface DeployContext {
    * (Docker Desktop on Windows or macOS, where container addresses are not reachable from the host).
    */
   reach?: "internal" | "published";
+  /** The server's logger, for clean-up that cannot fail a deployment. Without one those errors are dropped. */
+  log?: Logger;
   /** Image retention after a deployment ends. `false` turns it off (tests that share images between deployments). */
   retention?: RetentionOptions | false;
 }
@@ -95,14 +98,15 @@ export async function routeHostname(db: DbOrTx, d: { appId: string; environmentI
 }
 
 /** `*.job.ts` convention: the default export receives the server deps and registers the handler. It also finishes what a dead process left behind. */
-export default function registerDeployJob(deps: Pick<Deps, "db"> & { config: Pick<Deps["config"], "dataDir" | "caddyAdminUrl" | "appsNetwork"> }): void {
+export default function registerDeployJob(deps: Pick<Deps, "db" | "log"> & { config: Pick<Deps["config"], "dataDir" | "caddyAdminUrl" | "appsNetwork"> }): void {
   const ctx: DeployContext = {
     db: deps.db, dataDir: deps.config.dataDir, caddyAdminUrl: deps.config.caddyAdminUrl,
     appsNetwork: deps.config.appsNetwork ?? DEFAULT_APPS_NETWORK, reach: defaultReach(),
+    ...(deps.log ? { log: deps.log } : {}),
   };
   registerHandler(DEPLOY_JOB_TYPE, (j, signal) => runDeploy(ctx, j, signal));
   // Runs before the worker starts claiming jobs. A failure here must not stop the server; the next start tries again.
-  void recoverInterruptedWork(ctx).catch(() => undefined);
+  void recoverInterruptedWork(ctx).catch((e) => ctx.log?.error({ reason: reasonOf(e) }, "Recovering interrupted deployments at start-up failed; the next start tries again."));
 }
 
 // ---- small pieces --------------------------------------------------------------------------------------------
@@ -148,6 +152,11 @@ function patchStep(steps: DeploymentStep[], name: DeploymentStepName, status: De
     if (status === "running") return { ...s, status, startedAt: at, finishedAt: null };
     return { ...s, status, startedAt: s.startedAt ?? (status === "skipped" ? null : at), finishedAt: at };
   });
+}
+
+/** Old containers are retired after the new version is live, so a failure here changes nothing for the deployment: say so in the log. */
+function warnCleanup(ctx: Pick<DeployContext, "log">, e: unknown, deploymentId?: string): void {
+  ctx.log?.warn({ ...(deploymentId ? { deploymentId } : {}), reason: reasonOf(e) }, "Old containers could not be removed; they are removed after the next deploy of this app or the next server start.");
 }
 
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {
@@ -203,7 +212,8 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
 
   const image = dep.image;
   const settings = settingsOf(dep, theApp);
-  const hostname = await routeHostname(db, dep);
+  let hostname = ""; // set first thing in the try below: a failure to make it must end the deployment, not leave it starting
+  let addressProblem: string | undefined;
   const name = containerName(deploymentId);
   const target: LogTarget = { dataDir: ctx.dataDir, deploymentId };
   const caddy = { adminUrl: ctx.caddyAdminUrl };
@@ -309,7 +319,7 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
     const runtime = (await lastLines(target, RUNTIME_TAIL, "runtime")).map((r) => r.text);
     const own = (await lastLines(target, RUNTIME_TAIL, step)).map((r) => r.text);
     const diagnosis = diagnose({
-      ...(await loadBaseFacts(db, dep, theApp)), step, secrets, container, check,
+      ...(await loadBaseFacts(db, dep, theApp)), step, secrets, container, check, ...(addressProblem ? { addressProblem } : {}),
       lastLines: step !== "switch traffic" && runtime.length > 0 ? runtime : own,
     });
     try {
@@ -343,7 +353,7 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
 
   /** Never fails: retention reports its own problems. */
   const sweep = async (): Promise<void> => {
-    if (ctx.retention !== false) await applyRetention(db, { environmentId: dep.environmentId }, ctx.retention);
+    if (ctx.retention !== false) await applyRetention(db, { environmentId: dep.environmentId }, { log: ctx.log, ...ctx.retention });
   };
 
   /** A newer deployment is live: end this one as superseded (not failed), without ever having served. */
@@ -363,6 +373,12 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
   let superseded: string[];
   try {
     if (signal.aborted) throw new Cancelled();
+    try {
+      hostname = await routeHostname(db, dep);
+    } catch (e) {
+      addressProblem = e instanceof ApiException ? e.error.message : "The app, its project or its server could not be found.";
+      throw e;
+    }
     if (dep.status === "checking" && (await alreadySwitched())) {
       // The process died after the route switch and before the commit: finish the commit, nothing else.
       step = "switch traffic";
@@ -418,7 +434,7 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
   // If the process dies before this, the old container keeps running until the next deploy of this app or the next
   // server start calls retireContainers: both find it by its deployment's status.
   if (!signal.aborted) {
-    await retireContainers(db, { appId: theApp.id, stopTimeoutSeconds: ctx.stopTimeoutSeconds }).catch(() => undefined);
+    await retireContainers(db, { appId: theApp.id, stopTimeoutSeconds: ctx.stopTimeoutSeconds }).catch((e) => warnCleanup(ctx, e, deploymentId));
     // After the old container is gone, so its image can go too once it is out of the kept ten. Cannot fail this deployment.
     await sweep();
   }
@@ -438,7 +454,7 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
  * shortcut: assumes one server process; with several, step 1 would fail another process's running jobs. Upgrade by
  * keying it on the worker id when a second process can exist.
  */
-export async function recoverInterruptedWork(ctx: Pick<DeployContext, "db" | "dataDir" | "stopTimeoutSeconds" | "retention">): Promise<{ failed: string[]; requeued: string[] }> {
+export async function recoverInterruptedWork(ctx: Pick<DeployContext, "db" | "dataDir" | "stopTimeoutSeconds" | "retention" | "log">): Promise<{ failed: string[]; requeued: string[] }> {
   const { db } = ctx;
   await failStaleJobs(db, 0);
   const stuck = await db.select().from(deployment).where(inArray(deployment.status, ["building", "starting", "checking"]));
@@ -467,7 +483,7 @@ export async function recoverInterruptedWork(ctx: Pick<DeployContext, "db" | "da
     await rm(join(ctx.dataDir, "builds", d.id), { recursive: true, force: true });
     failed.push(d.id);
   }
-  await retireContainers(db, { stopTimeoutSeconds: ctx.stopTimeoutSeconds }).catch(() => undefined);
-  if (ctx.retention !== false) await applyRetentionEverywhere(db, ctx.retention);
+  await retireContainers(db, { stopTimeoutSeconds: ctx.stopTimeoutSeconds }).catch((e) => warnCleanup(ctx, e));
+  if (ctx.retention !== false) await applyRetentionEverywhere(db, { log: ctx.log, ...ctx.retention });
   return { failed, requeued };
 }

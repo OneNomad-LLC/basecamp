@@ -1,5 +1,6 @@
 import { brand } from "@nomad-deploy/schema/brand";
 import { usageError } from "./errors.ts";
+import { linkApplies, usableLink } from "./folder-link.ts";
 import type { Context } from "./main.ts";
 import { resolveApp, resolveProject } from "./resolve.ts";
 
@@ -15,8 +16,11 @@ const nd = brand.cliCommand;
 export async function resolveAppOrOnly(ctx: Context, appRef: string | undefined): Promise<{ project: string; app: string }> {
   if (appRef !== undefined) return resolveApp(ctx, appRef);
 
-  // LINK LOOKUP (the one call site): when the folder link written by `nd deploy` (task 1.32) exists, read it here and
-  // return its project and app before falling through. Nothing reads it yet, because the link file is not merged.
+  const link = usableLink(ctx, ctx.cwd);
+  if (link && linkApplies(ctx, link)) {
+    ctx.out.info(`Using app ${link.appSlug}, from the link in this folder. Name one to choose: \`${nd} <command> <app>\`.`);
+    return { project: link.project, app: link.app };
+  }
 
   const project = await resolveProject(ctx);
   const page = await ctx.client().appsList({ params: { project }, query: { limit: 20 }, signal: ctx.signal });

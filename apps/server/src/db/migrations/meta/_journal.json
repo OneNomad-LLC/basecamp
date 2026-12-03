@@ -15,6 +15,13 @@
       "when": 1796276753503,
       "tag": "0001_audit_event_append_only",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796292031100,
+      "tag": "0002_audit_actor_nullable",
+      "breakpoints": true
     }
   ]
 }

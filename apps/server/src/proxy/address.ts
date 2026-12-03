@@ -31,16 +31,37 @@ function ipLabel(ip: string): string {
     // A label cannot start or end with a hyphen, and "0::1" is the same address as "::1".
     return ip.toLowerCase().replace(/^:/, "0:").replace(/:$/, ":0").replaceAll(/[:.]/g, "-");
   }
-  throw new ApiException(
-    apiError(
-      "validation_failed",
-      { serverIp: ip },
-      {
-        message: `"${ip}" is not an IP address, so no automatic address can be made from it.`,
-        hint: "Set the server's public IPv4 or IPv6 address, then try again.",
-      },
-    ),
-  );
+  throw new ServerAddressError(ip);
+}
+
+/**
+ * The server's address cannot make an automatic address: it is a name, not an IP. Phase 1 builds `<app>-<project>.<ip>.sslip.io`.
+ * `<app>-<project>.<domain>` would resolve only if the owner had set a wildcard record, which this version cannot know, so a
+ * domain fails with what to do instead. Phase 2 adds wildcard domains.
+ */
+export class ServerAddressError extends ApiException {
+  constructor(address: string) {
+    super(
+      apiError(
+        "validation_failed",
+        { serverIp: address },
+        {
+          message: `"${address}" is not an IP address, so no automatic address can be made from it.`,
+          hint: "Set the server's public IPv4 or IPv6 address, then try again.",
+        },
+      ),
+    );
+  }
+}
+
+/**
+ * A stored server address without its port or IPv6 brackets. Installs made before setup stored the bare host hold
+ * "203.0.113.5:8080" or "[2001:db8::1]"; this is how those are read, so no migration is needed.
+ */
+export function bareHost(address: string): string {
+  const v = address.trim();
+  const m = /^\[([^\]]+)\](?::\d+)?$/.exec(v) ?? /^([^:]+):\d+$/.exec(v);
+  return m ? m[1]! : v;
 }
 
 export function autoAddress(input: {
@@ -50,5 +71,5 @@ export function autoAddress(input: {
   previewBranch?: string;
 }): string {
   const parts = [input.appSlug, input.projectSlug, ...(input.previewBranch ? [input.previewBranch] : [])];
-  return `${hostLabel(parts)}.${ipLabel(input.serverIp)}.sslip.io`;
+  return `${hostLabel(parts)}.${ipLabel(bareHost(input.serverIp))}.sslip.io`;
 }

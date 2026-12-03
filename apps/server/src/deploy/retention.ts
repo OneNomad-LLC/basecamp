@@ -3,8 +3,8 @@ import type { DeploymentStep } from "@nomad-deploy/schema/entities/deployment";
 import type { Db } from "../db/client.ts";
 import { deployment, environment } from "../db/schema.ts";
 import { listContainers } from "../docker/containers.ts";
-import { DockerError } from "../docker/errors.ts";
 import { removeImage } from "../docker/images.ts";
+import { reasonOf, silentLogger, type Logger } from "../logger.ts";
 
 // Image retention (F10): after a deployment goes live, keep the images of the last ten deployments of that
 // environment that were live at some point, the one live now, and any image an in-progress deployment is about
@@ -30,10 +30,9 @@ export interface RetentionOptions {
   keep?: number;
   /** Test seam; defaults to the Docker module's `removeImage` (never forced). */
   removeImage?: (ref: string) => Promise<void>;
-  /**
-   * Where a retention failure goes. The jobs have no logger, so the default is one JSON line on stderr, which
-   * the server container's log already collects.
-   */
+  /** The server's logger: where a retention failure goes unless `warn` is given. Without either, failures are not written anywhere. */
+  log?: Logger;
+  /** Test seam: receives each retention failure instead of `log`. */
   warn?: (message: string, detail: Record<string, unknown>) => void;
 }
 
@@ -48,9 +47,8 @@ export interface RetentionResult {
   inUse: string[];
 }
 
-const stderrWarn = (message: string, detail: Record<string, unknown>): void => {
-  process.stderr.write(`${JSON.stringify({ level: "warn", time: new Date().toISOString(), component: "retention", msg: message, ...detail })}\n`);
-};
+const warnOf = (o: RetentionOptions): NonNullable<RetentionOptions["warn"]> =>
+  o.warn ?? ((message, detail) => (o.log ?? silentLogger).warn({ component: "retention", ...detail }, message));
 
 type Row = { id: string; status: string; image: string | null; steps: DeploymentStep[]; createdAt: Date; finishedAt: Date | null };
 
@@ -76,7 +74,7 @@ export function planRetention(rows: Row[], keep = KEEP_PREVIOUS_LIVE_DEPLOYMENTS
 
 /** Applies the rules to one environment. Never throws. */
 export async function applyRetention(db: Db, scope: { environmentId: string }, options: RetentionOptions = {}): Promise<RetentionResult> {
-  const warn = options.warn ?? stderrWarn;
+  const warn = warnOf(options);
   const remove = options.removeImage ?? ((ref: string) => removeImage(ref));
   const result: RetentionResult = { removedImages: [], clearedDeployments: [], failures: [], inUse: [] };
   try {
@@ -95,7 +93,7 @@ export async function applyRetention(db: Db, scope: { environmentId: string }, o
         try {
           await remove(image);
         } catch (e) {
-          const reason = e instanceof DockerError ? e.message : "unexpected error";
+          const reason = reasonOf(e);
           result.failures.push({ image, reason });
           warn("An old image could not be removed; it will be tried again after the next deploy or server start.", { image, environmentId: scope.environmentId, reason });
           continue;
@@ -110,7 +108,7 @@ export async function applyRetention(db: Db, scope: { environmentId: string }, o
       }
     });
   } catch (e) {
-    warn("Image retention could not run; the deployments are unaffected.", { environmentId: scope.environmentId, reason: e instanceof DockerError ? e.message : "unexpected error" });
+    warn("Image retention could not run; the deployments are unaffected.", { environmentId: scope.environmentId, reason: reasonOf(e) });
   }
   return result;
 }
@@ -128,7 +126,7 @@ export async function applyRetentionEverywhere(db: Db, options: RetentionOptions
       total.inUse.push(...r.inUse);
     }
   } catch (e) {
-    (options.warn ?? stderrWarn)("Image retention could not list environments; the deployments are unaffected.", { reason: e instanceof DockerError ? e.message : "unexpected error" });
+    warnOf(options)("Image retention could not list environments; the deployments are unaffected.", { reason: reasonOf(e) });
   }
   return total;
 }
