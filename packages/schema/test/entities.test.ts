@@ -117,6 +117,9 @@ describe("actor", () => {
     expect(actorSchema.safeParse({ type: "user", userId: usr }).success).toBe(true);
     expect(actorSchema.safeParse({ type: "token", tokenId: token.id, userId: usr }).success).toBe(true);
     expect(actorSchema.safeParse({ type: "token", tokenId: token.id }).success).toBe(false);
+    // a deleted user or token reads as null, not as a missing key
+    expect(actorSchema.safeParse({ type: "user", userId: null }).success).toBe(true);
+    expect(actorSchema.safeParse({ type: "token", tokenId: null, userId: null }).success).toBe(true);
   });
 });
 

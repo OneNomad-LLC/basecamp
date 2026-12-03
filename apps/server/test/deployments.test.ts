@@ -7,7 +7,7 @@ import { idPrefixes, newId } from "@nomad-deploy/schema/ids";
 import { dryRunPlanSchema } from "@nomad-deploy/schema/routes/define";
 import { routes } from "@nomad-deploy/schema/routes/registry";
 import { diagnose } from "../src/deploy/diagnose.ts";
-import { auditEvent, deployment, job, projectMember } from "../src/db/schema.ts";
+import { auditEvent, deployment, job, projectMember, token, user as userTable } from "../src/db/schema.ts";
 import { appendLog } from "../src/logs/store.ts";
 import { withTestApp, type Credentials } from "./app.ts";
 import { seedDeployable, seedDeployment, seedUploadRow, type Deployable } from "./deploy-seed.ts";
@@ -334,6 +334,28 @@ describe("cancel", () => {
     const limited = await t.tokenFor(owner, { projectIds: [elsewhere.project.id] });
     expect((await cancel(limited, row.id)).statusCode).toBe(403);
     expect((await t.db.select().from(deployment))[0]!.status).toBe("building");
+  });
+});
+
+describe("a creator who no longer exists", () => {
+  it("still returns the deployment, with null ids on createdBy", async () => {
+    const { owner, s } = await setup();
+    const gone = await t.signedIn({ organisationId: owner.organisationId, isOwner: false });
+    const byUser = await seedDeployment(t.db, s, gone.userId, { status: "live", index: 0 });
+    const byToken = await t.tokenFor(gone);
+    const [tok] = await t.db.select().from(token).where(eq(token.userId, gone.userId));
+    const viaToken = await seedDeployment(t.db, s, gone.userId, { status: "superseded", index: 1, actorType: "token", actorTokenId: tok!.id });
+    expect(byToken).toBeTruthy();
+    expect((await get(owner, byUser.id)).json().createdBy).toEqual({ type: "user", userId: gone.userId });
+
+    await t.db.delete(userTable).where(eq(userTable.id, gone.userId));
+    for (const [row, createdBy] of [[byUser, { type: "user", userId: null }], [viaToken, { type: "token", tokenId: null, userId: null }]] as const) {
+      const res = await get(owner, row.id);
+      expect(res.statusCode).toBe(200);
+      valid(res.json());
+      expect(res.json().createdBy).toEqual(createdBy);
+    }
+    expect((await list(owner, s)).statusCode).toBe(200);
   });
 });
 

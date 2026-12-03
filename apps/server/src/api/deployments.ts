@@ -29,9 +29,11 @@ const notFound = () => new ApiException(apiError("not_found"));
 
 /** The deployment row in the API's shape. A `failure` stored before `kind`, `command` and `servingDeploymentId` existed gets their defaults. */
 export function toDeployment(r: DeploymentRow, url: string | null = null): Deployment {
-  const createdBy: Deployment["createdBy"] = r.actorType === "token" && r.actorTokenId
-    ? { type: "token", tokenId: r.actorTokenId as Id<typeof idPrefixes.token>, userId: r.actorUserId as Id<typeof idPrefixes.user> }
-    : { type: "user", userId: r.actorUserId as Id<typeof idPrefixes.user> };
+  // The ids are null once the user or token was deleted (the database sets them null); the row is still returned.
+  const userId = r.actorUserId as Id<typeof idPrefixes.user> | null;
+  const createdBy: Deployment["createdBy"] = r.actorType === "token"
+    ? { type: "token", tokenId: r.actorTokenId as Id<typeof idPrefixes.token> | null, userId }
+    : { type: "user", userId };
   return {
     id: r.id as Deployment["id"], organisationId: r.organisationId as Deployment["organisationId"],
     appId: r.appId as Deployment["appId"], environmentId: r.environmentId as Deployment["environmentId"],
