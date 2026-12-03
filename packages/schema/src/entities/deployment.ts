@@ -97,3 +97,11 @@ export const deploymentSchema = z.object({
   finishedAt: timestamp.nullable(),
 });
 export type Deployment = z.infer<typeof deploymentSchema>;
+
+// What a rollback answers: the deployment now live, and a sentence for the one thing that surprises (the same pattern
+// as an app update's `note`). Only a rollback answers with it; every other route returns a plain deployment.
+export const rolledBackDeploymentSchema = deploymentSchema.extend({
+  /** Set when the app's saved settings differ from the ones the rolled-back version runs with; null otherwise. */
+  note: z.string().nullable(),
+});
+export type RolledBackDeployment = z.infer<typeof rolledBackDeploymentSchema>;

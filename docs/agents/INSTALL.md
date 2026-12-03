@@ -817,7 +817,7 @@ curl -fsS "$APP_URL/"
 hello from sample-app v2
 ```
 
-The rollback starts the old image again, with no build, and switches traffic when its health check passes. It took 1.3 seconds. It does not ask a question, because there is no terminal. It restores the settings the old version ran with; the app's saved settings (here the port, 4000) stay as they are.
+The rollback starts the old image again, with no build, and switches traffic when its health check passes. It took 1.3 seconds. It does not ask a question, because there is no terminal. It restores the settings the old version ran with; the app's saved settings (here the port, 4000) stay as they are, so the next deploy uses them. The rollback's answer says so in its `note` field (printed as "Note:" in text mode) and names each setting that differs; `note` is `null` when nothing differs. Read it, and if the old settings are the right ones, change them with `nd apps set` before you deploy again.
 
 Confirm what is live:
 

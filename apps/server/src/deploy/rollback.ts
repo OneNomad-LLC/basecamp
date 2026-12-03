@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { and, desc, eq } from "drizzle-orm";
 import { brand } from "@nomad-deploy/schema/brand";
 import { deploymentStepNames } from "@nomad-deploy/schema/entities/deployment";
@@ -236,6 +237,26 @@ export async function rollBack(ctx: RollbackContext, req: RollbackRequest): Prom
       : `The rollback was ${end.status} before it went live.`,
     hint: `Look at \`${nd} deployments list\` to see what is live now. Traffic is not on the rolled-back version.`,
   }));
+}
+
+const SCALAR_SETTINGS = ["port", "healthCheckPath", "cpuLimit", "memoryLimitMb"] as const;
+
+/**
+ * A rollback restores a version, not its settings: the old version runs with the settings in its snapshot, while the
+ * app keeps the newer saved ones and the next deploy uses them. That surprises, so the answer says so, and only when
+ * the two differ. Names every differing setting. A setting the snapshot does not hold (an old row) is not compared.
+ */
+export function savedSettingsNote(snapshot: Record<string, unknown> | null, theApp: Pick<AppRow, typeof SCALAR_SETTINGS[number] | "buildSettings">): string | null {
+  const differing: string[] = [];
+  for (const key of SCALAR_SETTINGS) {
+    const was = snapshot?.[key];
+    if (was !== undefined && was !== theApp[key]) differing.push(`${key} ${String(was)} (saved: ${String(theApp[key])})`);
+  }
+  // Build settings are a nested object: named, not printed.
+  const build = snapshot?.["buildSettings"];
+  if (build !== undefined && !isDeepStrictEqual(build, theApp.buildSettings)) differing.push("buildSettings (the saved ones differ)");
+  if (differing.length === 0) return null;
+  return `This version runs with the settings it was deployed with: ${differing.join(", ")}. A rollback restores a version, not its settings, so the next deploy uses the saved ones. If the old settings are the right ones, change them with \`${nd} apps set\` before you deploy again.`;
 }
 
 /** What the route does for `?dryRun=true`: the same rules, nothing written. */
