@@ -25,6 +25,7 @@ export function needsPrompt(ctx: Context, options: { yes: boolean | undefined; w
 export async function confirmByName(ctx: Context, options: { prompt: string; accept: readonly string[] }): Promise<void> {
   ctx.io.stderr.write(`${options.prompt} `);
   const rl = createInterface({ input: ctx.io.stdin, terminal: false });
+  ctx.signal.addEventListener("abort", () => rl.close(), { once: true }); // Ctrl-C ends the question (the shell then exits 130)
   const answer = await new Promise<string>((resolve) => {
     rl.once("line", resolve);
     rl.once("close", () => resolve(""));

@@ -200,7 +200,7 @@ export default function register(program: Command, ctx: Context): void {
         `This waits up to ${minutes} minute${minutes === 1 ? "" : "s"}. Press Ctrl-C to cancel.`,
       ].join("\n"),
     );
-    if (opts.browser && canOpenBrowser(ctx.io.env, process.platform, Boolean(ctx.io.stdout.isTTY))) {
+    if (opts.browser && canOpenBrowser(ctx.io.env, ctx.platform, Boolean(ctx.io.stdout.isTTY))) {
       try {
         const child = await open(started.verificationUrl);
         child.once("error", () => {}); // a missing opener (no xdg-open) must not crash the wait

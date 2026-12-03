@@ -25,7 +25,7 @@ export default function register(program: Command, ctx: Context): void {
     .argument("[app]", "app slug or id; not needed with --deployment")
     .option("--deployment <id>", "read the build and deploy log of this deployment (dep_...), for example the one that failed")
     .option("--follow", "keep reading as lines arrive: a deployment until it ends, the running app until you press Ctrl-C")
-    .option("--since <time>", "only lines from then on: a duration back from now (90s, 10m, 2h, 1d) or a timestamp (2026-01-01T12:00:00Z)")
+    .option("--since <time>", "only lines from then on: a duration back from now (90s, 10m, 2h, 1d) or a timestamp (2026-01-01T12:00:00Z; with no zone it is UTC)")
     .option("--tail <n>", `how many of the most recent lines to start with (1 to 1000; ${DEFAULT_TAIL} when not following)`)
     .option("--raw", "print the lines only, with no time and source in front (text mode)")
     .action(async (appArg: string | undefined, opts: Flags) => {

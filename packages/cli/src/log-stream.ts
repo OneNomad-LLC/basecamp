@@ -36,7 +36,9 @@ export function parseSince(raw: string, now: Date): string {
   const text = raw.trim();
   const back = parseDurationMs(text, "smhd");
   if (back !== null) return new Date(now.getTime() - back).toISOString();
-  const t = Date.parse(text);
+  // A time with no zone (2026-01-01T12:00:00) would be read as local time: say UTC instead, as a date alone already is.
+  const zoned = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(text) ? `${text}Z` : text;
+  const t = Date.parse(zoned);
   if (/^\d{4}-\d{2}-\d{2}/.test(text) && Number.isFinite(t)) return new Date(t).toISOString();
   throw usageError(`--since must be a duration like 10m, 2h or 1d, or a timestamp like 2026-01-01T12:00:00Z, not "${raw}".`, `For example \`${nd} logs --since 10m\`.`);
 }

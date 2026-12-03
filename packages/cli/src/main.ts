@@ -16,7 +16,7 @@ import {
 } from "./errors.ts";
 import { createOutput, type ErrorReport, type Io, type Output } from "./output.ts";
 
-// The shell: global flags, command loading, error printing and exit codes. `run` never calls process.exit;
+// The shell: global flags, command loading, error printing and exit codes. `run` returns the exit code and never calls process.exit, except that a closed output pipe ends the process quietly (see endQuietlyWhenClosed);
 // bin/nd.js passes its return value to the operating system. Everything it touches is injected, so tests run
 // the whole CLI in-process.
 //
@@ -69,6 +69,8 @@ export interface Context {
   readonly out: Output;
   readonly io: Io;
   readonly cliVersion: string;
+  /** The operating system, as the injected one (tests pass their own), not `process.platform`. */
+  readonly platform: NodeJS.Platform;
   /** The folder commands treat as "here". */
   readonly cwd: string;
   /** Aborted when the person presses Ctrl-C. Pass it to SDK calls and streams. */
@@ -326,6 +328,7 @@ export async function run(argv: readonly string[], deps: RunDeps = {}): Promise<
     out,
     io,
     cliVersion,
+    platform: deps.platform ?? process.platform,
     cwd: deps.cwd ?? process.cwd(),
     signal,
     now: io.now,

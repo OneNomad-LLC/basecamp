@@ -241,7 +241,7 @@ export default function register(program: Command, ctx: Context): void {
     const stored = readLink(dir);
     const link = usableLink(ctx, dir, stored);
 
-    const plan = await planPack(dir, { includeSecrets: Boolean(flags.includeSecrets), configDir: dirname(ctx.store.path) });
+    const plan = await planPack(dir, { includeSecrets: Boolean(flags.includeSecrets), configDir: dirname(ctx.store.path), signal: ctx.signal });
     if (ctx.dryRun) return dryRun(ctx, dir, flags, plan, link);
 
     // Ask the server before the long part: a wrong token or app name should not cost a pack and an upload.
@@ -260,7 +260,7 @@ export default function register(program: Command, ctx: Context): void {
     let deployment: Deployment;
     let archiveBytes: number;
     try {
-      ({ sizeBytes: archiveBytes } = await writeArchive(plan, join(work, "source.tar.gz")));
+      ({ sizeBytes: archiveBytes } = await writeArchive(plan, join(work, "source.tar.gz"), ctx.signal));
       ctx.out.info(`Uploading ${size(archiveBytes)} ...`);
       upload = await client.uploadsCreate({
         params: { project, app: app.id },

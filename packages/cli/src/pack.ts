@@ -197,6 +197,8 @@ export interface PlanOptions {
   configDir?: string;
   /** Match ignore patterns case-insensitively. Default: as git's defaults are, yes on Windows and macOS, no elsewhere. */
   ignoreCase?: boolean;
+  /** Ctrl-C: the walk stops (the promise rejects with the signal's reason). */
+  signal?: AbortSignal;
 }
 
 /** The repository root above `root` (the nearest folder with a `.git`), or null when there is none or `root` is itself the root. */
@@ -255,6 +257,7 @@ export async function planPack(root: string, options: PlanOptions = {}): Promise
     const layers = read ? [...inherited, { local: (p: string) => (rel ? p.slice(rel.length + 1) : p), ig: read.ig }] : inherited;
 
     for (const ent of (await readdir(abs, { withFileTypes: true })).sort(byName)) {
+      options.signal?.throwIfAborted();
       const path = rel ? `${rel}/${ent.name}` : ent.name;
       const isDir = ent.isDirectory();
       const kind = isDir ? "directory" : "file";
@@ -347,15 +350,17 @@ export function assertFits(plan: PackPlan): void {
 const archiveTime = new Date("2020-01-01T00:00:00Z");
 
 /** Stream the planned files into a gzipped tar at `dest`. Files are read one at a time; nothing is buffered whole. */
-export async function writeArchive(plan: PackPlan, dest: string): Promise<{ sizeBytes: number }> {
+export async function writeArchive(plan: PackPlan, dest: string, signal?: AbortSignal): Promise<{ sizeBytes: number }> {
   async function* entries() {
     for (const f of plan.files) {
+      signal?.throwIfAborted();
       yield new WriteEntry({ path: f.path, mode: f.executable ? 0o755 : 0o644, mtime: archiveTime, size: f.size }, createReadStream(join(plan.root, f.path)));
     }
   }
   try {
     await create({ file: dest, gzip: true, portable: true }, [entries()]);
   } catch (e) {
+    if (signal?.aborted) throw e; // Ctrl-C, not a pack failure
     throw new CliError({
       code: "operation_failed",
       message: `The folder could not be packed: ${e instanceof Error ? e.message : String(e)}`,

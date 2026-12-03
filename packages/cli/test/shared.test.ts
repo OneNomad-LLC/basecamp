@@ -1,3 +1,6 @@
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { PassThrough } from "node:stream";
 import { describe, expect, it } from "vitest";
 import { redeployCommand } from "@nomad-deploy/schema/brand";
 import { NomadApiError, NomadNetworkError, NomadStreamClosedError, NomadUnexpectedResponseError } from "@nomad-deploy/sdk/errors";
@@ -8,7 +11,9 @@ import { parseDuration } from "../src/commands/deploy.ts";
 import { parseDurationMs } from "../src/duration.ts";
 import { isTransient } from "../src/errors.ts";
 import { parseSince } from "../src/log-stream.ts";
+import { planPack, writeArchive } from "../src/pack.ts";
 import { sleep } from "../src/sleep.ts";
+import { makeTempDir, runCli } from "../src/testing.ts";
 
 // C22: the helpers that used to exist two or three times, now once each.
 
@@ -35,6 +40,32 @@ describe("the duration parser", () => {
     expect(parseExpiry("2w", now)).toBe("2026-01-15T00:00:00.000Z");
     expect(parseExpiry("2027-03-01", now)).toBe("2027-03-01T00:00:00.000Z");
     expect(() => parseExpiry("10s", now)).toThrow(/--expires/);
+  });
+});
+
+describe("nits", () => {
+  it("--since with a time and no zone is UTC, whatever the machine's zone", () => {
+    expect(parseSince("2026-01-01T12:00:00", new Date())).toBe("2026-01-01T12:00:00.000Z");
+    expect(parseSince("2026-01-01T12:00", new Date())).toBe("2026-01-01T12:00:00.000Z");
+    expect(parseSince("2026-01-01T12:00:00+02:00", new Date())).toBe("2026-01-01T10:00:00.000Z");
+    expect(parseSince("2026-01-01", new Date())).toBe("2026-01-01T00:00:00.000Z");
+  });
+
+  it("Ctrl-C stops the pack walk", async () => {
+    const root = makeTempDir("nd-nit-");
+    writeFileSync(join(root, "a.txt"), "a");
+    await expect(planPack(root, { signal: AbortSignal.abort() })).rejects.toBeTruthy();
+    await expect(writeArchive({ root, files: [{ path: "a.txt", size: 1, executable: false }], leftOut: [], skipped: [], totalBytes: 1, ignoreFilesRead: [], problems: [] }, join(root, "x.tar.gz"), AbortSignal.abort())).rejects.toBeTruthy();
+  });
+
+  it("Ctrl-C ends the question 'type yes' and the command exits 130", async () => {
+    const stdin = Object.assign(new PassThrough(), { isTTY: true }); // never answers
+    const r = await runCli(["rollback", "web"], {
+      tty: true, stdin, signal: AbortSignal.timeout(200),
+      client: { rollback: async () => ({ dryRun: true, summary: "Would roll back.", wouldDo: [], warnings: [] }) },
+      env: { ND_SERVER: "http://x.test", ND_TOKEN: "ndt_aaaaaaaaaaaaaaaaaaaaaaaa", ND_PROJECT: "p" },
+    });
+    expect(r.code).toBe(130);
   });
 });
 
