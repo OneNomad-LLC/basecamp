@@ -479,6 +479,26 @@ describe("tokens", () => {
     const json = await s.cli(["tokens", "list", "--json"]);
     expect(json.json<{ error: { code: string; hint: string; detail: unknown } }>().error).toMatchObject({ code: "forbidden", hint: refusal.hint, detail: { needs: "person" } });
   });
+
+  it("tokens:manage: the help names the scope, the commands work with such a token, and a token without it gets missing_scope", async () => {
+    for (const sub of ["create", "list", "revoke"]) {
+      const help = await (await fake({})).cli(["tokens", sub, "--help"]);
+      expect(help.stdout, sub).toContain("tokens:manage");
+    }
+    const live = tokenOf({ name: "ci" });
+    const s = await fake({
+      "POST /v1/tokens": () => [201, { ...created, secret: SECRET }],
+      "GET /v1/tokens": () => page([{ ...live, owner: { id: live.userId, email: "ann@example.com" } }]),
+      [`DELETE /v1/tokens/${live.id}`]: () => [200, { ...live, revokedAt: stamp }],
+    });
+    for (const argv of [["tokens", "create", "--name", "agent", "--scope", "deploy"], ["tokens", "list"], ["tokens", "revoke", live.id]]) {
+      expect((await s.cli(argv)).code, argv.join(" ")).toBe(0);
+    }
+    const lacking = apiError("missing_scope", { scope: "tokens:manage" });
+    const refused = await (await fake({ "GET /v1/tokens": () => [403, lacking] })).cli(["tokens", "list", "--json"]);
+    expect(refused.code).toBe(4);
+    expect(refused.json<{ error: { code: string; detail: unknown } }>().error).toMatchObject({ code: "missing_scope", detail: { scope: "tokens:manage" } });
+  });
 });
 
 describe("the commands the failure diagnosis prints", () => {

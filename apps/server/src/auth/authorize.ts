@@ -92,6 +92,8 @@ export const routeRoles: Record<OperationId, NeededRole | null> = {
 // through to deleting, domains or secret values.
 const scopeRoleFloor: Partial<Record<TokenScope, NeededRole>> = { delete: "admin", domains: "admin", "secrets:read": "admin" };
 
+const ownTokenRoutes = new Set<OperationId>(["tokensCreate", "tokensList", "tokensRevoke"]);
+
 export type Denial =
   | { code: "auth_required" }
   | { code: "not_found" }
@@ -139,7 +141,8 @@ export function decide(principal: Principal | null, route: RouteAction, target: 
   if (principal.projectIds !== null) {
     // A project-limited token cannot act organisation-wide (it could create a project outside its list).
     if (target.projectId === null) {
-      if (access.kind === "scope") return deny({ code: "forbidden", needs: "unlimited_token" });
+      // The token routes only touch the token's own user, and tokensCreate caps a new token to the creator's projects.
+      if (access.kind === "scope" && !ownTokenRoutes.has(route.operationId)) return deny({ code: "forbidden", needs: "unlimited_token" });
     } else if (!principal.projectIds.includes(target.projectId)) {
       return deny({ code: "forbidden", needs: "project" });
     }

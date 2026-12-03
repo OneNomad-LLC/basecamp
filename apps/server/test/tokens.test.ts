@@ -269,10 +269,10 @@ describe("tokensRevoke", () => {
   });
 });
 
-describe("session-only", () => {
+describe("a token without tokens:manage", () => {
   beforeEach(() => t.reset());
 
-  it("refuses a bearer token on all three, pointing to the dashboard and the server command", async () => {
+  it("is refused on all three, naming the scope it lacks", async () => {
     const owner = await t.signedInOwner();
     const made = await t.tokenFor(owner, { scopes: ["deploy"] });
     const target = tokenCreatedSchema.parse((await create(owner, {})).json());
@@ -286,9 +286,7 @@ describe("session-only", () => {
     for (const res of results) {
       expect(res.statusCode).toBe(403);
       const e = res.json();
-      expect(e).toMatchObject({ code: "forbidden", detail: { needs: "person" } });
-      expect(e.hint).toContain("dashboard");
-      expect(e.hint).toContain(brand.adminCommand);
+      expect(e).toMatchObject({ code: "missing_scope", detail: { scope: "tokens:manage" } });
     }
     expect(await counts()).toEqual(before);
   });

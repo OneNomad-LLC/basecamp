@@ -76,8 +76,8 @@ describe("tokensRevokeCurrent", () => {
   });
 });
 
-describe("the token-management routes are still for people, and say so", () => {
-  it("refuses a token on create, list and revoke with the 'needs a person' hint, not 'ask a project admin'", async () => {
+describe("the token-management routes need the tokens:manage scope from a token, and say so", () => {
+  it("refuses a token without the scope on create, list and revoke, naming the scope", async () => {
     const owner = await t.signedInOwner();
     const tok = await t.tokenFor(owner);
     const other = await t.tokenFor(owner, { name: "other" });
@@ -89,9 +89,8 @@ describe("the token-management routes are still for people, and say so", () => {
     for (const res of replies) {
       expect(res.statusCode).toBe(403);
       const e = res.json();
-      expect(e.detail).toMatchObject({ reason: "person_only", needs: "person" });
-      expect(e.hint).toContain("signed in to the dashboard");
-      expect(e.hint).not.toContain("project admin");
+      expect(e.code).toBe("missing_scope");
+      expect(e.detail).toMatchObject({ scope: "tokens:manage" });
     }
   });
 });
