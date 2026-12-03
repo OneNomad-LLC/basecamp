@@ -42,6 +42,8 @@ const alwaysLeftOut: ReadonlyMap<string, string> = new Map([
   [".git", "built in: .git is never uploaded"],
   ["node_modules", "built in: node_modules is never uploaded (the server installs dependencies)"],
   [toolFolder, `built in: ${toolFolder} is this tool's own folder`],
+  // shortcut: the folder's name before the rename to Nomad Basecamp, still left out; drop it once old links are gone.
+  [".nd", "built in: .nd is this tool's folder under its old name"],
 ]);
 const envExamples = new Set([".env.example", ".env.sample", ".env.template", ".env.dist"]);
 export const secretsFlag = "--include-secrets";

@@ -95,12 +95,12 @@ describe("what is sent", () => {
 describe("what is always left out", () => {
   it("leaves out .git, node_modules and the tool's own folder at any depth, each with its rule", async () => {
     const root = folder({
-      "keep.txt": "k", ".git/config": "c", "node_modules/x/index.js": "i", ".camp/link.json": "{}",
+      "keep.txt": "k", ".git/config": "c", "node_modules/x/index.js": "i", ".camp/link.json": "{}", ".nd/link.json": "{}",
       "pkg/node_modules/y.js": "y", "pkg/.git": "gitdir: elsewhere", "pkg/ok.js": "ok", "pkg/.camp/link.json": "{}",
     });
     const plan = await planPack(root);
     expect(paths(plan)).toEqual(["keep.txt", "pkg/ok.js"]);
-    expect(Object.keys(leftOut(plan)).sort()).toEqual([".camp", ".git", "node_modules", "pkg/.camp", "pkg/.git", "pkg/node_modules"]);
+    expect(Object.keys(leftOut(plan)).sort()).toEqual([".camp", ".git", ".nd", "node_modules", "pkg/.camp", "pkg/.git", "pkg/node_modules"]);
     expect(leftOut(plan)[".git"]).toMatch(/built in/);
   });
 
