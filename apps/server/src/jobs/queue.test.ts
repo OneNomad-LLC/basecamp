@@ -38,12 +38,12 @@ async function until(fn: () => boolean | Promise<boolean>, ms = 20_000) {
 
 function startWorker(
   workerId: string,
-  opts: { db?: Db; concurrency?: number; groupLimits?: Record<string, number>; staleAfterMs?: number; log?: Logger } = {},
+  opts: { db?: Db; concurrency?: number; groupLimits?: Record<string, number>; staleAfterMs?: number; log?: Logger; housekeeping?: () => Promise<void>; reapIntervalMs?: number } = {},
 ) {
   const ctl = new AbortController();
   const done = runWorker({
     db: opts.db ?? t.db, workerId, pollIntervalMs: 20, concurrency: opts.concurrency ?? 4,
-    groupLimits: opts.groupLimits ?? {}, signal: ctl.signal, staleAfterMs: opts.staleAfterMs, log: opts.log,
+    groupLimits: opts.groupLimits ?? {}, signal: ctl.signal, staleAfterMs: opts.staleAfterMs, log: opts.log, housekeeping: opts.housekeeping, reapIntervalMs: opts.reapIntervalMs,
   });
   const stop = async () => { ctl.abort(); await done; };
   stops.push(stop);
@@ -199,6 +199,17 @@ describe("job queue", () => {
     const later = await add("slow");
     await sleep(100);
     expect((await row(later)).status).toBe("queued");
+  });
+
+  // A4: upkeep rides the reap tick, and a failing one is logged, not fatal.
+  it("runs housekeeping on the reap tick, and survives it failing", async () => {
+    let calls = 0;
+    const errors: string[] = [];
+    const log: Logger = { warn: () => undefined, error: (_o, msg) => { errors.push(msg); } };
+    const w = startWorker("upkeep", { reapIntervalMs: 30, log, housekeeping: async () => { calls++; if (calls === 2) throw new Error("upkeep broke"); } });
+    await until(() => calls >= 4);
+    expect(errors).toEqual(["Routine upkeep failed; the next tick tries again."]);
+    await w.stop();
   });
 
   // A2: a database error that comes and goes must not take the server down.

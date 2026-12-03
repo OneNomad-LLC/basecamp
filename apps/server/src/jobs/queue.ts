@@ -180,6 +180,8 @@ export interface WorkerOptions {
   reapIntervalMs?: number;
   /** Where the worker reports what it could not do. Without one it stays silent. */
   log?: Logger;
+  /** Run on every reap tick (about once a minute), for upkeep that belongs to no request. A failure is logged and does not stop the worker. */
+  housekeeping?: () => Promise<void>;
   /** The longest wait after consecutive database failures. Default 30 s. */
   maxBackoffMs?: number;
 }
@@ -196,7 +198,9 @@ export async function runWorker(o: WorkerOptions): Promise<void> {
 
   const log = o.log ?? silentLogger;
   const reap = () => failStaleJobs(o.db, o.staleAfterMs ?? DEFAULT_STALE_AFTER_MS)
-    .catch((e: unknown) => { logError(log, e, "Could not check for jobs whose worker went away; the next check tries again."); return 0; });
+    .catch((e: unknown) => { logError(log, e, "Could not check for jobs whose worker went away; the next check tries again."); return 0; })
+    .then(() => o.housekeeping?.())
+    .catch((e: unknown) => logError(log, e, "Routine upkeep failed; the next tick tries again."));
   await reap();
   let lastReap = Date.now();
   let failures = 0;

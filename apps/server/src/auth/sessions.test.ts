@@ -51,6 +51,17 @@ describe("sessions", () => {
     expect(Date.now() - (await rowFor(id)).lastUsedAt!.getTime()).toBeLessThan(10_000);
   });
 
+  // A4: like a token's last-used, a request inside the last minute does not write.
+  it("does not rewrite last-used when it is under a minute old", async () => {
+    const { input } = await setup();
+    const { token, id } = await createSession(t.db, input);
+    const recent = ago(10_000);
+    await t.db.update(session).set({ lastUsedAt: recent }).where(eq(session.id, id));
+    const s = await getSession(t.db, token);
+    expect(s).not.toBeNull();
+    expect((await rowFor(id)).lastUsedAt!.getTime()).toBe(recent.getTime());
+  });
+
   it("rejects past the absolute expiry even if recently used", async () => {
     const { input } = await setup();
     const { token, id } = await createSession(t.db, input);

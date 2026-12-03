@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { fileURLToPath } from "node:url";
+import { pruneAuthRows } from "./auth/prune.ts";
 import { closeDb, createDb, migrateDb } from "./db/client.ts";
 import { loadOrCreateKey } from "./crypto.ts";
 import { pruneDanglingLayers } from "./docker/images.ts";
@@ -56,6 +57,7 @@ async function main() {
   const stopWorker = new AbortController();
   const worker = runWorker({
     db, workerId: `${hostname()}-${process.pid}`, pollIntervalMs: 1000, concurrency: 4, groupLimits: { build: 2 }, signal: stopWorker.signal, log: app.log,
+    housekeeping: async () => { await pruneAuthRows(db, deps.clock()); },
   });
 
   let stopping = false;
