@@ -75,8 +75,9 @@ beforeAll(async () => {
   resetHandlers();
   t.deps.config.caddyAdminUrl = adminUrl;
   t.deps.config.appsNetwork = net;
+  t.deps.config.caddyHttpUrl = `http://127.0.0.1:${httpPort}`; // the switch sends a request through Caddy before it commits
   registerBuildJob(t.deps);
-  registerDeployJob(t.deps);
+  await registerDeployJob(t.deps);
   worker = runWorker({ db: t.db as never, workerId: `e2e-${sfx}`, pollIntervalMs: 200, concurrency: 4, groupLimits: { build: 2 }, signal: stopWorker.signal });
 
   owner = await t.signedInOwner();

@@ -1,3 +1,5 @@
+import { request } from "node:http";
+import { sleep } from "../sleep.ts";
 import type { HealthCheckResult } from "./diagnose.ts";
 
 // Defaults, and why:
@@ -11,6 +13,8 @@ export const HEALTH_STARTUP_MS = 60_000;
 export interface HealthOptions {
   /** The full URL to request, e.g. `http://172.18.0.5:3000/`. */
   url: string;
+  /** Send this Host header (a request through the proxy, which routes on it). */
+  host?: string;
   intervalMs?: number;
   requestTimeoutMs?: number;
   /** How long to keep trying before giving up. */
@@ -32,8 +36,23 @@ export interface HealthOutcome {
 /** Any answer in 200 to 399 is healthy. A redirect counts: the app is up and routing. */
 export const isHealthyStatus = (status: number): boolean => status >= 200 && status < 400;
 
-async function tryOnce(url: string, timeoutMs: number, signal: AbortSignal | undefined): Promise<HealthCheckResult> {
+// fetch cannot set the Host header, and the proxy routes on it.
+function requestWithHost(url: string, host: string, timeoutMs: number, signal: AbortSignal | undefined): Promise<{ status: number }> {
+  return new Promise((resolve, reject) => {
+    const u = new URL(url);
+    const req = request({ host: u.hostname, port: u.port || 80, path: `${u.pathname}${u.search}`, headers: { host, connection: "close" }, agent: false, signal }, (res) => {
+      res.resume();
+      resolve({ status: res.statusCode ?? 0 });
+    });
+    req.setTimeout(timeoutMs, () => req.destroy(Object.assign(new Error("timeout"), { name: "TimeoutError" })));
+    req.on("error", reject);
+    req.end();
+  });
+}
+
+async function tryOnce(url: string, timeoutMs: number, signal: AbortSignal | undefined, host?: string): Promise<HealthCheckResult> {
   try {
+    if (host) return await requestWithHost(url, host, timeoutMs, signal);
     const res = await fetch(url, {
       redirect: "manual",
       headers: { connection: "close" },
@@ -48,13 +67,6 @@ async function tryOnce(url: string, timeoutMs: number, signal: AbortSignal | und
     return name === "TimeoutError" || name === "AbortError" ? "timeout" : "refused";
   }
 }
-
-const sleep = (ms: number, signal?: AbortSignal) =>
-  new Promise<void>((resolve) => {
-    const timer = setTimeout(done, ms);
-    function done() { clearTimeout(timer); signal?.removeEventListener("abort", done); resolve(); }
-    signal?.addEventListener("abort", done, { once: true });
-  });
 
 /**
  * Ask the app's health URL until it answers 2xx or 3xx, the start-up allowance runs out, the container
@@ -71,7 +83,7 @@ export async function waitUntilHealthy(o: HealthOptions): Promise<HealthOutcome>
   for (;;) {
     if (o.signal?.aborted) return outcome("aborted");
     if (await o.hasExited?.()) return outcome("exited");
-    saw = await tryOnce(o.url, timeout, o.signal);
+    saw = await tryOnce(o.url, timeout, o.signal, o.host);
     if (o.signal?.aborted) return outcome("aborted");
     if (typeof saw === "object" && isHealthyStatus(saw.status)) return outcome("healthy");
     if (Date.now() - began + interval > allowance) return outcome("gave_up");

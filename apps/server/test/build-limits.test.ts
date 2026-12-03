@@ -129,11 +129,11 @@ describe("the build time limit", () => {
     expect(existsSync(join(t.deps.config.dataDir, "builds", id))).toBe(false);
     expect((await t.db.select().from(app))[0]!.id).toBe(s.app.id);
 
-    // The log ends with the reason, and a follower is not left hanging: the stream ends with `failed` for a failed
-    // build whose log nobody closed (the build job never closes it).
+    // The log ends with the reason and is closed by the build job itself (B7), so a follower is not left hanging:
+    // the stream ends with `failed`.
     const logs = await readLogs({ dataDir: t.deps.config.dataDir, deploymentId: id });
     expect(logs.at(-1)).toMatchObject({ stream: "system", text: r.failure!.reason });
-    expect(existsSync(join(t.deps.config.dataDir, "logs", `${id}.closed`))).toBe(false);
+    expect(existsSync(join(t.deps.config.dataDir, "logs", `${id}.closed`))).toBe(true);
     const base = await t.listen();
     const token = await t.tokenFor(owner, { scopes: ["logs:read"] });
     const res = await fetch(`${base}/v1/deployments/${id}/logs/stream`, { headers: token.headers });

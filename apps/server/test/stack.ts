@@ -46,6 +46,10 @@ export function newStack(root: string, onHost: boolean): Stack {
   const overrides = {
     ND_INSTALL_NAME: id, ND_INSTALL_DIR: `${hostDir}/opt`, ND_INSTALL_HTTP_PORT: String(httpPort), ND_INSTALL_HTTPS_PORT: String(httpPort + 1),
     ND_INSTALL_ADMIN_NET: adminNet,
+    // The installed server clears unused image layers on the whole daemon when it starts; where the daemon is shared with
+    // other test runs that breaks their builds (B19). The compose file passes this to the server (install/compose.yml:
+    // `ND_PRUNE_IMAGE_LAYERS: ${ND_PRUNE_IMAGE_LAYERS:-true}`); a server whose compose file lacks the line ignores it.
+    ND_PRUNE_IMAGE_LAYERS: "false",
     // On a CI runner nd-admin goes under the stack's own directory, so it is removed with it; in the installer container it goes to /usr/local/bin there.
     ...(onHost ? { ND_INSTALL_BIN: `${hostDir}/bin` } : {}),
   };

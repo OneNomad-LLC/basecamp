@@ -260,8 +260,8 @@ describe("install.sh, settings it saves in the env file", () => {
 });
 
 /** The compose file as Docker reads it, with the values the installer's env file would give. */
-function composeConfig(): { services: Record<string, Record<string, unknown>> } {
-  const env = { ...process.env, ND_NAME: "nomad", ND_IMAGE: "example/x:1", ND_POSTGRES_PASSWORD: "pw", ND_PUBLIC_BASE_URL: "http://203.0.113.7", ND_DATA_DIR: "/var/lib/nomad", ND_ADMIN_NET: "10.255.77" };
+function composeConfig(base: NodeJS.ProcessEnv = process.env): { services: Record<string, Record<string, unknown>> } {
+  const env = { ...base, ND_NAME: "nomad", ND_IMAGE: "example/x:1", ND_POSTGRES_PASSWORD: "pw", ND_PUBLIC_BASE_URL: "http://203.0.113.7", ND_DATA_DIR: "/var/lib/nomad", ND_ADMIN_NET: "10.255.77" };
   const r = spawnSync("docker", ["compose", "-f", join(installDir, "compose.yml"), "config", "--format", "json"], { encoding: "utf8", env });
   if (r.status !== 0) throw new Error(`docker compose config failed: ${r.stderr}`);
   return JSON.parse(r.stdout) as { services: Record<string, Record<string, unknown>> };
@@ -273,6 +273,13 @@ describe("install/compose.yml", () => {
     for (const name of ["postgres", "server", "caddy"]) {
       expect(services[name]!.logging, name).toEqual({ driver: "json-file", options: { "max-size": "10m", "max-file": "3" } });
     }
+  });
+
+  it("passes ND_PRUNE_IMAGE_LAYERS to the server, true unless the env file says otherwise (B19)", () => {
+    const prune = (value: string | undefined) =>
+      (composeConfig({ ...process.env, ND_PRUNE_IMAGE_LAYERS: value }).services.server!.environment as Record<string, string>).ND_PRUNE_IMAGE_LAYERS;
+    expect(prune(undefined)).toBe("true"); // spawnSync leaves out an undefined variable
+    expect(prune("false")).toBe("false");
   });
 });
 
@@ -407,6 +414,12 @@ describe("install.sh, values that go into the env file", () => {
     const image = run("ubuntu:24.04", ["--dry-run", "--json", "--image", "'ex ample:1'", "--public-url", "http://203.0.113.7"]);
     expect(image.code).toBe(2);
     expect((image.json.error as { message: string }).message).toContain("image name");
+  });
+
+  it("refuses an ND_PRUNE_IMAGE_LAYERS the server would not start with, with exit 2 (B19)", () => {
+    const r = run("ubuntu:24.04", common, { env: { ND_PRUNE_IMAGE_LAYERS: "off" } });
+    expect(r.code).toBe(2);
+    expect((r.json.error as { message: string }).message).toContain("ND_PRUNE_IMAGE_LAYERS must be true or false");
   });
 });
 

@@ -394,7 +394,7 @@ Always pass `--public-url`. The installer can guess the address from the server'
 What is supported today:
 
 - `http://` followed by the server's public IPv4 address. No port. No domain name. Example: `http://203.0.113.9`. This works, end to end. The installer's guess takes this form too.
-- Apps get addresses like `http://sample-app-sample.203-0-113-9.sslip.io`, which a public service (sslip.io) resolves to the server's IP address. (Looking up such a name is a DNS question to that public service: it learns the name, and nothing about the server is reported to it.) The machine that fetches an app needs to resolve `*.sslip.io`.
+- Apps get addresses of the form `http://<app>-<project>[-<hash>].<ip with dashes>.sslip.io`, which a public service (sslip.io) resolves to the server's IP address. The `-<hash>` part, 8 hex characters of a hash of the two slugs, appears when the app's slug or the project's slug contains a dash (as `sample-app` does), so two different apps never get the same address. Never build an address yourself: read it from the deploy's output (section 7). (Looking up such a name is a DNS question to that public service: it learns the name, and nothing about the server is reported to it.) The machine that fetches an app needs to resolve `*.sslip.io`.
 
 What does not work yet, and what happens:
 
@@ -773,10 +773,10 @@ echo "$APP_URL"
 ```
 
 ```text
-http://sample-app-sample.203-0-113-9.sslip.io
+http://sample-app-sample-b9f7a281.203-0-113-9.sslip.io
 ```
 
-(In the capture the server's address was `172.21.0.3`, so the host read `sample-app-sample.172-21-0-3.sslip.io`. The form is `<app>-<project>.<ip with dashes>.sslip.io`.) The deploy also saved `.nd/link.json` in the folder, so later `nd deploy` commands from this folder need no `--app`. It holds ids only.
+The form is `<app>-<project>[-<hash>].<ip with dashes>.sslip.io` (section 3); `sample-app` holds a dash, so the hash follows the names. Use the address the deploy printed, as above: never type one in or build it from the names. The deploy also saved `.nd/link.json` in the folder, so later `nd deploy` commands from this folder need no `--app`. It holds ids only.
 
 Fetch it:
 
@@ -843,7 +843,7 @@ How to read it:
 | Field | Meaning |
 |---|---|
 | `failure.step` | which of the four steps failed: `build`, `start container`, `health check` or `switch traffic` |
-| `failure.kind` | a short name for the cause: `wrong_port`, `localhost_only`, `health_path_not_found`, `out_of_memory` (the running app), `build_out_of_memory` (the build), `build_timeout` (the build ran too long), `missing_module`, `lockfile_missing`, `compile_error`, `unrecognised`, and others. Branch on this, not on the reason text |
+| `failure.kind` | a short name for the cause: `wrong_port`, `localhost_only`, `health_path_not_found`, `out_of_memory` (the running app), `build_out_of_memory` (the build), `build_timeout` (the build ran too long), `address_conflict` and `route_not_serving` (the switch; section 9), `missing_module`, `lockfile_missing`, `compile_error`, `unrecognised`, and others. Branch on this, not on the reason text |
 | `failure.reason` | the cause in plain words, and whether production is affected |
 | `failure.lastLines` | the end of the log, with secrets masked |
 | `failure.nextAction` | what to do, in a sentence |
@@ -902,7 +902,7 @@ nd deployments list sample-app --project sample
 
 ```text
 ID                              STATUS          KIND      AGE  BY                                    REF                             URL
-dep_8vrqgzzjp34besvvny0ntfht18  live (serving)  rollback  3s   token tok_0q6bfv3vwcpayz2y7hgghv0jg5  upl_4bgk4yej3wv87peq75gt6sr85z  http://sample-app-sample.172-21-0-3.sslip.io
+dep_8vrqgzzjp34besvvny0ntfht18  live (serving)  rollback  3s   token tok_0q6bfv3vwcpayz2y7hgghv0jg5  upl_4bgk4yej3wv87peq75gt6sr85z  http://sample-app-sample-b9f7a281.172-21-0-3.sslip.io
 dep_nhbwzzxcpc57j42kk46dhsqj3b  superseded      build     33s  token tok_0q6bfv3vwcpayz2y7hgghv0jg5  upl_2xfx654y5j7mh59rm74gxh6at1  -
 dep_012622v8f0rwtd9ge8tzeg7hcz  failed          build     2m   token tok_0q6bfv3vwcpayz2y7hgghv0jg5  upl_fe9ksfmxcfszj1n9sccwpc57kz  -
 dep_cyzgb2bmkvy0y22v002vb7010s  superseded      build     2m   token tok_0q6bfv3vwcpayz2y7hgghv0jg5  upl_4bgk4yej3wv87peq75gt6sr85z  -
@@ -981,6 +981,9 @@ Run the command, read the exit code, find the row. Where a row says "stop", chan
 | `failure.kind` is `build_out_of_memory`, or the build log ends with a killed process | The build went over its own memory limit. A build has its own limit, 1,024 MB unless the app sets another, and the app's `--memory` does not change it | run `failure.command`: it raises the build limit and deploys again (`nd apps set <app> --build-memory 2048 && nd deploy --prod`). The server needs that memory free while it builds: on a 2 GB server a 1,024 MB build leaves little for running apps, so ask the person before going past 1,024 MB |
 | `failure.kind` is `build_timeout` | The build ran past its time limit (30 minutes unless the app sets another) and the server stopped it. Usually the build is short of memory and is thrashing instead of failing, or it is waiting for input or the network | read the end of the log with `failure.command` (`nd logs <app> --deployment <id>`). If it stops in the middle of a compile or bundle step, raise the build memory limit as in the row above. If it stops at an install or download, or at a prompt, fix that in the build. If the build is only slow, allow more time with `nd apps set <app> --build-timeout 60` and deploy again |
 | `failure.kind` is `out_of_memory` | The running app was killed for using more than its memory limit (`nd apps set <app> --memory <mb>`, default 512) | run `failure.command`. This is not the build: a build has its own limit |
+| `failure.kind` is `address_conflict` | The address this app would get is already served by a different app on this server. Nothing was changed: the other app keeps its traffic | stop and tell the person both apps' names. The fix is to rename this app or its project (the address is built from both), which is theirs to decide |
+| `failure.kind` is `route_not_serving` | The new version passed its health check, but a request sent through the proxy (Caddy) did not reach it. The route was put back and the old version still serves | check that Caddy runs and shares the apps network with the server: `sudo docker network inspect nomad-apps --format '{{range .Containers}}{{.Name}} {{end}}'` lists `nomad-caddy` and `nomad-server`. Then run `failure.command` once. If it fails the same way again, stop and tell the person |
+| `nd logs --deployment <id>` exits 5 with `log_removed` | The server keeps the logs of recent deployments only; retention removed this old one's log to save disk | nothing to fix. The deployment, its status and its failure are still there: `nd deployments get <id>` |
 | The server itself runs out of memory while building, even within the limits above | A 2 GB server has little room for a build | ask the person before changing the server. If they agree, add swap. UNVERIFIED: `sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile` |
 | `nd` stack trace with `EPIPE` | You piped `nd --help` into `head` | harmless; write to a file instead |
 | Setup page shows "Not secure" | The page is plain http today | expected until phase 2. Tell the person (section 5) |
@@ -1020,6 +1023,8 @@ An accepted risk, decided for this first version: the apps you deploy run on the
 - An app can reach the server's own listening ports through the Docker gateway address, and the platform server's API port by name. The API still needs a session or a token. Postgres and Caddy's admin port are not reachable from an app (checked by the repository's install test).
 - The accepted reason: in this version everyone who can deploy is trusted (the owner, and the tokens the owner made), so an app is code you chose to run. No firewall rule is added, because it is more machinery than this version should carry. Do not deploy code from someone the person does not trust. A hosted version would need this closed first.
 - The server expects Docker to itself: when it starts it removes unused image layers on this Docker, which would also touch layers other software on the same Docker keeps. Do not install it on a Docker that other software shares.
+- If the person decides it must share Docker anyway, run the installer with `ND_PRUNE_IMAGE_LAYERS=false` in its environment (`sudo env ND_PRUNE_IMAGE_LAYERS=false sh "$CHECKOUT/install/install.sh" ...`): the server then clears no layers at start, and later runs keep that setting unless they give the variable again.
+- Builds. Anyone who can deploy to this server can run code on it while it builds. The automatic builder runs in a container with no privilege, Docker socket or host files, and with memory, CPU, time and process limits. It shares Docker's default network because a build must reach package registries; from there a build step can also reach the cloud provider's metadata address and the ports the host itself listens on. Builds that use a Dockerfile run inside the Docker daemon: they have memory, CPU and time limits, but no process limit and no separation from the host's network. Phase 1 accepts this because everyone who can deploy is trusted. Revisit before the server is offered to people you do not trust.
 
 ## 11. Leaving it tidy
 

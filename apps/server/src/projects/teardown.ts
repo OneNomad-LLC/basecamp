@@ -1,25 +1,35 @@
-import { eq } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { ApiException, apiError } from "@nomad-deploy/schema/errors";
 import { deleteAppUploads } from "../build/upload.ts";
 import type { Db } from "../db/client.ts";
-import { deployment } from "../db/schema.ts";
+import { deployment, environment, job } from "../db/schema.ts";
 import { listContainers, removeContainer } from "../docker/containers.ts";
 import { DockerError } from "../docker/errors.ts";
 import { listImages, removeImage } from "../docker/images.ts";
 import { buildCacheVolume, removeVolume } from "../docker/volumes.ts";
+import { IN_PROGRESS } from "../deploy/statuses.ts";
+import { cancelJob } from "../jobs/queue.ts";
+import { sleep } from "../sleep.ts";
 import { deleteLogs } from "../logs/store.ts";
 import { listRoutes, removeRoute } from "../proxy/caddy.ts";
 
 // Removes everything an app has outside the database. The caller deletes the rows afterwards, in a transaction.
 //
+// Step 0 comes first: a build or deploy of the app may be in flight. Its deployment is marked cancelled under the
+// environment's row lock (the route switch takes the same lock and re-reads the status, so a switch either finished
+// before this or sees the cancel), its jobs are cancelled, and teardown waits for them to end. Their own clean-up
+// removes the container and image they made, so nothing is created after the steps below have looked.
+//
 // Order, and why: the rows go LAST, so a failure at any step leaves the app in the database and the delete can
 // simply be called again. Every step treats "already gone" as success, so a retry skips what was done.
+//   0. in-flight work  cancel the app's builds and deploys and wait until they have stopped
 //   1. proxy routes   stop sending visitors to containers we are about to remove
 //   2. containers     force-removed, found by our owner label
 //   3. images         by owner label (nothing left uses them once the containers are gone)
 //   4. build cache    the volume nomad-buildcache-<appId>
 //   5. uploads        archives on disk and their rows
 //   6. deployment logs  the files on disk, needing the deployment ids that the rows still hold
+//   7. job rows        the build and deploy jobs of those deployments
 // What fails the delete: Caddy or Docker unreachable (the error says so and the app is untouched).
 // Phase 1 has no databases or buckets attached to a project. When they arrive, remove them in the project
 // delete, after every app (an app may use them), and before the rows, with the same idempotent shape.
@@ -43,11 +53,39 @@ export const realOps: TeardownOps = {
 export interface TeardownEnv {
   dataDir: string;
   caddyAdminUrl: string;
+  /** How long to wait for in-flight jobs to stop. Default 60 s. */
+  stopWaitMs?: number;
+}
+
+const JOB_TYPES = ["build", "deploy"];
+const payloadIn = (ids: string[]) => sql`${job.payload}->>'deploymentId' in (${sql.join(ids.map((id) => sql`${id}`), sql`, `)})`;
+
+/** Step 0. Returns once no build or deploy job of the app is running. */
+async function stopInFlightWork(db: Db, appId: string, deploymentIds: string[], waitMs: number): Promise<void> {
+  if (deploymentIds.length === 0) return;
+  await db.transaction(async (tx) => {
+    await tx.select({ id: environment.id }).from(environment).where(eq(environment.appId, appId)).orderBy(environment.id).for("update");
+    await tx.update(deployment).set({ status: "cancelled", finishedAt: sql`now()` })
+      .where(and(eq(deployment.appId, appId), inArray(deployment.status, IN_PROGRESS)));
+  });
+  const mine = and(inArray(job.type, JOB_TYPES), payloadIn(deploymentIds));
+  for (const j of await db.select({ id: job.id }).from(job).where(and(mine, inArray(job.status, ["queued", "running"])))) await cancelJob(db, j.id);
+  const end = Date.now() + waitMs;
+  while ((await db.select({ id: job.id }).from(job).where(and(mine, eq(job.status, "running"))).limit(1)).length > 0) {
+    if (Date.now() > end) {
+      throw new ApiException(apiError("internal", {}, {
+        message: "A build or deploy of this app is still stopping.",
+        hint: "Wait a minute, then delete it again: the delete can be repeated safely.",
+      }));
+    }
+    await sleep(100);
+  }
 }
 
 export async function removeAppOutsideDatabase(db: Db, env: TeardownEnv, appId: string, ops: TeardownOps = realOps): Promise<void> {
   try {
     const deployments = (await db.select({ id: deployment.id }).from(deployment).where(eq(deployment.appId, appId))).map((d) => d.id);
+    await stopInFlightWork(db, appId, deployments, env.stopWaitMs ?? 60_000);
 
     // An app that never had a deployment has no route, so Caddy is not needed (and not asked).
     if (deployments.length) {
@@ -61,6 +99,7 @@ export async function removeAppOutsideDatabase(db: Db, env: TeardownEnv, appId: 
     await ops.removeVolume(buildCacheVolume(appId));
     await ops.deleteAppUploads(db, env.dataDir, appId);
     for (const id of deployments) await ops.deleteLogs({ dataDir: env.dataDir, deploymentId: id });
+    if (deployments.length) await db.delete(job).where(and(inArray(job.type, JOB_TYPES), payloadIn(deployments)));
   } catch (e) {
     if (!(e instanceof DockerError)) throw e;
     throw new ApiException(apiError("internal", { cause: e.code }, {

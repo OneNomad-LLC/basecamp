@@ -60,6 +60,22 @@ describe("result shape", () => {
     expect(d.nextAction).toContain(`${nd} deploy --prod`);
   });
 
+  it("address_conflict: names the address, says nothing changed, and does not blame the app", () => {
+    const d = diagnose(deploy({ step: "switch traffic", addressConflict: "a-b-c.203-0-113-5.sslip.io" }));
+    expect(d.kind).toBe("address_conflict");
+    expect(d.reason).toContain("a-b-c.203-0-113-5.sslip.io");
+    expect(d.reason).toContain("nothing was changed");
+    expect(d.nextAction).toContain("Rename");
+  });
+
+  it("route_not_serving: says the proxy could not reach the new version and that the route was put back", () => {
+    const d = diagnose(deploy({ step: "switch traffic", container: running, routeProbe: "the proxy answered HTTP 502" }));
+    expect(d.kind).toBe("route_not_serving");
+    expect(d.reason).toContain("HTTP 502");
+    expect(d.reason).toContain("Nothing is wrong with the app");
+    expect(d.nextAction).toContain("apps network");
+  });
+
   it("address_unavailable: says what was wrong and what to do, and does not blame the app", () => {
     const d = diagnose(deploy({ step: "start container", addressProblem: '"deploy.example.com" is not an IP address, so no automatic address can be made from it.' }));
     expect(d.kind).toBe("address_unavailable");
@@ -105,6 +121,10 @@ describe("printedAddress", () => {
 
   it("ignores lines that are not an announcement, and address-in-use errors", () => {
     expect(printedAddress(["connect ECONNREFUSED 127.0.0.1:5432"])).toBeNull();
+    // The app's own output is not trusted: a number that is not a port is never suggested.
+    expect(printedAddress(["Listening on http://0.0.0.0:99999"])).toBeNull();
+    expect(printedAddress(["Server started, port 70000"])).toBeNull();
+    expect(printedAddress(["Listening on port 8080", "Listening on http://0.0.0.0:99999"])).toEqual({ port: 8080, loopback: false });
     expect(printedAddress(["Error: listen EADDRINUSE: address already in use :::3000"])).toBeNull();
   });
 

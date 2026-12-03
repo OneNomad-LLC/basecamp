@@ -72,6 +72,7 @@ services:
       ND_TRUST_PROXY: ${ND_ADMIN_NET:?}.2
       ND_CADDY_ADMIN_URL: http://${ND_ADMIN_NET:?}.2:2019
       ND_APPS_NETWORK: ${ND_NAME:?}-apps
+      ND_PRUNE_IMAGE_LAYERS: ${ND_PRUNE_IMAGE_LAYERS:-true}
     volumes:
       # The only container with the Docker socket: it builds and starts the app containers.
       - /var/run/docker.sock:/var/run/docker.sock

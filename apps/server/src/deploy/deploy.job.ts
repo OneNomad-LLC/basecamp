@@ -5,7 +5,8 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import type { DeploymentStep, DeploymentStepName } from "@nomad-deploy/schema/entities/deployment";
 import { deploymentStepNames } from "@nomad-deploy/schema/entities/deployment";
 import { ApiException, apiError } from "@nomad-deploy/schema/errors";
-import { BUILD_JOB_TYPE, DEPLOY_JOB_TYPE } from "../build/build.job.ts";
+import { BUILD_JOB_TYPE, DEPLOY_JOB_TYPE, enqueueBuild } from "../build/build.job.ts";
+import { sweepPartialUploads } from "../build/upload.ts";
 import type { Db, DbOrTx } from "../db/client.ts";
 import { app, deployment, environment, job } from "../db/schema.ts";
 import { inspectContainer, listContainers, removeContainer, runContainer, setRestartPolicy, stopContainer } from "../docker/containers.ts";
@@ -15,11 +16,15 @@ import type { Deps } from "../http/deps.ts";
 import { DEFAULT_APPS_NETWORK } from "../http/env.ts";
 import { enqueue, failStaleJobs, registerHandler, type JobInfo } from "../jobs/queue.ts";
 import { appendLog, closeLog, lastLines, readRuntimeLogs, type LogStep, type LogTarget } from "../logs/store.ts";
-import { reasonOf, type Logger } from "../logger.ts";
+import { logError, reasonOf, type Logger } from "../logger.ts";
 import { routeHostname } from "../proxy/address.ts";
 import { getRoute, removeRoute, setRoute, type Route } from "../proxy/caddy.ts";
-import { diagnose, type ContainerFacts, type Diagnosis, type HealthCheckFacts } from "./diagnose.ts";
-import { loadBaseFacts, settingsOf } from "./facts.ts";
+import { sleep } from "../sleep.ts";
+import { containerName } from "./names.ts";
+import { ACTIVE, IN_PROGRESS, RETIRED } from "./statuses.ts";
+import { appOfRoute, reapRoutes, routeBackToLive, type RouteOps } from "./routes.ts";
+import { diagnose, type ContainerFacts, type Diagnosis, type DiagnoseFacts, type HealthCheckFacts } from "./diagnose.ts";
+import { loadBaseFacts, settingsOf, type BaseFacts } from "./facts.ts";
 import { waitUntilHealthy, type HealthOptions } from "./health.ts";
 import { applyRetention, applyRetentionEverywhere, type RetentionOptions } from "./retention.ts";
 
@@ -53,8 +58,15 @@ export const DEFAULT_GRACE_MS = 30_000;
 /** `docker stop` waits this long for the app to exit on SIGTERM before it is killed. */
 export const DEFAULT_STOP_TIMEOUT_SECONDS = 10;
 const RUNTIME_TAIL = 20;
-const ACTIVE = ["starting", "checking"] as const;
-const RETIRED = ["superseded", "failed", "cancelled"] as const;
+/** Reading what a failed container and its log say may take this long before the deployment is failed without it. */
+const EVIDENCE_TIMEOUT_MS = 20_000;
+
+/** The promise's value, or a rejection when it has not settled in `ms`: what a hung Docker call must not be allowed to hold up. */
+function withinTime<T>(ms: number, p: Promise<T>): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`took longer than ${ms} ms`)), ms); });
+  return Promise.race([p, late]).finally(() => clearTimeout(timer));
+}
 
 export interface DeployContext {
   db: Db;
@@ -62,6 +74,14 @@ export interface DeployContext {
   caddyAdminUrl: string;
   /** The Docker network app containers join; Caddy (and the server, unless it runs on the host) must be on it too. */
   appsNetwork: string;
+  /**
+   * Where Caddy's HTTP listener is reached from this process. With it, the switch sends one request through the proxy
+   * (Host header and health path of the app) and only commits if the new container answers. Without it, no request
+   * is sent: on Docker Desktop the published ports are not where the installed stack has them.
+   */
+  caddyHttpUrl?: string | null;
+  /** The check through the proxy: how long to keep trying. Default 10 s. */
+  probe?: Pick<HealthOptions, "intervalMs" | "requestTimeoutMs" | "startupMs">;
   graceMs?: number;
   stopTimeoutSeconds?: number;
   health?: Pick<HealthOptions, "intervalMs" | "requestTimeoutMs" | "startupMs">;
@@ -71,6 +91,8 @@ export interface DeployContext {
    * (Docker Desktop on Windows or macOS, where container addresses are not reachable from the host).
    */
   reach?: "internal" | "published";
+  /** How long reading a failed container's state and output may take before the deployment is failed without it. Default 20 s; tests shorten it. */
+  evidenceTimeoutMs?: number;
   /** The server's logger, for clean-up that cannot fail a deployment. Without one those errors are dropped. */
   log?: Logger;
   /** Image retention after a deployment ends. `false` turns it off (tests that share images between deployments). */
@@ -82,19 +104,35 @@ export function defaultReach(): "internal" | "published" {
   return process.platform === "linux" || existsSync("/.dockerenv") ? "internal" : "published";
 }
 
-/** One container per deployment, found by this name on a second run. */
-export const containerName = (deploymentId: string): string => `nd-${deploymentId}`;
+/** What a test may change about a deploy or rollback: timings. A server never sets it. */
+export type DeployTuning = Partial<Pick<DeployContext, "graceMs" | "stopTimeoutSeconds" | "health" | "probe" | "retention" | "evidenceTimeoutMs">> & {
+  /** Longest a rollback request waits for the outcome. */
+  waitMs?: number;
+};
 
-/** `*.job.ts` convention: the default export receives the server deps and registers the handler. It also finishes what a dead process left behind. */
-export default function registerDeployJob(deps: Pick<Deps, "db" | "log"> & { config: Pick<Deps["config"], "dataDir" | "caddyAdminUrl" | "appsNetwork"> }): void {
-  const ctx: DeployContext = {
-    db: deps.db, dataDir: deps.config.dataDir, caddyAdminUrl: deps.config.caddyAdminUrl,
+/**
+ * The one place a deploy context is made, for the deploy job and for a rollback, so both get the same logger, network,
+ * proxy addresses and reach. (They were made twice, and the rollback's copy had no logger: its clean-up errors were dropped.)
+ */
+export function deployContextFor(deps: Pick<Deps, "db" | "log"> & { deployTuning?: DeployTuning; config: Pick<Deps["config"], "dataDir" | "caddyAdminUrl" | "caddyHttpUrl" | "appsNetwork"> }): DeployContext & { waitMs?: number } {
+  return {
+    db: deps.db, dataDir: deps.config.dataDir, caddyAdminUrl: deps.config.caddyAdminUrl, caddyHttpUrl: deps.config.caddyHttpUrl ?? null,
     appsNetwork: deps.config.appsNetwork ?? DEFAULT_APPS_NETWORK, reach: defaultReach(),
     ...(deps.log ? { log: deps.log } : {}),
+    ...deps.deployTuning,
   };
+}
+
+/**
+ * `*.job.ts` convention: the default export receives the server deps and registers the handler. It also finishes what a
+ * dead process left behind. The returned promise settles when that is done: `loadJobFiles` awaits it and the worker
+ * starts after, so no job is claimed while recovery is still deciding which deployments are stuck.
+ */
+export default async function registerDeployJob(deps: Pick<Deps, "db" | "log"> & { deployTuning?: DeployTuning; config: Pick<Deps["config"], "dataDir" | "caddyAdminUrl" | "caddyHttpUrl" | "appsNetwork"> }): Promise<void> {
+  const ctx = deployContextFor(deps);
   registerHandler(DEPLOY_JOB_TYPE, (j, signal) => runDeploy(ctx, j, signal));
-  // Runs before the worker starts claiming jobs. A failure here must not stop the server; the next start tries again.
-  void recoverInterruptedWork(ctx).catch((e) => ctx.log?.error({ reason: reasonOf(e) }, "Recovering interrupted deployments at start-up failed; the next start tries again."));
+  // A failure here must not stop the server; the next start tries again.
+  await recoverInterruptedWork(ctx).catch((e) => { if (ctx.log) logError(ctx.log, e, "Recovering interrupted deployments at start-up failed; the next start tries again."); });
 }
 
 // ---- small pieces --------------------------------------------------------------------------------------------
@@ -106,6 +144,28 @@ class NewerLive extends Error {
   constructor(liveId: string) {
     super("A newer deployment is live.");
     this.liveId = liveId;
+  }
+}
+/** The address already belongs to a different app's deployment: the route is not ours to take. */
+class AddressConflict extends Error {
+  hostname: string;
+  constructor(hostname: string) {
+    super(`The address ${hostname} is already served by a different app.`);
+    this.hostname = hostname;
+  }
+}
+/** A switch failed after the route had changed, and the old route could not be put back: the proxy may still send traffic to the new container. */
+class RouteNotRestored extends Error {
+  constructor(cause: unknown) {
+    super("The proxy could not put the old route back.", { cause });
+  }
+}
+/** The proxy took the route, but a request through it did not reach the new container. */
+class RouteNotServing extends Error {
+  saw: string;
+  constructor(saw: string) {
+    super("The proxy cannot reach the new version.");
+    this.saw = saw;
   }
 }
 class HealthFailed extends Error {
@@ -147,18 +207,12 @@ function warnCleanup(ctx: Pick<DeployContext, "log">, e: unknown, deploymentId?:
   ctx.log?.warn({ ...(deploymentId ? { deploymentId } : {}), reason: reasonOf(e) }, "Old containers could not be removed; they are removed after the next deploy of this app or the next server start.");
 }
 
-function sleep(ms: number, signal?: AbortSignal): Promise<void> {
-  return new Promise((resolve) => {
-    const timer = setTimeout(done, ms);
-    function done() { clearTimeout(timer); signal?.removeEventListener("abort", done); resolve(); }
-    signal?.addEventListener("abort", done, { once: true });
-  });
-}
-
 /** A sentence for the log and diagnosis, without internals: only errors we raised ourselves are quoted. */
 function messageOf(err: unknown): string {
   if (err instanceof ApiException) return err.error.message;
-  if (err instanceof DockerError) return err.message;
+  if (err instanceof DockerError || err instanceof AddressConflict) return err.message;
+  if (err instanceof RouteNotServing) return `The new version passed its health check, but a request sent through the proxy did not reach it (${err.saw}). The route was put back.`;
+  if (err instanceof RouteNotRestored) return `${err.message} The new version was kept running and the proxy may still send it traffic.`;
   return "The server hit an unexpected error while deploying. Check the server logs, then deploy again.";
 }
 
@@ -205,6 +259,7 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
   const name = containerName(deploymentId);
   const target: LogTarget = { dataDir: ctx.dataDir, deploymentId };
   const caddy = { adminUrl: ctx.caddyAdminUrl };
+  const routeOps: RouteOps = { caddy, hostnameOf: routeHostname };
   const reach = ctx.reach ?? defaultReach();
   const secrets: string[] = []; // phase 2 fills this with the app's environment variable values
   const log = (step: LogStep, stream: "stdout" | "stderr" | "system", text: string, timestamp?: Date) =>
@@ -257,12 +312,27 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
             sql`${deployment.createdAt} > (select created_at from deployment where id = ${deploymentId})`));
         if (newer) throw new NewerLive(newer.id);
         undo.previous = await getRoute(hostname, caddy);
+        // Never take over an address that serves another app (names that run together, or a hash collision). A route
+        // whose deployment row is gone belongs to a deleted app and may be replaced.
+        if (undo.previous && undo.previous.deploymentId !== deploymentId) {
+          const owner = await appOfRoute(tx, undo.previous.deploymentId);
+          if (owner !== null && owner !== dep.appId) throw new AddressConflict(hostname);
+        }
         undo.changed = true;
         await setRoute(route, caddy);
         // setRoute replaces atomically; read it back rather than assume.
         const now = await getRoute(hostname, caddy);
         if (now?.deploymentId !== deploymentId || now.upstream !== route.upstream) {
           throw new ApiException(apiError("internal", {}, { message: "The proxy accepted the route change but is not serving it.", hint: "Check the proxy, then deploy again." }));
+        }
+        // The health check reached the container directly. Reach it the way visitors will: through the proxy, on the
+        // app's address. If the proxy cannot (a network it is not on, a name it cannot resolve) the route goes back.
+        if (ctx.caddyHttpUrl) {
+          const path = settings.healthCheckPath.startsWith("/") ? settings.healthCheckPath : `/${settings.healthCheckPath}`;
+          const probe = await waitUntilHealthy({ url: `${ctx.caddyHttpUrl.replace(/\/+$/, "")}${path}`, host: hostname, signal, intervalMs: 500, requestTimeoutMs: 3000, startupMs: 10_000, ...ctx.probe });
+          if (probe.result === "aborted") throw new Cancelled();
+          if (probe.result === "healthy") await log("switch traffic", "system", "A request through the proxy reached this version.");
+          if (probe.result !== "healthy") throw new RouteNotServing(probe.saw === null ? "nothing was tried" : typeof probe.saw === "string" ? `the request ${probe.saw === "timeout" ? "timed out" : "was refused"}` : `the proxy answered HTTP ${probe.saw.status}`);
         }
         const old = await tx.update(deployment).set({ status: "superseded" })
           .where(and(eq(deployment.environmentId, dep.environmentId), eq(deployment.status, "live"))).returning({ id: deployment.id });
@@ -274,13 +344,59 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
         return old.map((r) => r.id);
       });
     } catch (e) {
-      // The route may have changed but the database did not: put back what was there.
-      if (undo.changed) await (undo.previous ? setRoute(undo.previous, caddy) : removeRoute(hostname, caddy)).catch(() => undefined);
+      // The route may have changed but the database did not: put back what was there. If the proxy will not take it
+      // back, say so: the new container must then keep running, because the proxy may be sending traffic to it.
+      if (undo.changed) {
+        const putBack = () => (undo.previous ? setRoute(undo.previous, caddy) : removeRoute(hostname, caddy));
+        const restored = await putBack().then(() => true, async () => {
+          await sleep(500, signal);
+          return putBack().then(() => true, (again: unknown) => { if (ctx.log) logError(ctx.log, again, "A failed switch could not put the old route back.", { deploymentId, hostname }); return false; });
+        });
+        if (!restored) throw new RouteNotRestored(e);
+      }
       throw e;
     }
   };
 
+  /** The facts every diagnosis starts from. If even the database cannot give them, the row must still end: use what is in hand. */
+  const baseFacts = () => loadBaseFacts(db, dep, theApp).catch((): BaseFacts => ({
+    deploymentId, appSlug: theApp.slug, port: settings.port, memoryLimitMb: settings.memoryLimitMb, liveDeploymentId: null,
+  }));
+
   const fail = async (err: unknown): Promise<never> => {
+    const flags = {
+      ...(addressProblem ? { addressProblem } : {}),
+      ...(err instanceof AddressConflict ? { addressConflict: err.hostname } : {}),
+      ...(err instanceof RouteNotRestored ? { routeNotRestored: true } : {}),
+      ...(err instanceof RouteNotServing ? { routeProbe: err.saw } : {}),
+    };
+    const base = await baseFacts();
+    // What is known without reading anything. Reading the container and its output can throw or hang; neither may stop
+    // the deployment from ending, so the evidence has a time limit and a failure to gather it keeps this short form.
+    // (The row is written once, with the final diagnosis: a client that polls the status must not see a half-made one.)
+    let diagnosis = diagnose({ ...base, step, secrets, ...flags, lastLines: [] });
+    try {
+      diagnosis = await withinTime(ctx.evidenceTimeoutMs ?? EVIDENCE_TIMEOUT_MS, gatherEvidence(err, base, flags));
+    } catch (e) {
+      ctx.log?.warn({ deploymentId, reason: reasonOf(e) }, "The evidence for a failed deployment could not be gathered; its failure keeps the short form.");
+    }
+    try {
+      let after = steps.map((s) => (s.name === step ? patchStep([s], step, "failed")[0]! : s));
+      after = after.map((s) => (s.status === "pending" ? { ...s, status: "skipped" as const } : s));
+      await db.update(deployment).set({ status: "failed", failure: diagnosis, steps: after, finishedAt: sql`now()` })
+        .where(and(eq(deployment.id, deploymentId), inArray(deployment.status, ACTIVE)));
+      await log(step, "system", diagnosis.reason);
+    } finally {
+      await closeLog(target).catch(() => undefined);
+      // Not when the proxy may still route to it: the next start puts the route back, then removes the container.
+      if (!(err instanceof RouteNotRestored)) await removeContainer(name, { force: true }).catch(() => undefined);
+      await sweep(); // the image of a failed deployment can never be rolled back to
+    }
+    throw new DeployFailedError(diagnosis, err);
+  };
+
+  /** What the container and its output say about the failure. Read BEFORE the container is removed. */
+  const gatherEvidence = async (err: unknown, base: BaseFacts, flags: Partial<DiagnoseFacts>): Promise<Diagnosis> => {
     const info = await inspectContainer(name).catch(() => undefined);
     let check: HealthCheckFacts | null = null;
     if (err instanceof HealthFailed) {
@@ -293,7 +409,6 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
     } else {
       await log(step, "system", messageOf(err));
     }
-    // Read the container's state and output BEFORE removing it: this is the evidence.
     if (info && step !== "switch traffic") {
       for (const r of await readRuntimeLogs(name, { tail: RUNTIME_TAIL }).catch(() => [])) await log("runtime", r.stream === "system" ? "stdout" : r.stream, r.text, new Date(r.timestamp));
     }
@@ -306,34 +421,19 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
       : null;
     const runtime = (await lastLines(target, RUNTIME_TAIL, "runtime")).map((r) => r.text);
     const own = (await lastLines(target, RUNTIME_TAIL, step)).map((r) => r.text);
-    const diagnosis = diagnose({
-      ...(await loadBaseFacts(db, dep, theApp)), step, secrets, container, check, ...(addressProblem ? { addressProblem } : {}),
-      lastLines: step !== "switch traffic" && runtime.length > 0 ? runtime : own,
-    });
-    try {
-      let after = steps.map((s) => (s.name === step ? patchStep([s], step, "failed")[0]! : s));
-      after = after.map((s) => (s.status === "pending" ? { ...s, status: "skipped" as const } : s));
-      await db.update(deployment).set({ status: "failed", failure: diagnosis, steps: after, finishedAt: sql`now()` })
-        .where(and(eq(deployment.id, deploymentId), inArray(deployment.status, ACTIVE)));
-      await log(step, "system", diagnosis.reason);
-      await closeLog(target);
-    } finally {
-      await removeContainer(name, { force: true }).catch(() => undefined);
-      await sweep(); // the image of a failed deployment can never be rolled back to
-    }
-    throw new DeployFailedError(diagnosis, err);
+    return diagnose({ ...base, step, secrets, container, check, ...flags, lastLines: step !== "switch traffic" && runtime.length > 0 ? runtime : own });
   };
 
   const cancel = async (): Promise<void> => {
     try {
-      const diagnosis = diagnose({ ...(await loadBaseFacts(db, dep, theApp)), step, cancelled: true, lastLines: [], secrets });
+      const diagnosis = diagnose({ ...(await baseFacts()), step, cancelled: true, lastLines: [], secrets });
       const after = steps.map((s) => (s.status === "running" || s.status === "pending" ? patchStep([s], s.name, "skipped")[0]! : s));
       // If an endpoint already marked it cancelled this changes nothing, which is fine.
       await db.update(deployment).set({ status: "cancelled", failure: diagnosis, steps: after, finishedAt: sql`now()` })
         .where(and(eq(deployment.id, deploymentId), inArray(deployment.status, ACTIVE)));
       await log(step, "system", "Deployment cancelled. The version that was serving, if any, still is.");
-      await closeLog(target);
     } finally {
+      await closeLog(target).catch(() => undefined);
       await removeContainer(name, { force: true }).catch(() => undefined);
       await sweep();
     }
@@ -341,7 +441,7 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
 
   /** Never fails: retention reports its own problems. */
   const sweep = async (): Promise<void> => {
-    if (ctx.retention !== false) await applyRetention(db, { environmentId: dep.environmentId }, { log: ctx.log, ...ctx.retention });
+    if (ctx.retention !== false) await applyRetention(db, { environmentId: dep.environmentId }, { log: ctx.log, dataDir: ctx.dataDir, ...ctx.retention });
   };
 
   /** A newer deployment is live: end this one as superseded (not failed), without ever having served. */
@@ -351,8 +451,8 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
       await db.update(deployment).set({ status: "superseded", steps: after, finishedAt: sql`now()` })
         .where(and(eq(deployment.id, deploymentId), inArray(deployment.status, ACTIVE)));
       await log("switch traffic", "system", `A newer deployment (${liveId}) was already live, so this one was not switched in and received no traffic. The version that was serving, still is.`);
-      await closeLog(target);
     } finally {
+      await closeLog(target).catch(() => undefined);
       await removeContainer(name, { force: true }).catch(() => undefined);
       await sweep();
     }
@@ -373,6 +473,13 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
       await log("switch traffic", "system", "Finishing a switch that was interrupted.");
       superseded = await switchTraffic();
     } else {
+      // A run that died after the route switch, with its container gone too (a host reboot): the route still points at
+      // a dead upstream. Put it back to what is live (or remove it) before anything else, so the re-run, and a re-run
+      // that fails, do not leave the address broken.
+      if ((await getRoute(hostname, caddy).catch(() => null))?.deploymentId === deploymentId) {
+        await log("start container", "system", "The proxy still routed to a version that was never committed, and it is not running. Putting the route back first.");
+        await routeBackToLive(db, routeOps, hostname, dep, deploymentId);
+      }
       // Anything left under our name is from a run that died; there must never be two containers for one deployment.
       await removeContainer(name, { force: true });
       steps = steps.map((s) => (s.name === "build" ? s : { ...s, status: "pending" as const, startedAt: null, finishedAt: null }));
@@ -416,6 +523,8 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
   }
 
   // Live. Nothing below can fail the deployment.
+  // An app whose address changed has its old address's route left behind; a route for a deleted app can be too.
+  await reapRoutes(db, routeOps).catch((e) => ctx.log?.warn({ deploymentId, reason: reasonOf(e) }, "Stale routes could not be removed; they are removed after the next deploy or server start."));
   await log("switch traffic", "system", `Traffic for ${hostname} now goes to this version.${superseded.length ? " The previous version stops after a short grace period." : ""}`);
   await closeLog(target);
   if (superseded.length > 0) await sleep(ctx.graceMs ?? DEFAULT_GRACE_MS, signal);
@@ -434,24 +543,34 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
  * Run when the server starts, before the worker claims anything. A process that died mid-job leaves job rows
  * `running`, deployments `building`, `starting` or `checking`, and logs that are never closed. This:
  *  1. fails every job still marked running (nothing can be running yet);
+ *  1b. re-queues the build of a `queued` deployment with no queued or running build job (the restart failed the job
+ *     that was waiting for the app's lock, or the process died between claiming it and starting): nothing was started;
  *  2. fails a `building` deployment with no queued job: a build cannot resume. Its log is closed;
  *  3. re-queues the deploy job of a `starting` or `checking` deployment with no queued job: the handler is safe to run again;
  *  4. removes containers of superseded, failed and cancelled deployments (a grace period cut short by the restart);
+ *  4b. removes what a dead process left on disk: partial uploads and unpacked build folders (nothing can be using them yet);
  *  5. sweeps image retention for every environment (never throws; see retention.ts). A rollback in progress is an
  *     ordinary `starting` or `checking` deployment, so step 3 covers it.
  * shortcut: assumes one server process; with several, step 1 would fail another process's running jobs. Upgrade by
  * keying it on the worker id when a second process can exist.
  */
-export async function recoverInterruptedWork(ctx: Pick<DeployContext, "db" | "dataDir" | "stopTimeoutSeconds" | "retention" | "log">): Promise<{ failed: string[]; requeued: string[] }> {
+export async function recoverInterruptedWork(ctx: Pick<DeployContext, "db" | "dataDir" | "caddyAdminUrl" | "stopTimeoutSeconds" | "retention" | "log">): Promise<{ failed: string[]; requeued: string[] }> {
   const { db } = ctx;
   await failStaleJobs(db, 0);
-  const stuck = await db.select().from(deployment).where(inArray(deployment.status, ["building", "starting", "checking"]));
+  await sweepPartialUploads(ctx.dataDir).catch((e) => ctx.log?.warn({ reason: reasonOf(e) }, "Partial uploads could not be removed; the next start tries again."));
+  await rm(join(ctx.dataDir, "builds"), { recursive: true, force: true }).catch((e) => ctx.log?.warn({ reason: reasonOf(e) }, "Old build folders could not be removed; the next start tries again."));
+  const stuck = await db.select().from(deployment).where(inArray(deployment.status, IN_PROGRESS));
   const failed: string[] = [];
   const requeued: string[] = [];
   for (const d of stuck) {
-    const queued = await db.select({ id: job.id }).from(job)
-      .where(and(inArray(job.type, [BUILD_JOB_TYPE, DEPLOY_JOB_TYPE]), eq(job.status, "queued"), sql`${job.payload}->>'deploymentId' = ${d.id}`));
-    if (queued.length > 0) continue; // waiting its turn, not stuck
+    const waiting = await db.select({ id: job.id }).from(job)
+      .where(and(inArray(job.type, [BUILD_JOB_TYPE, DEPLOY_JOB_TYPE]), inArray(job.status, ["queued", "running"]), sql`${job.payload}->>'deploymentId' = ${d.id}`));
+    if (waiting.length > 0) continue; // waiting its turn (or being worked on), not stuck
+    if (d.status === "queued") {
+      await enqueueBuild(db, d);
+      requeued.push(d.id);
+      continue;
+    }
     if (d.status !== "building" && d.image) {
       await enqueue(db, { organisationId: d.organisationId, type: DEPLOY_JOB_TYPE, payload: { deploymentId: d.id } });
       requeued.push(d.id);
@@ -471,7 +590,9 @@ export async function recoverInterruptedWork(ctx: Pick<DeployContext, "db" | "da
     await rm(join(ctx.dataDir, "builds", d.id), { recursive: true, force: true });
     failed.push(d.id);
   }
+  // Routes first: one left pointing at a failed switch's container goes back to the live version before that container is removed.
+  await reapRoutes(db, { caddy: { adminUrl: ctx.caddyAdminUrl }, hostnameOf: routeHostname }).catch((e) => ctx.log?.warn({ reason: reasonOf(e) }, "Stale routes could not be repaired; the next start tries again."));
   await retireContainers(db, { stopTimeoutSeconds: ctx.stopTimeoutSeconds }).catch((e) => warnCleanup(ctx, e));
-  if (ctx.retention !== false) await applyRetentionEverywhere(db, { log: ctx.log, ...ctx.retention });
+  if (ctx.retention !== false) await applyRetentionEverywhere(db, { log: ctx.log, dataDir: ctx.dataDir, ...ctx.retention });
   return { failed, requeued };
 }

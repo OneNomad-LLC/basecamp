@@ -195,6 +195,24 @@ describe("failure handling", () => {
     expect((await row(failed.id)).image).toBeNull();
   });
 
+  it("B15: the environment's row lock is not held while images are removed, so a switch or a rollback is never held up by Docker", async () => {
+    const s = await seedEnv();
+    const old = await seedRow(s, "failed");
+    let tookLock = false;
+    await applyRetention(t.db, { environmentId: s.envId }, {
+      removeImage: async (ref) => {
+        // A second session asks for the lock at once, without waiting: it fails if retention still holds it.
+        await t.db.transaction(async (tx) => {
+          await tx.select({ id: environment.id }).from(environment).where(eq(environment.id, s.envId)).for("update", { noWait: true });
+          tookLock = true;
+        });
+        await removeImage(ref);
+      },
+    });
+    expect(tookLock).toBe(true);
+    expect((await row(old.id)).image).toBeNull();
+  });
+
   it("never throws: a removal that blows up is reported through warn, the other images are still handled, and the row keeps its image for next time", async () => {
     const s = await seedEnv();
     const bad = await seedRow(s, "failed");

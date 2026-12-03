@@ -24,7 +24,7 @@ import { ensureBaseConfig, getRoute } from "../proxy/caddy.ts";
 import { routeHostname } from "../proxy/address.ts";
 import { recoverInterruptedWork, runDeploy, type DeployContext } from "./deploy.job.ts";
 import { applyRetention } from "./retention.ts";
-import { createRollbackRow, rollbackTuning, rollbacksInFlight } from "./rollback.ts";
+import { createRollbackRow, rollbacksInFlight } from "./rollback.ts";
 
 // Real Docker, real Caddy, real Postgres, and the real route through Fastify's inject. Images are a few lines on
 // busybox, built once and then tagged once per deployment (as the build job tags them: one tag per deployment).
@@ -237,8 +237,7 @@ beforeAll(async () => {
       sources[key as keyof typeof dockerfiles] = tag;
     }
     // The route handler builds its deploy context from the server's config: point it at this test's Caddy and network.
-    Object.assign(t.deps.config, { caddyAdminUrl: adminUrl, appsNetwork: net });
-    Object.assign(rollbackTuning, { graceMs: 300, stopTimeoutSeconds: 2, retention: false });
+    Object.assign(t.deps.config, { caddyAdminUrl: adminUrl, caddyHttpUrl: `http://127.0.0.1:${httpPort}`, appsNetwork: net });
   } catch (e) {
     await cleanup();
     throw e;
@@ -257,7 +256,7 @@ afterAll(cleanup, 120_000);
 beforeEach(async () => {
   await t.reset();
   resetHandlers();
-  delete rollbackTuning.waitMs;
+  t.deps.deployTuning = { graceMs: 300, stopTimeoutSeconds: 2, retention: false };
 });
 
 /** A fresh app with v1 ("A") then v2 ("B") deployed in turn, v2 live. */
@@ -594,7 +593,7 @@ describe("permissions", () => {
 describe("the wait", () => {
   it("is bounded: past the limit the caller gets a conflict naming the deployment, and the rollback carries on to live", async () => {
     const { s, v1, host } = await aThenB();
-    rollbackTuning.waitMs = 100;
+    t.deps.deployTuning = { ...t.deps.deployTuning, waitMs: 100 };
     const res = await rollbackReq(s);
     expect(res.statusCode, res.body).toBe(409);
     const err = res.json() as { code: string; hint: string; detail: { deploymentId: string; status: string; targetDeploymentId: string } };
@@ -617,7 +616,7 @@ describe("after a server restart", () => {
     expect(created.row.status).toBe("starting");
     expect(created.choice.target.id).toBe(v1);
 
-    const out = await recoverInterruptedWork({ db: t.db, dataDir: t.deps.config.dataDir, stopTimeoutSeconds: 2, retention: false });
+    const out = await recoverInterruptedWork({ db: t.db, dataDir: t.deps.config.dataDir, caddyAdminUrl: adminUrl, stopTimeoutSeconds: 2, retention: false });
     expect(out.requeued).toContain(created.row.id);
     const [queued] = await t.db.execute(sql`select type, payload from job where payload->>'deploymentId' = ${created.row.id} and status = 'queued'`).then((r) => r.rows as { type: string; payload: { deploymentId: string } }[]);
     expect(queued).toMatchObject({ type: "deploy", payload: { deploymentId: created.row.id } });

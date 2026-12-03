@@ -58,6 +58,12 @@ export interface DiagnoseFacts {
   interrupted?: boolean;
   /** The app's address could not be worked out (the server's address is not an IP, or a row is gone): what went wrong, in a sentence. */
   addressProblem?: string;
+  /** The switch found the address already routed to a different app: the address. Nothing was changed. */
+  addressConflict?: string;
+  /** After a failed switch the old route could not be put back: the proxy may still send traffic to the new container, which was kept. */
+  routeNotRestored?: boolean;
+  /** The proxy accepted the route, but a request through it did not reach the new container: what that request saw. */
+  routeProbe?: string;
   /** The deployment serving traffic now (a previous version, or null if none). */
   liveDeploymentId: string | null;
   /** Secret values to mask again in anything echoed. Belt and braces: lines are already redacted. */
@@ -118,6 +124,7 @@ export interface PrintedAddress {
 const announce = /listening|listen on|started server|running on|local:|serving|ready on|available (?:on|at)|server (?:is )?(?:started|running)/i;
 const hostPort = /(?:https?:\/\/)?(localhost|127(?:\.\d+){3}|0\.0\.0\.0|\[::1?\]|::1|::|[\w.-]+):(\d{2,5})\b/;
 const bareRe = /\bport[ :=]+(\d{2,5})\b/i;
+const MAX_PORT = 65535;
 
 /** The last address the app announced, from lines such as "Listening on port 8080" or "Local: http://localhost:8080". */
 export function printedAddress(lines: readonly string[]): PrintedAddress | null {
@@ -125,13 +132,15 @@ export function printedAddress(lines: readonly string[]): PrintedAddress | null 
   for (const l of lines) {
     if (!announce.test(l) || /EADDRINUSE|already in use|error/i.test(l)) continue;
     const hp = hostPort.exec(l);
+    // The app's own output is not trusted: "port 99999" is not a port to suggest.
+    if (hp && Number(hp[2]) > MAX_PORT) continue;
     if (hp) {
       const host = hp[1]!.toLowerCase();
       found = { port: Number(hp[2]), loopback: host === "localhost" || host.startsWith("127.") || host === "[::1]" || host === "::1" };
       continue;
     }
     const bare = bareRe.exec(l);
-    if (bare) found = { port: Number(bare[1]), loopback: false };
+    if (bare && Number(bare[1]) <= MAX_PORT) found = { port: Number(bare[1]), loopback: false };
   }
   return found;
 }
@@ -214,13 +223,39 @@ const matchAddressUnavailable: Matcher = {
       : null,
 };
 
+// The address the app would be served on is already routed to another app. Nothing was changed.
+const matchAddressConflict: Matcher = {
+  kind: "address_conflict",
+  match: (c) =>
+    c.facts.addressConflict
+      ? {
+          reason: `The address ${c.facts.addressConflict} is already served by a different app, so this version was not switched in and nothing was changed. Nothing is wrong with the app.`,
+          nextAction: "Rename this app or its project (the address is built from both names), then deploy again. If the other app was deleted, wait for the server's clean-up or restart the server, then deploy again.",
+          command: null,
+        }
+      : null,
+};
+
+// The proxy took the route, but a request sent through it never reached the new container. Nothing is wrong with the app.
+const matchRouteNotServing: Matcher = {
+  kind: "route_not_serving",
+  match: (c) =>
+    c.facts.routeProbe
+      ? {
+          reason: `The new version passed its health check, but a request sent through the proxy did not reach it (${c.facts.routeProbe}), so the route was put back and it never received traffic. Nothing is wrong with the app.`,
+          nextAction: `Check that the proxy (Caddy) is on the apps network and can reach the app's container, then run \`${c.redeploy}\`.`,
+          command: c.redeploy,
+        }
+      : null,
+};
+
 // The new version was healthy; the proxy would not take the route change. Nothing is wrong with the app.
 const matchProxyUnavailable: Matcher = {
   kind: "proxy_unavailable",
   match: (c) =>
     c.facts.step === "switch traffic"
       ? {
-          reason: "The new version started and passed its health check, but the proxy did not accept the route change, so it never received traffic. Nothing is wrong with the app.",
+          reason: `The new version started and passed its health check, but the proxy did not accept the route change, so it never received traffic. Nothing is wrong with the app.${c.facts.routeNotRestored ? " The proxy also refused to put the old route back, so it may still send traffic to this version: the version was kept running and the server puts the route back at its next start." : ""}`,
           nextAction: `Check that the proxy (Caddy) is running and reachable from the server, then run \`${c.redeploy}\`. The proxy's answer is in lastLines.`,
           command: c.redeploy,
         }
@@ -610,6 +645,8 @@ export const matchers: readonly Matcher[] = [
   matchCancelled,
   matchServerRestarted,
   matchAddressUnavailable,
+  matchAddressConflict,
+  matchRouteNotServing,
   matchProxyUnavailable,
   matchImageMissing,
   matchBuildOutOfMemory,

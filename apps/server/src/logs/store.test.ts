@@ -36,6 +36,20 @@ afterEach(async () => {
   await rm(dataDir, { recursive: true, force: true });
 });
 
+describe("lastLines reads the end of the file (B11)", () => {
+  it("gives the same lines as reading everything, in a log far larger than its read window", async () => {
+    const big = "x".repeat(4000);
+    for (let i = 0; i < 400; i++) await appendLog(target, { stream: "stdout", step: i < 3 ? "build" : "runtime", text: `line ${i} ${big}` });
+    await appendLog(target, { stream: "stdout", step: "build", text: "the last build line" });
+    expect(texts(await lastLines(target, 3))).toEqual(texts((await readLogs(target)).slice(-3)));
+    const builds = await lastLines(target, 20, "build");
+    expect(builds).toHaveLength(4); // asked for 20, only 4 exist: all of them, found by reading further back
+    expect(builds.at(0)?.text).toMatch(/^line 0 /);
+    expect(builds.at(-1)?.text).toBe("the last build line");
+    expect(await lastLines({ dataDir, deploymentId: newId(idPrefixes.deployment) }, 5)).toEqual([]);
+  });
+});
+
 describe("append and read", () => {
   it("round-trips lines in order and converts to the API line shape", async () => {
     await appendLog(target, build("one"));

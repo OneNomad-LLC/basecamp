@@ -11,7 +11,8 @@ import type { Deps } from "../http/deps.ts";
 import { diagnose } from "../deploy/diagnose.ts";
 import { buildLimitsFor, loadBaseFacts } from "../deploy/facts.ts";
 import { enqueue, registerHandler, type JobInfo } from "../jobs/queue.ts";
-import { appendLog, lastLines, type LogTarget } from "../logs/store.ts";
+import { appendLog, closeLog, lastLines, type LogTarget } from "../logs/store.ts";
+import { sleep } from "../sleep.ts";
 import { BuildStepError, executePlan, planBuild } from "./plan.ts";
 import { extractUpload } from "./upload.ts";
 
@@ -54,31 +55,51 @@ function stepsWith(build: Partial<DeploymentStep> & Pick<DeploymentStep, "status
   );
 }
 
-/** Hold a per-app Postgres advisory lock on its own connection. Polls so an abort ends the wait. Returns the release function, or null if aborted. */
-async function lockApp(db: Db, appId: string, signal: AbortSignal): Promise<(() => Promise<void>) | null> {
+interface AppLock {
+  release: () => Promise<void>;
+  /** Aborts when the lock's connection fails: Postgres then drops the lock, and a second build of the app could start. */
+  lost: AbortSignal;
+}
+
+/**
+ * Hold a per-app Postgres advisory lock on its own connection. Polls so an abort ends the wait. Returns null if aborted.
+ * The connection has an error listener: without one, a dropped connection (a Postgres restart) is an unhandled `error`
+ * event, which ends the whole server process.
+ * shortcut: a build that waits here still holds one of the two build slots; per-app ordering belongs in the queue's
+ * claim (skip a job whose app already has one running), which is a change to jobs/queue.ts. Revisit when two apps
+ * deploy at once often enough for a third deploy of one of them to hold up the other.
+ */
+async function lockApp(db: Db, appId: string, signal: AbortSignal): Promise<AppLock | null> {
   const client = await db.$client.connect();
+  const lost = new AbortController();
+  const onError = (e: Error) => lost.abort(e);
+  client.on("error", onError);
   const run = async (fn: "pg_try_advisory_lock" | "pg_advisory_unlock") => {
     const res = await client.query<{ ok: boolean }>(`select ${fn}(hashtextextended($1, 0)) as ok`, ["build-app:" + appId]);
     return res.rows[0]?.ok === true;
   };
+  const done = (broken: boolean) => {
+    client.removeListener("error", onError);
+    client.release(broken || lost.signal.aborted);
+  };
   try {
     while (!signal.aborted) {
       if (await run("pg_try_advisory_lock")) {
-        return async () => {
-          try { await run("pg_advisory_unlock"); } finally { client.release(); }
+        return {
+          lost: lost.signal,
+          release: async () => {
+            let broken = false;
+            try { if (!lost.signal.aborted) await run("pg_advisory_unlock"); } catch { broken = true; } finally { done(broken); }
+          },
         };
       }
-      await new Promise<void>((resolve) => {
-        const timer = setTimeout(done, LOCK_POLL_MS);
-        function done() { clearTimeout(timer); signal.removeEventListener("abort", done); resolve(); }
-        signal.addEventListener("abort", done, { once: true });
-      });
+      await sleep(LOCK_POLL_MS, signal);
     }
   } catch (e) {
-    client.release(true);
+    done(true);
     throw e;
   }
-  client.release();
+  done(false);
   return null;
 }
 
@@ -119,13 +140,19 @@ export async function runBuild(ctx: BuildContext, job: Pick<JobInfo, "payload">,
   };
 
   // Two builds of one app share a cache volume, so the second waits (still "queued") for the first.
-  const unlock = await lockApp(db, theApp.id, signal);
+  const lock = await lockApp(db, theApp.id, signal);
+  const unlock = lock?.release;
   const workDir = join(dataDir, "builds", deploymentId);
   // The limits this build runs under: the app's own build settings, else the server's defaults. Not the running app's limits.
   const buildLimits = buildLimitsFor(theApp.buildSettings);
   const timeoutMs = ctx.timeoutMs ?? buildLimits.timeoutMinutes * 60_000;
   const tag = imageTag(theApp.id, deploymentId);
   let startedAt = new Date();
+  // A build that ends here (failed or cancelled) never reaches the deploy job, which is what closes a log otherwise.
+  const finishLog = async () => {
+    await Promise.all(writes);
+    await closeLog(target).catch(() => undefined);
+  };
   const cancel = async () => {
     const at = iso();
     await db.update(deployment).set({
@@ -135,6 +162,7 @@ export async function runBuild(ctx: BuildContext, job: Pick<JobInfo, "payload">,
       steps: stepsWith({ status: "skipped", startedAt: iso(startedAt), finishedAt: at }, "skipped"),
     }).where(and(eq(deployment.id, deploymentId), sql`${deployment.status} in ('queued', 'building')`));
     log("system", "Build cancelled.");
+    await finishLog();
   };
 
   // The time limit stops the build the way a cancel does: through this signal, which the builder watches. The outer
@@ -144,6 +172,8 @@ export async function runBuild(ctx: BuildContext, job: Pick<JobInfo, "payload">,
   signal.addEventListener("abort", onCancel, { once: true });
   if (signal.aborted) onCancel();
   let timedOut = false;
+  let lockLost = false;
+  lock?.lost.addEventListener("abort", () => { lockLost = true; stop.abort(new Error("The build lost its lock on the app.")); }, { once: true });
   let timer: NodeJS.Timeout | undefined;
 
   try {
@@ -187,7 +217,9 @@ export async function runBuild(ctx: BuildContext, job: Pick<JobInfo, "payload">,
       }
     } catch (err) {
       if (signal.aborted) return await cancel();
-      const why = timedOut ? null : explain(err); // the stop that ended it says "cancelled": the reason below says why
+      const why = lockLost
+        ? "The server lost its database connection while this app's build lock was held, so the build was stopped. Nothing is wrong with the app: deploy again."
+        : timedOut ? null : explain(err); // the stop that ended it says "cancelled": the reason below says why
       if (why) log("system", why);
       await Promise.all(writes);
       const lines = (await lastLines(target, LAST_LINES, "build")).map((r) => r.text);
@@ -201,6 +233,7 @@ export async function runBuild(ctx: BuildContext, job: Pick<JobInfo, "payload">,
         status: "failed", failure, finishedAt: sql`now()`,
         steps: stepsWith({ status: "failed", startedAt: iso(startedAt), finishedAt: iso() }, "skipped"),
       }).where(and(eq(deployment.id, deploymentId), eq(deployment.status, "building")));
+      await finishLog();
       throw err;
     }
 

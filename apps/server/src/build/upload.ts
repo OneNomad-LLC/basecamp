@@ -109,7 +109,16 @@ async function walk(archive: string, destDir: string | null, limits: UnpackLimit
     }
   } catch (err) {
     if (err instanceof ApiException) throw err;
-    if ((err as NodeJS.ErrnoException).code === "EEXIST") throw unsafe("The archive lists the same path twice");
+    const code = (err as NodeJS.ErrnoException).code ?? "";
+    if (code === "EEXIST") throw unsafe("The archive lists the same path twice");
+    // An operating-system error (a full disk, no permission, too many open files) is ours, not the archive's: parse and
+    // gzip errors carry no such code ("Z_..." and "TAR_..." are the parsers' own).
+    if (/^E[A-Z0-9]+$/.test(code)) {
+      throw new ApiException(apiError("internal", { cause: code }, {
+        message: `The server could not unpack the upload (${code}).`,
+        hint: "Check the server's disk space and the permissions of its data folder, then deploy again. The archive itself was not found to be wrong.",
+      }));
+    }
     throw unsafe("The archive is damaged or cut short", { cause: (err as Error).message });
   }
   return { fileCount: files, totalBytes: total };
@@ -209,6 +218,15 @@ export async function extractUpload(input: ExtractUploadInput): Promise<{ fileCo
     await Promise.all((await readdir(input.destDir)).map((n) => rm(join(input.destDir, n), { recursive: true, force: true })));
     throw e;
   }
+}
+
+/** At start-up, when no upload can be in progress: removes the `.part` files that a crashed or cut-off upload left. */
+export async function sweepPartialUploads(dataDir: string): Promise<number> {
+  const dir = join(dataDir, "uploads");
+  const names = await readdir(dir).catch((e: NodeJS.ErrnoException) => (e.code === "ENOENT" ? [] : Promise.reject(e)));
+  const partial = names.filter((n) => n.endsWith(".part"));
+  await Promise.all(partial.map((n) => rm(join(dir, n), { force: true })));
+  return partial.length;
 }
 
 /** Removes the archive file and the row. A missing file is fine. */

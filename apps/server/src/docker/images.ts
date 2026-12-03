@@ -136,11 +136,12 @@ export async function listImages(owner: Partial<Owner> = {}): Promise<ImageInfo[
  * Remove an image we built, by tag or id. Already gone is fine.
  * Refuses images without our label (e.g. a base image) so cleanup never touches the host's own images.
  */
-export async function removeImage(ref: string, options: { force?: boolean } = {}): Promise<void> {
+export async function removeImage(ref: string, options: { force?: boolean; unlabelled?: boolean } = {}): Promise<void> {
   try {
     const img = docker().getImage(ref);
     const info = await img.inspect();
-    if (!isManaged(info.Config?.Labels)) {
+    // `unlabelled`: the builder's own scratch image, loaded from a tarball (which carries no labels) under a random tag of ours.
+    if (!options.unlabelled && !isManaged(info.Config?.Labels)) {
       throw new DockerError("not_managed", `Image "${ref}" was not built by this product; leaving it alone.`);
     }
     // noprune: by default Docker also deletes untagged parent layers nothing tagged uses. A build of another app

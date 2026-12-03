@@ -7,11 +7,12 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { create } from "tar";
 import { deploymentSchema } from "@nomad-deploy/schema/entities/deployment";
 import { idPrefixes, newId } from "@nomad-deploy/schema/ids";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { app, deployment, environment, job, sourceUpload } from "../db/schema.ts";
 import { docker } from "../docker/client.ts";
-import { removeImage } from "../docker/images.ts";
-import { resetHandlers } from "../jobs/queue.ts";
+import { listImages, removeImage } from "../docker/images.ts";
+import { registerHandler, resetHandlers, runWorker } from "../jobs/queue.ts";
+import { realOps, removeAppOutsideDatabase } from "../projects/teardown.ts";
 import { readLogs } from "../logs/store.ts";
 import { seedOrganisation, seedProject, seedServer, seedUser, withTestDb } from "../../test/db.ts";
 import { slowIt } from "../../test/slow.ts";
@@ -141,6 +142,7 @@ describe("build job", () => {
 
     const logs = await readLogs({ dataDir: s.dataDir, deploymentId: id });
     expect(logs.at(-1)).toMatchObject({ stream: "system", text: r.failure!.reason });
+    expect(existsSync(join(s.dataDir, "logs", `${id}.closed`))).toBe(true); // a failed build closes its own log (B7)
     expect(await deployJobs()).toHaveLength(0);
     expect(existsSync(join(s.dataDir, "builds", id))).toBe(false);
   }, 240_000);
@@ -157,6 +159,7 @@ describe("build job", () => {
     expect(r.failure!.nextAction).toMatch(/Add a Dockerfile/);
     expect(r.failure!.lastLines.join("\n")).toMatch(/Nothing in .* says how to build this app\. Add a Dockerfile/);
     expectValidEntity(r);
+    expect(existsSync(join(s.dataDir, "logs", `${id}.closed`))).toBe(true); // a failed build closes its own log (B7)
     expect(await deployJobs()).toHaveLength(0);
     expect(existsSync(join(s.dataDir, "builds", id))).toBe(false);
   });
@@ -170,6 +173,7 @@ describe("build job", () => {
     expect(r.failure!.lastLines.join("\n")).toMatch(/Pack the folder again/);
     expect(r.failure!.lastLines.join("\n")).toMatch(/\.\./);
     expectValidEntity(r);
+    expect(existsSync(join(s.dataDir, "logs", `${id}.closed`))).toBe(true); // a failed build closes its own log (B7)
     expect(await deployJobs()).toHaveLength(0);
     expect(existsSync(join(s.dataDir, "builds", id))).toBe(false);
   });
@@ -203,6 +207,7 @@ describe("build job", () => {
     expect(r.failure).toMatchObject({ step: "build", kind: "cancelled", servingDeploymentId: null });
     expectValidEntity(r);
     expect((await readLogs(target)).at(-1)?.text).toMatch(/cancelled/i);
+    expect(existsSync(join(s.dataDir, "logs", `${id}.closed`))).toBe(true); // a cancelled build closes its own log (B7)
     expect(await deployJobs()).toHaveLength(0);
     expect(existsSync(join(s.dataDir, "builds", id))).toBe(false);
     // Other test files start containers too, so look only for this build's own step container (it runs `sleep 120`).
@@ -214,6 +219,24 @@ describe("build job", () => {
       await sleep(200);
     }
     expect(leftover).toEqual([]);
+  }, 120_000);
+
+  it("B16: a build whose lock connection is lost is stopped and failed with a reason, and the lost connection does not end the process", async () => {
+    const dir = await newDataDir();
+    await writeFile(join(dir, "Dockerfile"), "FROM busybox:1.36\nRUN echo started && sleep 120\nCMD [\"true\"]\n");
+    const s = await seedApp();
+    const id = await seedDeployment(s, dir);
+    const done = run(s, id).then(() => undefined, (e: unknown) => e);
+    const target = { dataDir: s.dataDir, deploymentId: id };
+    for (let i = 0; i < 400 && !(await readLogs(target)).some((l) => /sleep 120/.test(l.text)); i++) await sleep(100);
+    expect((await row(id)).status).toBe("building");
+    // Postgres ends the session that holds the app's advisory lock, as a database restart would.
+    await t.db.execute(sql`select pg_terminate_backend(pid) from pg_locks where locktype = 'advisory' and granted and pid <> pg_backend_pid()`);
+    await done;
+    const r = await row(id);
+    expect(r.status).toBe("failed");
+    expect(r.failure!.lastLines.join("\n")).toMatch(/lost its database connection/);
+    expect(existsSync(join(s.dataDir, "builds", id))).toBe(false);
   }, 120_000);
 
   it("never builds two deployments of one app at the same time", async () => {
@@ -245,8 +268,37 @@ describe("build job", () => {
     await two;
     await one;
     expect((await row(second)).status).toBe("cancelled");
+    expect(existsSync(join(s.dataDir, "logs", `${second}.closed`))).toBe(true);
     expect((await row(first)).status).toBe("starting");
     expect(await deployJobs()).toHaveLength(1);
+  }, 120_000);
+});
+
+describe("deleting an app while its build is running (B5)", () => {
+  it("stops the build and leaves no image, job, log, upload or working directory", async () => {
+    const dir = await newDataDir();
+    await writeFile(join(dir, "Dockerfile"), "FROM busybox:1.36\nRUN echo started && sleep 120\nCMD [\"true\"]\n");
+    const s = await seedApp();
+    const id = await seedDeployment(s, dir);
+    registerHandler("build", (j, signal) => runBuild({ db: t.db, dataDir: s.dataDir }, j, signal));
+    const stop = new AbortController();
+    const worker = runWorker({ db: t.db, workerId: "test", pollIntervalMs: 50, concurrency: 2, groupLimits: { build: 2 }, signal: stop.signal });
+    await enqueueBuild(t.db, { id, organisationId: s.orgId });
+    const target = { dataDir: s.dataDir, deploymentId: id };
+    for (let i = 0; i < 400 && !(await readLogs(target)).some((l) => /sleep 120/.test(l.text)); i++) await sleep(100);
+    expect((await row(id)).status).toBe("building");
+
+    await removeAppOutsideDatabase(t.db, { dataDir: s.dataDir, caddyAdminUrl: "http://127.0.0.1:1", stopWaitMs: 60_000 }, s.appId, { ...realOps, listRoutes: async () => [] });
+    await t.db.delete(app).where(eq(app.id, s.appId));
+    stop.abort();
+    await worker;
+
+    expect(await listImages({ appId: s.appId })).toHaveLength(0);
+    expect(await t.db.select().from(job)).toHaveLength(0);
+    expect(existsSync(join(s.dataDir, "logs", `${id}.jsonl`))).toBe(false);
+    expect(existsSync(join(s.dataDir, "builds", id))).toBe(false);
+    expect(readdirSync(join(s.dataDir, "uploads"))).toEqual([]);
+    await expect(docker().getVolume(`nomad-buildcache-${s.appId}`).inspect()).rejects.toMatchObject({ statusCode: 404 });
   }, 120_000);
 });
 

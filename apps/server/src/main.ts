@@ -35,7 +35,7 @@ async function main() {
   const deps: Deps = {
     db, key, clock: () => new Date(),
     config: {
-      dataDir: s.dataDir, publicBaseUrl: s.publicBaseUrl, caddyAdminUrl: s.caddyAdminUrl, appsNetwork: s.appsNetwork,
+      dataDir: s.dataDir, publicBaseUrl: s.publicBaseUrl, caddyAdminUrl: s.caddyAdminUrl, caddyHttpUrl: s.caddyHttpUrl, appsNetwork: s.appsNetwork,
       cookie: cookieSettings(s.publicBaseUrl), maxUploadBytes: s.maxUploadBytes, trustProxy: s.trustProxy,
       sseHeartbeatMs: SSE_HEARTBEAT_MS,
       version: (JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string }).version,
@@ -57,8 +57,9 @@ async function main() {
 
   // Before the worker claims any job, so no build of ours is running: removing an image keeps its untagged layers
   // (see removeImage), and this is where they are reclaimed. Only here, never from a job: a layer an old build left
-  // can be the cache hit of a build that is starting.
-  await pruneDanglingLayers().catch((e: unknown) => app.log.warn({ reason: reasonOf(e) }, "Could not remove unused image layers."));
+  // can be the cache hit of a build that is starting. Not where the Docker daemon is shared: ND_PRUNE_IMAGE_LAYERS=false.
+  if (s.pruneImageLayers) await pruneDanglingLayers().catch((e: unknown) => app.log.warn({ reason: reasonOf(e) }, "Could not remove unused image layers."));
+  else app.log.info("Not clearing unused image layers at start (ND_PRUNE_IMAGE_LAYERS is false); they stay until someone runs docker image prune.");
 
   const stopWorker = new AbortController();
   const worker = runWorker({

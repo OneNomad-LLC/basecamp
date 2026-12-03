@@ -2,15 +2,17 @@ import { createReadStream, createWriteStream } from "node:fs";
 import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
-import { PassThrough, Readable } from "node:stream";
+import { PassThrough, Readable, Writable } from "node:stream";
 import { randomBytes } from "node:crypto";
 import * as tar from "tar";
 import { docker } from "../docker/client.ts";
 import { type DockerError, mapDockerError } from "../docker/errors.ts";
-import { buildImage, inspectImage } from "../docker/images.ts";
+import { buildImage, inspectImage, removeImage } from "../docker/images.ts";
 import { type Owner, ownerLabels } from "../docker/labels.ts";
 import { removeContainer } from "../docker/containers.ts";
+import { lineSplitter } from "../docker/lines.ts";
 import { buildCacheVolume } from "../docker/volumes.ts";
+import { dockerignore } from "./dockerignore.ts";
 
 // The automatic builder is Railpack, run as a pinned binary inside a pinned rootless BuildKit image.
 // The whole build (BuildKit and every build step it starts) lives in one container, so that container's
@@ -69,6 +71,33 @@ buildctl build --frontend gateway.v0 \\
   --output type=docker,name=nomad-build:$OUT_TAG
 `;
 
+/** BuildKit runs every build step as a process in this one container, and compilers start many. */
+export const BUILDER_PIDS_LIMIT = 4096;
+
+/**
+ * The builder container's host settings. Accepted risks, for phase 1 (everyone who can deploy is trusted; see the
+ * security notes in the guide):
+ *  - It is on Docker's default bridge network, because a build must reach package registries and base-image
+ *    registries. From there a build step can also reach the cloud provider's metadata address and the host's own
+ *    listening ports. A dedicated network would need an egress filter to be any better, which is more machinery
+ *    than phase 1 carries.
+ *  - Dockerfile builds (`buildImage` in docker/images.ts) run in the Docker daemon itself, not in this container:
+ *    they get a CPU, memory and time limit, but no process limit and no network separation from the host.
+ */
+export function builderHostConfig(limits: BuildLimits, cacheVolume: string) {
+  return {
+    Memory: limits.memoryBytes,
+    MemorySwap: limits.memoryBytes,
+    NanoCpus: Math.round(limits.cpus * 1e9),
+    PidsLimit: BUILDER_PIDS_LIMIT,
+    // Rootless BuildKit needs these two relaxed to create user namespaces. Not privileged, no socket, no host mounts.
+    SecurityOpt: ["seccomp=unconfined", "apparmor=unconfined"],
+    Privileged: false,
+    // Build cache (layers, pulled base images) survives between builds of the same app.
+    Binds: [`${cacheVolume}:/home/user/.local/share/buildkit`],
+  };
+}
+
 export interface BuildLimits {
   /** CPU cap in cores. */
   cpus: number;
@@ -76,7 +105,12 @@ export interface BuildLimits {
   memoryBytes: number;
 }
 
+/** The image the builder produces is written to the server's disk before it is loaded. Larger than this, the build is stopped. */
+export const MAX_IMAGE_TAR_BYTES = 8 * 1024 ** 3;
+
 export interface RailpackBuildOptions {
+  /** Tests only: replaces MAX_IMAGE_TAR_BYTES. */
+  maxImageBytes?: number;
   contextDir: string;
   tag: string;
   owner: Owner;
@@ -103,7 +137,15 @@ export class RailpackFailure extends Error {
   }
 }
 
-export async function ensureBuilderImage(onOutput?: (line: string) => void): Promise<void> {
+let preparing: Promise<void> | undefined;
+
+/** Two first builds at once share one preparation of the builder image instead of building it twice. */
+export function ensureBuilderImage(onOutput?: (line: string) => void): Promise<void> {
+  preparing ??= prepareBuilderImage(onOutput).finally(() => { preparing = undefined; });
+  return preparing;
+}
+
+async function prepareBuilderImage(onOutput?: (line: string) => void): Promise<void> {
   if (await inspectImage(BUILDER_TAG)) return;
   onOutput?.(`Preparing the automatic builder (Railpack ${RAILPACK_VERSION}), first use only.`);
   const dir = await mkdtemp(join(tmpdir(), "nd-builder-"));
@@ -113,24 +155,6 @@ export async function ensureBuilderImage(onOutput?: (line: string) => void): Pro
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
-}
-
-/** Minimal .dockerignore: `*`, `**`, `?`, `!` negation, last match wins, a match on a directory covers what is under it. */
-function dockerignore(text: string): (rel: string) => boolean {
-  const rules = text
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter((l) => l && !l.startsWith("#"))
-    .map((l) => {
-      const negate = l.startsWith("!");
-      const glob = (negate ? l.slice(1) : l).replace(/^\/+|\/+$/g, "");
-      const re = glob
-        .split("**/")
-        .map((part) => part.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*\*/g, ".*").replace(/\*/g, "[^/]*").replace(/\?/g, "[^/]"))
-        .join("(?:.*/)?");
-      return { negate, re: new RegExp(`^${re}(?:/.*)?$`) };
-    });
-  return (rel) => rules.reduce((ignored, r) => (r.re.test(rel) ? !r.negate : ignored), false);
 }
 
 /** Pack the build directory for the builder at /src, leaving out .git and what .dockerignore excludes. */
@@ -150,22 +174,6 @@ async function packContext(dir: string): Promise<Readable> {
     await readdir(dir),
   );
   return Readable.fromWeb(stream as import("node:stream/web").ReadableStream<Uint8Array>);
-}
-
-function lines(onLine: (line: string) => void) {
-  let rest = "";
-  return {
-    write(chunk: Buffer) {
-      rest += chunk.toString("utf8");
-      const parts = rest.split("\n");
-      rest = parts.pop() ?? "";
-      for (const p of parts) onLine(p.replace(/\r$/, ""));
-    },
-    flush() {
-      if (rest) onLine(rest.replace(/\r$/, ""));
-      rest = "";
-    },
-  };
 }
 
 /**
@@ -219,16 +227,7 @@ export async function runRailpack(options: RailpackBuildOptions): Promise<string
         ...(commands.start ? [`RAILPACK_START_CMD=${commands.start}`] : []),
       ],
       Labels: ownerLabels(owner, { "dev.nomad-deploy.role": "builder" }),
-      HostConfig: {
-        Memory: limits.memoryBytes,
-        MemorySwap: limits.memoryBytes,
-        NanoCpus: Math.round(limits.cpus * 1e9),
-        // Rootless BuildKit needs these two relaxed to create user namespaces. Not privileged, no socket, no host mounts.
-        SecurityOpt: ["seccomp=unconfined", "apparmor=unconfined"],
-        Privileged: false,
-        // Build cache (layers, pulled base images) survives between builds of the same app.
-        Binds: [`${cacheVolume}:/home/user/.local/share/buildkit`],
-      },
+      HostConfig: builderHostConfig(limits, cacheVolume),
       AttachStdout: true,
       AttachStderr: true,
     });
@@ -237,9 +236,25 @@ export async function runRailpack(options: RailpackBuildOptions): Promise<string
     await container.putArchive(await packContext(contextDir), { path: "/" });
 
     const attached = await container.attach({ stream: true, stdout: true, stderr: true });
-    const out = createWriteStream(imageTar);
+    const file = createWriteStream(imageTar);
+    const cap = options.maxImageBytes ?? MAX_IMAGE_TAR_BYTES;
+    let written = 0;
+    let tooBig = false;
+    // The builder's stdout is the image: bytes past the cap are dropped and the builder is stopped.
+    const out = new Writable({
+      write(chunk: Buffer, _encoding, done) {
+        written += chunk.length;
+        if (written <= cap) return void file.write(chunk, done);
+        if (!tooBig) {
+          tooBig = true;
+          void container.kill().catch(() => undefined);
+        }
+        done();
+      },
+      final(done) { file.end(done); },
+    });
     const err = new PassThrough();
-    const splitter = lines(onLine);
+    const splitter = lineSplitter(onLine);
     err.on("data", (c: Buffer) => splitter.write(c));
     d.modem.demuxStream(attached, out, err);
     const streamsDone = new Promise<void>((resolve) => attached.once("end", () => resolve()));
@@ -259,6 +274,7 @@ export async function runRailpack(options: RailpackBuildOptions): Promise<string
     out.end();
     await new Promise<void>((r) => out.once("close", () => r()));
 
+    if (tooBig) throw new RailpackFailure("image size", `The built image is larger than ${Math.round(cap / 1024 ** 3)} GB, which is more than the server will unpack.`, tail);
     if (signal?.aborted) throw new RailpackFailure(step, "The build was cancelled.", tail);
     if (exit.StatusCode !== 0) {
       const info = await container.inspect();
@@ -287,7 +303,7 @@ export async function runRailpack(options: RailpackBuildOptions): Promise<string
       });
     } finally {
       await holder.remove({ force: true }).catch(() => undefined);
-      await d.getImage(`nomad-build:${outTag}`).remove().catch(() => undefined);
+      await removeImage(`nomad-build:${outTag}`, { unlabelled: true }).catch(() => undefined);
     }
     const built = await inspectImage(tag);
     if (!built) throw new Error(`Build of "${tag}" finished but the image is missing.`);

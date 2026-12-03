@@ -32,6 +32,8 @@ BIN_DIR="${ND_INSTALL_BIN:-/usr/local/bin}"            # where nd-admin goes
 # container, network and volume (ND_INSTALL_NAME, default nomad), the two published ports (ND_INSTALL_HTTP_PORT, 80, and
 # ND_INSTALL_HTTPS_PORT, 443) and the first three bytes of the private /29 Caddy's admin API lives on
 # (ND_INSTALL_ADMIN_NET, default 10.255.77).
+# One server setting is saved there too and may change on any run: ND_PRUNE_IMAGE_LAYERS (default true; false where
+# other software shares this server's Docker, because the server's start-up clear of unused layers is daemon-wide).
 DEFAULT_DATA_DIR="/var/lib/nomad"
 
 # Exit codes. Documented in --help; keep both in step.
@@ -263,6 +265,13 @@ settle_saved_settings() {
   settle "HTTP port" ND_INSTALL_HTTP_PORT "${ND_INSTALL_HTTP_PORT:-}" 80 ND_HTTP_PORT; HTTP_PORT="$SETTLED"
   settle "HTTPS port" ND_INSTALL_HTTPS_PORT "${ND_INSTALL_HTTPS_PORT:-}" 443 ND_HTTPS_PORT; HTTPS_PORT="$SETTLED"
   settle "the private admin network range" ND_INSTALL_ADMIN_NET "${ND_INSTALL_ADMIN_NET:-}" 10.255.77 ND_ADMIN_NET; ADMIN_NET="$SETTLED"
+  # Not refused when it differs: changing it only changes what the server does at its next start. Given wins, then saved, then true.
+  PRUNE_LAYERS="${ND_PRUNE_IMAGE_LAYERS:-$(env_get ND_PRUNE_IMAGE_LAYERS)}"; PRUNE_LAYERS="${PRUNE_LAYERS:-true}"
+  case "$PRUNE_LAYERS" in
+    true|false) ;;
+    *) fail_now usage $EX_USAGE "ND_PRUNE_IMAGE_LAYERS must be true or false, but it is \"$PRUNE_LAYERS\"." \
+         "Set ND_PRUNE_IMAGE_LAYERS=false where other software shares this server's Docker, or leave it unset." ;;
+  esac
 }
 os_get() { # key
   sed -n "s/^$1=//p" "$OS_RELEASE" 2>/dev/null | tail -n 1 | tr -d '"'
@@ -610,6 +619,7 @@ ND_DATA_DIR=$DATA_DIR
 ND_HTTP_PORT=$HTTP_PORT
 ND_HTTPS_PORT=$HTTPS_PORT
 ND_ADMIN_NET=$ADMIN_NET
+ND_PRUNE_IMAGE_LAYERS=$PRUNE_LAYERS
 EOF
   )
   if [ -f "$ENV_FILE" ] && cmp -s "$new" "$ENV_FILE"; then rm -f "$new"; ok "env file unchanged"

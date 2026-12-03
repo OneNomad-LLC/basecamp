@@ -5,7 +5,9 @@ import { brand } from "@nomad-deploy/schema/brand";
 // reachable from this machine (127.0.0.1 or a private Docker network), never on a public interface.
 export const defaultAdminUrl = (): string => process.env[`${brand.envPrefix}CADDY_ADMIN_URL`] ?? "http://127.0.0.1:2019";
 
-export type CaddyOptions = { adminUrl?: string };
+/** A call that takes longer than this is given up on: a hung Caddy must not stall a switch that holds the environment's row lock. */
+export const ADMIN_TIMEOUT_MS = 10_000;
+export type CaddyOptions = { adminUrl?: string; timeoutMs?: number };
 export type Route = { hostname: string; upstream: string; deploymentId: string };
 
 const SERVER_PATH = "/config/apps/http/servers/nd";
@@ -59,8 +61,10 @@ async function call(
 ): Promise<{ status: number; json: unknown }> {
   const base = opts.adminUrl ?? defaultAdminUrl();
   let res: Response;
+  let text: string;
   try {
     res = await fetch(`${base}${path}`, {
+      signal: AbortSignal.timeout(opts.timeoutMs ?? ADMIN_TIMEOUT_MS), // also ends a body that stops arriving
       method,
       // Caddy refuses requests that carry no Origin, which is how Node's fetch sends them.
       // "close": Caddy restarts its admin server on every config change and drops idle keep-alive
@@ -68,10 +72,10 @@ async function call(
       headers: { origin: new URL(base).origin, connection: "close", ...(body === undefined ? {} : { "content-type": "application/json" }) },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
+    text = await res.text();
   } catch (e) {
-    throw failure(what, e instanceof Error ? e.message : String(e));
+    throw failure(what, e instanceof Error ? (e.name === "TimeoutError" ? "Caddy did not answer in time." : e.message) : String(e));
   }
-  const text = await res.text();
   if (!res.ok && !okStatuses.includes(res.status)) throw failure(what, `Caddy answered ${res.status} ${text.trim()}`);
   return { status: res.status, json: res.ok && text ? JSON.parse(text) : null };
 }

@@ -44,6 +44,21 @@ describe("autoAddress", () => {
     }
   });
 
+  it("gives every pair of valid slugs its own address (B1), and keeps today's address for slugs without a dash", () => {
+    const slugs = ["a", "b", "c", "ab", "a-b", "b-c", "a-b-c", "c-b-a", "a-b-c-d", "b-c-d", "d", "c-d", "x".repeat(63), `${"x".repeat(30)}-${"y".repeat(32)}`];
+    const seen = new Map<string, string>();
+    for (const appSlug of slugs) {
+      for (const projectSlug of slugs) {
+        const host = autoAddress({ ...base, appSlug, projectSlug });
+        expect(isDnsLabel(label(host)), host).toBe(true);
+        expect(seen.get(host), `${appSlug}/${projectSlug} and ${seen.get(host)}`).toBeUndefined();
+        seen.set(host, `${appSlug}/${projectSlug}`);
+        if (!appSlug.includes("-") && !projectSlug.includes("-") && appSlug.length + projectSlug.length < 62) expect(label(host)).toBe(`${appSlug}-${projectSlug}`);
+      }
+    }
+    expect(autoAddress({ ...base, appSlug: "a-b", projectSlug: "c" })).not.toBe(autoAddress({ ...base, appSlug: "a", projectSlug: "b-c" }));
+  });
+
   it("handles IPv6 addresses", () => {
     expect(autoAddress({ ...base, serverIp: "2001:db8::1" })).toBe("web-tidewater.2001-db8--1.sslip.io");
     expect(autoAddress({ ...base, serverIp: "2001:DB8:0:0:0:0:0:1" })).toBe("web-tidewater.2001-db8-0-0-0-0-0-1.sslip.io");

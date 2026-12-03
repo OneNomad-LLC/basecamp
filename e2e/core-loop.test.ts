@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, expect, it } from "vitest";
+import { autoAddress } from "../apps/server/src/proxy/address.ts";
 import { slowDescribe } from "../apps/server/test/slow.ts";
 import { docker, newStack, publicHost, publicUrl, sleep, startForwarder, until, viaPort, type Answer } from "../apps/server/test/stack.ts";
 
@@ -301,13 +302,18 @@ slowDescribe("core loop: install, set up, deploy, fail safely, roll back, restar
     const urlLine = run.stdout.split("\n").map((l) => /"event":"deployed".*"url":"([^"]*)"\}\}$/.exec(l)).find(Boolean);
     expect(urlLine, "the guide's pattern finds the address in the output").toBeTruthy();
     appUrl = urlLine![1]!;
-    expect(appUrl).toBe(`http://sample-app-sample.${publicHost.replaceAll(".", "-")}.sslip.io`); // the form in guide 3 and 7
+    // The form in guide 3 and 7. "sample-app" has a dash, so its address carries a hash of both slugs (B1): `sample-app-sample-<8 hex>.<ip>.sslip.io`.
+    expect(appUrl).toBe(`http://${autoAddress({ appSlug: "sample-app", projectSlug: "sample", serverIp: publicHost })}`);
+    expect(appUrl).toMatch(/^http:\/\/sample-app-sample-[0-9a-f]{8}\.203-0-113-9\.sslip\.io$/);
     expect(readFileSync(join(app, ".nd/link.json"), "utf8")).toContain("sample-app"); // guide 7: the folder is linked, later deploys need no --app
 
     // F6: the address serves the app (guide 7 `curl "$APP_URL/"`).
     const answer = await visit(appUrl);
     expect(answer.status, answer.error).toBe(200);
     expect(answer.body).toBe(v(1));
+    // B9: the installed server reached Caddy at its admin address and sent a request through it before it switched (the real run of that check).
+    const logs = await nd(["logs", "--deployment", dep.v1, "--tail", "200", "--json"]);
+    expect(logs.stdout).toContain("A request through the proxy reached this version.");
   }, 20 * 60_000);
 
   step("5. a second version goes live while requests run: no wrong answers, no bad gateways, closed connections counted (guide 7; F6, F8)", async () => {
