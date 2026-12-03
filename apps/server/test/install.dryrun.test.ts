@@ -91,7 +91,7 @@ describe("install.sh --dry-run", () => {
   });
 
   it("exits 15 when port 80 is in use", () => {
-    const r = run(node, common, { shell: `node -e 'require("net").createServer().listen(80)' & sleep 2; sh /install/install.sh ${common.join(" ")}` });
+    const r = run(node, common, { shell: `node -e 'require("net").createServer().listen(80, () => require("fs").writeFileSync("/tmp/listening", ""))' & i=0; while [ $i -lt 600 ] && ! test -e /tmp/listening; do sleep 0.1; i=$((i+1)); done; sh /install/install.sh ${common.join(" ")}` });
     expect(r.code).toBe(15);
     expect(r.json).toMatchObject({ error: { code: "ports_in_use" } });
   });
@@ -389,7 +389,7 @@ describe("install.sh, one run at a time (D4)", () => {
 
   it("releases the lock when it is stopped from outside", () => {
     // Held up in the apt wait of a server that has apt but no network: a TERM must still clean up.
-    const r = run("ubuntu:24.04", [], { env, shell: `sh /install/install.sh ${real.join(" ")} >/dev/null 2>&1 & p=$!; sleep 3; test -d ${lock} && echo lock-held >&2; kill -TERM $p; wait $p; echo "status:$?" >&2; test -e ${lock} && echo lock-left >&2 || echo lock-gone >&2` });
+    const r = run("ubuntu:24.04", [], { env, shell: `sh /install/install.sh ${real.join(" ")} >/dev/null 2>&1 & p=$!; i=0; while [ $i -lt 600 ] && ! test -d ${lock}; do sleep 0.1; i=$((i+1)); done; test -d ${lock} && echo lock-held >&2; kill -TERM $p; wait $p; echo "status:$?" >&2; test -e ${lock} && echo lock-left >&2 || echo lock-gone >&2` });
     expect(r.err).toContain("lock-held");
     expect(r.err).toContain("status:1"); // "unexpected failure", the documented 1
     expect(r.err).toContain("lock-gone");
