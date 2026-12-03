@@ -35,7 +35,12 @@ export interface Ctx<R extends AnyRoute> {
   deps: Deps;
   /** True when the request had `?dryRun=true` on a state-changing route. Then you must return `ctx.plan(...)`. */
   dryRun: boolean;
-  /** Check the caller may act on this row, then return the principal. Call once you know the row's organisation and project. */
+  /**
+   * Check the caller may act on this row, then return the principal. Call once you know the row's organisation and project,
+   * and BEFORE any write, audit, enqueue or dry-run output: the shell can only notice a forgotten call after the handler has
+   * returned, when the change is already committed. `test/authorise-every-route.test.ts` walks every non-public route that
+   * has path parameters and fails for one that does not call this, or that changes anything for a caller with no access.
+   */
   authorize(target: Target): Promise<Principal>;
   /** The dry-run answer: validated, sent with status 200. Changes nothing. */
   plan(input: PlanInput): PlanResult;
