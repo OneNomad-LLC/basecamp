@@ -191,6 +191,27 @@ describe("executePlan (real Docker)", () => {
     console.log(`static-site built in ${Date.now() - b.started}ms`);
   }, 240_000);
 
+  // Two automatic builds run at once (the build group allows two). They once shared one temporary image name.
+  slowIt("two automatic builds at the same time each end up with their own app", async () => {
+    const one = { appId: `app_${rand()}`, deploymentId: `dep_${rand()}` };
+    const two = { appId: `app_${rand()}`, deploymentId: `dep_${rand()}` };
+    const tags = [`nd-test/par-a-${run}:1`, `nd-test/par-b-${run}:1`];
+    const mk = async (name: string, tag: string, owner: { appId: string; deploymentId: string }) =>
+      executePlan(await planBuild(fx(name)), { contextDir: fx(name), tag, owner, limits });
+    try {
+      const [a, b] = await Promise.all([mk("static-site", tags[0]!, one), mk("node-api", tags[1]!, two)]);
+      images.push(...tags);
+      expect(a).not.toBe(b);
+      const [ra, rb] = [
+        await (await fetchFrom(tags[0]!, one, 80, "/")).text(),
+        await (await fetchFrom(tags[1]!, two, 3000, "/")).text(),
+      ];
+      expect(ra).not.toBe(rb);
+    } finally {
+      for (const o of [one, two]) await docker().getVolume(`nomad-buildcache-${o.appId}`).remove().catch(() => undefined);
+    }
+  }, 240_000);
+
   it("stops a running automatic build when the signal aborts, and leaves no builder container", async () => {
     const ac = new AbortController();
     const b = await buildFixture("node-api", undefined, ac.signal, (l) => /^==> analyse/.test(l) && ac.abort());
