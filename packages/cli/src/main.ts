@@ -333,7 +333,7 @@ export async function run(argv: readonly string[], deps: RunDeps = {}): Promise<
       const c = config();
       const baseUrl = options.baseUrl ?? c.server;
       if (!baseUrl) throw noServer();
-      const limits = { timeoutMs: deps.limits?.requestTimeoutMs ?? defaultRequestTimeoutMs, uploadIdleTimeoutMs: deps.limits?.uploadIdleMs ?? defaultUploadIdleMs };
+      const limits = { userAgent: `${nd}-cli/${cliVersion}`, timeoutMs: deps.limits?.requestTimeoutMs ?? defaultRequestTimeoutMs, uploadIdleTimeoutMs: deps.limits?.uploadIdleMs ?? defaultUploadIdleMs };
       if (options.anonymous || options.baseUrl) return makeClient({ baseUrl, fetch: debugFetch, ...limits });
       if (!c.token) throw notSignedIn(c.server);
       return (client ??= makeClient({ baseUrl, token: c.token, fetch: debugFetch, ...limits }));

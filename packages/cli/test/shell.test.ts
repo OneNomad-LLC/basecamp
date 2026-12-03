@@ -197,6 +197,23 @@ describe("errors and exit codes", () => {
     for (const o of seen) expect(o).toMatchObject({ timeoutMs: 30_000, uploadIdleTimeoutMs: 120_000 });
   });
 
+  it("C24: every request names the CLI and its version in the user agent", async () => {
+    let agent = "";
+    const server = await startFakeServer((req, res) => { agent = String(req.headers["user-agent"]); sendJson(res, 200, { status: "ok", version: "9", checks: {} }); });
+    closers.push(server.close);
+    await runCli(["version"], { env: { ND_SERVER: server.url } });
+    expect(agent).toMatch(new RegExp(`^${brand.cliCommand}-cli/\\d+\\.\\d+\\.\\d+`));
+  });
+
+  it("C24: Ctrl-C ends `version` at once with 130, instead of waiting out the server", async () => {
+    const stalled = await startFakeServer(() => {});
+    closers.push(stalled.close);
+    const started = Date.now();
+    const r = await runCli(["version"], { env: { ND_SERVER: stalled.url }, signal: AbortSignal.timeout(150) });
+    expect(Date.now() - started).toBeLessThan(3000);
+    expect(r.code).toBe(130);
+  });
+
   it("C8: a conflict has its own exit code (11), a timeout is 10 and a failed operation stays 7", () => {
     expect(exitCodeForApiError("conflict")).toBe(exitCodes.conflict);
     expect(exitCodes.conflict).toBe(11);
