@@ -230,8 +230,9 @@ describe("build job", () => {
     const target = { dataDir: s.dataDir, deploymentId: id };
     for (let i = 0; i < 1200 && !(await readLogs(target)).some((l) => /sleep 120/.test(l.text)); i++) await sleep(100);
     expect((await row(id)).status).toBe("building");
-    // Postgres ends the session that holds the app's advisory lock, as a database restart would.
-    await t.db.execute(sql`select pg_terminate_backend(pid) from pg_locks where locktype = 'advisory' and granted and pid <> pg_backend_pid()`);
+    // Postgres ends the session that holds the app's advisory lock, as a database restart would. Only in this file's own
+    // database: pg_locks covers the whole shared Postgres, and ending another file's lock holder fails that file's build.
+    await t.db.execute(sql`select pg_terminate_backend(pid) from pg_locks where locktype = 'advisory' and granted and pid <> pg_backend_pid() and database = (select oid from pg_database where datname = current_database())`);
     await done;
     const r = await row(id);
     expect(r.status).toBe("failed");
