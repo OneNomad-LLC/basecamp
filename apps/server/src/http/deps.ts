@@ -1,0 +1,31 @@
+import type { Db } from "../db/client.ts";
+
+// Everything a handler needs, in one plain object. Nothing in the HTTP shell reads module-level state,
+// so tests build as many servers as they like.
+
+export interface Config {
+  dataDir: string;
+  /** Where people reach the server, e.g. `https://deploy.example.com`. Decides cookie `Secure` and the allowed Origin. */
+  publicBaseUrl: string;
+  caddyAdminUrl: string;
+  cookie: { name: string; secure: boolean };
+  /** Largest single uploaded file. Enforced by the multipart parser. */
+  maxUploadBytes: number;
+  /** Trust X-Forwarded-For (true when Caddy is in front). Decides what `ctx.ip` is. */
+  trustProxy: boolean;
+  /** Milliseconds between SSE heartbeat comments. */
+  sseHeartbeatMs: number;
+  version: string;
+}
+
+export type CheckResult = "ok" | "fail";
+
+export interface Deps {
+  db: Db;
+  /** The 32-byte encryption key for secrets at rest. */
+  key: Buffer;
+  config: Config;
+  clock: () => Date;
+  /** Extra health checks (for example the proxy). The database check is built in. Must not throw. */
+  healthChecks?: Record<string, () => Promise<CheckResult>>;
+}

@@ -1,0 +1,57 @@
+import { join } from "node:path";
+import { brand } from "@nomad-deploy/schema/brand";
+
+// Start-up settings, read from environment variables that begin with brand.envPrefix.
+// Required: DATABASE_URL, DATA_DIR, PUBLIC_BASE_URL. Everything else has a default.
+
+export interface Settings {
+  databaseUrl: string;
+  dataDir: string;
+  keyFile: string;
+  host: string;
+  port: number;
+  publicBaseUrl: string;
+  caddyAdminUrl: string;
+  trustProxy: boolean;
+  maxUploadBytes: number;
+  logLevel: string;
+}
+
+export class SettingsError extends Error {}
+
+export function readSettings(env: Record<string, string | undefined>): Settings {
+  const name = (suffix: string) => `${brand.envPrefix}${suffix}`;
+  const optional = (suffix: string): string | undefined => env[name(suffix)]?.trim() || undefined;
+  const required = (suffix: string, example: string): string => {
+    const v = optional(suffix);
+    if (!v) throw new SettingsError(`${name(suffix)} is not set. Set it in the server's environment, for example ${name(suffix)}=${example}`);
+    return v;
+  };
+  const integer = (suffix: string, fallback: number): number => {
+    const raw = optional(suffix);
+    if (raw === undefined) return fallback;
+    const n = Number(raw);
+    if (!Number.isInteger(n) || n < 1) throw new SettingsError(`${name(suffix)} must be a whole number above zero, but it is "${raw}".`);
+    return n;
+  };
+
+  const dataDir = required("DATA_DIR", "/var/lib/nomad");
+  const publicBaseUrl = required("PUBLIC_BASE_URL", "https://deploy.example.com");
+  try {
+    new URL(publicBaseUrl);
+  } catch {
+    throw new SettingsError(`${name("PUBLIC_BASE_URL")} must be a full URL such as https://deploy.example.com, but it is "${publicBaseUrl}".`);
+  }
+  return {
+    databaseUrl: required("DATABASE_URL", "postgres://user:password@localhost:5432/nomad"),
+    dataDir,
+    keyFile: optional("KEY_FILE") ?? join(dataDir, "secret.key"),
+    host: optional("HOST") ?? "127.0.0.1",
+    port: integer("PORT", 3000),
+    publicBaseUrl,
+    caddyAdminUrl: optional("CADDY_ADMIN_URL") ?? "http://127.0.0.1:2019",
+    trustProxy: optional("TRUST_PROXY") === "true",
+    maxUploadBytes: integer("MAX_UPLOAD_BYTES", 512 * 1024 * 1024),
+    logLevel: optional("LOG_LEVEL") ?? "info",
+  };
+}

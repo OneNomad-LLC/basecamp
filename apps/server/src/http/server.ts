@@ -1,0 +1,57 @@
+import { fileURLToPath } from "node:url";
+import cookie from "@fastify/cookie";
+import multipart from "@fastify/multipart";
+import Fastify, { type FastifyInstance, type FastifyServerOptions } from "fastify";
+import { apiError } from "@nomad-deploy/schema/errors";
+import { routeList } from "@nomad-deploy/schema/routes/registry";
+import type { Deps } from "./deps.ts";
+import { sendError } from "./errors.ts";
+import { createRegistrar } from "./handle.ts";
+import { loadApiFiles } from "./load.ts";
+
+declare module "fastify" {
+  interface FastifyInstance {
+    /** Operation ids that have a handler. */
+    handledOperations: ReadonlySet<string>;
+  }
+}
+
+export interface ServerOptions {
+  /** The folder whose files register routes. Defaults to src/api. Tests point it at a temp folder. */
+  apiDir?: string;
+  logger?: FastifyServerOptions["logger"];
+}
+
+export const defaultApiDir = fileURLToPath(new URL("../api", import.meta.url));
+
+/** Operation ids in the contract that no loaded file handles. */
+export const unhandledRoutes = (app: FastifyInstance): string[] =>
+  routeList.map((r) => r.operationId).filter((id) => !app.handledOperations.has(id));
+
+export async function createServer(deps: Deps, options: ServerOptions = {}): Promise<FastifyInstance> {
+  const app = Fastify({
+    logger: options.logger ?? false,
+    trustProxy: deps.config.trustProxy,
+    // Shutdown must not wait on open event streams.
+    forceCloseConnections: true,
+  });
+  const handled = new Set<string>();
+  app.decorate("handledOperations", handled);
+
+  app.setErrorHandler((error, request, reply) => sendError(request, reply, error));
+  app.setNotFoundHandler((request, reply) => reply.code(404).send({
+    ...apiError("not_found", undefined, {
+      message: `There is no ${request.method} ${request.url.split("?")[0]} on this server.`,
+      hint: "Check the path against the API reference. Paths start with /v1.",
+    }),
+  }));
+
+  await app.register(cookie);
+  await app.register(multipart, { limits: { fileSize: deps.config.maxUploadBytes, files: 1 } });
+
+  const files = await loadApiFiles(options.apiDir ?? defaultApiDir, createRegistrar(app, deps, handled));
+  app.log.info({ files }, "loaded api files");
+  const missing = unhandledRoutes(app);
+  if (missing.length) app.log.warn({ routes: missing }, `${missing.length} routes in the contract have no handler yet`);
+  return app;
+}
