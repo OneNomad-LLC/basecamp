@@ -32,6 +32,8 @@ export interface CreateTokenParams {
   projectIds: string[] | null;
   expiresAt: Date | null;
   createdFrom: "api" | "server";
+  /** Pass the request clock so list cursors (millisecond precision) round-trip exactly. */
+  createdAt?: Date;
 }
 
 type TokenRow = typeof token.$inferSelect;
@@ -66,6 +68,7 @@ export async function createToken(db: DbOrTx, input: CreateTokenParams): Promise
     id: newId(idPrefixes.token), organisationId: input.organisationId, userId: input.userId, name: input.name,
     tokenHash: hashSecret(secret), scopes: input.scopes as TokenScope[], projectIds: input.projectIds,
     createdFrom: input.createdFrom, expiresAt: input.expiresAt,
+    ...(input.createdAt ? { createdAt: input.createdAt } : {}),
   }).returning();
   return { ...toEntity(row!), secret };
 }
