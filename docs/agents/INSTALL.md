@@ -644,7 +644,7 @@ package.json
 server.js
 ```
 
-First, who may create a project. Creating a project is allowed only to the owner (or a token the owner made without `--project`). A token made with `--project <slug>` is limited to those projects, so it cannot create a new one. This was run both ways: the default token created the project below; a token made with `--project` was refused with exit code 4 and the hint "This token is limited to other projects. Create a token that includes this project." If your token cannot create a project, make the project another way: ask the owner to create it, or make a new token on the server without `--project` (section 6.2).
+First, who may create a project. Creating a project is allowed only to the owner (or a token the owner made without `--project`). A token made with `--project <slug>` is limited to those projects, so it cannot create a new one. This was run both ways: the default token created the project below; a token made with `--project` was refused with exit code 4 and the hint "A token limited to certain projects cannot create new projects. Use a token made without a project limit." If your token cannot create a project, make the project another way: ask the owner to create it, or make a new token on the server without `--project` (section 6.2).
 
 Create the project. A dry run first:
 

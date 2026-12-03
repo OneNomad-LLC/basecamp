@@ -4,7 +4,7 @@ import { projectRoles, type ProjectRole } from "@nomad-deploy/schema/entities/pr
 import { tokenScopes, type TokenScope } from "@nomad-deploy/schema/entities/token";
 import { routeList } from "@nomad-deploy/schema/routes/registry";
 import {
-  assertCan, authorize, can, decide, filterVisibleProjectIds, loadMemberProjectIds, loadMemberRole,
+  assertCan, authorize, can, decide, denialToError, filterVisibleProjectIds, loadMemberProjectIds, loadMemberRole,
   principalFromSession, principalFromToken, routeRoles, type Principal, type Target,
 } from "../src/auth/authorize.ts";
 import { seedOrganisation, seedProject, seedUser, withTestDb } from "./db.ts";
@@ -179,6 +179,19 @@ describe("tokens", () => {
     expect(can(token(["deploy"], null, true), route("projectsCreate"), orgWide, null)).toBe(true);
     expect(can(token(["deploy"], [P1], true), route("projectsCreate"), orgWide, null)).toBe(false);
     expect(can(token(["deploy"]), route("projectsCreate"), orgWide, null)).toBe(false);
+  });
+
+  it("a project-limited token that tries to create a project is told no token with a project limit can, not that the project is other", () => {
+    const d = decide(token(["deploy"], [P1], true), route("projectsCreate"), orgWide, null);
+    expect(d).toEqual({ ok: false, denial: { code: "forbidden", needs: "unlimited_token" } });
+    if (d.ok) throw new Error("unreachable");
+    const e = denialToError(d.denial);
+    expect(e.hint).toBe("A token limited to certain projects cannot create new projects. Use a token made without a project limit.");
+    expect(e.hint).not.toContain("includes this project");
+    // The old message still fits a token acting on a project outside its list.
+    const other = decide(token([], [P2]), route("projectsGet"), target, "viewer");
+    if (other.ok) throw new Error("unreachable");
+    expect(denialToError(other.denial).hint).toContain("includes this project");
   });
 
   it("every route, every role, every scope set and project list: never more permissive than the person", () => {
