@@ -86,6 +86,17 @@ describe("setup", () => {
     expect(new Date(expires!).getTime()).toBe(Math.floor(row!.expiresAt.getTime() / 1000) * 1000);
   });
 
+  // A8: an email has a maximum, so a huge one cannot become a rate-limit key or a database parameter.
+  it("refuses an email longer than 254 characters, on setup and on sign-in, before any limit is counted", async () => {
+    const long = `${"a".repeat(250)}@example.test`;
+    const setup = await call(routes.authSetup, { setupToken: "x", email: long, password: PASSWORD });
+    expect(setup.statusCode).toBe(400);
+    expect(json(setup).code).toBe("validation_failed");
+    const signIn = await call(routes.authSignIn, { email: long, password: PASSWORD });
+    expect(signIn.statusCode).toBe(400);
+    expect(json(signIn).code).toBe("validation_failed");
+  });
+
   it("takes an optional organisation name, trimmed, at most 100 characters", async () => {
     const org = await ensureOrganisation(t.db);
     const link = await createSetupLink(t.db, { organisationId: org.id, createdFrom: "server" });
