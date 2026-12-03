@@ -683,7 +683,7 @@ describe("arguments", () => {
   it("--help says what --prod means today, why .env is left out, the exit codes and the JSON events", async () => {
     const r = await runCli(["deploy", "--help"]);
     expect(r.code).toBe(0);
-    for (const text of ["--prod", "Only production exists today", "leaked secret", "secrets management arrive", ".ndignore", "--no-wait", "--timeout", "--create", "--dry-run", "NOT cancelled", `"event":"deployed"`, "Exit codes", "10  gave up waiting", "no --message"]) {
+    for (const text of ["--prod", "Only production exists today", "leaked secret", "secrets management arrive", ".ndignore", "--no-wait", "--timeout", "--create", "--dry-run", "NOT cancelled", `"event":"deployed"`, "Exit codes", "10  timed out", "no --message"]) {
       expect(r.stdout, text).toContain(text);
     }
   });

@@ -15,6 +15,7 @@ export const exitCodes = {
   unreachable: 8,
   rateLimited: 9,
   timedOut: 10,
+  conflict: 11,
 } as const;
 export type ExitCode = (typeof exitCodes)[keyof typeof exitCodes];
 
@@ -25,11 +26,12 @@ export const exitCodeMeanings: Record<ExitCode, string> = {
   3: "not signed in, or the token or session is not accepted",
   4: "refused: the token lacks a scope or your role does not allow it",
   5: "not found",
-  6: "validation: the request is not valid, or conflicts with current state",
-  7: "the operation failed (a build, deploy or rollback did not succeed)",
+  6: "validation: the request is not valid; fix the input and run it again",
+  7: "the operation failed: a build, deploy or rollback did not succeed. A deploy that failed, was cancelled or was replaced all exit 7; the final event or `failure` tells which",
   8: "the server could not be reached",
   9: "rate limited: wait, then try again",
-  10: "gave up waiting: the work was not cancelled and may still be running (a deploy that did not finish in time)",
+  10: "timed out: no answer in time, or a deploy that did not finish in time. The outcome is unknown, the work was not cancelled and may still be running: look at the state before repeating it",
+  11: "conflict: the request clashes with the current state (already live, a newer deployment won, nothing running). Read the state, then decide; repeating it unchanged will not help",
 };
 
 // Every API error code maps to an exit code on purpose. The `Record` type makes adding a code to the
@@ -44,7 +46,7 @@ const apiExitCodes: Record<ErrorCode, ExitCode> = {
   forbidden: exitCodes.forbidden,
   not_found: exitCodes.notFound,
   validation_failed: exitCodes.validation,
-  conflict: exitCodes.validation,
+  conflict: exitCodes.conflict,
   rate_limited: exitCodes.rateLimited,
   upload_too_large: exitCodes.validation,
   upload_unsafe: exitCodes.validation,

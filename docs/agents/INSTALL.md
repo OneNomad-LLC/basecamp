@@ -762,7 +762,7 @@ exit 0
 {"event":"end","data":{"reason":"finished","ok":true}}
 ```
 
-This took 85 seconds the first time (a cold build). It follows the build for up to 15 minutes. Exit codes: 0 live; 7 failed (section 8); 10 gave up waiting but did not cancel the deployment (check with `nd deployments list sample-app --project sample`); the others are in section 9.
+This took 85 seconds the first time (a cold build). It follows the build for up to 15 minutes. Exit codes: 0 live; 7 failed (section 8); 10 gave up waiting (or a request timed out) but did not cancel the deployment (check with `nd deployments list sample-app --project sample`); the others are in section 9.
 
 The lines in `/tmp/deploy.json` are JSON objects, one per line. In order: `created`, many `log` lines, then exactly one of `deployed`, `failed`, `cancelled`, `superseded` or `timeout`, then `end`. `created` carries the ids of the deployment and the app. The address is in the `deployed` event:
 
@@ -954,11 +954,12 @@ Run the command, read the exit code, find the row. Where a row says "stop", chan
 | 3 | not signed in, or the token is not accepted | run `nd whoami --json`; make a new token (section 6.2) and sign in again |
 | 4 | refused: the token lacks a scope or your role does not allow it | the error names the scope or says what is needed. Do not retry. Ask the person |
 | 5 | not found | check the project and app names with `nd projects list` and `nd apps list --project sample` |
-| 6 | validation, or a conflict with the current state | read the message and hint |
-| 7 | the operation failed (a build, deploy or rollback) | section 8 |
+| 6 | validation: the request is not valid, or the folder is too big or empty | read the message and hint, fix the input |
+| 7 | the operation failed (a build, deploy or rollback). A failed, a cancelled and a replaced (superseded) deploy all exit 7: the last event of `--json` (`failed`, `cancelled`, `superseded`) says which | section 8 |
 | 8 | the server could not be reached | check `$ND_SERVER`, then `curl -fsS "$ND_SERVER/v1/health"`; then section 4 |
 | 9 | rate limited | wait 60 seconds, then try again |
-| 10 | gave up waiting; the work is not cancelled | `nd deployments list sample-app --project sample`, then `nd deployments get <id>` |
+| 10 | timed out: a request got no answer in time, or `nd deploy` stopped waiting. The outcome is not known and the work is not cancelled | look at the state before doing it again: `nd deployments list sample-app --project sample`, then `nd deployments get <id>` |
+| 11 | conflict: the request clashes with the current state (already live, a newer deployment won, nothing running to read logs from) | read the message and hint, look at the state (`nd deployments list`), then decide. Repeating the same command will not help |
 | 130 | interrupted | nothing was cancelled |
 
 ### Real-server failures

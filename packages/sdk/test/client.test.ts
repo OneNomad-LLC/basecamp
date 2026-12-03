@@ -268,6 +268,38 @@ describe("streams", () => {
   });
 });
 
+describe("upload idle limit (C9)", () => {
+  const slowChunks = (count: number, gapMs: number, stallAfter = Infinity) =>
+    (async function* () {
+      for (let i = 0; i < count; i++) {
+        if (i === stallAfter) await new Promise((r) => setTimeout(r, 2000));
+        await new Promise((r) => setTimeout(r, gapMs));
+        yield new Uint8Array(1024);
+      }
+    })();
+  const accept = (_req: unknown, res: Parameters<Handler>[1]) => json(res, 201, { ok: true });
+  const params = { project: "p", app: "a" };
+
+  it("never cuts off an upload while bytes keep moving, however long it takes in all", async () => {
+    const { client } = await setup(accept, { uploadIdleTimeoutMs: 150, timeoutMs: 100, validate: false });
+    const started = Date.now();
+    await client.uploadsCreate({ params, body: { file: slowChunks(12, 40), filename: "a.tar.gz" } });
+    expect(Date.now() - started).toBeGreaterThan(400); // much longer than either limit
+  });
+
+  it("gives up when the upload stalls, with a timeout error that says it was the idle limit", async () => {
+    const { client } = await setup(accept, { uploadIdleTimeoutMs: 150, validate: false });
+    const e = await client.uploadsCreate({ params, body: { file: slowChunks(5, 10, 2), filename: "a.tar.gz" } }).catch((x: unknown) => x);
+    expect(isNomadTimeoutError(e)).toBe(true);
+    expect((e as NomadTimeoutError).idle).toBe(true);
+  });
+
+  it("ordinary calls keep the total limit", async () => {
+    const { client } = await setup(() => {}, { timeoutMs: 100, uploadIdleTimeoutMs: 5000 });
+    expect(isNomadTimeoutError(await client.projectsList().catch((x: unknown) => x))).toBe(true);
+  });
+});
+
 describe("parseSse", () => {
   const parse = async (chunks: string[]) => {
     const enc = new TextEncoder();

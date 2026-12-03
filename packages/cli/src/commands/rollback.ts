@@ -3,7 +3,7 @@ import { isNomadApiError, isNomadTimeoutError } from "@nomad-deploy/sdk/errors";
 import type { Command } from "commander";
 import { canPrompt, confirmByName } from "../confirm.ts";
 import { deploymentIdArg, describeFailure } from "../deployment-view.ts";
-import { CliError, exitCodes, operationFailed, usageError } from "../errors.ts";
+import { CliError, exitCodes, usageError } from "../errors.ts";
 import { helpAfter, nd } from "../help.ts";
 import type { Context } from "../main.ts";
 import { resolveAppOrOnly } from "../target-app.ts";
@@ -57,10 +57,13 @@ export default function register(program: Command, ctx: Context): void {
         live = await client.rollback({ params, body, signal: ctx.signal, timeoutMs: ROLLBACK_TIMEOUT_MS });
       } catch (e) {
         if (isNomadTimeoutError(e)) {
-          throw operationFailed(
-            `The server did not answer within ${Math.round(ROLLBACK_TIMEOUT_MS / 1000)} seconds, so it is not known whether the rollback happened.`,
-            `Do not start another rollback yet. Run \`${nd} deployments list\` to see what is live now.`,
-          );
+          throw new CliError({
+            code: "timed_out",
+            message: `The server did not answer within ${Math.round(ROLLBACK_TIMEOUT_MS / 1000)} seconds, so it is not known whether the rollback happened.`,
+            hint: `Do not start another rollback yet. Run \`${nd} deployments list\` to see what is live now.`,
+            exitCode: exitCodes.timedOut,
+            detail: { timeoutMs: ROLLBACK_TIMEOUT_MS },
+          });
         }
         didNotStart(ctx, e);
         throw e;
@@ -79,14 +82,14 @@ export default function register(program: Command, ctx: Context): void {
   helpAfter(
     rollback,
     [`${nd} rollback`, `${nd} rollback web --to dep_... --yes`, `${nd} rollback web --dry-run`],
-    [exitCodes.usage, exitCodes.forbidden, exitCodes.notFound, exitCodes.validation, exitCodes.operationFailed],
+    [exitCodes.usage, exitCodes.forbidden, exitCodes.notFound, exitCodes.validation, exitCodes.operationFailed, exitCodes.conflict, exitCodes.timedOut],
     [
       "Goes back to the deployment that was live before the current one, or to --to <id>. Only a deployment that went live and still has its image can be chosen (the last 10 are kept); `deployments list` shows them.",
       "Asking: at a terminal it shows the target's id, ref and age and asks you to type yes; --yes skips that. With no terminal, or with --json, it never asks and does not need --yes: an agent with the default `rollback` scope can do it on its own. --dry-run prints the plan and changes nothing.",
       "On success it prints the deployment now live, its ref and its address. Nothing is rebuilt; it normally takes about a second, and the command waits up to 120 seconds (the server's own limit is 90).",
       "Outcomes and exit codes:",
-      "  6  conflict, the server's message and hint are shown as they come: the target is already live or runs the image that is, a newer deployment went live first, or the rollback was cancelled. \"Still running\" (the answer carries the deployment and its status) means do not retry: it carries on by itself, check it with `deployments get <id>`.",
-      "  7  rollback_target_unusable, with `detail.reason`: not_in_this_app (the id is not this app's), never_live (it never served traffic), image_removed (retention deleted its image), image_missing (the image is gone from the server), no_previous (nothing earlier to go back to), no_environment (the app was never deployed), did_not_start (the old version failed its health check: traffic did not move, and the reason, last lines, next action and the deployment still serving are shown). Also 7 when the server does not answer in 120 seconds: the outcome is unknown, so run `deployments list` before trying again.",
+      "  11  conflict, the server's message and hint are shown as they come: the target is already live or runs the image that is, a newer deployment went live first, or the rollback was cancelled. \"Still running\" (the answer carries the deployment and its status) means do not retry: it carries on by itself, check it with `deployments get <id>`.",
+      "  7  rollback_target_unusable, with `detail.reason`: not_in_this_app (the id is not this app's), never_live (it never served traffic), image_removed (retention deleted its image), image_missing (the image is gone from the server), no_previous (nothing earlier to go back to), no_environment (the app was never deployed), did_not_start (the old version failed its health check: traffic did not move, and the reason, last lines, next action and the deployment still serving are shown).   10  the server does not answer in 120 seconds: the outcome is unknown, so run `deployments list` before trying again.",
       "  4  the token lacks the `rollback` scope; 5  app or deployment not found.",
       "Press Ctrl-C to stop waiting (exit 130); a rollback that has started still finishes on the server.",
       "The project comes from --project, then ND_PROJECT; with neither, the only project you can see is used. With no app named, the only app in the project is used.",

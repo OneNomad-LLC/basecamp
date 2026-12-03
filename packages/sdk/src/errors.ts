@@ -50,9 +50,12 @@ export class NomadNetworkError extends NomadError {
 export class NomadTimeoutError extends NomadNetworkError {
   override readonly name = "NomadTimeoutError";
   readonly timeoutMs: number;
-  constructor(url: string, timeoutMs: number) {
-    super(url, new Error(`no answer within ${Math.round(timeoutMs / 1000)} seconds, so it is not known whether the request was acted on`));
+  /** True when it was the idle limit of an upload (nothing moved for that long), not a total time. */
+  readonly idle: boolean;
+  constructor(url: string, timeoutMs: number, idle = false) {
+    super(url, new Error(`${idle ? "no progress" : "no answer"} within ${Math.round(timeoutMs / 1000)} seconds, so it is not known whether the request was acted on`));
     this.timeoutMs = timeoutMs;
+    this.idle = idle;
   }
 }
 

@@ -21,6 +21,12 @@ export interface ClientOptions {
   validate?: boolean;
   /** Give up on a request that has not been fully answered after this many milliseconds (a `NomadTimeoutError`). Default none. Streams are never timed out. */
   timeoutMs?: number;
+  /**
+   * For an upload, instead of `timeoutMs`: give up when no byte has moved (sent, or the answer awaited after the last one) for this
+   * many milliseconds. A slow link sending a large archive is never cut off while data flows. A body that is not a stream (a Blob or
+   * bytes) cannot be watched, so for it this is the total time. Default none.
+   */
+  uploadIdleTimeoutMs?: number;
 }
 
 type Empty = Record<never, never>;
@@ -63,7 +69,7 @@ export type CallOptions<R extends AnyRoute> = Timed<R> & { dryRun?: boolean };
 
 export type Client = { [R in AnyRoute as R["operationId"]]: Method<R> };
 
-interface Opts { params?: Record<string, string>; query?: Record<string, unknown>; body?: unknown; dryRun?: boolean; signal?: AbortSignal; validate?: boolean; timeoutMs?: number }
+interface Opts { progress?: () => void; params?: Record<string, string>; query?: Record<string, unknown>; body?: unknown; dryRun?: boolean; signal?: AbortSignal; validate?: boolean; timeoutMs?: number }
 
 const excerpt = (text: string) => (text.length > 200 ? `${text.slice(0, 200)}...` : text).replace(/\s+/g, " ").trim();
 
@@ -74,6 +80,19 @@ export function assertUsableToken(token: string): void {
   const c = [...token][at] ?? "";
   const kind = c === "\n" || c === "\r" ? "a line break" : c === " " || c === "\t" ? "a space" : c > "~" ? "a character outside plain ASCII" : "a control character";
   throw new NomadInvalidTokenError(token.length === 0 ? "it is empty" : `it contains ${kind} at position ${at + 1}`);
+}
+
+/** The body again, calling `tick` each time fetch asks for more of it (so each time bytes are moving). */
+function withProgress(body: ReadableStream<Uint8Array>, tick: () => void): ReadableStream<Uint8Array> {
+  const reader = body.getReader();
+  return new ReadableStream<Uint8Array>({
+    async pull(c) {
+      const r = await reader.read();
+      tick();
+      if (r.done) c.close(); else c.enqueue(r.value);
+    },
+    cancel: (reason) => reader.cancel(reason),
+  });
 }
 
 export function createClient(options: ClientOptions): Client {
@@ -95,7 +114,7 @@ export function createClient(options: ClientOptions): Client {
     if ((route.upload || route.body) && opts.body !== undefined) {
       if (route.upload) {
         const encoded = encodeUpload(opts.body as UploadFile, route.upload.field);
-        init.body = encoded.body;
+        init.body = opts.progress && encoded.streaming ? withProgress(encoded.body as ReadableStream<Uint8Array>, opts.progress) : encoded.body;
         Object.assign(headers, encoded.headers);
         if (encoded.streaming) init.duplex = "half";
       } else {
@@ -131,19 +150,23 @@ export function createClient(options: ClientOptions): Client {
 
   /** A call that is not a stream, bounded by `timeoutMs` (the call's, else the client's) over the whole answer, body included. */
   const call = async (route: AnyRoute, opts: Opts) => {
-    const ms = opts.timeoutMs ?? options.timeoutMs;
-    if (!ms) return callOnce(route, opts);
+    const idle = route.upload ? options.uploadIdleTimeoutMs : undefined;
+    const ms = opts.timeoutMs ?? (idle ? undefined : options.timeoutMs);
+    const limit = ms ?? idle;
+    if (!limit) return callOnce(route, opts);
     const ac = new AbortController();
     let timedOut = false;
     const outer = opts.signal;
     const stop = () => ac.abort(outer?.reason);
     if (outer?.aborted) stop();
     outer?.addEventListener("abort", stop, { once: true });
-    const timer = setTimeout(() => { timedOut = true; ac.abort(); }, ms);
+    let timer: ReturnType<typeof setTimeout>;
+    const arm = () => { clearTimeout(timer); timer = setTimeout(() => { timedOut = true; ac.abort(); }, limit); };
+    arm();
     try {
-      return await callOnce(route, { ...opts, signal: ac.signal });
+      return await callOnce(route, { ...opts, signal: ac.signal, ...(!ms && { progress: arm }) });
     } catch (e) {
-      if (timedOut && !outer?.aborted) throw new NomadTimeoutError(new URL(base).origin, ms);
+      if (timedOut && !outer?.aborted) throw new NomadTimeoutError(new URL(base).origin, limit, !ms);
       throw e;
     } finally {
       clearTimeout(timer);

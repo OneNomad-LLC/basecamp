@@ -5,7 +5,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { brand } from "@nomad-deploy/schema/brand";
 import { createClient, type Client, type ClientOptions } from "@nomad-deploy/sdk/client";
 import {
-  isNomadApiError, isNomadContractError, isNomadInvalidTokenError, isNomadNetworkError, isNomadUnexpectedResponseError,
+  isNomadApiError, isNomadContractError, isNomadInvalidTokenError, isNomadNetworkError, isNomadTimeoutError, isNomadUnexpectedResponseError,
 } from "@nomad-deploy/sdk/errors";
 import { Command, CommanderError } from "commander";
 import {
@@ -105,7 +105,13 @@ export interface RunDeps {
   signal?: AbortSignal;
   /** The folder commands treat as "here" (the folder link is read from it). Defaults to the process's. */
   cwd?: string;
+  /** Request limits, for tests. Defaults: `requestTimeoutMs` 30 s for an ordinary call; `uploadIdleMs` 120 s without a byte moving for an upload. */
+  limits?: { requestTimeoutMs?: number; uploadIdleMs?: number };
 }
+
+/** An ordinary call gets 30 seconds; an upload is limited by how long nothing moves, never by its total time (a slow link with a big folder). */
+export const defaultRequestTimeoutMs = 30_000;
+export const defaultUploadIdleMs = 120_000;
 
 export const defaultCommandsDir = fileURLToPath(new URL("./commands/", import.meta.url));
 
@@ -171,6 +177,21 @@ export function describeError(e: unknown): { report: ErrorReport; exitCode: Exit
     return {
       exitCode: exitCodes.notSignedIn,
       report: { ...base, code: "token_invalid", message: e.message, hint: `Check ${envNames.token} or --token, or paste the token again. An agent needs a token made on the server: \`${brand.adminCommand} token create --name <name>\`.`, detail: { problem: e.problem } },
+    };
+  }
+  if (isNomadTimeoutError(e)) {
+    // Checked before the network branch: a timeout is not "could not be reached". The server may well have acted on the request.
+    return {
+      exitCode: exitCodes.timedOut,
+      report: {
+        ...base,
+        code: "timed_out",
+        message: e.idle
+          ? `The upload to ${e.url} stalled: nothing was sent or answered for ${Math.round(e.timeoutMs / 1000)} seconds, so it is not known whether the server received it.`
+          : `The server at ${e.url} did not answer within ${Math.round(e.timeoutMs / 1000)} seconds, so it is not known whether it acted on the request.`,
+        hint: `If the command changes something (deploy, rollback, delete), look at the current state before running it again, for example \`${nd} deployments list\`. If the server is only slow, try again later.`,
+        detail: { url: e.url, timeoutMs: e.timeoutMs },
+      },
     };
   }
   if (isNomadNetworkError(e)) {
@@ -299,9 +320,10 @@ export async function run(argv: readonly string[], deps: RunDeps = {}): Promise<
       const c = config();
       const baseUrl = options.baseUrl ?? c.server;
       if (!baseUrl) throw noServer();
-      if (options.anonymous || options.baseUrl) return makeClient({ baseUrl, fetch: debugFetch });
+      const limits = { timeoutMs: deps.limits?.requestTimeoutMs ?? defaultRequestTimeoutMs, uploadIdleTimeoutMs: deps.limits?.uploadIdleMs ?? defaultUploadIdleMs };
+      if (options.anonymous || options.baseUrl) return makeClient({ baseUrl, fetch: debugFetch, ...limits });
       if (!c.token) throw notSignedIn(c.server);
-      return (client ??= makeClient({ baseUrl, token: c.token, fetch: debugFetch }));
+      return (client ??= makeClient({ baseUrl, token: c.token, fetch: debugFetch, ...limits }));
     },
     supportsDryRun: (command) => void dryRunCommands.add(command),
   };

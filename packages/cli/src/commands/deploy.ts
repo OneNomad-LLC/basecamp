@@ -406,7 +406,7 @@ export default function register(program: Command, ctx: Context): void {
       `# An agent with no person present (token in ND_TOKEN, server in ND_SERVER):`,
       `${nd} deploy ./site --app web --create --json   # exit 0: the last line is {"event":"end","data":{"ok":true}}`,
     ],
-    [exitCodes.usage, exitCodes.forbidden, exitCodes.notFound, exitCodes.validation, exitCodes.operationFailed, exitCodes.timedOut],
+    [exitCodes.usage, exitCodes.forbidden, exitCodes.notFound, exitCodes.validation, exitCodes.operationFailed, exitCodes.timedOut, exitCodes.conflict],
     [
       "WHAT IT DOES",
       "  Packs the folder into a .tar.gz, uploads it, creates a deployment, follows the build log to the end, and prints the URL.",

@@ -298,7 +298,7 @@ describe("deployments cancel", () => {
     const conflict = apiError("conflict", { status: "live" }, { message: `Deployment ${id} is live: only a queued, building or starting deployment can be cancelled.`, hint: `Roll back instead: \`${nd} rollback\`.` });
     const s = await fake({ [`POST /v1/deployments/${id}/cancel`]: failure(conflict) });
     const text = await s.cli(["deployments", "cancel", id]);
-    expect(text.code).toBe(exitCodes.validation);
+    expect(text.code).toBe(exitCodes.conflict);
     expect(text.stderr).toContain(conflict.message);
     expect(text.stderr).toContain(`next:  ${conflict.hint}`);
     const json = await s.cli(["deployments", "cancel", id, "--json"]);
@@ -373,7 +373,7 @@ describe("logs", () => {
     const s = await fake({ [`GET ${appPath}/logs`]: failure(none), [`GET ${appPath}/logs/stream`]: failure(none) });
     for (const argv of [["logs", "web"], ["logs", "web", "--follow"]]) {
       const r = await s.cli(argv);
-      expect(r.code, argv.join(" ")).toBe(exitCodes.validation);
+      expect(r.code, argv.join(" ")).toBe(exitCodes.conflict);
       expect(r.stderr).toContain(none.message);
       expect(r.stderr).toContain(`next:  ${none.hint}`);
       const j = await s.cli([...argv, "--json"]);
@@ -609,7 +609,7 @@ describe("rollback", () => {
     expect(j.json<{ error: { detail: typeof detail } }>().error.detail).toEqual(detail);
   });
 
-  it("maps the conflicts to exit 6, and a rollback still running tells the reader not to retry and how to check", async () => {
+  it("maps the conflicts to exit 11, and a rollback still running tells the reader not to retry and how to check", async () => {
     const running = newId(idPrefixes.deployment);
     const cases: Array<[string, ReturnType<typeof apiError>]> = [
       ["already live", apiError("conflict", { deploymentId: target, liveDeploymentId: target }, { message: `Deployment ${target} is the one live now.`, hint: `There is nothing to roll back to. Pick another from \`${nd} deployments list\`.` })],
@@ -619,7 +619,7 @@ describe("rollback", () => {
     for (const [name, e] of cases) {
       const s = await fake({ [`POST ${appPath}/rollback`]: failure(e) });
       const r = await s.cli(["rollback", "web"]);
-      expect(r.code, name).toBe(exitCodes.validation);
+      expect(r.code, name).toBe(exitCodes.conflict);
       expect(r.stderr, name).toContain(e.message);
       expect(r.stderr, name).toContain(`next:  ${e.hint}`);
     }
@@ -644,7 +644,7 @@ describe("rollback", () => {
     };
     const r = await runCli(["rollback", "web"], { client, env: { ND_SERVER: "http://x.test", ND_TOKEN: TOKEN, ND_PROJECT: "my-site" } });
     expect(asked?.timeoutMs).toBe(120_000);
-    expect(r.code).toBe(exitCodes.operationFailed);
+    expect(r.code).toBe(exitCodes.timedOut);
     expect(r.stderr).toContain("did not answer within 120 seconds");
     expect(r.stderr).toContain(`${nd} deployments list`);
   });

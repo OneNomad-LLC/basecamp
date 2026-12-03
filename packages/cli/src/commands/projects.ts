@@ -38,7 +38,7 @@ export default function register(program: Command, ctx: Context): void {
       ctx.out.result({ ...res, next }, [`Created project ${res.name}.`, `  slug: ${res.slug}`, `  id:   ${res.id}`, "", `Next: add an app with \`${next}\`.`].join("\n"));
     });
   ctx.supportsDryRun(create);
-  helpAfter(create, `${nd} projects create "My site" --slug my-site`, [exitCodes.forbidden, exitCodes.validation], "A slug that is taken is a validation error (exit 6): pick another with --slug.");
+  helpAfter(create, `${nd} projects create "My site" --slug my-site`, [exitCodes.forbidden, exitCodes.validation, exitCodes.conflict], "A slug that is taken is a conflict (exit 11): pick another with --slug.");
 
   helpAfter(
     projects

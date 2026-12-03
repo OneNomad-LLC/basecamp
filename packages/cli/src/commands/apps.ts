@@ -139,7 +139,7 @@ export default function register(program: Command, ctx: Context): void {
     );
   });
   ctx.supportsDryRun(create);
-  helpAfter(create, [`${nd} apps create web --port 8080`, `${nd} apps create api --project my-site --memory 1024 --dry-run`], [exitCodes.usage, exitCodes.forbidden, exitCodes.notFound, exitCodes.validation], projectNote);
+  helpAfter(create, [`${nd} apps create web --port 8080`, `${nd} apps create api --project my-site --memory 1024 --dry-run`], [exitCodes.usage, exitCodes.forbidden, exitCodes.notFound, exitCodes.validation, exitCodes.conflict], projectNote);
 
   helpAfter(
     apps
