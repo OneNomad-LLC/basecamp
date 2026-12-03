@@ -25,7 +25,8 @@ import type { TokenScope } from "@nomad-deploy/schema/entities/token";
 // copy it from the parent. Upgrade when a second organisation can exist.
 // Organisation foreign keys use the default NO ACTION: an organisation is never deleted while it has data.
 
-const createdAt = () => timestamp("created_at", { withTimezone: true }).notNull().defaultNow();
+// Millisecond precision: list cursors carry milliseconds, so a microsecond default would let a row slip between pages.
+const createdAt = () => timestamp("created_at", { withTimezone: true, precision: 3 }).notNull().defaultNow();
 const tstz = (name: string) => timestamp(name, { withTimezone: true });
 const orgId = () => text("organisation_id").notNull().references(() => organisation.id);
 
