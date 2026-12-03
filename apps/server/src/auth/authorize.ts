@@ -1,9 +1,9 @@
 import { and, eq } from "drizzle-orm";
+import { brand } from "@nomad-deploy/schema/brand";
 import { ApiException, apiError, type ApiError } from "@nomad-deploy/schema/errors";
 import type { ProjectRole } from "@nomad-deploy/schema/entities/project-role";
 import type { TokenScope } from "@nomad-deploy/schema/entities/token";
 import type { AnyRoute, OperationId } from "@nomad-deploy/schema/routes/registry";
-import { adminCommand } from "../admin/cli.ts";
 import type { DbOrTx } from "../db/client.ts";
 import { projectMember } from "../db/schema.ts";
 import type { SessionWithUser } from "./sessions.ts";
@@ -139,7 +139,7 @@ export const can = (principal: Principal | null, route: RouteAction, target: Tar
 
 const hints = {
   owner: "Only the owner can do this. Ask the owner to do it.",
-  person: `This needs a person signed in to the dashboard. Tokens cannot do it. To make a token on the server itself, run "${adminCommand} token create --name <name>".`,
+  person: `This needs a person signed in to the dashboard. Tokens cannot do it. To make a token on the server itself, run "${brand.adminCommand} token create --name <name>".`,
   project: "This token is limited to other projects. Create a token that includes this project.",
 } as const;
 

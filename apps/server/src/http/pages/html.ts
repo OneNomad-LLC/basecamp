@@ -1,6 +1,5 @@
 import { brand } from "@nomad-deploy/schema/brand";
 import { defaultTokenScopes, elevatedTokenScopes, type TokenScope } from "@nomad-deploy/schema/entities/token";
-import { adminCommand } from "../../admin/cli.ts";
 import { PASSWORD_MIN_LENGTH } from "../../auth/password.ts";
 
 // The page markup, as strings, because the product name must come from brand and must not be typed here.
@@ -39,7 +38,7 @@ ${o.hint ? `<p class="hint" id="${o.id}-hint">${o.hint}</p>` : ""}
 </div>`;
 
 const formError = `<p class="error" id="form-error" role="alert" hidden></p>`;
-const newLinkCommand = `<code>${adminCommand} setup-link</code>`;
+const newLinkCommand = `<code>${brand.adminCommand} setup-link</code>`;
 
 export const setupPage = () => doc({
   title: "Set up",

@@ -5,7 +5,6 @@ import type { ProjectRole } from "@nomad-deploy/schema/entities/project-role";
 import { tokenCreatedSchema, tokenListItemSchema, tokenSchema } from "@nomad-deploy/schema/entities/token";
 import { dryRunPlanSchema, pageOf } from "@nomad-deploy/schema/routes/define";
 import { routes } from "@nomad-deploy/schema/routes/registry";
-import { adminCommand } from "../src/admin/cli.ts";
 import { createToken } from "../src/auth/tokens.ts";
 import { auditEvent, projectMember, token } from "../src/db/schema.ts";
 import { seedProject } from "./db.ts";
@@ -289,7 +288,7 @@ describe("session-only", () => {
       const e = res.json();
       expect(e).toMatchObject({ code: "forbidden", detail: { needs: "person" } });
       expect(e.hint).toContain("dashboard");
-      expect(e.hint).toContain(adminCommand);
+      expect(e.hint).toContain(brand.adminCommand);
     }
     expect(await counts()).toEqual(before);
   });

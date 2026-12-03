@@ -24,8 +24,7 @@ export interface AdminIo {
   env: Record<string, string | undefined>;
 }
 
-export const adminCommand = "nd-admin";
-const cmd = adminCommand;
+const cmd = brand.adminCommand;
 const HELP = `Usage: ${cmd} <command> [options]
 
 Server-only admin command for ${brand.productName}. Running it needs access to Docker on the host

@@ -15,7 +15,7 @@ import { parseServerInput } from "../server-url.ts";
 // Either way the token is saved only after the server has accepted it, and it is never printed.
 
 const nd = brand.cliCommand;
-const adminCommand = `${nd}-admin`;
+const adminCommand = brand.adminCommand;
 const MAX_NETWORK_FAILURES = 5;
 
 /** Whether trying to open a browser can possibly show a person something. Pure, so it is tested directly. */
