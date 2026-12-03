@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { createReadStream, createWriteStream, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, createReadStream, createWriteStream, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pipeline } from "node:stream/promises";
@@ -237,6 +237,67 @@ describe("ignore files", () => {
     expect(leftOut(plan)["large-assets"]).toBe(".ndignore: large-assets/");
     expect(leftOut(plan)["dist/app.js.map"]).toBe(".gitignore: *.map");
     expect(plan.ignoreFilesRead).toEqual([".gitignore", ".ndignore"]);
+  });
+});
+
+describe("where the packer differs from git, each verified (C21)", () => {
+  it("case: matches the way git does on the platform (git on Linux is case-sensitive; on Windows and macOS it is not); both can be asked for", async () => {
+    const root = folder({ ".gitignore": "Build/\n*.LOG\n", "build/x.js": "x", "a.log": "l", "keep.js": "k" });
+    expect(paths(await planPack(root, { ignoreCase: false }))).toEqual([".gitignore", "a.log", "build/x.js", "keep.js"]);
+    expect(paths(await planPack(root, { ignoreCase: true }))).toEqual([".gitignore", "keep.js"]);
+    const byPlatform = paths(await planPack(root));
+    expect(byPlatform).toEqual(process.platform === "win32" || process.platform === "darwin" ? [".gitignore", "keep.js"] : [".gitignore", "a.log", "build/x.js", "keep.js"]);
+  });
+
+  it("a UTF-8 byte-order mark at the start of an ignore file does not break its first pattern (git skips it)", async () => {
+    const root = folder({ ".gitignore": "\uFEFFdist/\nnotes.txt\n", ".ndignore": "\uFEFFextra.txt\n", "dist/a.js": "a", "notes.txt": "n", "extra.txt": "e", "keep.js": "k" });
+    expect(paths(await planPack(root))).toEqual([".gitignore", ".ndignore", "keep.js"]);
+  });
+
+  describe("ignore files in the folders above, when the folder is inside a repository", () => {
+    const repo = (extra: Record<string, string> = {}) =>
+      folder({ ".git/HEAD": "ref: x", ".gitignore": "*.log\ndist/\n/apps/web/generated/\n", "apps/.gitignore": "*.tmp\n", "apps/web/src/x.js": "x", "apps/web/a.log": "l", "apps/web/b.tmp": "t", "apps/web/generated/g.js": "g", "apps/web/dist/o.js": "o", "apps/other/a.log": "outside", ...extra });
+
+    it("applies them from the repository root down to the packed folder, anchored at the folder each file is in", async () => {
+      const root = repo();
+      const plan = await planPack(join(root, "apps", "web"));
+      expect(paths(plan)).toEqual(["src/x.js"]);
+      expect(leftOut(plan)["a.log"]).toBe("../../.gitignore: *.log");
+      expect(leftOut(plan)["b.tmp"]).toBe("../.gitignore: *.tmp");
+      expect(leftOut(plan)["generated"]).toBe("../../.gitignore: /apps/web/generated/");
+      expect(plan.ignoreFilesRead).toEqual(["../../.gitignore", "../.gitignore"]);
+    });
+
+    it("lets the packed folder's own ignore file override them, as a deeper file does in git", async () => {
+      const root = repo({ "apps/web/.gitignore": "!a.log\n" });
+      expect(paths(await planPack(join(root, "apps", "web")))).toEqual([".gitignore", "a.log", "src/x.js"]);
+    });
+
+    it("does nothing when there is no repository above (the same as before)", async () => {
+      const root = repo();
+      rmSync(join(root, ".git"), { recursive: true });
+      expect(paths(await planPack(join(root, "apps", "web"))).sort()).toEqual(["a.log", "b.tmp", "dist/o.js", "generated/g.js", "src/x.js"]);
+    });
+
+    it("still packs a folder that a parent ignore file ignores (you chose it by naming it), and uses the rest of that file", async () => {
+      const root = repo({ "dist/a.js": "a", "dist/b.log": "l", "dist/keep.js": "k" });
+      expect(paths(await planPack(join(root, "dist"))).sort()).toEqual(["a.js", "keep.js"]);
+    });
+
+    it("an unreadable ignore file above is an error too", async () => {
+      const root = repo();
+      rmSync(join(root, "apps", ".gitignore"));
+      mkdirSync(join(root, "apps", ".gitignore"));
+      await expect(planPack(join(root, "apps", "web"))).rejects.toMatchObject({ code: "validation_failed" });
+    });
+  });
+
+  it("the executable bit: kept where the file system has one; Windows has none, so nothing is executable there (documented in the help)", async () => {
+    const root = folder({ "run.sh": "#!/bin/sh\n", "plain.txt": "p" });
+    chmodSync(join(root, "run.sh"), 0o755);
+    const plan = await planPack(root);
+    expect(plan.files.find((f) => f.path === "run.sh")!.executable).toBe(process.platform !== "win32");
+    expect(plan.files.find((f) => f.path === "plain.txt")!.executable).toBe(false);
   });
 });
 

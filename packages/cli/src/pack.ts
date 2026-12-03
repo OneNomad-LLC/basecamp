@@ -1,7 +1,7 @@
 import { createReadStream } from "node:fs";
-import { realpathSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { lstat, readdir, readFile, stat } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { brand } from "@nomad-deploy/schema/brand";
 import ignore, { type Ignore } from "ignore";
 import { create, WriteEntry } from "tar";
@@ -23,7 +23,10 @@ import { CliError, exitCodes } from "./errors.ts";
 //      secret. `.env.example`, `.env.sample`, `.env.template` and `.env.dist` are allowed, because they hold no values by convention.
 //   4. Ignore files: `.gitignore` and `.ndignore` in the root and in every sub-folder that is not itself left out. A file
 //      applies to its own folder and below, deeper files override shallower ones, `.ndignore` overrides `.gitignore` in
-//      the same folder (so it can re-include with `!pattern`), and patterns follow git's rules (the `ignore` package).
+//      the same folder (so it can re-include with `!pattern`), and patterns follow git's rules (the `ignore` package),
+//      case-sensitively on Linux and not on Windows and macOS, as git's defaults are. When the folder is inside a repository
+//      (a `.git` above it), the ignore files of the folders from the repository root down to its parent apply first, as in git;
+//      a rule that ignores the folder itself is not applied to what is inside it (naming the folder says you want it).
 //      Not read: `.git/info/exclude` and the global git ignore file.
 //   5. Anything that is not a regular file or a folder is skipped: symbolic links (never followed, never sent), sockets,
 //      FIFOs, devices. Skipped entries are reported, never an error.
@@ -153,8 +156,8 @@ export interface PackPlan {
 }
 
 interface Layer {
-  /** The folder the ignore files sit in, relative to the root ("" for the root). Patterns are relative to it. */
-  base: string;
+  /** A path relative to the packed root, as the path relative to the folder this layer's ignore files sit in (patterns are relative to it). */
+  local(rel: string): string;
   /** .gitignore then .ndignore of that folder, as one rule list, so a later rule overrides an earlier one (`!pattern` re-includes). */
   ig: Ignore;
 }
@@ -179,7 +182,7 @@ const byName =(a: { name: string }, b: { name: string }) => (a.name < b.name ? -
 function ignoredBy(layers: readonly Layer[], rel: string, isDir: boolean): string | null {
   let rule: string | null = null;
   for (const layer of layers) {
-    const local = layer.base ? rel.slice(layer.base.length + 1) : rel;
+    const local = layer.local(rel);
     const r = layer.ig.test(isDir ? `${local}/` : local);
     if (r.ignored) rule = `${r.rule?.mark ?? "ignore file"}: ${r.rule?.pattern ?? "(a parent folder is ignored)"}`;
     else if (r.unignored) rule = null;
@@ -192,6 +195,19 @@ export interface PlanOptions {
   includeSecrets?: boolean;
   /** The folder this tool keeps its saved login in. Never sent, wherever it is. */
   configDir?: string;
+  /** Match ignore patterns case-insensitively. Default: as git's defaults are, yes on Windows and macOS, no elsewhere. */
+  ignoreCase?: boolean;
+}
+
+/** The repository root above `root` (the nearest folder with a `.git`), or null when there is none or `root` is itself the root. */
+function repositoryAbove(root: string): string | null {
+  const start = resolve(root);
+  for (let dir = start; ; ) {
+    if (existsSync(join(dir, ".git"))) return dir === start ? null : dir;
+    const up = dirname(dir);
+    if (up === dir) return null;
+    dir = up;
+  }
 }
 
 export async function planPack(root: string, options: PlanOptions = {}): Promise<PackPlan> {
@@ -203,11 +219,14 @@ export async function planPack(root: string, options: PlanOptions = {}): Promise
   }
   const isConfigFolder = (abs: string) => [...configFolders].some((c) => sameFolder(resolve(abs), c));
 
-  async function walk(abs: string, rel: string, inherited: readonly Layer[]): Promise<void> {
-    const ig = ignore();
+  const ignoreCase = options.ignoreCase ?? (process.platform === "win32" || process.platform === "darwin");
+
+  /** The ignore files of one folder as one rule list, or null when it has none. `label` names a file in the plan (its path relative to the packed root). */
+  async function readIgnoreFiles(abs: string, label: (name: string) => string): Promise<{ ig: Ignore; rules: Array<{ pattern: string; mark: string }> } | null> {
+    const rules: Array<{ pattern: string; mark: string }> = [];
     let read = false;
     for (const name of ignoreFileNames) {
-      const file = rel ? `${rel}/${name}` : name;
+      const file = label(name);
       // Only "there is no such file" means nothing to apply. Anything else would silently upload what the file lists, so it is an error.
       let st;
       try {
@@ -223,11 +242,17 @@ export async function planPack(root: string, options: PlanOptions = {}): Promise
       } catch (e) {
         throw unreadableIgnoreFile(file, e instanceof Error ? e.message : String(e));
       }
-      ig.add(text.split(/\r?\n/).map((pattern) => ({ pattern, mark: file })));
+      // A byte-order mark is not part of a pattern (git skips it). The `ignore` package strips one only at the start of a whole list.
+      rules.push(...text.replace(/^\uFEFF/, "").split(/\r?\n/).map((pattern) => ({ pattern, mark: file })));
       plan.ignoreFilesRead.push(file);
       read = true;
     }
-    const layers = read ? [...inherited, { base: rel, ig }] : inherited;
+    return read ? { ig: ignore({ ignorecase: ignoreCase }).add(rules), rules } : null;
+  }
+
+  async function walk(abs: string, rel: string, inherited: readonly Layer[]): Promise<void> {
+    const read = await readIgnoreFiles(abs, (name) => (rel ? `${rel}/${name}` : name));
+    const layers = read ? [...inherited, { local: (p: string) => (rel ? p.slice(rel.length + 1) : p), ig: read.ig }] : inherited;
 
     for (const ent of (await readdir(abs, { withFileTypes: true })).sort(byName)) {
       const path = rel ? `${rel}/${ent.name}` : ent.name;
@@ -258,7 +283,26 @@ export async function planPack(root: string, options: PlanOptions = {}): Promise
     }
   }
 
-  await walk(root, "", []);
+  // The folders above, when this folder is inside a repository: root-most first, so a deeper file overrides a shallower one.
+  const above: Layer[] = [];
+  const top = repositoryAbove(root);
+  if (top) {
+    const chain: string[] = [];
+    for (let dir = dirname(resolve(root)); ; dir = dirname(dir)) {
+      chain.unshift(dir);
+      if (dir === top) break;
+    }
+    for (const dir of chain) {
+      const toRoot = relative(dir, resolve(root)).split(sep).join("/");
+      const read = await readIgnoreFiles(dir, (name) => relative(resolve(root), join(dir, name)).split(sep).join("/"));
+      if (!read) continue;
+      // A rule that ignores the packed folder itself (`dist/` when you deploy ./dist) is left out; the rest of the file still applies.
+      const self = read.ig.test(`${toRoot}/`);
+      const ig = self.ignored && self.rule ? ignore({ ignorecase: ignoreCase }).add(read.rules.filter((r) => r.pattern !== self.rule!.pattern || r.mark !== self.rule!.mark)) : read.ig;
+      above.push({ local: (p) => `${toRoot}/${p}`, ig });
+    }
+  }
+  await walk(root, "", above);
   if (plan.files.length > packLimits.maxFiles) {
     plan.problems.push(`${plan.files.length} files; the server refuses more than ${packLimits.maxFiles}. Add folders such as build output or caches to ${ignoreFileNames[1]}.`);
   }
