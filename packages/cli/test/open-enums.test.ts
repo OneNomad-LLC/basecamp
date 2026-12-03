@@ -20,7 +20,7 @@ const project = { id: newId(idPrefixes.project), organisationId: org, name: "Sit
 const app = {
   id: newId(idPrefixes.app), organisationId: org, projectId: project.id, serverId: newId(idPrefixes.server), name: "Web", slug: "web",
   source: { type: "upload" }, buildSettings: { builder: "auto", rootDirectory: ".", installCommand: null, buildCommand: null, startCommand: null },
-  port: 3000, healthCheckPath: "/", cpuLimit: 1, memoryLimitMb: 512, url: null, createdAt: stamp,
+  port: 3000, healthCheckPath: "/", cpuLimit: 1, memoryLimitMb: 512, url: null, rollbackVersionsKept: 10, createdAt: stamp,
 };
 const steps = [
   { name: "teleport", status: "warming", startedAt: null, finishedAt: null },

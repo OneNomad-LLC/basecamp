@@ -24,7 +24,7 @@ const t = withTestApp();
 beforeEach(async () => { queue.down = false; await t.reset(); });
 
 const create = (as: Credentials, s: Deployable, body: { uploadId?: `upl_${string}`; fromDeploymentId?: string; environment?: string }, query: { dryRun?: true } = {}) =>
-  t.call(routes.deploymentsCreate, { as, params: { project: s.project.slug, app: s.app.slug }, body, query });
+  t.call(routes.deploymentsCreate, { as, params: { project: s.project.slug, app: s.app.slug }, body: body as never, query });
 const get = (as: Credentials, id: string) => t.call(routes.deploymentsGet, { as, params: { deployment: id as never } });
 const cancel = (as: Credentials, id: string, query: { dryRun?: true } = {}) => t.call(routes.deploymentsCancel, { as, params: { deployment: id as never }, query });
 const list = (as: Credentials, s: Deployable, query: Record<string, string | number> = {}) =>

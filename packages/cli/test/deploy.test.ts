@@ -33,7 +33,7 @@ const project = { id: newId(idPrefixes.project), organisationId: org, name: "My 
 const appOf = (name: string, over: Record<string, unknown> = {}) => ({
   id: newId(idPrefixes.app), organisationId: org, projectId: project.id, serverId: newId(idPrefixes.server), name, slug: name.toLowerCase().replaceAll(" ", "-"),
   source: { type: "upload" }, buildSettings: { builder: "auto", rootDirectory: ".", installCommand: null, buildCommand: null, startCommand: null },
-  port: 3000, healthCheckPath: "/", cpuLimit: 1, memoryLimitMb: 512, url: null, createdAt: stamp, ...over,
+  port: 3000, healthCheckPath: "/", cpuLimit: 1, memoryLimitMb: 512, url: null, rollbackVersionsKept: 10, createdAt: stamp, ...over,
 });
 const stepsOf = (state: "pending" | "done" | "failed") => ["build", "start_container", "health_check", "switch_traffic"].map((name) => ({
   name, status: state === "done" ? "succeeded" : state === "failed" ? (name === "build" ? "failed" : "skipped") : "pending", startedAt: null, finishedAt: null,

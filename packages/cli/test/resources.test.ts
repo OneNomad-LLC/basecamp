@@ -28,7 +28,7 @@ const listed = (p: Record<string, unknown>) => ({ ...p, apps: [] });
 const appOf = (projectId: string, over: Record<string, unknown> = {}) => ({
   id: newId(idPrefixes.app), organisationId: org, projectId, serverId: newId(idPrefixes.server), name: "Web", slug: "web",
   source: { type: "upload" }, buildSettings: { builder: "auto", rootDirectory: ".", installCommand: null, buildCommand: null, startCommand: null, buildMemoryLimitMb: null, buildTimeoutMinutes: null },
-  port: 3000, healthCheckPath: "/", cpuLimit: 1, memoryLimitMb: 512, url: null, createdAt: stamp, ...over,
+  port: 3000, healthCheckPath: "/", cpuLimit: 1, memoryLimitMb: 512, url: null, rollbackVersionsKept: 10, createdAt: stamp, ...over,
 });
 const tokenOf = (over: Record<string, unknown> = {}) => ({
   id: newId(idPrefixes.token), organisationId: org, userId: newId(idPrefixes.user), name: "ci", scopes: ["deploy", "logs:read", "rollback"],

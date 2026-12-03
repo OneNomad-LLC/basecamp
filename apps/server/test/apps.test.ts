@@ -1,4 +1,5 @@
 import { eq } from "drizzle-orm";
+import { KEEP_PREVIOUS_LIVE_DEPLOYMENTS } from "../src/deploy/retention.ts";
 import { beforeEach, describe, expect, it } from "vitest";
 import { appSchema } from "@nomad-deploy/schema/entities/app";
 import type { ProjectRole } from "@nomad-deploy/schema/entities/project-role";
@@ -48,6 +49,7 @@ describe("appsCreate", () => {
       source: { type: "upload" }, port: 3000, healthCheckPath: "/", cpuLimit: 1, memoryLimitMb: 512,
       buildSettings: { builder: "auto", rootDirectory: ".", installCommand: null, buildCommand: null, startCommand: null },
     });
+    expect(body.rollbackVersionsKept).toBe(KEEP_PREVIOUS_LIVE_DEPLOYMENTS); // the number retention keeps, from the same constant
     const [srv] = await t.db.query.server.findMany();
     expect(body.serverId).toBe(srv!.id);
     const [env] = await t.db.select().from(environment);

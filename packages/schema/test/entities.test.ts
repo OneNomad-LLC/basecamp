@@ -37,6 +37,7 @@ const app = {
   healthCheckPath: "/",
   cpuLimit: 1,
   memoryLimitMb: 512,
+  rollbackVersionsKept: 10,
   url: null,
   createdAt: now,
 };

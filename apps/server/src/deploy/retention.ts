@@ -4,7 +4,7 @@ import type { StoredStep } from "@nomad-deploy/schema/entities/deployment";
 import type { Db, DbOrTx } from "../db/client.ts";
 import { deployment, environment } from "../db/schema.ts";
 import { expireLog } from "../logs/store.ts";
-import { BUILDING, isInProgress, RETIRED } from "./statuses.ts";
+import { BUILDING, isInProgress, KEEP_PREVIOUS_LIVE_DEPLOYMENTS, RETIRED } from "./statuses.ts";
 import { containerImages } from "../docker/containers.ts";
 import { removeImage } from "../docker/images.ts";
 import { reasonOf, silentLogger, type Logger } from "../logger.ts";
@@ -33,8 +33,7 @@ import { reasonOf, silentLogger, type Logger } from "../logger.ts";
 //  - It never throws: a failure is passed to `warn` and the sweep carries on, so it cannot fail a deployment
 //    that is already live.
 
-/** How many earlier deployments that went live keep their image, on top of the one live now. */
-export const KEEP_PREVIOUS_LIVE_DEPLOYMENTS = 10;
+export { KEEP_PREVIOUS_LIVE_DEPLOYMENTS }; // defined in statuses.ts, which the app mapper reads without pulling in Docker
 
 export interface RetentionOptions {
   keep?: number;

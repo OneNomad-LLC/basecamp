@@ -33,7 +33,7 @@ const prj = { id: newId(idPrefixes.project), organisationId: org, name: "My site
 const appRow = (slug = "web") => ({
   id: newId(idPrefixes.app), organisationId: org, projectId: prj.id, serverId: newId(idPrefixes.server), name: slug, slug,
   source: { type: "upload" }, buildSettings: { builder: "auto", rootDirectory: ".", installCommand: null, buildCommand: null, startCommand: null },
-  port: 3000, healthCheckPath: "/", cpuLimit: 1, memoryLimitMb: 512, url: null, createdAt: stamp,
+  port: 3000, healthCheckPath: "/", cpuLimit: 1, memoryLimitMb: 512, url: null, rollbackVersionsKept: 10, createdAt: stamp,
 });
 const appId = newId(idPrefixes.app);
 const envId = newId(idPrefixes.environment);

@@ -123,6 +123,7 @@ export const appSchema = z.object({
   ...appConfigShape,
   // Where the app answers now: a full URL, null when no deployment is live. Fetch it as it is.
   url: z.url().nullable(),
+  rollbackVersionsKept: z.number().int().positive().describe("How many earlier versions that went live are kept so a rollback can reach them, besides the one serving now. Older ones lose their image, log and source."),
   createdAt: timestamp,
 }).meta({ id: "App" });
 export type App = z.infer<typeof appSchema>;
