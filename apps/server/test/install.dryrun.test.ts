@@ -113,7 +113,7 @@ describe("install.sh --dry-run", () => {
     expect(run("ubuntu:24.04", ["--nope"]).code).toBe(2);
     const help = run("ubuntu:24.04", ["--help"]);
     expect(help.code).toBe(0);
-    for (const code of [0, 1, 2, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26]) expect(help.out).toMatch(new RegExp(`^\\s+${code}  `, "m"));
+    for (const code of [0, 1, 2, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27]) expect(help.out).toMatch(new RegExp(`^\\s+${code}  `, "m"));
     for (const flag of ["--dry-run", "--json", "--public-url", "--image", "--build-from", "--data-dir"]) expect(help.out).toContain(flag);
   });
 
@@ -257,6 +257,28 @@ describe("install.sh, settings it saves in the env file", () => {
       expect(hint).toContain("down");
     });
   }
+});
+
+describe("install.sh, a Docker that cannot work (D6)", () => {
+  // A stand-in docker that answers the version and compose checks; `compose` is what `docker compose version` calls.
+  const fakeDocker = (dir: string, composeWorks: boolean) =>
+    `mkdir -p ${dir} && printf '#!/bin/sh\\ncase "$1" in version) echo 29.0.0;; compose) exit ${composeWorks ? 0 : 1};; volume|network|image) exit 1;; *) exit 0;; esac\\n' > ${dir}/docker && chmod +x ${dir}/docker`;
+
+  it("refuses Docker from snap with its own code and a way out", () => {
+    const r = run("ubuntu:24.04", [], { shell: `${fakeDocker("/snap/bin", true)} && PATH=/snap/bin:$PATH sh /install/install.sh --dry-run ${common.join(" ")}` });
+    expect(r.code).toBe(27);
+    expect(r.json).toMatchObject({ ok: false, error: { code: "docker_snap" } });
+    expect((r.json.error as { hint: string }).hint).toContain("snap remove docker");
+  });
+
+  it("names the package that exists when the compose plugin is missing", () => {
+    const r = run("ubuntu:24.04", [], { shell: `${fakeDocker("/fake", false)} && PATH=/fake:$PATH sh /install/install.sh --dry-run ${common.join(" ")}` });
+    expect(r.code).toBe(17);
+    expect(r.json).toMatchObject({ error: { code: "compose_missing" } });
+    const hint = (r.json.error as { hint: string }).hint;
+    expect(hint).toContain("docker-compose-plugin");
+    expect(hint).toContain("Docker's own repository");
+  });
 });
 
 describe("install.sh, one run at a time (D4)", () => {

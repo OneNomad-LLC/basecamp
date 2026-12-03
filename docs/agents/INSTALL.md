@@ -909,7 +909,7 @@ Run the command, read the exit code, find the row. Where a row says "stop", chan
 | 14 | `too_little_disk`, `disk_unknown` | not enough free space | stop: tell the person which path and how many MB |
 | 15 | `ports_in_use` | something else listens on 80 or 443 | find it: `sudo ss -ltnp 'sport = :80'`. If it is another web server (nginx, Apache), stop and ask the person: do not stop it yourself |
 | 16 | `docker_install`, `docker_not_running` | Docker could not be installed or will not start | apt busy: wait (section 1.2) and run again. Network: check `curl -fsS -o /dev/null -w '%{http_code}\n' https://download.docker.com/linux/ubuntu/gpg` prints `200`. Daemon down: `sudo systemctl status docker`. Then run again: it is safe to repeat |
-| 17 | `docker_too_old`, `compose_missing` | Docker older than 24, or no compose plugin | `docker version --format '{{.Server.Version}}'`. If Docker came from the distribution (`docker.io`) and `docker ps -a` lists no containers, ask the person, then `sudo apt-get remove -y docker.io` and run the installer again, which installs Docker from Docker's repository. If containers exist, stop. If Docker came from snap (`snap list docker`), stop |
+| 17 | `docker_too_old`, `compose_missing` | Docker older than 24, or no compose plugin | `docker version --format '{{.Server.Version}}'`. If Docker came from the distribution (`docker.io`) and `docker ps -a` lists no containers, ask the person, then `sudo apt-get remove -y docker.io` and run the installer again, which installs Docker from Docker's repository. If containers exist, stop. A Docker from snap is refused with its own code (27) |
 | 18 | `no_image` | no server image to use | add `--build-from "$CHECKOUT"` |
 | 19 | `no_address` | cannot work out the server's address | pass `--public-url` (section 3) |
 | 20 | `files_missing` | `compose.yml`, `nd-admin` or the Dockerfile not found | run `install.sh` from the checkout, and check section 1.4 |
@@ -919,6 +919,7 @@ Run the command, read the exit code, find the row. Where a row says "stop", chan
 | 24 | `builder` | the automatic builder image could not be prepared | it downloads from Docker Hub, ghcr.io and GitHub: check the server can reach them, then run again |
 | 25 | `admin` | `nd-admin` could not be installed or gave no setup link | run `sudo nd-admin status` by hand and read why |
 | 26 | `install_running` | another run of the installer is already going (only one real run at a time) | do not start another. Poll `$RUN_DIR/exit` as in section 2 and wait for the first. If you are sure nothing runs (`pgrep -f install.sh` finds nothing), remove the lock folder the message names, and run again |
+| 27 | `docker_snap` | Docker on this server comes from snap (`snap list docker` lists it). Its confinement cannot read `/opt` or bind `/var/lib`, so an install would fail in confusing ways | stop and ask the person. If no containers on the server matter, they can remove it (`sudo snap remove docker`); then run the installer again, which installs Docker from Docker's repository. UNVERIFIED on a real server: the snap check was run against a stand-in `docker` program under `/snap/bin`, not against a snap install |
 
 ### CLI exit codes
 

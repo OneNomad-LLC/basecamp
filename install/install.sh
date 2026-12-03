@@ -52,6 +52,7 @@ EX_NOT_READY=23
 EX_BUILDER=24
 EX_ADMIN=25
 EX_BUSY=26
+EX_DOCKER_SNAP=27
 
 # ----------------------------------------------------------------------------------------------------------
 # Output
@@ -124,6 +125,7 @@ Exit codes:
   24  the automatic builder image could not be prepared
   25  could not install nd-admin or get the setup link
   26  another run of this installer is already going (wait for it; only one runs at a time)
+  27  Docker on this server comes from snap, which cannot work (remove it; the installer then installs Docker itself)
 
 What it does, in order: checks the machine; installs Docker from Docker's official apt repository if it is
 missing; creates the private networks and volumes; writes /opt/nomad/.env (readable by root only) and
@@ -366,6 +368,12 @@ check_ports() {
 }
 
 DOCKER_PRESENT=0
+docker_is_snap() {
+  p="$(command -v docker)"
+  case "$p" in /snap/*|/var/lib/snapd/*) return 0 ;; esac
+  case "$(readlink -f "$p" 2>/dev/null || true)" in /snap/*|/usr/bin/snap|/var/lib/snapd/*) return 0 ;; esac
+  have snap && snap list docker </dev/null >/dev/null 2>&1
+}
 check_docker() {
   if ! have docker; then
     if [ "$DRY_RUN" = 1 ]; then
@@ -377,6 +385,11 @@ check_docker() {
     return
   fi
   DOCKER_PRESENT=1
+  if docker_is_snap; then
+    check_fail docker_snap $EX_DOCKER_SNAP "Docker on this server comes from snap." \
+      "Snap's Docker cannot read /opt or bind /var/lib (its confinement), so the install would start and then fail in confusing ways. Ask the person; if no containers on this server matter, remove it (snap remove docker) and run this again: the installer then installs Docker from Docker's own apt repository."
+    return
+  fi
   if ! docker info </dev/null >/dev/null 2>&1; then
     if [ "$DRY_RUN" = 1 ]; then
       ok "Docker is installed but not answering; the real run would try to start it"
@@ -392,10 +405,10 @@ check_docker() {
   case "$major" in ''|*[!0-9]*) major=0 ;; esac
   if [ "$major" -lt "$MIN_DOCKER_MAJOR" ]; then
     check_fail docker_too_old $EX_DOCKER_OLD "Docker ${dv:-unknown} is too old; ${MIN_DOCKER_MAJOR} or newer is needed." \
-      "Update Docker (apt-get install --only-upgrade docker-ce docker-ce-cli), then run this again."
+      "If Docker came from Docker's repository: apt-get install --only-upgrade docker-ce docker-ce-cli. If it came from the distribution (the docker.io package), remove it (apt-get remove docker.io) when no containers matter, and run this again: the installer then installs Docker from Docker's own repository."
   elif ! docker compose version </dev/null >/dev/null 2>&1; then
     check_fail compose_missing $EX_DOCKER_OLD "Docker ${dv} has no compose plugin." \
-      "Install it (apt-get install docker-compose-plugin from Docker's repository), then run this again."
+      "Docker's own repository has it as the package docker-compose-plugin (https://docs.docker.com/engine/install/). The distribution's docker.io has no plugin by that name (Ubuntu 24.04 calls it docker-compose-v2, Debian 12 has none): if Docker came from the distribution, remove it (apt-get remove docker.io) when no containers matter, and run this again so the installer installs Docker from Docker's repository."
   else ok "Docker ${dv} with compose"; fi
 }
 
