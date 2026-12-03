@@ -221,6 +221,33 @@ The same server, re-run with `--public-url https://basecamp.onenomad.dev --serve
 
 Memory after use (two app containers, one retiring): server 108.6 MiB (median), Postgres 29.3, Caddy 16.2, platform 154.3 MiB; each tiny app about 27 MiB. The whole machine: 864 MiB in use.
 
+### A Next.js build under default limits (2026-12-03, after tasks 1.48 to 1.54)
+
+The `e2e/fixtures/nextjs` fixture deployed as a new app (`camp deploy --app next --create`), automatic build (Railpack in the hardened builder), default build memory limit 1,024 MiB, 4 vCPUs. Sampled every 2 seconds with `docker stats` and `free -m`.
+
+| | Result |
+|---|---|
+| Build step | 205 s (whole deploy 214 s; start, health check and switch about 2 s) |
+| Builder memory, highest sample | 864 MiB of its 1,024 MiB limit (next highest 826, 779) |
+| Host memory in use (`free -m`, used) | 799 MiB before, 1,327 MiB at the highest |
+| Host memory in use afterwards, the Next.js app running | 1,073 MiB |
+| Result | live, HTTP 200 |
+
+On a 4 GB server (about 3,800 MB visible) that leaves roughly 2.4 GB beside one Next.js build; two at once would use about 1.7 GB of builders. The 205 s is slower than the 80 s on the 16-CPU development VM.
+
+### Closed connections during a switch, measured from outside (2026-12-03, Q-9)
+
+From the build machine over the internet: four workers requesting the sample app back to back, a new TLS connection for each request, for 45 seconds, with a redeploy (`camp deploy --prod`) in the middle; then the same 45 seconds with no deploy.
+
+| Run | Answered 200 | Other statuses | Connections reset |
+|---|---|---|---|
+| No deploy | 1,455 | 0 | 0 |
+| Redeploy 1 | 1,438 | 0 | 1 |
+| Redeploy 2 | 1,403 | 0 | 3 |
+| Redeploy 3 | 1,482 | 0 | 3 |
+
+No wrong answers, no 502s, and every answer came from a running version. The resets come in one burst within 25 ms, about 1.5 s after Caddy loads the new config (Caddy's log: "servers shutting down with eternal grace period" at the switch, 23:23:52.7; resets at 23:23:54.21 to .24). They are not from stopping the old version, which happens 30 s later. Per deploy that is 1 to 3 brand-new connections, about 0.1 to 0.2% of this load's requests over the window, in line with the development machine's 0.4%. Kept-alive connections were not measured here. A switch that never reloads the proxy (a stable upstream name moved between containers) would remove it; noted for phase 2.
+
 ### Still to measure on the droplet
 
-Memory during an automatic build (and a Next.js build under default limits); the proxy's closed connections during a switch, measured from another machine; behaviour across `docker restart nomad-caddy` and a full reboot; the CLI approval page in a real browser; platform container log sizes after some hours.
+Behaviour across `docker restart nomad-caddy` and a full reboot (including the builder's firewall rules coming back); the CLI approval page in a real browser; platform container log sizes after some hours.
