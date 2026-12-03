@@ -17,3 +17,6 @@ design/taste/picks.draft.json
 # editor and OS
 .DS_Store
 Thumbs.db
+
+# local worktrees
+.worktrees/
