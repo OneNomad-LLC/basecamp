@@ -1,8 +1,8 @@
 // Compile-time test: this file only has to typecheck (pnpm typecheck). Nothing runs it.
 import { newId, idPrefixes } from "@nomad-deploy/schema/ids";
-import type { DryRunPlan } from "@nomad-deploy/schema/routes/define";
+import type { DryRunPlan, StreamEvent } from "@nomad-deploy/schema/routes/define";
 import type { Project } from "@nomad-deploy/schema/entities/project";
-import { createClient, type StreamEvent } from "../src/client.ts";
+import { createClient } from "../src/client.ts";
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
 // eslint-disable-next-line @typescript-eslint/no-unused-vars

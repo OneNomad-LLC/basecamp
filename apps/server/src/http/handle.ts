@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { z } from "zod";
 import { ApiException, apiError } from "@nomad-deploy/schema/errors";
-import { dryRunPlanSchema, toFastifyPath, type DryRunPlan, type Route, type RouteResponse } from "@nomad-deploy/schema/routes/define";
+import { dryRunPlanSchema, toFastifyPath, type DryRunPlan, type Route, type RouteResponse, type StreamEvents } from "@nomad-deploy/schema/routes/define";
 import type { AnyRoute } from "@nomad-deploy/schema/routes/registry";
 import { authorize, type Principal, type Target } from "../auth/authorize.ts";
 import { assertSameOrigin } from "./csrf.ts";
@@ -39,7 +39,7 @@ export interface Ctx<R extends AnyRoute> {
   /** The dry-run answer: validated, sent with status 200. Changes nothing. */
   plan(input: PlanInput): PlanResult;
   /** Open the SSE stream (stream routes only, after `authorize`). */
-  stream(): SseStream;
+  stream(): SseStream<StreamEvents<R>>;
   /** Throws rate_limited when `key` has been used more than `max` times in `windowMs`. Key it by `ctx.ip` plus a name. */
   rateLimit(options: RateLimitOptions): void;
   /** The client address (X-Forwarded-For when config.trustProxy). */

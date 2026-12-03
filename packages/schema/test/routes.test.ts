@@ -93,7 +93,7 @@ describe("route registry", () => {
   });
 
   it("marks the log streams as server-sent events and nothing else", () => {
-    expect(routeList.filter((r) => r.stream === "sse").map((r) => r.operationId).sort()).toEqual(["deploymentLogStream", "runtimeLogStream"]);
+    expect(routeList.filter((r) => r.stream).map((r) => r.operationId).sort()).toEqual(["deploymentLogStream", "runtimeLogStream"]);
   });
 });
 
@@ -157,6 +157,15 @@ describe("generateOpenApi", () => {
       expect(names.includes("dryRun"), r.operationId).toBe(r.stateChanging);
       expect((op.responses as Record<string, unknown>)["500"], r.operationId).toBeDefined();
     }
+  });
+
+  it("documents streams as text/event-stream with their events, and uploads as multipart with the file field", () => {
+    const paths = doc.paths as Record<string, Record<string, { responses: Record<string, { content?: Record<string, unknown> }>; requestBody?: { content: Record<string, { schema: { properties: Record<string, { format: string }> } }> } }>>;
+    const stream = paths["/v1/deployments/{deploymentId}/logs/stream"]!.get!;
+    expect(Object.keys(stream.responses["200"]!.content!)).toEqual(["text/event-stream"]);
+    expect(JSON.stringify(stream.responses["200"])).toContain("cancelled");
+    const upload = paths["/v1/projects/{project}/apps/{app}/uploads"]!.post!;
+    expect(upload.requestBody!.content["multipart/form-data"]!.schema.properties.file!.format).toBe("binary");
   });
 
   it("renders ids as strings with their pattern", () => {

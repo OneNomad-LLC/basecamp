@@ -272,12 +272,13 @@ describe("event streams", () => {
     const decoder = new TextDecoder();
     let seen = "";
     const deadline = Date.now() + 5000;
-    while (!(seen.includes('event: log\ndata: {"line":"first"}') && seen.includes(": ping")) && Date.now() < deadline) {
+    while (!(seen.includes('event: log\ndata: {"timestamp"') &&seen.includes(": ping")) && Date.now() < deadline) {
       const { value, done } = await reader.read();
       if (done) break;
       seen += decoder.decode(value);
     }
-    expect(seen).toContain('event: log\ndata: {"line":"first"}\n\n');
+    expect(seen).toContain('event: log\ndata: {"timestamp"');
+    expect(seen).toContain('"line":"first"}\n\n');
     expect(seen).toContain(": ping");
 
     abort.abort();

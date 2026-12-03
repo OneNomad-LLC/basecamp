@@ -42,7 +42,7 @@ export default (handle: Registrar) => {
     await ctx.authorize({ organisationId: ctx.principal!.organisationId, projectId: null });
     if (ctx.request.headers["x-case"] === "no-stream") return;
     const s = ctx.stream();
-    s.send("log", { line: "first" });
+    s.send("log", { timestamp: new Date().toISOString(), stream: "stdout", line: "first" });
     await new Promise<void>((resolve) => s.signal.addEventListener("abort", () => resolve()));
     // The handler ended because the client went away: the test reads this flag.
     (globalThis as { __sseEnded?: boolean }).__sseEnded = true;
