@@ -52,9 +52,6 @@ const apiExitCodes: Record<ErrorCode, ExitCode> = {
   rate_limited: exitCodes.rateLimited,
   upload_too_large: exitCodes.validation,
   upload_unsafe: exitCodes.validation,
-  build_failed: exitCodes.operationFailed,
-  health_check_failed: exitCodes.operationFailed,
-  deploy_failed: exitCodes.operationFailed,
   rollback_target_unusable: exitCodes.operationFailed,
   internal: exitCodes.unexpected,
 };

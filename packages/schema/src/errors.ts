@@ -95,22 +95,6 @@ const defaults = {
     message: "The upload was rejected because the archive is unsafe.",
     hint: `Pack the folder again with \`${nd} deploy\`. Archives with paths outside the folder, links or device files are refused.`,
   },
-  build_failed: {
-    status: 422,
-    message: "The build failed.",
-    hint: (d) =>
-      `Read the last lines in detail.logTail${d.step ? ` for the "${str(d.step, "")}" step` : ""}, fix the cause, and deploy again. The previous version is still serving.`,
-  },
-  health_check_failed: {
-    status: 422,
-    message: "The new version did not pass its health check, so it received no traffic.",
-    hint: "Make sure the app listens on the configured port and answers the health check path, then deploy again. The previous version is still serving.",
-  },
-  deploy_failed: {
-    status: 422,
-    message: "The deploy failed.",
-    hint: "Read detail.logTail for the failing step, fix the cause, and deploy again. The previous version is still serving.",
-  },
   rollback_target_unusable: {
     status: 409,
     message: "That version cannot be rolled back to.",
@@ -133,7 +117,6 @@ export const apiErrorSchema = z.object({
   code: openEnum(errorCodes),
   message: z.string(),
   hint: z.string(),
-  docs: z.string().optional(),
   status: z.number().int(),
   // z.json() is recursive, which OpenAPI generation cannot expand: say "any JSON object" explicitly.
   detail: z.record(z.string(), z.json()).meta({ type: "object", additionalProperties: true }).optional(),
@@ -155,7 +138,6 @@ export function apiError<C extends ErrorCode>(code: C, ...args: Args<C>): ApiErr
     code,
     message: overrides?.message ?? d.message,
     hint: overrides?.hint ?? (typeof d.hint === "function" ? d.hint(detail ?? {}) : d.hint),
-    docs: `/docs/errors/${code}`,
     status: d.status,
     ...(detail && { detail }),
   };

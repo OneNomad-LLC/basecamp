@@ -8,13 +8,13 @@ const sampleDetail: Record<string, unknown> = {
 };
 
 describe("error model", () => {
-  it("gives every code a message, a hint, a status and a docs link", () => {
+  it("gives every code a message, a hint and a status", () => {
     for (const code of errorCodes) {
       const e = (apiError as (c: string, d?: unknown) => ApiError)(code, sampleDetail[code]);
       expect(e.message.length).toBeGreaterThan(10);
       expect(e.hint.length).toBeGreaterThan(20);
       expect(e.status).toBeGreaterThanOrEqual(400);
-      expect(e.docs).toBe(`/docs/errors/${code}`);
+      expect(e).not.toHaveProperty("docs"); // no pages are served for it
       expect(apiErrorSchema.parse(JSON.parse(JSON.stringify(e)))).toEqual(e);
     }
   });
@@ -23,14 +23,12 @@ describe("error model", () => {
     expect(JSON.stringify(apiError("missing_scope", { scope: "delete" }))).toBe(
       '{"code":"missing_scope","message":"The token does not have the scope this action needs.",' +
         '"hint":"Ask the account owner to add the \\"delete\\" scope to this token, or use a token that has it. An agent should stop and report this rather than retry.",' +
-        '"docs":"/docs/errors/missing_scope","status":403,"detail":{"scope":"delete"}}',
+        '"status":403,"detail":{"scope":"delete"}}',
     );
   });
 
-  it("carries failing step and log tail for build failures", () => {
-    const e = apiError("build_failed", { step: "npm run build" });
-    expect(e.hint).toContain("npm run build");
-    expect(e.detail).toEqual({ step: "npm run build" });
+  it("has no codes that nothing returns: build, health check and deploy failures are a deployment's failure.kind", () => {
+    for (const gone of ["build_failed", "health_check_failed", "deploy_failed"]) expect(errorCodes).not.toContain(gone);
   });
 
   it("lets callers override message and hint", () => {

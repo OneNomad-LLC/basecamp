@@ -31,7 +31,6 @@ describe("error details", () => {
       upload_unsafe: { reason: "link_outside", path: "a", target: "../b" },
       rollback_target_unusable: { reason: "did_not_start", failureReason: "x", lastLines: ["y"], logsHidden: false },
       internal: { cause: "ENOSPC" },
-      build_failed: { step: "detect" },
     } as const;
     expect(Object.keys(samples).sort()).toEqual(Object.keys(errorDetailSchemas).sort());
     for (const [code, detail] of Object.entries(samples)) {

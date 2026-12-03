@@ -1,6 +1,5 @@
 import { readFile, stat } from "node:fs/promises";
 import { isAbsolute, join, normalize } from "node:path";
-import { ApiException, apiError } from "@nomad-deploy/schema/errors";
 import type { BuildSettings } from "@nomad-deploy/schema/entities/app";
 import { DockerError } from "../docker/errors.ts";
 import { buildImage } from "../docker/images.ts";
@@ -54,8 +53,19 @@ const NODE_FRAMEWORKS: { dep: string; name: string; port?: number }[] = [
 
 const exists = (path: string) => stat(path).then(() => true, () => false);
 
-function buildFailed(message: string, hint: string, detail: Record<string, string> = {}): ApiException {
-  return new ApiException(apiError("build_failed", { step: "detect", ...detail }, { message, hint }));
+/** The folder could not be turned into a build plan. Not an API error: it happens in the build job, which records it as the deployment's failure (step "detect"). */
+export class BuildPlanError extends Error {
+  readonly hint: string;
+  readonly detail: Record<string, string>;
+  constructor(message: string, hint: string, detail: Record<string, string> = {}) {
+    super(message);
+    this.hint = hint;
+    this.detail = detail;
+  }
+}
+
+function buildFailed(message: string, hint: string, detail: Record<string, string> = {}): BuildPlanError {
+  return new BuildPlanError(message, hint, detail);
 }
 
 /** Strip range operators so "^16.2.1" reads "16.2.1". Ranges with spaces or tags are returned as written. */
@@ -136,7 +146,7 @@ function summarise(plan: BuildPlan): string {
 
 /**
  * Inspect a source directory and decide how to build it. Reads files only; nothing is run.
- * A Dockerfile in the root directory always wins. Throws build_failed (with a hint) when there is
+ * A Dockerfile in the root directory always wins. Throws a BuildPlanError (with a hint) when there is
  * no Dockerfile and nothing the automatic builder recognises, or when the settings point at nothing.
  */
 export async function planBuild(dir: string, buildSettings: Partial<BuildSettings> = {}): Promise<BuildPlan> {

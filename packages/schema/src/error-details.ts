@@ -151,8 +151,6 @@ export const errorDetailSchemas = {
     lastLines: z.array(str).optional(),
     logsHidden: z.boolean().optional(),
   }),
-  // Removed with the code itself in C4: nothing returns it over HTTP.
-  build_failed: z.object({ step: str }).catchall(str),
   internal: z.object({ cause: str.optional().describe("A short code for what failed, for example a Docker error code. Never a message or a path.") }),
 } as const;
 
