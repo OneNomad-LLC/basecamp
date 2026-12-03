@@ -165,7 +165,14 @@ export const homePage = () => doc({
 <dt>Signed in as</dt><dd id="who">...</dd>
 <dt>Server address</dt><dd id="address"></dd>
 </dl>
-<p>The dashboard arrives in a later version. The command line (<code>${brand.cliCommand}</code>) and the API are fully usable now.</p>
+<p>The dashboard arrives in a later version. The command line (<code>${brand.cliCommand}</code>) and the API are fully usable now. Two steps to your first app:</p>
+<h2>1. Sign the command line in to this server</h2>
+<p class="cmd"><code id="cmd-login" data-prefix="${brand.cliCommand} login ">${brand.cliCommand} login (this server's address)</code></p>
+<p class="hint">It prints a link; open it here, check the code and approve.</p>
+<h2>2. Deploy a folder</h2>
+<p class="cmd"><code id="cmd-project">${brand.cliCommand} projects create "My project"</code></p>
+<p class="cmd"><code id="cmd-deploy">${brand.cliCommand} deploy ./my-folder --app my-app --create</code></p>
+<p class="hint">The first line makes a project (once). The second packs the folder, builds it and prints the address of your app.</p>
 ${formError}
 <div class="actions"><button type="button" id="signout">Sign out</button></div>`,
 });
