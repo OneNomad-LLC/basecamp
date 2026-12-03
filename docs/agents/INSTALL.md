@@ -832,8 +832,8 @@ grep -v '"event":"log"' /tmp/deploy.json | tail -n 2
 The deploy takes about 90 seconds to fail (25 seconds of build, 60 seconds waiting for the health check). The exit code is 7. The `failed` event, with the repeated `failure` cut down to what you need:
 
 ```json
-{"event":"failed","data":{"deployment":{"id":"dep_012622v8f0rwtd9ge8tzeg7hcz","status":"failed","url":null,"steps":[{"name":"build","status":"succeeded"},{"name":"start container","status":"succeeded"},{"name":"health check","status":"failed"},{"name":"switch traffic","status":"skipped"}]},"failure":{"step":"health check","kind":"wrong_port","reason":"The app started, but nothing answered on port 3000. Its own output shows it listening on port 4000. Production is unaffected: dep_cyzgb2bmkvy0y22v002vb7010s is still serving traffic.","lastLines":["npm warn config production Use `--omit=dev` instead.","","> sample-app@1.0.0 start","> node server.js","","sample-app v2 listening on 0.0.0.0:4000"],"nextAction":"Set the right port and deploy again: `nd apps set sample-app --port 4000 && nd deploy --prod`.","command":"nd apps set sample-app --port 4000 && nd deploy --prod","servingDeploymentId":"dep_cyzgb2bmkvy0y22v002vb7010s"},"servingDeploymentId":"dep_cyzgb2bmkvy0y22v002vb7010s"}}
-{"event":"end","data":{"reason":"failed","ok":false,"error":{"code":"operation_failed","message":"Deployment dep_012622v8f0rwtd9ge8tzeg7hcz failed at the \"health check\" step: ..."}}}
+{"event":"failed","data":{"deployment":{"id":"dep_012622v8f0rwtd9ge8tzeg7hcz","status":"failed","url":null,"steps":[{"name":"build","status":"succeeded"},{"name":"start_container","status":"succeeded"},{"name":"health_check","status":"failed"},{"name":"switch_traffic","status":"skipped"}]},"failure":{"step":"health_check","kind":"wrong_port","reason":"The app started, but nothing answered on port 3000. Its own output shows it listening on port 4000. Production is unaffected: dep_cyzgb2bmkvy0y22v002vb7010s is still serving traffic.","lastLines":["npm warn config production Use `--omit=dev` instead.","","> sample-app@1.0.0 start","> node server.js","","sample-app v2 listening on 0.0.0.0:4000"],"nextAction":"Set the right port and deploy again: `nd apps set sample-app --port 4000 && nd deploy --prod`.","command":"nd apps set sample-app --port 4000 && nd deploy --prod","servingDeploymentId":"dep_cyzgb2bmkvy0y22v002vb7010s"},"servingDeploymentId":"dep_cyzgb2bmkvy0y22v002vb7010s"}}
+{"event":"end","data":{"reason":"failed","ok":false,"error":{"code":"operation_failed","message":"Deployment dep_012622v8f0rwtd9ge8tzeg7hcz failed at the \"health_check\" step: ..."}}}
 ```
 
 (The ids and the `v2` in the last line are as captured: the capture broke v2 into the port edit before it bumped the version. Your last log line reads `v3`.)
@@ -842,7 +842,7 @@ How to read it:
 
 | Field | Meaning |
 |---|---|
-| `failure.step` | which of the four steps failed: `build`, `start container`, `health check` or `switch traffic` |
+| `failure.step` | which of the four steps failed: `build`, `start_container`, `health_check` or `switch_traffic` |
 | `failure.kind` | a short name for the cause: `wrong_port`, `localhost_only`, `health_path_not_found`, `out_of_memory` (the running app), `build_out_of_memory` (the build), `build_timeout` (the build ran too long), `address_conflict` and `route_not_serving` (the switch; section 9), `missing_module`, `lockfile_missing`, `compile_error`, `unrecognised`, and others. Branch on this, not on the reason text |
 | `failure.reason` | the cause in plain words, and whether production is affected |
 | `failure.lastLines` | the end of the log, with secrets masked |

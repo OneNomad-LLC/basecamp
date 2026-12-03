@@ -206,7 +206,7 @@ export async function waitForEnd(db: DbOrTx, id: string, waitMs: number): Promis
 export async function rollBack(ctx: RollbackContext, req: RollbackRequest): Promise<DeploymentRow> {
   const { row, choice } = await createRollbackRow(ctx.db, req);
   const target: LogTarget = { dataDir: ctx.dataDir, deploymentId: row.id };
-  const line = (step: "build" | "start container", text: string) => appendLog(target, { stream: "system", step, text }).catch(() => undefined);
+  const line = (step: "build" | "start_container", text: string) => appendLog(target, { stream: "system", step, text }).catch(() => undefined);
   await line("build", `Rolled back to deployment ${choice.target.id} (${row.ref})${choice.current ? ` from deployment ${choice.current.id}` : ""}, by ${req.principal.kind === "token" ? `token ${req.principal.tokenId}` : `user ${req.principal.userId}`}. Nothing is built: this reuses the image ${row.image}.`);
 
   const run = runDeploy(ctx, { payload: { deploymentId: row.id } }, new AbortController().signal)

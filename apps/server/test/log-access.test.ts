@@ -16,7 +16,7 @@ beforeEach(() => t.reset());
 
 const SECRET_LINE = "Error: listen EADDRINUSE: address already in use :::3000 (db password is hunter2)";
 const facts = (id: string) => ({
-  step: "start container", deploymentId: id, appSlug: "web", port: 3000, memoryLimitMb: 512, liveDeploymentId: null,
+  step: "start_container", deploymentId: id, appSlug: "web", port: 3000, memoryLimitMb: 512, liveDeploymentId: null,
   lastLines: ["booting", SECRET_LINE], container: { exited: true, exitCode: 1, oomKilled: false },
 }) as const;
 
@@ -59,7 +59,7 @@ describe("a failed deployment's log tail", () => {
     expect(body.failure.lastLines).toEqual([]);
     expect(body.failure.logsHidden).toBe(true);
     // the rest of the diagnosis is not log content and stays
-    expect(body.failure).toMatchObject({ step: "start container", kind: "port_in_use" });
+    expect(body.failure).toMatchObject({ step: "start_container", kind: "port_in_use" });
     expect(body.failure.nextAction).toBeTruthy();
     expect(body.failure.command).toBeNull();
     // and no part of the log reaches the caller in any field

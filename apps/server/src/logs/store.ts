@@ -6,7 +6,7 @@ import type { LogLine } from "@nomad-deploy/schema/routes/logs";
 import { MAX_LINE_CHARS } from "../docker/lines.ts";
 import { type LogEntry as DockerLogEntry, streamLogs } from "../docker/logs.ts";
 
-export type LogStep = "build" | "start container" | "health check" | "switch traffic" | "runtime";
+export type LogStep = "build" | "start_container" | "health_check" | "switch_traffic" | "runtime";
 
 /** One stored line. `timestamp` is ISO 8601 UTC. `text` is the line without its newline. */
 export interface LogRecord {

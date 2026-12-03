@@ -19,9 +19,9 @@ beforeEach(() => t.reset());
 
 const wentLive = (): StoredStep[] => [
   { name: "build", status: "succeeded", startedAt: null, finishedAt: null },
-  { name: "start container", status: "succeeded", startedAt: null, finishedAt: null },
-  { name: "health check", status: "succeeded", startedAt: null, finishedAt: null },
-  { name: "switch traffic", status: "succeeded", startedAt: null, finishedAt: null },
+  { name: "start_container", status: "succeeded", startedAt: null, finishedAt: null },
+  { name: "health_check", status: "succeeded", startedAt: null, finishedAt: null },
+  { name: "switch_traffic", status: "succeeded", startedAt: null, finishedAt: null },
 ];
 
 describe("planArtifacts (B13)", () => {

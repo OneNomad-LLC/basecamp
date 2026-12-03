@@ -89,7 +89,7 @@ export async function followToOutcome(ctx: Context, input: OutcomeInput): Promis
       }
       case "superseded": {
         const newer = (await client.deploymentsList({ params: { project, app: app.id }, query: { limit: 5 }, signal: ctx.signal }).catch(() => null))?.items.find((d) => d.id !== final.id) ?? null;
-        const wasLive = final.steps.some((s) => s.name === "switch traffic" && s.status === "succeeded");
+        const wasLive = final.steps.some((s) => s.name === "switch_traffic" && s.status === "succeeded");
         stream.event("superseded", { deployment: final, wasLive, newer: newer && { id: newer.id, status: newer.status, url: newer.url } });
         throw operationFailed(
           `Deployment ${final.id} was replaced by a newer deployment${newer ? ` (${newer.id}, ${newer.status})` : ""} ${wasLive ? "after it went live" : "before it went live"}.`,

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { actorSchema } from "@nomad-deploy/schema/entities/actor";
 import { newId } from "@nomad-deploy/schema/ids";
-import { deploymentStatuses, deploymentSchema } from "@nomad-deploy/schema/entities/deployment";
+import { deploymentStatuses, deploymentStepNames, diagnosisKinds, deploymentSchema } from "@nomad-deploy/schema/entities/deployment";
 import { apiErrorSchema } from "@nomad-deploy/schema/errors";
 import { generateOpenApi } from "@nomad-deploy/schema/openapi";
 import { isKnown, openEnum } from "@nomad-deploy/schema/open-enum";
@@ -52,6 +52,12 @@ describe("responses accept values a newer server may add", () => {
   it("a login poll status, but not an approved one without its token", () => {
     expect(cliLoginPollSchema.safeParse({ status: "throttled" }).success).toBe(true);
     expect(cliLoginPollSchema.safeParse({ status: "approved" }).success).toBe(false);
+  });
+});
+
+describe("names an agent branches on", () => {
+  it("are snake_case: statuses, step names and failure kinds", () => {
+    for (const name of [...deploymentStatuses, ...deploymentStepNames, ...diagnosisKinds]) expect(name, name).toMatch(/^[a-z]+(_[a-z]+)*$/);
   });
 });
 

@@ -106,7 +106,7 @@ describe("enums", () => {
   it("lists what the product depends on", () => {
     expect(projectRoles).toEqual(["admin", "developer", "viewer"]);
     expect(deploymentStatuses).toHaveLength(8);
-    expect(deploymentStepNames).toEqual(["build", "start container", "health check", "switch traffic"]);
+    expect(deploymentStepNames).toEqual(["build", "start_container", "health_check", "switch_traffic"]);
     expect(defaultTokenScopes).toHaveLength(3);
     expect(elevatedTokenScopes).toHaveLength(3);
     expect(setProjectMemberRoleInputSchema.safeParse({ role: "owner" }).success).toBe(false);

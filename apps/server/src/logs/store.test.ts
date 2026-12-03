@@ -53,10 +53,10 @@ describe("lastLines reads the end of the file (B11)", () => {
 describe("append and read", () => {
   it("round-trips lines in order and converts to the API line shape", async () => {
     await appendLog(target, build("one"));
-    await appendLog(target, { stream: "stderr", step: "health check", text: "two" });
+    await appendLog(target, { stream: "stderr", step: "health_check", text: "two" });
     const lines = await readLogs(target);
     expect(texts(lines)).toEqual(["one", "two"]);
-    expect(lines[1]).toMatchObject({ stream: "stderr", step: "health check" });
+    expect(lines[1]).toMatchObject({ stream: "stderr", step: "health_check" });
     expect(toLogLine(lines[1]!)).toEqual({ timestamp: lines[1]!.timestamp, stream: "stderr", line: "two" });
   });
 
@@ -67,7 +67,7 @@ describe("append and read", () => {
   it("filters by tail, since and step", async () => {
     const t0 = Date.parse("2026-01-01T00:00:00Z");
     for (let i = 0; i < 5; i++) await appendLog(target, { ...build(`b${i}`), timestamp: new Date(t0 + i * 1000) });
-    await appendLog(target, { stream: "system", step: "switch traffic", text: "sw", timestamp: new Date(t0 + 5000) });
+    await appendLog(target, { stream: "system", step: "switch_traffic", text: "sw", timestamp: new Date(t0 + 5000) });
     expect(texts(await readLogs(target, { tail: 2 }))).toEqual(["b4", "sw"]);
     expect(texts(await readLogs(target, { since: new Date(t0 + 3000) }))).toEqual(["b3", "b4", "sw"]);
     expect(texts(await readLogs(target, { step: "build", tail: 2 }))).toEqual(["b3", "b4"]);

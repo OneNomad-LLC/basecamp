@@ -8,7 +8,7 @@ const { diagnose } = await import("./diagnose.ts");
 describe("brand", () => {
   it("every command uses the brand's CLI name", () => {
     const facts = {
-      step: "health check" as const,
+      step: "health_check" as const,
       deploymentId: "dep_new",
       appSlug: "web",
       port: 3000,

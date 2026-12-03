@@ -66,7 +66,7 @@ type Row = { id: string; status: string; image: string | null; steps: StoredStep
 
 /** True for the live deployment and for one that was live and has been replaced. A superseded row whose switch step never succeeded was beaten by a newer deployment and never served. */
 export const wasLive = (d: Pick<Row, "status" | "steps">): boolean =>
-  d.status === "live" || (d.status === "superseded" && d.steps.some((s) => s.name === "switch traffic" && s.status === "succeeded"));
+  d.status === "live" || (d.status === "superseded" && d.steps.some((s) => s.name === "switch_traffic" && s.status === "succeeded"));
 
 /** When the deployment went live (its finish time is set by the switch), newest first. */
 export const byWentLive = (a: Pick<Row, "createdAt" | "finishedAt">, b: Pick<Row, "createdAt" | "finishedAt">): number =>

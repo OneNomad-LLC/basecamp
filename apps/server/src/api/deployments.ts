@@ -22,9 +22,9 @@ import { findProjectAndApp, type AppRow } from "../projects/lookup.ts";
 
 export type DeploymentRow = typeof deployment.$inferSelect;
 
-const stepNames = ["build", "start container", "health check", "switch traffic"] as const;
+const stepNames = ["build", "start_container", "health_check", "switch_traffic"] as const;
 /** The states a cancel can still stop. */
-const STEP_OF: Record<string, (typeof stepNames)[number]> = { queued: "build", building: "build", starting: "start container", checking: "health check" };
+const STEP_OF: Record<string, (typeof stepNames)[number]> = { queued: "build", building: "build", starting: "start_container", checking: "health_check" };
 
 /** A stored failure as the API sends it: the fields that depend on who asks come from `failureView`; the rest are as stored, with defaults for fields older rows lack. */
 function toFailure(f: StoredFailure, logs: boolean): Deployment["failure"] & object {

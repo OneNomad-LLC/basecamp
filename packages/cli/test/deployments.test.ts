@@ -58,7 +58,7 @@ const failedDep = () => {
   return dep({
     status: "failed", steps: stepsOf(["succeeded", "succeeded", "failed", "pending"]),
     failure: {
-      step: "health check", kind: "health_refused", reason: "The app started, but nothing answered on port 3000.", lastLines: ["Server listening on 8080", "GET / 200"],
+      step: "health_check", kind: "health_refused", reason: "The app started, but nothing answered on port 3000.", lastLines: ["Server listening on 8080", "GET / 200"],
       nextAction: "Make the app listen on the PORT environment variable, then run `nd deploy --prod`.", command: `${nd} logs web --deployment ${newId(idPrefixes.deployment)}`, servingDeploymentId: old, logsHidden: false,
     },
   });
@@ -208,9 +208,9 @@ describe("deployments get", () => {
     expect(r.stdout).toContain(`by:       ${userId}`);
     expect(r.stdout).toContain("created:  " + minutesAgo(5) + " (5m ago)");
     expect(r.stdout).toMatch(/build\s+succeeded\s+2s/);
-    expect(r.stdout).toMatch(/start container\s+succeeded\s+3s/);
-    expect(r.stdout).toMatch(/health check\s+succeeded\s+5s/);
-    expect(r.stdout).toMatch(/switch traffic\s+succeeded\s+6s/);
+    expect(r.stdout).toMatch(/start_container\s+succeeded\s+3s/);
+    expect(r.stdout).toMatch(/health_check\s+succeeded\s+5s/);
+    expect(r.stdout).toMatch(/switch_traffic\s+succeeded\s+6s/);
     expect(r.stdout).not.toContain("Failed at");
     expect((await s.cli(["deployments", "get", d.id, "--json"])).json()).toEqual(d);
   });
@@ -220,15 +220,15 @@ describe("deployments get", () => {
     const s = await fake({ [`GET /v1/deployments/${d.id}`]: [200, d] });
     const r = await s.cli(["deployments", "get", d.id]);
     expect(r.code).toBe(0);
-    expect(r.stdout).toContain('Failed at the "health check" step (health_refused).');
+    expect(r.stdout).toContain('Failed at the "health_check" step (health_refused).');
     expect(r.stdout).toContain("reason:  The app started, but nothing answered on port 3000.");
     expect(r.stdout).toContain("    | Server listening on 8080");
     expect(r.stdout).toContain("    | GET / 200");
     expect(r.stdout).toContain("next:    Make the app listen on the PORT environment variable");
     expect(r.stdout).toContain(`run:     ${(d.failure as unknown as { command: string }).command}`);
     expect(r.stdout).toContain(`serving: ${(d.failure as unknown as { servingDeploymentId: string }).servingDeploymentId} is still serving traffic`);
-    expect(r.stdout).toMatch(/health check\s+failed/);
-    expect(r.stdout).toMatch(/switch traffic\s+pending\s+-/);
+    expect(r.stdout).toMatch(/health_check\s+failed/);
+    expect(r.stdout).toMatch(/switch_traffic\s+pending\s+-/);
     expect((await s.cli(["deployments", "get", d.id, "--json"])).json()).toEqual(d);
   });
 
@@ -684,7 +684,7 @@ describe("rollback", () => {
   it("for a target that did not start shows the failure reason, last lines, next action and what still serves", async () => {
     const serving = newId(idPrefixes.deployment);
     const detail = {
-      reason: "did_not_start", deploymentId: newId(idPrefixes.deployment), targetDeploymentId: target, servingDeploymentId: serving, step: "health check", kind: "health_refused",
+      reason: "did_not_start", deploymentId: newId(idPrefixes.deployment), targetDeploymentId: target, servingDeploymentId: serving, step: "health_check", kind: "health_refused",
       failureReason: "The app started, but nothing answered on port 3000.", nextAction: "Make the app listen on PORT, then run `nd deploy --prod`.", command: null, lastLines: ["boot", "listening on 8080"],
     };
     const e = apiError("rollback_target_unusable", detail as ErrorDetailInput<"rollback_target_unusable">, { message: `Deployment ${target} did not start healthy, so traffic stays where it was (deployment ${serving}).`, hint: detail.nextAction });
@@ -757,7 +757,7 @@ describe("the commands the server prints", () => {
   const anId = () => newId(idPrefixes.deployment);
 
   // Facts that between them reach every place diagnose.ts prints a logs or deployments command.
-  const base: DiagnoseFacts = { step: "health check", deploymentId: anId(), appSlug: slug, port: 3000, memoryLimitMb: 512, lastLines: [], liveDeploymentId: anId() };
+  const base: DiagnoseFacts = { step: "health_check", deploymentId: anId(), appSlug: slug, port: 3000, memoryLimitMb: 512, lastLines: [], liveDeploymentId: anId() };
   const running = { exited: false, exitCode: null, oomKilled: false };
   const cases: DiagnoseFacts[] = [
     base,
@@ -766,7 +766,7 @@ describe("the commands the server prints", () => {
     { ...base, container: running, check: { port: 3000, path: "/x", saw: { status: 500 } } },
     { ...base, container: { exited: true, exitCode: 0, oomKilled: false } },
     { ...base, container: { exited: true, exitCode: 1, oomKilled: false }, lastLines: ["Error: boom"] },
-    { ...base, step: "start container", lastLines: ["Error response from daemon: No such image: nomad/app:old"] },
+    { ...base, step: "start_container", lastLines: ["Error response from daemon: No such image: nomad/app:old"] },
     { ...base, step: "build", buildStep: "RUN npm ci", lastLines: ["npm ERR! something"], container: null },
     { ...base, step: "build", buildStep: "detect", lastLines: ["nothing recognisable"] },
   ];

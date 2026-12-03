@@ -57,7 +57,7 @@ async function newTag(): Promise<string> {
 const exists = async (tag: string) => !!(await inspectImage(tag));
 
 const steps = (switchStatus: StoredStep["status"]): StoredStep[] =>
-  deploymentStepNames.map((name) => ({ name, status: name === "switch traffic" ? switchStatus : "succeeded", startedAt: null, finishedAt: null }));
+  deploymentStepNames.map((name) => ({ name, status: name === "switch_traffic" ? switchStatus : "succeeded", startedAt: null, finishedAt: null }));
 
 let clockMs = Date.parse("2026-01-01T00:00:00Z");
 /** Rows are created in the order called: each is a minute newer. `wentLive` rows get a finish time, as the switch sets it. */

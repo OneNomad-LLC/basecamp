@@ -7,7 +7,7 @@ import { diagnose, diagnosisKinds, matchers, printedAddress, type DiagnoseFacts 
 
 const nd = brand.cliCommand;
 const base: DiagnoseFacts = {
-  step: "health check",
+  step: "health_check",
   deploymentId: "dep_new",
   appSlug: "web",
   port: 3000,
@@ -53,7 +53,7 @@ describe("result shape", () => {
   });
 
   it("blames the proxy, not the app, when the route switch failed", () => {
-    const d = diagnose(deploy({ step: "switch traffic", container: running, lastLines: ["The proxy could not update route a.test: connection refused"] }));
+    const d = diagnose(deploy({ step: "switch_traffic", container: running, lastLines: ["The proxy could not update route a.test: connection refused"] }));
     expect(d.kind).toBe("proxy_unavailable");
     expect(d.reason).toContain("Nothing is wrong with the app");
     expect(d.reason).toContain("Production is unaffected: dep_old");
@@ -61,7 +61,7 @@ describe("result shape", () => {
   });
 
   it("address_conflict: names the address, says nothing changed, and does not blame the app", () => {
-    const d = diagnose(deploy({ step: "switch traffic", addressConflict: "a-b-c.203-0-113-5.sslip.io" }));
+    const d = diagnose(deploy({ step: "switch_traffic", addressConflict: "a-b-c.203-0-113-5.sslip.io" }));
     expect(d.kind).toBe("address_conflict");
     expect(d.reason).toContain("a-b-c.203-0-113-5.sslip.io");
     expect(d.reason).toContain("nothing was changed");
@@ -69,7 +69,7 @@ describe("result shape", () => {
   });
 
   it("route_not_serving: says the proxy could not reach the new version and that the route was put back", () => {
-    const d = diagnose(deploy({ step: "switch traffic", container: running, routeProbe: "the proxy answered HTTP 502" }));
+    const d = diagnose(deploy({ step: "switch_traffic", container: running, routeProbe: "the proxy answered HTTP 502" }));
     expect(d.kind).toBe("route_not_serving");
     expect(d.reason).toContain("HTTP 502");
     expect(d.reason).toContain("Nothing is wrong with the app");
@@ -77,7 +77,7 @@ describe("result shape", () => {
   });
 
   it("address_unavailable: says what was wrong and what to do, and does not blame the app", () => {
-    const d = diagnose(deploy({ step: "start container", addressProblem: '"deploy.example.com" is not an IP address, so no automatic address can be made from it.' }));
+    const d = diagnose(deploy({ step: "start_container", addressProblem: '"deploy.example.com" is not an IP address, so no automatic address can be made from it.' }));
     expect(d.kind).toBe("address_unavailable");
     expect(d.reason).toContain("deploy.example.com");
     expect(d.reason).toContain("Nothing is wrong with the app.");
@@ -477,14 +477,14 @@ describe("unrecognised", () => {
   });
 
   it("an image that is no longer on the server is image_missing, with a way to see what can still be rolled back to", () => {
-    const d = diagnose(deploy({ step: "start container", lastLines: ['image "nomad/app_1:dep_1" was not found.'] }));
+    const d = diagnose(deploy({ step: "start_container", lastLines: ['image "nomad/app_1:dep_1" was not found.'] }));
     expect(d.kind).toBe("image_missing");
     expect(d.nextAction).toContain(`${nd} deployments list web`);
     expect(d.reason).toContain("Production is unaffected");
   });
 
   it("a deploy failure with no facts about the container is unrecognised", () => {
-    expect(diagnose(deploy({ step: "start container", lastLines: ["could not start"] })).kind).toBe("unrecognised");
+    expect(diagnose(deploy({ step: "start_container", lastLines: ["could not start"] })).kind).toBe("unrecognised");
   });
 });
 

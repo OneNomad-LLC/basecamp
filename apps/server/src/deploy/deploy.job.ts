@@ -34,14 +34,14 @@ import { applyRetention, applyRetentionEverywhere, type RetentionOptions } from 
 // agree or the route is put back.
 //
 // Deployment states it writes (steps in brackets):
-//   starting  [start container: running]
-//   checking  [start container: succeeded, health check: running]
-//   live      [health check: succeeded, switch traffic: succeeded], previous live one -> superseded, same transaction
+//   starting  [start_container: running]
+//   checking  [start_container: succeeded, health_check: running]
+//   live      [health_check: succeeded, switch_traffic: succeeded], previous live one -> superseded, same transaction
 //   failed    the failing step is failed, later steps skipped, `failure` holds the whole diagnosis
 //   cancelled running and pending steps skipped, `failure` holds the "cancelled" diagnosis
 //   superseded without ever being live: a deployment created LATER was already live when this one reached the
 //             switch. It never replaces a newer one. The switch step is skipped, the container removed, no failure recorded.
-//             (A superseded row that was live has "switch traffic: succeeded"; this one does not. `wasLive` in retention.ts tells them apart.)
+//             (A superseded row that was live has "switch_traffic: succeeded"; this one does not. `wasLive` in retention.ts tells them apart.)
 // The log is closed in every outcome (by this job, or by the restart recovery below).
 //
 // A second run for the same deployment (after a crash, or a recovery re-queue):
@@ -266,7 +266,7 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
     appendLog(target, { stream, step, text, ...(timestamp ? { timestamp } : {}) }, { secrets }).catch(() => undefined);
 
   let steps = normaliseSteps(dep.steps);
-  let step: DeploymentStepName = "start container";
+  let step: DeploymentStepName = "start_container";
   // What the health check saw of the container.
   const seen = { exited: false, exitCode: null as number | null, oomKilled: false };
 
@@ -331,12 +331,12 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
           const path = settings.healthCheckPath.startsWith("/") ? settings.healthCheckPath : `/${settings.healthCheckPath}`;
           const probe = await waitUntilHealthy({ url: `${ctx.caddyHttpUrl.replace(/\/+$/, "")}${path}`, host: hostname, signal, intervalMs: 500, requestTimeoutMs: 3000, startupMs: 10_000, ...ctx.probe });
           if (probe.result === "aborted") throw new Cancelled();
-          if (probe.result === "healthy") await log("switch traffic", "system", "A request through the proxy reached this version.");
+          if (probe.result === "healthy") await log("switch_traffic", "system", "A request through the proxy reached this version.");
           if (probe.result !== "healthy") throw new RouteNotServing(probe.saw === null ? "nothing was tried" : typeof probe.saw === "string" ? `the request ${probe.saw === "timeout" ? "timed out" : "was refused"}` : `the proxy answered HTTP ${probe.saw.status}`);
         }
         const old = await tx.update(deployment).set({ status: "superseded" })
           .where(and(eq(deployment.environmentId, dep.environmentId), eq(deployment.status, "live"))).returning({ id: deployment.id });
-        const finalSteps = patchStep(steps, "switch traffic", "succeeded");
+        const finalSteps = patchStep(steps, "switch_traffic", "succeeded");
         const done = await tx.update(deployment).set({ status: "live", steps: finalSteps, finishedAt: sql`now()` })
           .where(and(eq(deployment.id, deploymentId), inArray(deployment.status, ACTIVE))).returning({ id: deployment.id });
         if (done.length === 0) throw new Cancelled();
@@ -403,13 +403,13 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
       const { outcome } = err;
       check = { port: settings.port, path: settings.healthCheckPath, saw: outcome.saw ?? "refused", waitedSeconds: outcome.waitedSeconds };
       const saw = outcome.saw === null ? "nothing was tried" : typeof outcome.saw === "string" ? `the last try was ${outcome.saw}` : `the last answer was HTTP ${outcome.saw.status}`;
-      await log("health check", "system", outcome.result === "exited"
+      await log("health_check", "system", outcome.result === "exited"
         ? `The container stopped before it answered the health check (${saw}).`
         : `No healthy answer from ${err.url ?? "the container"} after ${outcome.waitedSeconds} seconds (${saw}).`);
     } else {
       await log(step, "system", messageOf(err));
     }
-    if (info && step !== "switch traffic") {
+    if (info && step !== "switch_traffic") {
       for (const r of await readRuntimeLogs(name, { tail: RUNTIME_TAIL }).catch(() => [])) await log("runtime", r.stream === "system" ? "stdout" : r.stream, r.text, new Date(r.timestamp));
     }
     const container: ContainerFacts | null = info || seen.exited
@@ -421,7 +421,7 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
       : null;
     const runtime = (await lastLines(target, RUNTIME_TAIL, "runtime")).map((r) => r.text);
     const own = (await lastLines(target, RUNTIME_TAIL, step)).map((r) => r.text);
-    return diagnose({ ...base, step, secrets, container, check, ...flags, lastLines: step !== "switch traffic" && runtime.length > 0 ? runtime : own });
+    return diagnose({ ...base, step, secrets, container, check, ...flags, lastLines: step !== "switch_traffic" && runtime.length > 0 ? runtime : own });
   };
 
   const cancel = async (): Promise<void> => {
@@ -447,10 +447,10 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
   /** A newer deployment is live: end this one as superseded (not failed), without ever having served. */
   const supersede = async (liveId: string): Promise<void> => {
     try {
-      const after = steps.map((s) => (s.name === "switch traffic" ? patchStep([s], s.name, "skipped")[0]! : s));
+      const after = steps.map((s) => (s.name === "switch_traffic" ? patchStep([s], s.name, "skipped")[0]! : s));
       await db.update(deployment).set({ status: "superseded", steps: after, finishedAt: sql`now()` })
         .where(and(eq(deployment.id, deploymentId), inArray(deployment.status, ACTIVE)));
-      await log("switch traffic", "system", `A newer deployment (${liveId}) was already live, so this one was not switched in and received no traffic. The version that was serving, still is.`);
+      await log("switch_traffic", "system", `A newer deployment (${liveId}) was already live, so this one was not switched in and received no traffic. The version that was serving, still is.`);
     } finally {
       await closeLog(target).catch(() => undefined);
       await removeContainer(name, { force: true }).catch(() => undefined);
@@ -469,22 +469,22 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
     }
     if (dep.status === "checking" && (await alreadySwitched())) {
       // The process died after the route switch and before the commit: finish the commit, nothing else.
-      step = "switch traffic";
-      await log("switch traffic", "system", "Finishing a switch that was interrupted.");
+      step = "switch_traffic";
+      await log("switch_traffic", "system", "Finishing a switch that was interrupted.");
       superseded = await switchTraffic();
     } else {
       // A run that died after the route switch, with its container gone too (a host reboot): the route still points at
       // a dead upstream. Put it back to what is live (or remove it) before anything else, so the re-run, and a re-run
       // that fails, do not leave the address broken.
       if ((await getRoute(hostname, caddy).catch(() => null))?.deploymentId === deploymentId) {
-        await log("start container", "system", "The proxy still routed to a version that was never committed, and it is not running. Putting the route back first.");
+        await log("start_container", "system", "The proxy still routed to a version that was never committed, and it is not running. Putting the route back first.");
         await routeBackToLive(db, routeOps, hostname, dep, deploymentId);
       }
       // Anything left under our name is from a run that died; there must never be two containers for one deployment.
       await removeContainer(name, { force: true });
       steps = steps.map((s) => (s.name === "build" ? s : { ...s, status: "pending" as const, startedAt: null, finishedAt: null }));
-      await save([["start container", "running"]], { status: "starting" });
-      await log("start container", "system", `Starting the new version from ${image}.`);
+      await save([["start_container", "running"]], { status: "starting" });
+      await log("start_container", "system", `Starting the new version from ${image}.`);
       await ensureNetwork(ctx.appsNetwork);
       await runContainer({
         image, name, owner: { appId: theApp.id, deploymentId }, network: ctx.appsNetwork, port: settings.port,
@@ -496,23 +496,23 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
         env: { PORT: String(settings.port) },
       });
       if (signal.aborted) throw new Cancelled();
-      await save([["start container", "succeeded"], ["health check", "running"]], { status: "checking" });
+      await save([["start_container", "succeeded"], ["health_check", "running"]], { status: "checking" });
 
-      step = "health check";
+      step = "health_check";
       const info = await inspectContainer(name);
       const address = reach === "published" ? info?.publishedAddress : info?.internalAddress;
       const path = settings.healthCheckPath.startsWith("/") ? settings.healthCheckPath : `/${settings.healthCheckPath}`;
       const url = address ? `http://${address.host}:${address.port}${path}` : null;
-      await log("health check", "system", `Waiting for ${path} on port ${settings.port} to answer.`);
+      await log("health_check", "system", `Waiting for ${path} on port ${settings.port} to answer.`);
       const outcome = url
         ? await waitUntilHealthy({ url, signal, hasExited: exitedNow, ...ctx.health })
         : { result: (await exitedNow()) ? ("exited" as const) : ("gave_up" as const), saw: "refused" as const, waitedSeconds: 0 };
       if (outcome.result === "aborted") throw new Cancelled();
       if (outcome.result !== "healthy") throw new HealthFailed(outcome, url);
-      await log("health check", "system", `Healthy after ${outcome.waitedSeconds} seconds.`);
+      await log("health_check", "system", `Healthy after ${outcome.waitedSeconds} seconds.`);
 
-      step = "switch traffic";
-      await save([["health check", "succeeded"], ["switch traffic", "running"]]);
+      step = "switch_traffic";
+      await save([["health_check", "succeeded"], ["switch_traffic", "running"]]);
       await setRestartPolicy(name, "unless-stopped");
       superseded = await switchTraffic();
     }
@@ -525,7 +525,7 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
   // Live. Nothing below can fail the deployment.
   // An app whose address changed has its old address's route left behind; a route for a deleted app can be too.
   await reapRoutes(db, routeOps).catch((e) => ctx.log?.warn({ deploymentId, reason: reasonOf(e) }, "Stale routes could not be removed; they are removed after the next deploy or server start."));
-  await log("switch traffic", "system", `Traffic for ${hostname} now goes to this version.${superseded.length ? " The previous version stops after a short grace period." : ""}`);
+  await log("switch_traffic", "system", `Traffic for ${hostname} now goes to this version.${superseded.length ? " The previous version stops after a short grace period." : ""}`);
   await closeLog(target);
   if (superseded.length > 0) await sleep(ctx.graceMs ?? DEFAULT_GRACE_MS, signal);
   // If the process dies before this, the old container keeps running until the next deploy of this app or the next
@@ -578,7 +578,7 @@ export async function recoverInterruptedWork(ctx: Pick<DeployContext, "db" | "da
     }
     const [theApp] = await db.select().from(app).where(eq(app.id, d.appId));
     if (!theApp) continue;
-    const step: DeploymentStepName = d.status === "building" ? "build" : "start container";
+    const step: DeploymentStepName = d.status === "building" ? "build" : "start_container";
     const failure = diagnose({ ...(await loadBaseFacts(db, d, theApp)), step, interrupted: true, lastLines: [] });
     const steps = normaliseSteps(d.steps).map((s) => (s.name === step ? { ...s, status: "failed" as const, finishedAt: iso() } : s.status === "pending" || s.status === "running" ? { ...s, status: "skipped" as const } : s));
     const rows = await db.update(deployment).set({ status: "failed", failure, steps, finishedAt: sql`now()` })

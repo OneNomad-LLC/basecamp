@@ -259,7 +259,7 @@ const matchRouteNotServing: Matcher = {
 const matchProxyUnavailable: Matcher = {
   kind: "proxy_unavailable",
   match: (c) =>
-    c.facts.step === "switch traffic"
+    c.facts.step === "switch_traffic"
       ? {
           reason: `The new version started and passed its health check, but the proxy did not accept the route change, so it never received traffic. Nothing is wrong with the app.${c.facts.routeNotRestored ? " The proxy also refused to put the old route back, so it may still send traffic to this version: the version was kept running and the server puts the route back at its next start." : ""}`,
           nextAction: `Check that the proxy (Caddy) is running and reachable from the server, then run \`${c.redeploy}\`. The proxy's answer is in lastLines.`,
@@ -272,7 +272,7 @@ const matchProxyUnavailable: Matcher = {
 const matchImageMissing: Matcher = {
   kind: "image_missing",
   match: (c) => {
-    if (c.facts.step !== "start container" || c.facts.container?.exited || !/no such image|image .*not found/i.test(c.text)) return null;
+    if (c.facts.step !== "start_container" || c.facts.container?.exited || !/no such image|image .*not found/i.test(c.text)) return null;
     const list = c.cmd("deployments", "list", c.facts.appSlug);
     return {
       reason: "The image this deployment runs is no longer on the server, so it could not be started. Nothing is wrong with the app.",

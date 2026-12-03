@@ -162,7 +162,7 @@ async function seedDeployment(s: Seeded, image: string, over: { status?: "starti
     id, organisationId: s.orgId, appId: s.appId, environmentId: s.envId, ref: "ref", image, status: over.status ?? "starting",
     steps: [
       { name: "build", status: "succeeded", startedAt: at, finishedAt: at },
-      ...(["start container", "health check", "switch traffic"] as const).map((name) => ({ name, status: "pending" as const, startedAt: null, finishedAt: null })),
+      ...(["start_container", "health_check", "switch_traffic"] as const).map((name) => ({ name, status: "pending" as const, startedAt: null, finishedAt: null })),
     ],
     configSnapshot: { port: 3000, healthCheckPath: over.healthCheckPath ?? "/", cpuLimit: 0.5, memoryLimitMb: over.memoryLimitMb ?? 64, buildSettings: {} },
     actorType: "user", actorUserId: s.userId, startedAt: new Date(),
@@ -299,7 +299,7 @@ describe("a first deploy", () => {
     expect(r.status).toBe("live");
     expect(r.finishedAt).not.toBeNull();
     expect(r.failure).toBeNull();
-    expect(r.steps.map((x) => [x.name, x.status])).toEqual([["build", "succeeded"], ["start container", "succeeded"], ["health check", "succeeded"], ["switch traffic", "succeeded"]]);
+    expect(r.steps.map((x) => [x.name, x.status])).toEqual([["build", "succeeded"], ["start_container", "succeeded"], ["health_check", "succeeded"], ["switch_traffic", "succeeded"]]);
     for (const st of r.steps.slice(1)) expect(Date.parse(st.finishedAt!)).toBeGreaterThanOrEqual(Date.parse(st.startedAt!));
     expectValidEntity(r);
     expect(await liveIds(s.envId)).toEqual([id]);
@@ -320,7 +320,7 @@ describe("a first deploy", () => {
 
     const logs = await logsOf(s, id);
     expect(isClosed(s, id)).toBe(true);
-    expect(logs.map((l) => l.step)).toEqual(expect.arrayContaining(["start container", "health check", "switch traffic"]));
+    expect(logs.map((l) => l.step)).toEqual(expect.arrayContaining(["start_container", "health_check", "switch_traffic"]));
     expect(logs.every((l) => l.stream === "system")).toBe(true);
   }, 90_000);
 
@@ -381,7 +381,7 @@ describe("the switch and routes that are not the app's own (B1)", () => {
     await expect(run(s, id)).rejects.toBeInstanceOf(DeployFailedError);
     const r = await row(id);
     expect(r.status).toBe("failed");
-    expect(r.failure).toMatchObject({ step: "switch traffic", kind: "address_conflict" });
+    expect(r.failure).toMatchObject({ step: "switch_traffic", kind: "address_conflict" });
     expect(r.failure!.reason).toContain(host);
     expect(r.steps.map((x) => x.status)).toEqual(["succeeded", "succeeded", "succeeded", "failed"]);
     expectValidEntity(r);
@@ -616,12 +616,12 @@ describe("a deploy that fails before the switch leaves the old version serving",
     const r = await row(bad);
     expect(r.status).toBe("failed");
     expect(r.finishedAt).not.toBeNull();
-    expect(r.failure).toMatchObject({ step: "health check", kind: "wrong_port", servingDeploymentId: first });
+    expect(r.failure).toMatchObject({ step: "health_check", kind: "wrong_port", servingDeploymentId: first });
     expect(r.failure!.reason).toMatch(/4000/);
     expect(r.failure!.nextAction).toMatch(/--port 4000/);
     expect(r.failure!.lastLines.join("\n")).toMatch(/listening on port 4000/);
     expect((err as DeployFailedError).message).toBe(r.failure!.reason);
-    expect(r.steps.map((x) => [x.name, x.status])).toEqual([["build", "succeeded"], ["start container", "succeeded"], ["health check", "failed"], ["switch traffic", "skipped"]]);
+    expect(r.steps.map((x) => [x.name, x.status])).toEqual([["build", "succeeded"], ["start_container", "succeeded"], ["health_check", "failed"], ["switch_traffic", "skipped"]]);
     expectValidEntity(r);
 
     const logs = await logsOf(s, bad);
@@ -637,7 +637,7 @@ describe("a deploy that fails before the switch leaves the old version serving",
 
     const r = await row(bad);
     expect(r.status).toBe("failed");
-    expect(r.failure).toMatchObject({ step: "health check", kind: "exited_early", servingDeploymentId: first });
+    expect(r.failure).toMatchObject({ step: "health_check", kind: "exited_early", servingDeploymentId: first });
     expect(r.failure!.reason).toMatch(/code 3/);
     expect(r.failure!.reason).toMatch(/cannot read config file/);
     expect(r.failure!.lastLines.join("\n")).toMatch(/fatal: cannot read config file/);
@@ -676,34 +676,34 @@ describe("a deploy that fails before the switch leaves the old version serving",
     await expect(run(s, id)).rejects.toBeInstanceOf(DeployFailedError);
     const r = await row(id);
     expect(r.status).toBe("failed");
-    expect(r.failure).toMatchObject({ kind: "address_unavailable", step: "start container" });
+    expect(r.failure).toMatchObject({ kind: "address_unavailable", step: "start_container" });
     expect(r.failure!.reason).toContain("deploy.example.com");
     expect(isClosed(s, id)).toBe(true);
     expect(await containersOf(id, s.appId)).toHaveLength(0);
     expectValidEntity(r);
   }, 60_000);
 
-  it("a missing image fails at start container with the reason in the log", async () => {
+  it("a missing image fails at start_container with the reason in the log", async () => {
     const { s, first, host } = await liveA();
     const bad = await seedDeployment(s, `nd-test/missing-${sfx}:1`);
     await expect(run(s, bad)).rejects.toBeInstanceOf(DeployFailedError);
     const r = await row(bad);
     expect(r.status).toBe("failed");
-    expect(r.failure!.step).toBe("start container");
+    expect(r.failure!.step).toBe("start_container");
     expect(r.steps.map((x) => x.status)).toEqual(["succeeded", "failed", "skipped", "skipped"]);
-    expect((await logsOf(s, bad)).some((l) => l.step === "start container" && /not found/i.test(l.text))).toBe(true);
+    expect((await logsOf(s, bad)).some((l) => l.step === "start_container" && /not found/i.test(l.text))).toBe(true);
     expectValidEntity(r);
     await expectOldStillServing(s, first, host, bad);
   }, 60_000);
 
-  it("a route switch the proxy refuses fails at switch traffic; the route and old version are untouched", async () => {
+  it("a route switch the proxy refuses fails at switch_traffic; the route and old version are untouched", async () => {
     const { s, first, host } = await liveA();
     const bad = await seedDeployment(s, images.b);
     const dead = `http://127.0.0.1:${await freePort()}`;
     await expect(run(s, bad, { caddyAdminUrl: dead })).rejects.toBeInstanceOf(DeployFailedError);
     const r = await row(bad);
     expect(r.status).toBe("failed");
-    expect(r.failure).toMatchObject({ step: "switch traffic", kind: "proxy_unavailable", servingDeploymentId: first });
+    expect(r.failure).toMatchObject({ step: "switch_traffic", kind: "proxy_unavailable", servingDeploymentId: first });
     expect(r.steps.map((x) => x.status)).toEqual(["succeeded", "succeeded", "succeeded", "failed"]);
     expectValidEntity(r);
     expect(isClosed(s, bad)).toBe(true);
@@ -729,7 +729,7 @@ describe("a deploy that fails before the switch leaves the old version serving",
     await expect(run(s, bad, { appsNetwork: apart, probe: { intervalMs: 200, requestTimeoutMs: 1500, startupMs: 1500 } })).rejects.toBeInstanceOf(DeployFailedError);
     const r = await row(bad);
     expect(r.status).toBe("failed");
-    expect(r.failure).toMatchObject({ step: "switch traffic", kind: "route_not_serving", servingDeploymentId: first });
+    expect(r.failure).toMatchObject({ step: "switch_traffic", kind: "route_not_serving", servingDeploymentId: first });
     expect(r.failure!.reason).toMatch(/through the proxy/);
     expect(r.steps.map((x) => x.status)).toEqual(["succeeded", "succeeded", "succeeded", "failed"]);
     expectValidEntity(r);
@@ -772,7 +772,7 @@ describe("a deploy that fails before the switch leaves the old version serving",
     }
     const r = await row(bad);
     expect(r.status).toBe("failed");
-    expect(r.failure).toMatchObject({ step: "switch traffic", kind: "proxy_unavailable" });
+    expect(r.failure).toMatchObject({ step: "switch_traffic", kind: "proxy_unavailable" });
     expect(r.failure!.reason).toMatch(/refused to put the old route back/);
     expect(errors).toHaveLength(1);
     expect(errors[0]!.obj).toMatchObject({ deploymentId: bad, hostname: host });
@@ -799,7 +799,7 @@ describe("a deploy that fails before the switch leaves the old version serving",
     } finally {
       await t.db.execute(sql.raw(`drop trigger if exists nd_block_${sfx} on deployment`));
     }
-    expect((await row(bad)).failure).toMatchObject({ step: "switch traffic" });
+    expect((await row(bad)).failure).toMatchObject({ step: "switch_traffic" });
     await expectOldStillServing(s, first, host, bad);
   }, 90_000);
 });
@@ -1036,7 +1036,7 @@ describe("a deployment never replaces one that was created after it", () => {
     expect(r.status).toBe("superseded");
     expect(r.failure).toBeNull();
     expect(r.finishedAt).not.toBeNull();
-    expect(r.steps.map((x) => [x.name, x.status])).toEqual([["build", "succeeded"], ["start container", "succeeded"], ["health check", "succeeded"], ["switch traffic", "skipped"]]);
+    expect(r.steps.map((x) => [x.name, x.status])).toEqual([["build", "succeeded"], ["start_container", "succeeded"], ["health_check", "succeeded"], ["switch_traffic", "skipped"]]);
     expectValidEntity(r);
     expect(await liveIds(s.envId)).toEqual([newer]);
     expect(await getRoute(host, { adminUrl })).toMatchObject({ deploymentId: newer });
@@ -1060,7 +1060,7 @@ describe("a deployment never replaces one that was created after it", () => {
     expect(await liveIds(s.envId)).toEqual([newer]);
     const o = await row(older);
     expect(o.status).toBe("superseded");
-    expect(o.steps.find((x) => x.name === "switch traffic")!.status).toBe("succeeded");
+    expect(o.steps.find((x) => x.name === "switch_traffic")!.status).toBe("succeeded");
     expect(wasLive(o)).toBe(true);
     expect(await answer(await hostOf(s, newer), "B")).toMatchObject({ body: "B" });
   }, 120_000);

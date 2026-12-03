@@ -17,7 +17,7 @@ export const deploymentStatuses = [
 export const deploymentStatusSchema = z.enum(deploymentStatuses);
 export type DeploymentStatus = z.infer<typeof deploymentStatusSchema>;
 
-export const deploymentStepNames = ["build", "start container", "health check", "switch traffic"] as const;
+export const deploymentStepNames = ["build", "start_container", "health_check", "switch_traffic"] as const;
 export const deploymentStepNameSchema = z.enum(deploymentStepNames);
 export type DeploymentStepName = z.infer<typeof deploymentStepNameSchema>;
 

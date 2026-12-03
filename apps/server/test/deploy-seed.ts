@@ -29,7 +29,7 @@ export async function seedUploadRow(db: Db, s: { app: { id: string; organisation
   return { ...row!, id: row!.id as `upl_${string}` };
 }
 
-const pendingSteps = () => (["build", "start container", "health check", "switch traffic"] as const).map((name) => ({ name, status: "pending" as const, startedAt: null, finishedAt: null }));
+const pendingSteps = () => (["build", "start_container", "health_check", "switch_traffic"] as const).map((name) => ({ name, status: "pending" as const, startedAt: null, finishedAt: null }));
 
 /** A deployment row in any state. `createdAt` is spread by `index` so ordering is stable. */
 export async function seedDeployment(

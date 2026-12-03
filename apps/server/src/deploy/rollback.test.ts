@@ -130,7 +130,7 @@ async function seedHistoric(s: Seeded, image: string | null, status: "superseded
   const at = new Date();
   await t.db.insert(deployment).values({
     id, organisationId: s.orgId, appId: opts.appId ?? s.appId, environmentId: opts.envId ?? s.envId, ref: `ref-${id.slice(-6)}`, image, status,
-    steps: deploymentStepNames.map((name) => ({ name, status: name === "switch traffic" && !(opts.wentLive ?? status === "superseded") ? ("skipped" as const) : ("succeeded" as const), startedAt: at.toISOString(), finishedAt: at.toISOString() })),
+    steps: deploymentStepNames.map((name) => ({ name, status: name === "switch_traffic" && !(opts.wentLive ?? status === "superseded") ? ("skipped" as const) : ("succeeded" as const), startedAt: at.toISOString(), finishedAt: at.toISOString() })),
     configSnapshot: { port: 3000, healthCheckPath: "/", cpuLimit: 0.5, memoryLimitMb: 64, buildSettings: {} },
     actorType: "user", actorUserId: s.userId, startedAt: at, finishedAt: at,
   });
@@ -288,7 +288,7 @@ describe("rolling back", () => {
     expect(body.id).not.toBe(v1);
     expect(body).toMatchObject({ status: "live", ref: before.ref, image: before.image, appId: s.appId, environmentId: s.envId, createdBy: { type: "user", userId: s.userId } });
     expect(body.url).toBe(urlFor(t.deps.config, host)); // the live address, as every deployment response carries it
-    expect(body.steps.map((x) => [x.name, x.status])).toEqual([["build", "skipped"], ["start container", "succeeded"], ["health check", "succeeded"], ["switch traffic", "succeeded"]]);
+    expect(body.steps.map((x) => [x.name, x.status])).toEqual([["build", "skipped"], ["start_container", "succeeded"], ["health_check", "succeeded"], ["switch_traffic", "succeeded"]]);
     expect(body.failure).toBeNull();
     expect(await liveIds(s.envId)).toEqual([body.id]);
     expect(await answer(host, "A")).toMatchObject({ status: 200, body: "A" });
@@ -400,7 +400,7 @@ describe("rolling back", () => {
     const r = await row(created.row.id);
     expect(r.status).toBe("superseded");
     expect(r.failure).toBeNull();
-    expect(r.steps.find((x) => x.name === "switch traffic")!.status).toBe("skipped");
+    expect(r.steps.find((x) => x.name === "switch_traffic")!.status).toBe("skipped");
     expect(await liveIds(s.envId)).toEqual([newer]);
     expect((await row(v1)).status).toBe("superseded");
     expect(await answer(host, "A")).toMatchObject({ body: "A" });
@@ -425,7 +425,7 @@ describe("when the old image will not start", () => {
     const err = res.json() as { code: string; message: string; hint: string; detail: Record<string, unknown> };
     expect(err.code).toBe("rollback_target_unusable");
     expect(err.message).toContain(`traffic stays where it was (deployment ${good})`);
-    expect(err.detail).toMatchObject({ reason: "did_not_start", targetDeploymentId: bad, servingDeploymentId: good, kind: "exited_early", step: "health check" });
+    expect(err.detail).toMatchObject({ reason: "did_not_start", targetDeploymentId: bad, servingDeploymentId: good, kind: "exited_early", step: "health_check" });
     expect(String(err.detail.failureReason)).toContain("exited with code 3");
     expect(err.hint).toBe(err.detail.nextAction);
     expect(err.detail.lastLines).toEqual(expect.arrayContaining([expect.stringContaining("cannot read config file")]));
@@ -442,7 +442,7 @@ describe("when the old image will not start", () => {
     // The failed attempt is its own row with the whole diagnosis; the target's row is untouched.
     const failed = (await rowsOf(s.envId)).find((r) => r.id !== bad && r.id !== good)!;
     expect(failed.status).toBe("failed");
-    expect(failed.failure).toMatchObject({ kind: "exited_early", step: "health check", servingDeploymentId: good });
+    expect(failed.failure).toMatchObject({ kind: "exited_early", step: "health_check", servingDeploymentId: good });
     expect(failed.steps.map((x) => x.status)).toEqual(["skipped", "succeeded", "failed", "skipped"]);
     expect((await row(bad)).status).toBe("superseded");
     expect(await containersOf(failed.id, s.appId)).toHaveLength(0);

@@ -353,7 +353,7 @@ slowDescribe("core loop: install, set up, deploy, fail safely, roll back, restar
     const { failure } = failed.data;
     dep.v3failed = failed.data.deployment.id;
     expect(failed.data.deployment.status).toBe("failed");
-    expect(failure.step).toBe("health check");
+    expect(failure.step).toBe("health_check");
     expect(failure.kind).toBe("wrong_port"); // guide 8: this exact edit gives this kind
     expect(failure.nextAction).toEqual(expect.any(String));
     expect(failure.command).toEqual(expect.stringMatching(/^nd /));
@@ -400,7 +400,7 @@ slowDescribe("core loop: install, set up, deploy, fail safely, roll back, restar
     const { failure } = failed!.data;
     const brokenId = failed!.data.deployment.id as string;
     expect(failed!.data.deployment.status).toBe("failed");
-    expect(failure.step).toBe("build"); // not "health check": nothing was started
+    expect(failure.step).toBe("build"); // not "health_check": nothing was started
     expect(failure.kind).toBe("unrecognised"); // the fixture's only output is its own message, which no matcher knows
     expect(failure.reason).toEqual(expect.any(String));
     expect(failure.lastLines.join("\n")).toContain("fixture-broken: build failed on purpose");
@@ -410,7 +410,7 @@ slowDescribe("core loop: install, set up, deploy, fail safely, roll back, restar
     expect(lastEvent(run, "end")!.data).toMatchObject({ reason: "failed", ok: false });
     // The deployment's own record says the same, and no later step ran.
     const record = doc(await nd(["deployments", "get", brokenId, "--json"]));
-    expect(record.steps.map((s: { name: string; status: string }) => `${s.name}:${s.status}`)).toEqual(["build:failed", "start container:skipped", "health check:skipped", "switch traffic:skipped"]);
+    expect(record.steps.map((s: { name: string; status: string }) => `${s.name}:${s.status}`)).toEqual(["build:failed", "start_container:skipped", "health_check:skipped", "switch_traffic:skipped"]);
     // F7: production did not change (v3 is live, from step 6), and the failure says which deployment is serving.
     expect(failed!.data.servingDeploymentId).toBe(dep.v3);
     expect(failure.servingDeploymentId).toBe(dep.v3);

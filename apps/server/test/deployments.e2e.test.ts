@@ -195,7 +195,7 @@ describe("the whole path", () => {
     const d = await finalOf(id);
     expect(d.status).toBe("failed");
     expect(deploymentSchema.safeParse(d).error?.issues).toBeUndefined();
-    expect(d.failure.step).toBe("health check");
+    expect(d.failure.step).toBe("health_check");
     expect(d.failure.lastLines.join("\n")).toContain("cannot read config file");
     expect(d.failure.kind).toBe("exited_early");
     expect(d.failure.servingDeploymentId).toBe(live.id);

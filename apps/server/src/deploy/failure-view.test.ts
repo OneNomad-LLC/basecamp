@@ -3,11 +3,11 @@ import type { StoredFailure } from "@nomad-deploy/schema/entities/deployment";
 import { diagnose, LOG_HIDDEN, matchers } from "./diagnose.ts";
 import { failureView } from "./failure-view.ts";
 
-const base = { step: "start container", deploymentId: "dep_x", appSlug: "web", port: 3000, memoryLimitMb: 512, liveDeploymentId: null } as const;
+const base = { step: "start_container", deploymentId: "dep_x", appSlug: "web", port: 3000, memoryLimitMb: 512, liveDeploymentId: null } as const;
 
 describe("failureView", () => {
   const stored: StoredFailure = {
-    step: "start container", kind: "port_in_use", reason: "It could not listen: EADDRINUSE :::3000.", reasonWithoutLog: "It could not listen: (hidden).",
+    step: "start_container", kind: "port_in_use", reason: "It could not listen: EADDRINUSE :::3000.", reasonWithoutLog: "It could not listen: (hidden).",
     lastLines: ["boot", "EADDRINUSE :::3000"], nextAction: "x", command: null, servingDeploymentId: null,
   };
 
@@ -53,7 +53,7 @@ describe("every matcher that quotes a log line has a log-free form", () => {
   });
 
   it("keeps the reason as it was for a matcher that quotes nothing", () => {
-    const d = diagnose({ ...base, step: "health check", lastLines: ["hello"], check: { port: 3000, path: "/", saw: { status: 404 } }, container: { exited: false, exitCode: null, oomKilled: false } });
+    const d = diagnose({ ...base, step: "health_check", lastLines: ["hello"], check: { port: 3000, path: "/", saw: { status: 404 } }, container: { exited: false, exitCode: null, oomKilled: false } });
     expect(d.kind).toBe("health_path_not_found");
     expect(d.reasonWithoutLog).toBe(d.reason);
   });

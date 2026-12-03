@@ -48,7 +48,7 @@ describe("create", () => {
       createdBy: { type: "user", userId: owner.userId },
     });
     expect(body.steps.map((x: { name: string; status: string }) => [x.name, x.status])).toEqual([
-      ["build", "pending"], ["start container", "pending"], ["health check", "pending"], ["switch traffic", "pending"],
+      ["build", "pending"], ["start_container", "pending"], ["health_check", "pending"], ["switch_traffic", "pending"],
     ]);
     const jobs = await t.db.select().from(job);
     expect(jobs).toHaveLength(1);
@@ -152,7 +152,7 @@ describe("create", () => {
 
 describe("get", () => {
   const facts = (id: string) => ({
-    step: "health check", deploymentId: id, appSlug: "web", port: 3000, memoryLimitMb: 512, liveDeploymentId: null,
+    step: "health_check", deploymentId: id, appSlug: "web", port: 3000, memoryLimitMb: 512, liveDeploymentId: null,
     lastLines: ["Server listening on port 4000"], check: { port: 3000, path: "/", saw: "refused", waitedSeconds: 60 },
     container: { exited: false, exitCode: null, oomKilled: false },
   } as const);
@@ -189,7 +189,7 @@ describe("get", () => {
     const res = await get(owner, row.id);
     valid(res.json());
     const { failure } = res.json();
-    expect(failure).toMatchObject({ step: "health check", lastLines: ["Server listening on port 4000"] });
+    expect(failure).toMatchObject({ step: "health_check", lastLines: ["Server listening on port 4000"] });
     expect(failure.reason).toBeTruthy();
     expect(failure.nextAction).toBeTruthy();
     expect(failure).toMatchObject({ kind: "wrong_port", servingDeploymentId: null });
@@ -205,7 +205,7 @@ describe("get", () => {
     const res = await get(owner, row.id);
     expect(res.statusCode).toBe(200);
     valid(res.json());
-    expect(res.json().failure).toMatchObject({ step: "health check", kind: "unrecognised", command: null, servingDeploymentId: null });
+    expect(res.json().failure).toMatchObject({ step: "health_check", kind: "unrecognised", command: null, servingDeploymentId: null });
   });
 
   it("is not found for another organisation, and for a non-member; forbidden shapes follow the role", async () => {
@@ -265,9 +265,9 @@ describe("cancel", () => {
         status, startedAt: new Date(), image: status === "building" ? null : "nomad/x:y",
         steps: [
           { name: "build", status: status === "building" ? "running" : "succeeded", startedAt: new Date().toISOString(), finishedAt: null },
-          { name: "start container", status: status === "checking" ? "succeeded" : status === "starting" ? "running" : "pending", startedAt: null, finishedAt: null },
-          { name: "health check", status: status === "checking" ? "running" : "pending", startedAt: null, finishedAt: null },
-          { name: "switch traffic", status: "pending", startedAt: null, finishedAt: null },
+          { name: "start_container", status: status === "checking" ? "succeeded" : status === "starting" ? "running" : "pending", startedAt: null, finishedAt: null },
+          { name: "health_check", status: status === "checking" ? "running" : "pending", startedAt: null, finishedAt: null },
+          { name: "switch_traffic", status: "pending", startedAt: null, finishedAt: null },
         ],
       });
     if (status !== "queued") {
