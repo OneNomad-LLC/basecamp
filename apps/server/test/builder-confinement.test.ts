@@ -47,9 +47,10 @@ function reach(network: string, host: string, port: number): boolean {
 }
 
 /** The packet count of the first rule in `chain` that names the builder's bridge. */
-function dropped(chain: string): number {
+/** Packets dropped by the chain's DROP rule for this bridge (and destination, when given). */
+function dropped(chain: string, destination = ""): number {
   const out = onHost(`iptables -w -L ${chain} -v -n -x`).stdout;
-  const line = out.split("\n").find((l) => l.includes(bridge));
+  const line = out.split("\n").find((l) => l.includes(bridge) && l.includes("DROP") && l.includes(destination));
   return line ? Number(line.trim().split(/\s+/)[0]) : -1;
 }
 
@@ -122,7 +123,7 @@ describe.skipIf(!hasDocker)("the builder's network", () => {
     expect(reach(net, gateway, hostPort)).toBe(false);
     expect(reach(net, "169.254.169.254", 80)).toBe(false);
     expect(dropped("INPUT")).toBeGreaterThan(0);
-    expect(dropped("DOCKER-USER")).toBeGreaterThan(0); // the metadata attempt was dropped by the rule, not just unanswered
+    expect(dropped("DOCKER-USER", "169.254.0.0/16")).toBeGreaterThan(0); // the metadata attempt was dropped by the rule, not just unanswered
     expect(reach(net, "registry.npmjs.org", 443)).toBe(true);
     // Its own subnet stays reachable though it sits inside a dropped private range (a second container on the build network).
     expect(sh(["run", "-d", "--name", `${id}-peer`, "--network", net, ALPINE, "sh", "-c", "while true; do echo hi | nc -l -p 4000; done"]).status).toBe(0);
