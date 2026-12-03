@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
-import type { DeploymentStep } from "@nomad-deploy/schema/entities/deployment";
+import type { StoredStep } from "@nomad-deploy/schema/entities/deployment";
 import { seedOrganisation, seedUser, withTestDb } from "../../test/db.ts";
 import { seedDeployable, seedDeployment, seedUploadRow } from "../../test/deploy-seed.ts";
 import { uploadPath } from "../build/upload.ts";
@@ -17,7 +17,7 @@ const dirs: string[] = [];
 afterAll(async () => { for (const d of dirs) await rm(d, { recursive: true, force: true }); });
 beforeEach(() => t.reset());
 
-const wentLive = (): DeploymentStep[] => [
+const wentLive = (): StoredStep[] => [
   { name: "build", status: "succeeded", startedAt: null, finishedAt: null },
   { name: "start container", status: "succeeded", startedAt: null, finishedAt: null },
   { name: "health check", status: "succeeded", startedAt: null, finishedAt: null },

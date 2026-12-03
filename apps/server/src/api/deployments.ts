@@ -1,5 +1,5 @@
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
-import type { Deployment, DeploymentStep } from "@nomad-deploy/schema/entities/deployment";
+import type { Deployment, StoredStep } from "@nomad-deploy/schema/entities/deployment";
 import { ApiException, apiError } from "@nomad-deploy/schema/errors";
 import { idPrefixes, newId, type Id } from "@nomad-deploy/schema/ids";
 import { routes } from "@nomad-deploy/schema/routes/registry";
@@ -116,7 +116,7 @@ export default (handle: Registrar) => {
       const [created] = await tx.insert(deployment).values({
         id, organisationId: theApp.organisationId, appId: theApp.id, environmentId: env.id, ref: upload.id, sourceUploadId: upload.id,
         status: "queued",
-        steps: stepNames.map((name): DeploymentStep => ({ name, status: "pending", startedAt: null, finishedAt: null })),
+        steps: stepNames.map((name): StoredStep => ({ name, status: "pending", startedAt: null, finishedAt: null })),
         actorType: principal.kind === "token" ? "token" : "user", actorUserId: principal.userId,
         actorTokenId: principal.kind === "token" ? principal.tokenId : null, createdAt: clock(),
       }).returning();

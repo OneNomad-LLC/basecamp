@@ -1,4 +1,4 @@
-import type { Actor } from "@nomad-deploy/schema/entities/actor";
+import { isKnownActor, type Actor } from "@nomad-deploy/schema/entities/actor";
 import type { Deployment, DeploymentFailure } from "@nomad-deploy/schema/entities/deployment";
 import { brand } from "@nomad-deploy/schema/brand";
 import { idPrefixes, isId, type Id } from "@nomad-deploy/schema/ids";
@@ -35,6 +35,7 @@ export function duration(from: string | null, to: string | null, now: Date): str
 
 /** Who made it. An id that is null belongs to someone or something since deleted. */
 export function actorLabel(actor: Actor): string {
+  if (!isKnownActor(actor)) return `unknown actor (${actor.type})`; // a kind a newer server added
   if (actor.type === "user") return actor.userId ?? "deleted user";
   return actor.tokenId ? `token ${actor.tokenId}` : "deleted token";
 }

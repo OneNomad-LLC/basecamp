@@ -45,7 +45,8 @@ export async function checks() {
   for await (const e of events) {
     assert<Equal<typeof e, StreamEvent<typeof import("@nomad-deploy/schema/routes/logs").deploymentLogStream>>>();
     if (e.event === "log") { const line: string = e.data.line; void line; }
-    else { const reason: "finished" | "failed" | "cancelled" = e.data.reason; void reason; }
+    // `reason` is an open enum: the known values, or any other string.
+    else { const reason: string = e.data.reason; void reason; }
   }
 
   // @ts-expect-error there is no such operation

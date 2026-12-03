@@ -108,7 +108,7 @@ export async function followLog(
   ctx: Context,
   open: (since: string | undefined, signal: AbortSignal) => AsyncIterable<LogEvent>,
   options: FollowOptions,
-): Promise<"finished" | "failed" | "cancelled"> {
+): Promise<string> {
   let writer: StreamWriter | undefined = options.writer;
   const out = () => (writer ??= ctx.out.stream());
   const dedupe = createLogDedupe(options.printed);

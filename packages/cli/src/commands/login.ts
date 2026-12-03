@@ -1,5 +1,6 @@
 import { hostname } from "node:os";
 import { brand } from "@nomad-deploy/schema/brand";
+import { isApprovedLogin } from "@nomad-deploy/schema/routes/auth";
 import { assertUsableToken, createClient } from "@nomad-deploy/sdk/client";
 import { isNomadApiError, isNomadContractError, isNomadNetworkError, isNomadUnexpectedResponseError } from "@nomad-deploy/sdk/errors";
 import type { Command } from "commander";
@@ -260,6 +261,15 @@ export default function register(program: Command, ctx: Context): void {
           message: "The login request expired, or the server was restarted.",
           hint: `Start again with \`${nd} login ${server}\`.`,
           exitCode: exitCodes.notSignedIn,
+        });
+      }
+      if (!isApprovedLogin(result)) {
+        // A status a newer server added: this client cannot know what it means, so it is not a login.
+        throw new CliError({
+          code: "unexpected_error",
+          message: `The server answered the login with a status this version does not know ("${result.status}"), so no login was saved.`,
+          hint: `Update ${nd}, or start again with \`${nd} login ${server}\`.`,
+          exitCode: exitCodes.unexpected,
         });
       }
       // Approved: the secret arrives once, so save it before anything else can go wrong.

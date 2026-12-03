@@ -1,12 +1,13 @@
 import { z } from "zod";
 import { timestamp } from "../entities/common.ts";
+import { openEnum } from "../open-enum.ts";
 import { access, defineRoute } from "./define.ts";
 import { appParams } from "./apps.ts";
 import { deploymentParams } from "./deployments.ts";
 
 export const logLineSchema = z.object({
   timestamp,
-  stream: z.enum(["stdout", "stderr", "system"]),
+  stream: openEnum(["stdout", "stderr", "system"]),
   line: z.string(),
 });
 export type LogLine = z.infer<typeof logLineSchema>;
@@ -29,9 +30,9 @@ export const recentLogsSchema = z.object({ lines: z.array(logLineSchema) });
  *  failed     the build, start, health check or traffic switch failed
  *  cancelled  it was cancelled before it went live
  */
-export const deploymentStreamEndSchema = z.object({ reason: z.enum(["finished", "failed", "cancelled"]) });
+export const deploymentStreamEndSchema = z.object({ reason: openEnum(["finished", "failed", "cancelled"]) });
 /** Ends the running app's stream: `finished` when the container exits or the app is replaced. Read the app's deployments for why. */
-export const runtimeStreamEndSchema = z.object({ reason: z.literal("finished") });
+export const runtimeStreamEndSchema = z.object({ reason: openEnum(["finished"]) });
 export const deploymentLogs = defineRoute({
   operationId: "deploymentLogs",
   method: "GET",

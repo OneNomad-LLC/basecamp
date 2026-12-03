@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { and, eq, inArray, sql } from "drizzle-orm";
-import type { DeploymentStep, DeploymentStepName } from "@nomad-deploy/schema/entities/deployment";
+import type { StoredStep, DeploymentStepName } from "@nomad-deploy/schema/entities/deployment";
 import { deploymentStepNames } from "@nomad-deploy/schema/entities/deployment";
 import { ApiException, apiError } from "@nomad-deploy/schema/errors";
 import { BUILD_JOB_TYPE, DEPLOY_JOB_TYPE, enqueueBuild } from "../build/build.job.ts";
@@ -189,11 +189,11 @@ export class DeployFailedError extends Error {
 
 const iso = () => new Date().toISOString();
 
-function normaliseSteps(steps: DeploymentStep[]): DeploymentStep[] {
+function normaliseSteps(steps: StoredStep[]): StoredStep[] {
   return deploymentStepNames.map((name) => steps.find((s) => s.name === name) ?? { name, status: "pending", startedAt: null, finishedAt: null });
 }
 
-function patchStep(steps: DeploymentStep[], name: DeploymentStepName, status: DeploymentStep["status"]): DeploymentStep[] {
+function patchStep(steps: StoredStep[], name: DeploymentStepName, status: StoredStep["status"]): StoredStep[] {
   const at = iso();
   return steps.map((s) => {
     if (s.name !== name) return s;
@@ -271,7 +271,7 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
   const seen = { exited: false, exitCode: null as number | null, oomKilled: false };
 
   /** Write step changes (and anything else) to the row. A row that is no longer starting or checking was ended elsewhere: stop. */
-  const save = async (changes: [DeploymentStepName, DeploymentStep["status"]][], extra: Partial<typeof deployment.$inferInsert> = {}) => {
+  const save = async (changes: [DeploymentStepName, StoredStep["status"]][], extra: Partial<typeof deployment.$inferInsert> = {}) => {
     for (const [n, s] of changes) steps = patchStep(steps, n, s);
     const rows = await db.update(deployment).set({ steps, ...extra })
       .where(and(eq(deployment.id, deploymentId), inArray(deployment.status, ACTIVE))).returning({ id: deployment.id });

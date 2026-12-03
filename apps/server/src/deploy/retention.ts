@@ -1,6 +1,6 @@
 import { and, eq, inArray, isNotNull } from "drizzle-orm";
 import { deleteUpload } from "../build/upload.ts";
-import type { DeploymentStep } from "@nomad-deploy/schema/entities/deployment";
+import type { StoredStep } from "@nomad-deploy/schema/entities/deployment";
 import type { Db, DbOrTx } from "../db/client.ts";
 import { deployment, environment } from "../db/schema.ts";
 import { expireLog } from "../logs/store.ts";
@@ -62,7 +62,7 @@ export interface RetentionResult {
 const warnOf = (o: RetentionOptions): NonNullable<RetentionOptions["warn"]> =>
   o.warn ?? ((message, detail) => (o.log ?? silentLogger).warn({ component: "retention", ...detail }, message));
 
-type Row = { id: string; status: string; image: string | null; steps: DeploymentStep[]; createdAt: Date; finishedAt: Date | null };
+type Row = { id: string; status: string; image: string | null; steps: StoredStep[]; createdAt: Date; finishedAt: Date | null };
 
 /** True for the live deployment and for one that was live and has been replaced. A superseded row whose switch step never succeeded was beaten by a newer deployment and never served. */
 export const wasLive = (d: Pick<Row, "status" | "steps">): boolean =>

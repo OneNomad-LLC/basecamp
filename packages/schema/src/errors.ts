@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { brand } from "./brand.ts";
+import { openEnum } from "./open-enum.ts";
 
 // One error shape for the API, SDK and CLI. Every error says what went wrong (code, message)
 // and what to do next (hint). Nothing here carries secrets, stack traces or file paths.
@@ -112,7 +113,8 @@ export type ErrorCode = keyof typeof defaults;
 export const errorCodes = Object.keys(defaults) as [ErrorCode, ...ErrorCode[]];
 
 export const apiErrorSchema = z.object({
-  code: z.enum(errorCodes),
+  // A string, not a closed list: a server that adds a code must not break clients built earlier. `errorCodes` lists the known ones.
+  code: openEnum(errorCodes),
   message: z.string(),
   hint: z.string(),
   docs: z.string().optional(),

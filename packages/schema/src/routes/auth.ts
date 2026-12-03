@@ -1,7 +1,8 @@
 import { z } from "zod";
-import { tokenCreatedSchema, tokenScopeSchema, defaultTokenScopes } from "../entities/token.ts";
+import { tokenCreatedSchema, tokenScopeSchema, tokenScopes, defaultTokenScopes } from "../entities/token.ts";
 import { userSchema } from "../entities/user.ts";
 import { timestamp } from "../entities/common.ts";
+import { openEnum } from "../open-enum.ts";
 import { access, defineRoute } from "./define.ts";
 
 // The one source of these limits: the server's password policy (apps/server/src/auth/password.ts) reads them from here.
@@ -60,7 +61,7 @@ export const me = defineRoute({
   response: z.object({
     user: userSchema,
     // null for a browser session, which carries the user's full permissions.
-    token: z.object({ id: z.string(), scopes: z.array(tokenScopeSchema) }).nullable(),
+    token: z.object({ id: z.string(), scopes: z.array(openEnum(tokenScopes)) }).nullable(),
   }),
 });
 
@@ -111,9 +112,22 @@ export const cliLoginApprove = defineRoute({
     scopes: z.array(tokenScopeSchema).min(1).default([...defaultTokenScopes]),
     deny: z.boolean().default(false),
   }),
-  response: z.object({ status: z.enum(["approved", "denied"]) }),
+  response: z.object({ status: openEnum(["approved", "denied"]) }),
   errors: ["not_found", "rate_limited"],
 });
+
+// A tagged union is open like an enum: the last member takes any other status a newer server may add (treat it as not approved).
+const approvedLoginSchema = z.object({ status: z.literal("approved"), token: tokenCreatedSchema });
+export const cliLoginPollSchema = z.union([
+  z.object({ status: z.literal("pending") }),
+  approvedLoginSchema,
+  z.object({ status: z.literal("denied") }),
+  z.object({ status: z.literal("expired") }),
+  z.looseObject({ status: z.string().min(1).refine((s) => !["pending", "approved", "denied", "expired"].includes(s)) }),
+]);
+export type CliLoginPoll = z.infer<typeof cliLoginPollSchema>;
+/** Narrows a poll answer to the approved one, the only one that carries a token. */
+export const isApprovedLogin = (r: CliLoginPoll): r is z.infer<typeof approvedLoginSchema> => r.status === "approved" && "token" in r;
 
 export const cliLoginPoll = defineRoute({
   operationId: "cliLoginPoll",
@@ -122,10 +136,5 @@ export const cliLoginPoll = defineRoute({
   summary: "Poll for the result of a CLI login. The token is returned once, on the first poll after approval.",
   access: access.public,
   body: z.object({ deviceCode: z.string().min(1) }),
-  response: z.discriminatedUnion("status", [
-    z.object({ status: z.literal("pending") }),
-    z.object({ status: z.literal("approved"), token: tokenCreatedSchema }),
-    z.object({ status: z.literal("denied") }),
-    z.object({ status: z.literal("expired") }),
-  ]),
+  response: cliLoginPollSchema,
 });

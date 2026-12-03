@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { idPrefixes } from "../ids.ts";
+import { openEnum } from "../open-enum.ts";
 import { actorSchema } from "./actor.ts";
 import { idSchema, timestamp } from "./common.ts";
 
@@ -20,9 +21,13 @@ export const deploymentStepNames = ["build", "start container", "health check", 
 export const deploymentStepNameSchema = z.enum(deploymentStepNames);
 export type DeploymentStepName = z.infer<typeof deploymentStepNameSchema>;
 
+/** Strict, for requests and for code that switches on a step. Responses carry `openEnum(deploymentStepStatuses)`: a newer server may add one. */
+export const deploymentStepStatuses = ["pending", "running", "succeeded", "failed", "skipped"] as const;
+export type DeploymentStepStatus = (typeof deploymentStepStatuses)[number];
+
 export const deploymentStepSchema = z.object({
-  name: deploymentStepNameSchema,
-  status: z.enum(["pending", "running", "succeeded", "failed", "skipped"]),
+  name: openEnum(deploymentStepNames),
+  status: openEnum(deploymentStepStatuses),
   startedAt: timestamp.nullable(),
   finishedAt: timestamp.nullable(),
 });
@@ -69,8 +74,8 @@ export type DiagnosisKind = z.infer<typeof diagnosisKindSchema>;
 // What an agent needs to diagnose a failed deploy (F13). `kind`, `command` and `servingDeploymentId` default when
 // absent, because failures stored before they existed (a server upgraded in place) lack them.
 export const deploymentFailureSchema = z.object({
-  step: deploymentStepNameSchema,
-  kind: diagnosisKindSchema.default("unrecognised"),
+  step: openEnum(deploymentStepNames),
+  kind: openEnum(diagnosisKinds).default("unrecognised"),
   reason: z.string(),
   lastLines: z.array(z.string()),
   nextAction: z.string(),
@@ -81,6 +86,10 @@ export const deploymentFailureSchema = z.object({
 });
 export type DeploymentFailure = z.infer<typeof deploymentFailureSchema>;
 
+/** What the server itself writes and stores: every enumerated field is one of the known values (clients must not assume that of what they read). */
+export type StoredStep = Omit<DeploymentStep, "name" | "status"> & { name: DeploymentStepName; status: DeploymentStepStatus };
+export type StoredFailure = Omit<DeploymentFailure, "step" | "kind"> & { step: DeploymentStepName; kind: DiagnosisKind };
+
 export const deploymentSchema = z.object({
   id: idSchema(idPrefixes.deployment),
   organisationId: idSchema(idPrefixes.organisation),
@@ -88,7 +97,7 @@ export const deploymentSchema = z.object({
   environmentId: idSchema(idPrefixes.environment),
   ref: z.string().min(1), // commit SHA or upload reference
   image: z.string().nullable(), // set once the build produces one
-  status: deploymentStatusSchema,
+  status: openEnum(deploymentStatuses),
   // Where the app answers: a full URL, set while this deployment is live and null otherwise. Fetch it as it is.
   url: z.url().nullable(),
   // The deployment whose image this one reuses, when it is a rollback; null for one that was built.

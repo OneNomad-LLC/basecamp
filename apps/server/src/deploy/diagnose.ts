@@ -1,5 +1,5 @@
 import { brand, redeployCommand } from "@nomad-deploy/schema/brand";
-import type { DeploymentFailure, DeploymentStepName, DiagnosisKind } from "@nomad-deploy/schema/entities/deployment";
+import type { StoredFailure, DeploymentStepName, DiagnosisKind } from "@nomad-deploy/schema/entities/deployment";
 import { buildMemoryLimitBounds, defaultBuildMemoryLimitMb } from "@nomad-deploy/schema/entities/app";
 import { redact } from "../logs/store.ts";
 
@@ -73,7 +73,7 @@ export interface DiagnoseFacts {
 export { diagnosisKinds } from "@nomad-deploy/schema/entities/deployment";
 export type { DiagnosisKind } from "@nomad-deploy/schema/entities/deployment";
 /** What `diagnose` returns, and what is stored in `deployment.failure`: the public failure shape. */
-export type Diagnosis = DeploymentFailure;
+export type Diagnosis = StoredFailure;
 
 interface Finding {
   reason: string;

@@ -1,7 +1,7 @@
 import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { and, eq, sql } from "drizzle-orm";
-import type { DeploymentStep } from "@nomad-deploy/schema/entities/deployment";
+import type { StoredStep } from "@nomad-deploy/schema/entities/deployment";
 import { deploymentStepNames } from "@nomad-deploy/schema/entities/deployment";
 import { ApiException } from "@nomad-deploy/schema/errors";
 import type { Db, DbOrTx } from "../db/client.ts";
@@ -47,7 +47,7 @@ export default function registerBuildJob(deps: Pick<Deps, "db"> & { config: Pick
 
 const iso = (d = new Date()) => d.toISOString();
 
-function stepsWith(build: Partial<DeploymentStep> & Pick<DeploymentStep, "status">, others: DeploymentStep["status"]): DeploymentStep[] {
+function stepsWith(build: Partial<StoredStep> & Pick<StoredStep, "status">, others: StoredStep["status"]): StoredStep[] {
   return deploymentStepNames.map((name) =>
     name === "build"
       ? { name, startedAt: null, finishedAt: null, ...build }

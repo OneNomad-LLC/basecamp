@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { deploymentSchema, deploymentStepNames, type DeploymentStep } from "@nomad-deploy/schema/entities/deployment";
+import { deploymentSchema, deploymentStepNames, type StoredStep } from "@nomad-deploy/schema/entities/deployment";
 import { idPrefixes, newId } from "@nomad-deploy/schema/ids";
 import { seedOrganisation, seedProject, seedServer, seedUser, withTestDb } from "../../test/db.ts";
 import { toDeployment } from "../api/deployments.ts";
@@ -56,7 +56,7 @@ async function newTag(): Promise<string> {
 }
 const exists = async (tag: string) => !!(await inspectImage(tag));
 
-const steps = (switchStatus: DeploymentStep["status"]): DeploymentStep[] =>
+const steps = (switchStatus: StoredStep["status"]): StoredStep[] =>
   deploymentStepNames.map((name) => ({ name, status: name === "switch traffic" ? switchStatus : "succeeded", startedAt: null, finishedAt: null }));
 
 let clockMs = Date.parse("2026-01-01T00:00:00Z");

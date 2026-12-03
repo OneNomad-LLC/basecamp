@@ -65,7 +65,7 @@ export interface StreamWriter {
    * If a stream ends with "failed" or "cancelled" the exit code is the operation-failed code unless you throw.
    * If the command throws instead, the shell writes the final line itself with the error in it.
    */
-  end(reason: "finished" | "failed" | "cancelled", human?: string): void;
+  end(reason: string, human?: string): void;
 }
 
 export interface Output {
@@ -88,7 +88,7 @@ export interface Output {
   /** Used by the shell. Prints an error in the right place and shape for the mode. */
   error(report: ErrorReport): void;
   /** Used by the shell. How a stream ended, if one was used. */
-  streamOutcome(): "finished" | "failed" | "cancelled" | undefined;
+  streamOutcome(): string | undefined;
   /** Replace every known secret in `text` with `[redacted]`. */
   redact(text: string): string;
 }
@@ -130,7 +130,7 @@ export function createOutput(io: Io, getSettings: () => OutputSettings, secrets:
 
   let documents = 0;
   let streaming = false;
-  let ended: "finished" | "failed" | "cancelled" | undefined;
+  let ended: string | undefined;
 
   const redact = (text: string): string => {
     let out = text;

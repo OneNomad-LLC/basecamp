@@ -105,7 +105,7 @@ export async function followToOutcome(ctx: Context, input: OutcomeInput): Promis
         const last = (f?.lastLines ?? []).slice(-10);
         throw operationFailed(
           [
-            f ? `Deployment ${final.id} failed at the "${f.step}" step: ${f.reason}` : `Deployment ${final.id} ${final.status}, and the server recorded no reason.`,
+            f ? `Deployment ${final.id} failed at the "${f.step}" step: ${f.reason}` : final.status === "failed" ? `Deployment ${final.id} failed, and the server recorded no reason.` : `Deployment ${final.id} ended with the status "${final.status}", which this version of ${nd} does not know. It is not live, so the deploy is treated as failed.`,
             ...(last.length ? ["Last log lines:", ...last.map((l) => `  ${l}`)] : []),
             servingText(serving),
           ].join("\n"),
