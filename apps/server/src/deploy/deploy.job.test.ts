@@ -16,7 +16,8 @@ import { docker } from "../docker/client.ts";
 import { inspectContainer, listContainers, removeContainer, runContainer } from "../docker/containers.ts";
 import { buildImage, ensureImagePulled, removeImage } from "../docker/images.ts";
 import { ensureNetwork, removeNetwork } from "../docker/networks.ts";
-import { resetHandlers } from "../jobs/queue.ts";
+import { enqueue, registerHandler, resetHandlers, runWorker } from "../jobs/queue.ts";
+import { removeAppOutsideDatabase } from "../projects/teardown.ts";
 import { readLogs } from "../logs/store.ts";
 import { autoAddress } from "../proxy/address.ts";
 import { ensureBaseConfig, getRoute, setRoute } from "../proxy/caddy.ts";
@@ -25,11 +26,30 @@ import { DockerError } from "../docker/errors.ts";
 import { containerName } from "./names.ts";
 import registerDeployJob, { DeployFailedError, defaultReach, recoverInterruptedWork, routeHostname, runDeploy, type DeployContext } from "./deploy.job.ts";
 
+// Lets a test stop a deploy at a named point until it says go: "runContainer" (before the new container exists) or "setRoute" (the switch).
+const gate = vi.hoisted(() => {
+  const g = {
+    hold: {} as Record<string, Promise<void> | undefined>,
+    reached: {} as Record<string, (() => void) | undefined>,
+    pause: async (point: string): Promise<void> => {
+      const held = g.hold[point];
+      if (!held) return;
+      g.reached[point]?.();
+      await held;
+    },
+  };
+  return g;
+});
+
 // Lets one test make the Docker listing (which clean-up after a switch uses) fail; every other call passes through.
 const listing = vi.hoisted(() => ({ failWith: null as Error | null }));
 vi.mock("../docker/containers.ts", async (original) => {
   const m = await original<typeof import("../docker/containers.ts")>();
-  return { ...m, listContainers: (...a: Parameters<typeof m.listContainers>) => (listing.failWith ? Promise.reject(listing.failWith) : m.listContainers(...a)) };
+  return {
+    ...m,
+    listContainers: (...a: Parameters<typeof m.listContainers>) => (listing.failWith ? Promise.reject(listing.failWith) : m.listContainers(...a)),
+    runContainer: async (...a: Parameters<typeof m.runContainer>) => { await gate.pause("runContainer"); return m.runContainer(...a); },
+  };
 });
 
 // Lets one test make the proxy fail on demand: after the next successful route change every route call fails.
@@ -39,7 +59,7 @@ vi.mock("../proxy/caddy.ts", async (original) => {
   const guard = () => { if (proxy.broken) throw new Error("The proxy is down."); };
   return {
     ...m,
-    setRoute: async (...a: Parameters<typeof m.setRoute>) => { guard(); await m.setRoute(...a); if (proxy.breakAfterSet) proxy.broken = true; },
+    setRoute: async (...a: Parameters<typeof m.setRoute>) => { await gate.pause("setRoute"); guard(); await m.setRoute(...a); if (proxy.breakAfterSet) proxy.broken = true; },
     removeRoute: async (...a: Parameters<typeof m.removeRoute>) => { guard(); await m.removeRoute(...a); },
   };
 });
@@ -235,6 +255,8 @@ beforeEach(async () => {
   resetHandlers();
   proxy.breakAfterSet = false;
   proxy.broken = false;
+  gate.hold = {};
+  gate.reached = {};
 });
 
 /** Deploy version A of a fresh app and return it live. */
@@ -374,6 +396,89 @@ describe("the switch and routes that are not the app's own (B1)", () => {
     expect(await getRoute(newHost, { adminUrl })).toMatchObject({ deploymentId: second });
     expect(await getRoute(oldHost, { adminUrl })).toBeNull();
     expect(await answer(newHost, "B")).toMatchObject({ status: 200 });
+  }, 90_000);
+});
+
+/** A worker running deploy jobs through the real queue, so a cancel reaches the handler the way it does on a server. */
+function startWorker(s: Seeded, over: Partial<DeployContext> = {}) {
+  registerHandler(DEPLOY_JOB_TYPE, (j, signal) => runDeploy(ctxFor(s, over), j, signal));
+  const stop = new AbortController();
+  const done = runWorker({ db: t.db, workerId: "test", pollIntervalMs: 50, concurrency: 4, groupLimits: {}, signal: stop.signal });
+  return { enqueue: (deploymentId: string) => enqueue(t.db, { organisationId: s.orgId, type: DEPLOY_JOB_TYPE, payload: { deploymentId } }), stop: async () => { stop.abort(); await done; } };
+}
+/** Stop a deploy at `point` until `release`; `reached` resolves when it gets there. */
+function holdAt(point: "runContainer" | "setRoute") {
+  let release!: () => void;
+  let reached!: () => void;
+  const seen = new Promise<void>((r) => (reached = r));
+  gate.hold[point] = new Promise<void>((r) => (release = r));
+  gate.reached[point] = reached;
+  return { reached: seen, release: () => { delete gate.hold[point]; release(); } };
+}
+const jobsOf = (id: string) => t.db.select().from(job).where(sql`${job.payload}->>'deploymentId' = ${id}`);
+
+describe("deleting an app while a deploy of it is in flight (B5)", () => {
+  /** Run the delete the way the API does (outside the database, then the rows), with `free` called once the delete is waiting. */
+  async function deleteApp(s: Seeded, free: () => void) {
+    const deleting = removeAppOutsideDatabase(t.db, { dataDir: s.dataDir, caddyAdminUrl: adminUrl, stopWaitMs: 60_000 }, s.appId);
+    await sleep(300);
+    free();
+    await deleting;
+    await t.db.delete(app).where(eq(app.id, s.appId));
+  }
+  async function expectNothingLeft(s: Seeded, id: string, host: string) {
+    expect(await listContainers({ appId: s.appId })).toHaveLength(0);
+    expect(await getRoute(host, { adminUrl })).toBeNull();
+    expect(await jobsOf(id)).toHaveLength(0);
+    expect(existsSync(join(s.dataDir, "logs", `${id}.jsonl`)) || existsSync(join(s.dataDir, "logs", `${id}.closed`))).toBe(false);
+  }
+
+  it("before its container starts: no container, route, job or log is left", async () => {
+    const s = await seedApp();
+    const id = await seedDeployment(s, images.a);
+    const host = await hostOf(s, id);
+    const worker = startWorker(s);
+    const hold = holdAt("runContainer");
+    await worker.enqueue(id);
+    await hold.reached;
+    await deleteApp(s, hold.release);
+    await worker.stop();
+    await expectNothingLeft(s, id, host);
+  }, 120_000);
+
+  it("during the health check: no container, route, job or log is left", async () => {
+    const s = await seedApp();
+    const id = await seedDeployment(s, images.silent);
+    const host = await hostOf(s, id);
+    const worker = startWorker(s, { health: { intervalMs: 200, requestTimeoutMs: 1000, startupMs: 60_000 } });
+    await worker.enqueue(id);
+    await until(async () => (await row(id)).status === "checking", "checking");
+    await deleteApp(s, () => undefined);
+    await worker.stop();
+    await expectNothingLeft(s, id, host);
+  }, 120_000);
+
+  it("during the switch: the switch finishes first, and then the route, container, job and log are removed", async () => {
+    const s = await seedApp();
+    const id = await seedDeployment(s, images.a);
+    const host = await hostOf(s, id);
+    const worker = startWorker(s);
+    const hold = holdAt("setRoute");
+    await worker.enqueue(id);
+    await hold.reached; // inside the switch transaction, holding the environment's row lock
+    await deleteApp(s, hold.release);
+    await worker.stop();
+    await expectNothingLeft(s, id, host);
+  }, 120_000);
+
+  it("a second delete after a crash half-way finishes the job", async () => {
+    const { s, first, host } = await liveA();
+    const env = { dataDir: s.dataDir, caddyAdminUrl: adminUrl };
+    await removeContainer(containerName(first), { force: true }); // what a first, interrupted delete had already done
+    await removeAppOutsideDatabase(t.db, env, s.appId);
+    await removeAppOutsideDatabase(t.db, env, s.appId);
+    expect(await getRoute(host, { adminUrl })).toBeNull();
+    expect(await listContainers({ appId: s.appId })).toHaveLength(0);
   }, 90_000);
 });
 

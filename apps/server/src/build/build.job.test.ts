@@ -10,8 +10,9 @@ import { idPrefixes, newId } from "@nomad-deploy/schema/ids";
 import { eq } from "drizzle-orm";
 import { app, deployment, environment, job, sourceUpload } from "../db/schema.ts";
 import { docker } from "../docker/client.ts";
-import { removeImage } from "../docker/images.ts";
-import { resetHandlers } from "../jobs/queue.ts";
+import { listImages, removeImage } from "../docker/images.ts";
+import { enqueue, registerHandler, resetHandlers, runWorker } from "../jobs/queue.ts";
+import { realOps, removeAppOutsideDatabase } from "../projects/teardown.ts";
 import { readLogs } from "../logs/store.ts";
 import { seedOrganisation, seedProject, seedServer, seedUser, withTestDb } from "../../test/db.ts";
 import { slowIt } from "../../test/slow.ts";
@@ -247,6 +248,34 @@ describe("build job", () => {
     expect((await row(second)).status).toBe("cancelled");
     expect((await row(first)).status).toBe("starting");
     expect(await deployJobs()).toHaveLength(1);
+  }, 120_000);
+});
+
+describe("deleting an app while its build is running (B5)", () => {
+  it("stops the build and leaves no image, job, log, upload or working directory", async () => {
+    const dir = await newDataDir();
+    await writeFile(join(dir, "Dockerfile"), "FROM busybox:1.36\nRUN echo started && sleep 120\nCMD [\"true\"]\n");
+    const s = await seedApp();
+    const id = await seedDeployment(s, dir);
+    registerHandler("build", (j, signal) => runBuild({ db: t.db, dataDir: s.dataDir }, j, signal));
+    const stop = new AbortController();
+    const worker = runWorker({ db: t.db, workerId: "test", pollIntervalMs: 50, concurrency: 2, groupLimits: { build: 2 }, signal: stop.signal });
+    await enqueueBuild(t.db, { id, organisationId: s.orgId });
+    const target = { dataDir: s.dataDir, deploymentId: id };
+    for (let i = 0; i < 400 && !(await readLogs(target)).some((l) => /sleep 120/.test(l.text)); i++) await sleep(100);
+    expect((await row(id)).status).toBe("building");
+
+    await removeAppOutsideDatabase(t.db, { dataDir: s.dataDir, caddyAdminUrl: "http://127.0.0.1:1", stopWaitMs: 60_000 }, s.appId, { ...realOps, listRoutes: async () => [] });
+    await t.db.delete(app).where(eq(app.id, s.appId));
+    stop.abort();
+    await worker;
+
+    expect(await listImages({ appId: s.appId })).toHaveLength(0);
+    expect(await t.db.select().from(job)).toHaveLength(0);
+    expect(existsSync(join(s.dataDir, "logs", `${id}.jsonl`))).toBe(false);
+    expect(existsSync(join(s.dataDir, "builds", id))).toBe(false);
+    expect(readdirSync(join(s.dataDir, "uploads"))).toEqual([]);
+    await expect(docker().getVolume(`nomad-buildcache-${s.appId}`).inspect()).rejects.toMatchObject({ statusCode: 404 });
   }, 120_000);
 });
 
