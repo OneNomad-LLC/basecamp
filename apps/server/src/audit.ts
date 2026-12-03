@@ -11,7 +11,7 @@ import { auditEvent } from "./db/schema.ts";
 // and this file has no update or delete path on purpose.
 
 export const auditActions = [
-  "auth.setup", "auth.sign_in", "auth.sign_out", "cli_login.approve", "setup_link.create",
+  "auth.setup", "auth.sign_in", "auth.sign_in_failed", "auth.sign_out", "cli_login.approve", "setup_link.create",
   "token.create", "token.revoke",
   "project.create", "project.update", "project.delete",
   "app.create", "app.update", "app.delete",
@@ -24,7 +24,8 @@ export type AuditAction = (typeof auditActions)[number];
  * The action each route records, by operation id. Typed over every operation id, so a route added to the
  * registry without a line here fails typecheck. `null` means nothing is recorded: reads, and the two
  * public CLI-login steps that have no signed-in person yet (the approval is the audited step).
- * `setup_link.create` has no route: only the server-only admin command makes setup links.
+ * `setup_link.create` has no route: only the server-only admin command makes setup links. `auth.sign_in_failed` is the
+ * failed attempt of `authSignIn` (one route, two outcomes): the sign-in handler records it.
  */
 export const routeAuditAction: Record<OperationId, AuditAction | null> = {
   health: null,
@@ -69,9 +70,16 @@ export interface ServerOrigin {
   userId: string;
 }
 
+/** Nobody signed in: a failed sign-in. It has no user id. */
+export interface Anonymous {
+  kind: "anonymous";
+  organisationId: string;
+  userId: null;
+}
+
 export interface AuditInput {
-  /** The request's principal, or `serverOrigin(...)` for the admin command. */
-  by: Principal | ServerOrigin;
+  /** The request's principal, `serverOrigin(...)` for the admin command, or `anonymous` for a failed sign-in. */
+  by: Principal | ServerOrigin | Anonymous;
   action: AuditAction;
   target: { type: string; id: string };
   /** The organisation of the row being changed. Must be the actor's own. */
@@ -81,6 +89,8 @@ export interface AuditInput {
   detail?: Record<string, unknown>;
   ip?: string | null;
 }
+
+export const anonymous = (organisationId: string): Anonymous => ({ kind: "anonymous", organisationId, userId: null });
 
 export const serverOrigin = (organisationId: string, ownerUserId: string): ServerOrigin =>
   ({ kind: "server", organisationId, userId: ownerUserId });
@@ -166,8 +176,8 @@ export async function listAudit(db: DbOrTx, q: ListAuditQuery): Promise<{ items:
       organisationId: r.organisationId as AuditEvent["organisationId"],
       projectId: r.projectId as AuditEvent["projectId"],
       actor: r.actorType === "token"
-        ? { type: "token" as const, tokenId: r.actorTokenId as `tok_${string}`, userId: r.actorUserId as `usr_${string}` }
-        : { type: "user" as const, userId: r.actorUserId as `usr_${string}` },
+        ? { type: "token" as const, tokenId: r.actorTokenId as `tok_${string}`, userId: r.actorUserId as `usr_${string}` | null }
+        : { type: "user" as const, userId: r.actorUserId as `usr_${string}` | null },
       origin: r.origin,
       action: r.action,
       target: r.targetType && r.targetId ? { type: r.targetType, id: r.targetId } : null,

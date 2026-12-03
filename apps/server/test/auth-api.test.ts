@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 import { routes } from "@nomad-deploy/schema/routes/registry";
 import type { Route } from "@nomad-deploy/schema/routes/define";
 import { CLI_LOGIN_LIFETIME_MS, CLI_LOGIN_MAX_PENDING } from "../src/auth/cli-login.ts";
+import { listAudit } from "../src/audit.ts";
 import { hashPassword } from "../src/auth/password.ts";
 import { createSetupLink, ensureOrganisation } from "../src/auth/setup.ts";
 import { auditEvent, server as serverTable, session as sessionTable, token as tokenTable, user as userTable } from "../src/db/schema.ts";
@@ -121,6 +122,30 @@ describe("sign in", () => {
     expect(json(wrong)).toEqual(json(unknown));
     expect(json(wrong).code).toBe("invalid_credentials");
     expect(await t.db.select().from(sessionTable)).toHaveLength(0);
+  });
+
+  it("records a failed sign-in with the normalised email and the address, never the password, and no actor", async () => {
+    const u = await seedPerson("e@example.test");
+    const ip = freshIp();
+    await call(routes.authSignIn, { email: "E@Example.test", password: "wrong wrong wrong" }, { ip });
+    await call(routes.authSignIn, { email: "Nobody@Example.test", password: "another wrong one" }, { ip });
+    const rows = await t.db.select().from(auditEvent).where(eq(auditEvent.action, "auth.sign_in_failed")).orderBy(auditEvent.createdAt);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({ actorUserId: null, origin: "api", ip, targetType: "user", targetId: u.id, detail: { email: "e@example.test" } });
+    expect(rows[1]).toMatchObject({ actorUserId: null, ip, targetType: "email", targetId: "nobody@example.test", detail: { email: "nobody@example.test" } });
+    expect(JSON.stringify(rows)).not.toMatch(/wrong/);
+    const { items } = await listAudit(t.db, { organisationId: u.organisationId, limit: 10 });
+    expect(items.filter((i) => i.action === "auth.sign_in_failed").map((i) => i.actor)).toEqual([{ type: "user", userId: null }, { type: "user", userId: null }]);
+  });
+
+  it("writes nothing for an attempt the rate limit refused, and nothing for a good sign-in", async () => {
+    await ensureOrganisation(t.db);
+    const ip = freshIp();
+    for (let i = 0; i < 25; i++) await call(routes.authSignIn, { email: `y${i}@example.test`, password: "wrong wrong wrong" }, { ip });
+    expect(await t.db.select().from(auditEvent).where(eq(auditEvent.action, "auth.sign_in_failed"))).toHaveLength(20);
+    await seedPerson("ok@example.test");
+    await call(routes.authSignIn, { email: "ok@example.test", password: PASSWORD });
+    expect(await t.db.select().from(auditEvent).where(eq(auditEvent.action, "auth.sign_in_failed"))).toHaveLength(20);
   });
 
   it("refuses a user who has two-factor on, even with the right password", async () => {

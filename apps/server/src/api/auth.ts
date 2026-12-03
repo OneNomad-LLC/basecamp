@@ -10,8 +10,9 @@ import { hashPassword, verifyPassword } from "../auth/password.ts";
 import { SESSION_ABSOLUTE_LIFETIME_MS, createSession, revokeSession } from "../auth/sessions.ts";
 import { completeSetup } from "../auth/setup.ts";
 import { createToken } from "../auth/tokens.ts";
-import { recordAudit } from "../audit.ts";
-import { user as userTable } from "../db/schema.ts";
+import { anonymous, recordAudit } from "../audit.ts";
+import type { Db } from "../db/client.ts";
+import { organisation, user as userTable } from "../db/schema.ts";
 import { clearSessionCookie, setSessionCookie } from "../http/cookie.ts";
 import type { Registrar } from "../http/handle.ts";
 import { bareHost } from "../proxy/address.ts";
@@ -29,6 +30,23 @@ const limits = {
   cliApproveIp: { max: 20, windowMs: 10 * MIN },
   cliPollIp: { max: 200, windowMs: 10 * MIN }, // per IP, on top of the per-request gap in the store.
 };
+
+/**
+ * One audit row per failed attempt, written only after both rate limits passed, so a flood costs at most the limit per
+ * address (20 rows per 15 minutes, about 2,000 a day, a few hundred bytes each) and a refused request writes nothing.
+ * Known and unknown emails take the same path, so the timing does not tell them apart. The row has no actor; it names
+ * the account that was tried, or the email when there is none. The email is stored as the sign-in normalised it
+ * (trimmed, lower case) and cut at 254 characters; the password is never read here. Before setup there is no organisation to record in.
+ */
+async function auditFailedSignIn(db: Db, input: { email: string; account: { id: string; organisationId: string } | undefined; ip: string }): Promise<void> {
+  const email = input.email.slice(0, 254);
+  const organisationId = input.account?.organisationId ?? (await db.select({ id: organisation.id }).from(organisation).limit(1))[0]?.id;
+  if (!organisationId) return;
+  await recordAudit(db, {
+    by: anonymous(organisationId), action: "auth.sign_in_failed", organisationId, ip: input.ip, detail: { email },
+    target: input.account ? { type: "user", id: input.account.id } : { type: "email", id: email },
+  });
+}
 
 const toUser = (r: typeof userTable.$inferSelect) => userSchema.parse({
   id: r.id, organisationId: r.organisationId, email: r.email, isOwner: r.isOwner,
@@ -87,7 +105,10 @@ export default (handle: Registrar) => {
     const { db, config } = ctx.deps;
     const [row] = await db.select().from(userTable).where(eq(userTable.email, email)).limit(1);
     const ok = await verifyPassword(ctx.body.password, row ? row.passwordHash : await getDummyHash());
-    if (!row || !ok) throw new ApiException(apiError("invalid_credentials"));
+    if (!row || !ok) {
+      await auditFailedSignIn(db, { email, account: row, ip: ctx.ip }).catch((e: unknown) => ctx.request.log.error({ err: e }, "could not record a failed sign-in"));
+      throw new ApiException(apiError("invalid_credentials"));
+    }
     // Two-factor sign-in is phase 7 (Q-7). Never let a user who has it on in without the code.
     if (row.twoFactorEnabled) {
       throw new ApiException(apiError("forbidden", { reason: "two_factor_unsupported" }, {
