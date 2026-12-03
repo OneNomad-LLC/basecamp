@@ -7,7 +7,7 @@ import open from "open";
 import { envNames } from "../config.ts";
 import { CliError, exitCodes, usageError } from "../errors.ts";
 import type { Context } from "../main.ts";
-import { parseServerInput } from "../server-url.ts";
+import { parseServerInput, sendsTokenInClear } from "../server-url.ts";
 
 // `nd login`: two ways in.
 //   Browser: start a login on the server, show the link and code, wait for a person to approve, receive a token.
@@ -146,6 +146,11 @@ export default function register(program: Command, ctx: Context): void {
       }
       server = configured;
       ctx.out.info(`Using ${server} (from ${ctx.config.serverSource === "config" ? "your last login" : ctx.config.serverSource === "env" ? envNames.server : "--server"}).`);
+    }
+
+    // Once per login: this is the moment a person can still choose another address.
+    if (sendsTokenInClear(server)) {
+      ctx.out.warn(`${server} is plain http, so the token this login saves is sent in clear text on every command, and anyone on the network path can read it. Use an https:// address when the server has one (a server with only an IP address has none until domains arrive); otherwise log in from a network you trust.`);
     }
 
     // 2. Which way in.
