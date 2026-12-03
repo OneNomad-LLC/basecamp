@@ -68,6 +68,14 @@ describe("result shape", () => {
     expect(d.nextAction).toContain("Rename");
   });
 
+  it("route_not_serving: says the proxy could not reach the new version and that the route was put back", () => {
+    const d = diagnose(deploy({ step: "switch traffic", container: running, routeProbe: "the proxy answered HTTP 502" }));
+    expect(d.kind).toBe("route_not_serving");
+    expect(d.reason).toContain("HTTP 502");
+    expect(d.reason).toContain("Nothing is wrong with the app");
+    expect(d.nextAction).toContain("apps network");
+  });
+
   it("address_unavailable: says what was wrong and what to do, and does not blame the app", () => {
     const d = diagnose(deploy({ step: "start container", addressProblem: '"deploy.example.com" is not an IP address, so no automatic address can be made from it.' }));
     expect(d.kind).toBe("address_unavailable");

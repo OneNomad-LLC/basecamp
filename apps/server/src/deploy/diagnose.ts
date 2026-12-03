@@ -62,6 +62,8 @@ export interface DiagnoseFacts {
   addressConflict?: string;
   /** After a failed switch the old route could not be put back: the proxy may still send traffic to the new container, which was kept. */
   routeNotRestored?: boolean;
+  /** The proxy accepted the route, but a request through it did not reach the new container: what that request saw. */
+  routeProbe?: string;
   /** The deployment serving traffic now (a previous version, or null if none). */
   liveDeploymentId: string | null;
   /** Secret values to mask again in anything echoed. Belt and braces: lines are already redacted. */
@@ -227,6 +229,19 @@ const matchAddressConflict: Matcher = {
           reason: `The address ${c.facts.addressConflict} is already served by a different app, so this version was not switched in and nothing was changed. Nothing is wrong with the app.`,
           nextAction: "Rename this app or its project (the address is built from both names), then deploy again. If the other app was deleted, wait for the server's clean-up or restart the server, then deploy again.",
           command: null,
+        }
+      : null,
+};
+
+// The proxy took the route, but a request sent through it never reached the new container. Nothing is wrong with the app.
+const matchRouteNotServing: Matcher = {
+  kind: "route_not_serving",
+  match: (c) =>
+    c.facts.routeProbe
+      ? {
+          reason: `The new version passed its health check, but a request sent through the proxy did not reach it (${c.facts.routeProbe}), so the route was put back and it never received traffic. Nothing is wrong with the app.`,
+          nextAction: `Check that the proxy (Caddy) is on the apps network and can reach the app's container, then run \`${c.redeploy}\`.`,
+          command: c.redeploy,
         }
       : null,
 };
@@ -628,6 +643,7 @@ export const matchers: readonly Matcher[] = [
   matchServerRestarted,
   matchAddressUnavailable,
   matchAddressConflict,
+  matchRouteNotServing,
   matchProxyUnavailable,
   matchImageMissing,
   matchBuildOutOfMemory,

@@ -9,6 +9,8 @@ export interface Config {
   /** Where people reach the server, e.g. `https://deploy.example.com`. Decides cookie `Secure` and the allowed Origin. */
   publicBaseUrl: string;
   caddyAdminUrl: string;
+  /** Where Caddy's HTTP listener is reached from here (ND_CADDY_HTTP_URL), to probe a route before it is committed. Unset or null: no probe. */
+  caddyHttpUrl?: string | null;
   /** The Docker network app containers join (ND_APPS_NETWORK). Unset means `nomad-apps`. */
   appsNetwork?: string;
   cookie: { name: string; secure: boolean };

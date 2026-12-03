@@ -15,6 +15,12 @@ export interface Settings {
   port: number;
   publicBaseUrl: string;
   caddyAdminUrl: string;
+  /**
+   * Where the server reaches Caddy's HTTP listener, to check through the proxy that a new version is reachable before
+   * traffic is switched to it. Unset: the admin address's host on port 80, unless that host is this machine (Caddy's
+   * ports are then published somewhere the server cannot know); null means no check through the proxy.
+   */
+  caddyHttpUrl: string | null;
   /** The Docker network app containers join. Caddy must be attached to it too. */
   appsNetwork: string;
   /** Whose X-Forwarded-For is believed: true (anyone: only when nothing but the proxy can reach the server), false, or addresses and CIDR ranges. */
@@ -24,6 +30,12 @@ export interface Settings {
 }
 
 export class SettingsError extends Error {}
+
+/** In the installed stack the admin address is Caddy's own address (10.255.77.2), and Caddy listens on its port 80 there. */
+export function caddyHttpUrlFor(adminUrl: string): string | null {
+  const host = new URL(adminUrl).hostname;
+  return host === "localhost" || host === "127.0.0.1" || host === "[::1]" ? null : `http://${host}`;
+}
 
 // proxy-addr (behind Fastify's trustProxy) also knows these three names.
 const TRUST_KEYWORDS = new Set(["loopback", "linklocal", "uniquelocal"]);
@@ -71,6 +83,17 @@ export function readSettings(env: Record<string, string | undefined>): Settings 
   } catch {
     throw new SettingsError(`${name("PUBLIC_BASE_URL")} must be a full URL such as https://deploy.example.com, but it is "${publicBaseUrl}".`);
   }
+  const caddyAdminUrl = optional("CADDY_ADMIN_URL") ?? "http://127.0.0.1:2019";
+  const caddyHttpUrl = (): string | null => {
+    const explicit = optional("CADDY_HTTP_URL");
+    if (explicit === undefined) return caddyHttpUrlFor(caddyAdminUrl);
+    try {
+      new URL(explicit);
+    } catch {
+      throw new SettingsError(`${name("CADDY_HTTP_URL")} must be a full URL such as http://10.255.77.2, but it is "${explicit}".`);
+    }
+    return explicit;
+  };
   return {
     databaseUrl: required("DATABASE_URL", "postgres://user:password@localhost:5432/nomad"),
     dataDir,
@@ -78,7 +101,8 @@ export function readSettings(env: Record<string, string | undefined>): Settings 
     host: optional("HOST") ?? "127.0.0.1",
     port: integer("PORT", 3000),
     publicBaseUrl,
-    caddyAdminUrl: optional("CADDY_ADMIN_URL") ?? "http://127.0.0.1:2019",
+    caddyAdminUrl,
+    caddyHttpUrl: caddyHttpUrl(),
     appsNetwork: optional("APPS_NETWORK") ?? DEFAULT_APPS_NETWORK,
     trustProxy: parseTrustProxy(optional("TRUST_PROXY")),
     maxUploadBytes: integer("MAX_UPLOAD_BYTES", 512 * 1024 * 1024),

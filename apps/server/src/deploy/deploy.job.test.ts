@@ -166,7 +166,9 @@ const row = async (id: string) => (await t.db.select().from(deployment).where(eq
 const liveIds = async (envId: string) => (await t.db.select({ id: deployment.id }).from(deployment).where(sql`${deployment.environmentId} = ${envId} and ${deployment.status} = 'live'`)).map((r) => r.id);
 const ctxFor = (s: Seeded, over: Partial<DeployContext> = {}): DeployContext => ({
   db: t.db, dataDir: s.dataDir, caddyAdminUrl: adminUrl, appsNetwork: net, graceMs: 300, stopTimeoutSeconds: 2,
-  health: { intervalMs: 250, requestTimeoutMs: 2000, startupMs: 4000 }, retention: false, ...over,
+  health: { intervalMs: 250, requestTimeoutMs: 2000, startupMs: 4000 }, retention: false,
+  // The switch sends a request through the proxy (Host header and all) before it commits; Caddy's listener is on a published port here.
+  caddyHttpUrl: `http://127.0.0.1:${httpPort}`, ...over,
 });
 const run = (s: Seeded, id: string, over: Partial<DeployContext> = {}, signal = new AbortController().signal) =>
   runDeploy(ctxFor(s, over), { payload: { deploymentId: id } }, signal);
@@ -254,6 +256,7 @@ async function cleanup() {
   await Promise.allSettled(extraContainers.map((id) => docker().getContainer(id).remove({ force: true })));
   for (const tag of imageTags) await removeImage(tag, { force: true }).catch(() => undefined);
   await removeNetwork(net).catch(() => undefined);
+  await removeNetwork(`${net}-b`).catch(() => undefined);
   for (const d of dataDirs) await rm(d, { recursive: true, force: true });
 }
 afterAll(cleanup);
@@ -693,6 +696,21 @@ describe("a deploy that fails before the switch leaves the old version serving",
     expect(r.steps.map((x) => x.status)).toEqual(["succeeded", "succeeded", "succeeded", "failed"]);
     expectValidEntity(r);
     expect(isClosed(s, bad)).toBe(true);
+    await expectOldStillServing(s, first, host, bad);
+  }, 90_000);
+
+  it("B9: a version the proxy cannot reach is not switched to: the route is put back, the failure says so, the old version keeps serving", async () => {
+    const { s, first, host } = await liveA();
+    const apart = `${net}-b`; // a network Caddy is not on: the test reaches the container directly, Caddy cannot
+    await ensureNetwork(apart);
+    const bad = await seedDeployment(s, images.b);
+    await expect(run(s, bad, { appsNetwork: apart, probe: { intervalMs: 200, requestTimeoutMs: 1500, startupMs: 1500 } })).rejects.toBeInstanceOf(DeployFailedError);
+    const r = await row(bad);
+    expect(r.status).toBe("failed");
+    expect(r.failure).toMatchObject({ step: "switch traffic", kind: "route_not_serving", servingDeploymentId: first });
+    expect(r.failure!.reason).toMatch(/through the proxy/);
+    expect(r.steps.map((x) => x.status)).toEqual(["succeeded", "succeeded", "succeeded", "failed"]);
+    expectValidEntity(r);
     await expectOldStillServing(s, first, host, bad);
   }, 90_000);
 

@@ -64,6 +64,14 @@ export interface DeployContext {
   caddyAdminUrl: string;
   /** The Docker network app containers join; Caddy (and the server, unless it runs on the host) must be on it too. */
   appsNetwork: string;
+  /**
+   * Where Caddy's HTTP listener is reached from this process. With it, the switch sends one request through the proxy
+   * (Host header and health path of the app) and only commits if the new container answers. Without it, no request
+   * is sent: on Docker Desktop the published ports are not where the installed stack has them.
+   */
+  caddyHttpUrl?: string | null;
+  /** The check through the proxy: how long to keep trying. Default 10 s. */
+  probe?: Pick<HealthOptions, "intervalMs" | "requestTimeoutMs" | "startupMs">;
   graceMs?: number;
   stopTimeoutSeconds?: number;
   health?: Pick<HealthOptions, "intervalMs" | "requestTimeoutMs" | "startupMs">;
@@ -97,10 +105,10 @@ export async function routeHostname(db: DbOrTx, d: { appId: string; environmentI
 }
 
 /** `*.job.ts` convention: the default export receives the server deps and registers the handler. It also finishes what a dead process left behind. */
-export default function registerDeployJob(deps: Pick<Deps, "db" | "log"> & { config: Pick<Deps["config"], "dataDir" | "caddyAdminUrl" | "appsNetwork"> }): void {
+export default function registerDeployJob(deps: Pick<Deps, "db" | "log"> & { config: Pick<Deps["config"], "dataDir" | "caddyAdminUrl" | "caddyHttpUrl" | "appsNetwork"> }): void {
   const ctx: DeployContext = {
     db: deps.db, dataDir: deps.config.dataDir, caddyAdminUrl: deps.config.caddyAdminUrl,
-    appsNetwork: deps.config.appsNetwork ?? DEFAULT_APPS_NETWORK, reach: defaultReach(),
+    appsNetwork: deps.config.appsNetwork ?? DEFAULT_APPS_NETWORK, reach: defaultReach(), caddyHttpUrl: deps.config.caddyHttpUrl ?? null,
     ...(deps.log ? { log: deps.log } : {}),
   };
   registerHandler(DEPLOY_JOB_TYPE, (j, signal) => runDeploy(ctx, j, signal));
@@ -131,6 +139,14 @@ class AddressConflict extends Error {
 class RouteNotRestored extends Error {
   constructor(cause: unknown) {
     super("The proxy could not put the old route back.", { cause });
+  }
+}
+/** The proxy took the route, but a request through it did not reach the new container. */
+class RouteNotServing extends Error {
+  saw: string;
+  constructor(saw: string) {
+    super("The proxy cannot reach the new version.");
+    this.saw = saw;
   }
 }
 class HealthFailed extends Error {
@@ -184,6 +200,7 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 function messageOf(err: unknown): string {
   if (err instanceof ApiException) return err.error.message;
   if (err instanceof DockerError || err instanceof AddressConflict) return err.message;
+  if (err instanceof RouteNotServing) return `The new version passed its health check, but a request sent through the proxy did not reach it (${err.saw}). The route was put back.`;
   if (err instanceof RouteNotRestored) return `${err.message} The new version was kept running and the proxy may still send it traffic.`;
   return "The server hit an unexpected error while deploying. Check the server logs, then deploy again.";
 }
@@ -297,6 +314,14 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
         if (now?.deploymentId !== deploymentId || now.upstream !== route.upstream) {
           throw new ApiException(apiError("internal", {}, { message: "The proxy accepted the route change but is not serving it.", hint: "Check the proxy, then deploy again." }));
         }
+        // The health check reached the container directly. Reach it the way visitors will: through the proxy, on the
+        // app's address. If the proxy cannot (a network it is not on, a name it cannot resolve) the route goes back.
+        if (ctx.caddyHttpUrl) {
+          const path = settings.healthCheckPath.startsWith("/") ? settings.healthCheckPath : `/${settings.healthCheckPath}`;
+          const probe = await waitUntilHealthy({ url: `${ctx.caddyHttpUrl.replace(/\/+$/, "")}${path}`, host: hostname, signal, intervalMs: 500, requestTimeoutMs: 3000, startupMs: 10_000, ...ctx.probe });
+          if (probe.result === "aborted") throw new Cancelled();
+          if (probe.result !== "healthy") throw new RouteNotServing(probe.saw === null ? "nothing was tried" : typeof probe.saw === "string" ? `the request ${probe.saw === "timeout" ? "timed out" : "was refused"}` : `the proxy answered HTTP ${probe.saw.status}`);
+        }
         const old = await tx.update(deployment).set({ status: "superseded" })
           .where(and(eq(deployment.environmentId, dep.environmentId), eq(deployment.status, "live"))).returning({ id: deployment.id });
         const finalSteps = patchStep(steps, "switch traffic", "succeeded");
@@ -331,6 +356,7 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
       ...(addressProblem ? { addressProblem } : {}),
       ...(err instanceof AddressConflict ? { addressConflict: err.hostname } : {}),
       ...(err instanceof RouteNotRestored ? { routeNotRestored: true } : {}),
+      ...(err instanceof RouteNotServing ? { routeProbe: err.saw } : {}),
     };
     const base = await baseFacts();
     // The row first, with what is known without reading anything: whatever gathering the evidence does next, the
