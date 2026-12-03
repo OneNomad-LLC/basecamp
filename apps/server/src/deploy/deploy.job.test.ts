@@ -777,6 +777,27 @@ describe("after a server restart", () => {
     expect((await row(starting)).status).toBe("live");
   }, 90_000);
 
+  it("B4: a queued deployment whose build job was failed by the restart gets a new build job; one still waiting its turn is left alone", async () => {
+    const s = await seedApp();
+    const stuck = await seedDeployment(s, images.a);
+    const waiting = await seedDeployment(s, images.a);
+    for (const id of [stuck, waiting]) await t.db.update(deployment).set({ status: "queued", image: null }).where(eq(deployment.id, id));
+    // The build job was running (holding the app's lock, or between claim and status update) when the process died.
+    await t.db.insert(job).values({ id: newId(idPrefixes.job), organisationId: s.orgId, type: "build", payload: { deploymentId: stuck }, status: "running", claimedBy: "dead-worker", claimedAt: sql`now()`, concurrencyGroup: "build" });
+    await t.db.insert(job).values({ id: newId(idPrefixes.job), organisationId: s.orgId, type: "build", payload: { deploymentId: waiting }, status: "queued", concurrencyGroup: "build" });
+
+    const out = await recoverInterruptedWork({ db: t.db, dataDir: s.dataDir, caddyAdminUrl: adminUrl, retention: false });
+    expect(out).toEqual({ failed: [], requeued: [stuck] });
+    const jobs = await t.db.select().from(job).where(eq(job.type, "build"));
+    const queuedFor = (id: string) => jobs.filter((j) => j.status === "queued" && (j.payload as { deploymentId: string }).deploymentId === id);
+    expect(queuedFor(stuck)).toHaveLength(1);
+    expect(queuedFor(stuck)[0]!.concurrencyGroup).toBe("build");
+    expect(queuedFor(waiting)).toHaveLength(1);
+    expect((await row(stuck)).status).toBe("queued");
+    // Running it again changes nothing: now it has a queued job.
+    expect((await recoverInterruptedWork({ db: t.db, dataDir: s.dataDir, caddyAdminUrl: adminUrl, retention: false })).requeued).toEqual([]);
+  }, 60_000);
+
   it("removes containers of superseded deployments", async () => {
     const { s, first } = await liveA();
     await t.db.update(deployment).set({ status: "superseded" }).where(eq(deployment.id, first));

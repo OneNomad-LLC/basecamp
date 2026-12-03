@@ -5,7 +5,7 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import type { DeploymentStep, DeploymentStepName } from "@nomad-deploy/schema/entities/deployment";
 import { deploymentStepNames } from "@nomad-deploy/schema/entities/deployment";
 import { ApiException, apiError } from "@nomad-deploy/schema/errors";
-import { BUILD_JOB_TYPE, DEPLOY_JOB_TYPE } from "../build/build.job.ts";
+import { BUILD_JOB_TYPE, DEPLOY_JOB_TYPE, enqueueBuild } from "../build/build.job.ts";
 import type { Db, DbOrTx } from "../db/client.ts";
 import { app, deployment, environment, job, project, server } from "../db/schema.ts";
 import { inspectContainer, listContainers, removeContainer, runContainer, setRestartPolicy, stopContainer } from "../docker/containers.ts";
@@ -485,6 +485,8 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
  * Run when the server starts, before the worker claims anything. A process that died mid-job leaves job rows
  * `running`, deployments `building`, `starting` or `checking`, and logs that are never closed. This:
  *  1. fails every job still marked running (nothing can be running yet);
+ *  1b. re-queues the build of a `queued` deployment with no queued or running build job (the restart failed the job
+ *     that was waiting for the app's lock, or the process died between claiming it and starting): nothing was started;
  *  2. fails a `building` deployment with no queued job: a build cannot resume. Its log is closed;
  *  3. re-queues the deploy job of a `starting` or `checking` deployment with no queued job: the handler is safe to run again;
  *  4. removes containers of superseded, failed and cancelled deployments (a grace period cut short by the restart);
@@ -496,13 +498,18 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
 export async function recoverInterruptedWork(ctx: Pick<DeployContext, "db" | "dataDir" | "caddyAdminUrl" | "stopTimeoutSeconds" | "retention" | "log">): Promise<{ failed: string[]; requeued: string[] }> {
   const { db } = ctx;
   await failStaleJobs(db, 0);
-  const stuck = await db.select().from(deployment).where(inArray(deployment.status, ["building", "starting", "checking"]));
+  const stuck = await db.select().from(deployment).where(inArray(deployment.status, ["queued", "building", "starting", "checking"]));
   const failed: string[] = [];
   const requeued: string[] = [];
   for (const d of stuck) {
-    const queued = await db.select({ id: job.id }).from(job)
-      .where(and(inArray(job.type, [BUILD_JOB_TYPE, DEPLOY_JOB_TYPE]), eq(job.status, "queued"), sql`${job.payload}->>'deploymentId' = ${d.id}`));
-    if (queued.length > 0) continue; // waiting its turn, not stuck
+    const waiting = await db.select({ id: job.id }).from(job)
+      .where(and(inArray(job.type, [BUILD_JOB_TYPE, DEPLOY_JOB_TYPE]), inArray(job.status, ["queued", "running"]), sql`${job.payload}->>'deploymentId' = ${d.id}`));
+    if (waiting.length > 0) continue; // waiting its turn (or being worked on), not stuck
+    if (d.status === "queued") {
+      await enqueueBuild(db, d);
+      requeued.push(d.id);
+      continue;
+    }
     if (d.status !== "building" && d.image) {
       await enqueue(db, { organisationId: d.organisationId, type: DEPLOY_JOB_TYPE, payload: { deploymentId: d.id } });
       requeued.push(d.id);
