@@ -168,6 +168,15 @@ describe("the install guide: running the CLI on a fresh server", () => {
   });
 });
 
+describe("the install guide: the health route", () => {
+  it("checks the body, because the route answers 200 when it is degraded and curl -f cannot see that", () => {
+    const checks = shLines.filter((l) => l.includes("/v1/health"));
+    expect(checks.length).toBeGreaterThan(0);
+    for (const l of checks) expect(l, l).toMatch(/\$\(curl|\|\s*grep -q '"status":"ok"'/); // a capture, whose body the next line checks, or a pipe into the check
+    expect(shLines.some((l) => /grep -q '"status":"ok"'/.test(l) && l.includes("HEALTH"))).toBe(true);
+  });
+});
+
 describe("the install guide: tokens", () => {
   it("never runs a command that creates a token without capturing the secret", () => {
     const creating = shLines.filter((l) => /token create/.test(l));

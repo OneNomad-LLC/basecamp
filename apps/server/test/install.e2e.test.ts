@@ -341,6 +341,15 @@ console.log(r.status);`)).toBe("200");
     // And the owner can still sign in through the public address.
     expect(post("/v1/auth/sign-in", { email: "owner@example.test", password: "correct horse battery staple" }).status).toBe(200);
   }, 300_000);
+
+  it("reports the server container unhealthy when its database is down, and healthy again when it is back (D8)", async () => {
+    const healthOf = () => docker(["inspect", "-f", "{{.State.Health.Status}}", server]).stdout.trim();
+    expect(docker(["stop", postgres]).status).toBe(0);
+    // The route still answers 200 ("degraded"); only a check of the body can tell, 3 failed checks 10 s apart.
+    await until("the server container to be unhealthy", 120, () => healthOf() === "unhealthy");
+    expect(docker(["start", postgres]).status).toBe(0);
+    await until("the server container to be healthy again", 180, () => healthOf() === "healthy");
+  }, 400_000);
 });
 
 /** Where Caddy sends the public address, read from Caddy's admin API from inside the server container (the only place that can). */

@@ -409,20 +409,23 @@ Check the server through the public address, from the server:
 
 ```sh
 # on the server
-curl -fsS "$PUBLIC_URL/v1/health"
+HEALTH="$(curl -fsS "$PUBLIC_URL/v1/health")"
+printf '%s\n' "$HEALTH"
+printf '%s' "$HEALTH" | grep -q '"status":"ok"' && echo "healthy" || echo "NOT healthy: read the checks above"
 ```
 
 ```json
 {"status":"ok","version":"0.0.0","checks":{"database":"ok","proxy":"ok"}}
+healthy
 ```
 
-`status` must be `ok`, with `database` and `proxy` both `ok`. If curl fails or `status` is not `ok`, go to section 9.
+`status` must be `ok`, with `database` and `proxy` both `ok`. `curl -f` only fails on an HTTP error status, and the health route answers 200 with `"status":"degraded"` when a part is failing, so the body is what you check, not the exit code of `curl`. If curl fails or `status` is not `ok`, go to section 9. (The server container's own health check, which the installer waits for, requires `database` to be `ok` and ignores `proxy`.)
 
 Check it from another machine too. A cloud firewall that blocks port 80 does not stop a request from the server to its own public address, so the check above cannot find it. Run the same curl from your own machine (the CLI machine) if it is not the server:
 
 ```sh
 # on the CLI machine
-curl -fsS -m 10 "$PUBLIC_URL/v1/health"
+curl -fsS -m 10 "$PUBLIC_URL/v1/health" | grep -q '"status":"ok"' && echo "healthy from here" || echo "NOT healthy from here"
 ```
 
 If that times out while the server's own check passes, the cloud firewall or the server's firewall blocks port 80: section 9, "Firewall closed". If you have no other machine, the person's opening of the setup link in section 5 is that check.

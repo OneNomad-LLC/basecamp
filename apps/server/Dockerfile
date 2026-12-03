@@ -27,8 +27,11 @@ ENV NODE_ENV=production \
 
 # Runs as root on purpose: the server owns the Docker socket (it builds and starts app containers), which
 # is root-equivalent on the host whatever user it runs as.
+# The health route answers 200 with status "degraded" when a part fails, so a 2xx is not enough: the database check must
+# be "ok". The proxy check is left out on purpose: Caddy restarting must not make the server flap.
+# Tested in apps/server/test/image-healthcheck.test.ts.
 HEALTHCHECK --interval=10s --timeout=5s --start-period=40s --retries=3 \
-  CMD ["node", "-e", "fetch('http://127.0.0.1:'+(process.env.ND_PORT||3000)+'/v1/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+  CMD ["node", "-e", "fetch('http://127.0.0.1:'+(process.env.ND_PORT||3000)+'/v1/health').then(r=>r.json()).then(b=>process.exit(b&&b.checks&&b.checks.database==='ok'?0:1),()=>process.exit(1))"]
 
 EXPOSE 3000
 CMD ["node", "src/main.ts"]
