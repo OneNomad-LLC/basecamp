@@ -1,9 +1,11 @@
 import { createReadStream } from "node:fs";
+import { realpathSync } from "node:fs";
 import { lstat, readdir, readFile, stat } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { brand } from "@nomad-deploy/schema/brand";
 import ignore, { type Ignore } from "ignore";
 import { create, WriteEntry } from "tar";
+import { configFileSchema } from "./config.ts";
 import { CliError, exitCodes } from "./errors.ts";
 
 // Packs a folder into the archive the server accepts (apps/server/src/build/upload.ts): a gzipped tar of
@@ -15,13 +17,15 @@ import { CliError, exitCodes } from "./errors.ts";
 //
 // The rules, in the order they are applied to each entry (first match wins):
 //   1. Always left out: any entry named `.git`, `node_modules` or the tool's own folder (`.nd`), at any depth.
-//   2. Env files: `.env` and `.env.<anything>` (an uploaded .env is a leaked secret) unless `includeEnv`;
-//      `.env.example`, `.env.sample`, `.env.template` and `.env.dist` are allowed, because they hold no values by convention.
-//   3. Ignore files: `.gitignore` and `.ndignore` in the root and in every sub-folder that is not itself left out. A file
+//   2. This tool's own saved login, NEVER sent (not even with --include-secrets): the config folder wherever it is
+//      (`configDir`), and any small .json file with the shape of the tool's config file (`isSavedLogin`).
+//   3. Files that may hold secrets (`secretByName`, `secretByContent`) unless `includeSecrets`: an uploaded secret is a leaked
+//      secret. `.env.example`, `.env.sample`, `.env.template` and `.env.dist` are allowed, because they hold no values by convention.
+//   4. Ignore files: `.gitignore` and `.ndignore` in the root and in every sub-folder that is not itself left out. A file
 //      applies to its own folder and below, deeper files override shallower ones, `.ndignore` overrides `.gitignore` in
 //      the same folder (so it can re-include with `!pattern`), and patterns follow git's rules (the `ignore` package).
 //      Not read: `.git/info/exclude` and the global git ignore file.
-//   4. Anything that is not a regular file or a folder is skipped: symbolic links (never followed, never sent), sockets,
+//   5. Anything that is not a regular file or a folder is skipped: symbolic links (never followed, never sent), sockets,
 //      FIFOs, devices. Skipped entries are reported, never an error.
 // Empty folders are not sent (git does not keep them either).
 
@@ -37,8 +41,79 @@ const alwaysLeftOut: ReadonlyMap<string, string> = new Map([
   [toolFolder, `built in: ${toolFolder} is this tool's own folder`],
 ]);
 const envExamples = new Set([".env.example", ".env.sample", ".env.template", ".env.dist"]);
-const envRule = "env file: not uploaded because it may hold secrets (--include-env sends it)";
+export const secretsFlag = "--include-secrets";
+const secretRule = (why: string) => `possible secret (${why}): not uploaded (${secretsFlag} sends it)`;
 const isEnvName = (name: string) => name === ".env" || (name.startsWith(".env.") && !envExamples.has(name));
+
+// Names that hold secrets by convention, each with the reason shown to the person. Matched on the lower-cased name.
+const secretFileNames: ReadonlyMap<string, string> = new Map([
+  [".envrc", "direnv file: it exports environment variables, usually secrets"],
+  [".pypirc", "Python package index login"],
+  [".netrc", "login for command line tools"],
+  ["_netrc", "login for command line tools (the Windows name of .netrc)"],
+  [".pgpass", "Postgres passwords"],
+  [".git-credentials", "git passwords"],
+  [".dockercfg", "container registry login"],
+  [".htpasswd", "web server passwords"],
+  ["credentials.json", "a credentials file"],
+  ["secrets.json", "a secrets file"],
+  ["secrets.yml", "a secrets file"],
+  ["secrets.yaml", "a secrets file"],
+  ["serviceaccountkey.json", "a cloud service account key"],
+  ["terraform.tfstate", "Terraform state: it holds resource secrets in clear"],
+  ["terraform.tfstate.backup", "Terraform state: it holds resource secrets in clear"],
+]);
+/** Folders that hold logins or keys, left out whole at any depth. */
+const secretFolderNames: ReadonlyMap<string, string> = new Map([
+  [".aws", "AWS credentials"],
+  [".ssh", "SSH keys"],
+  [".gnupg", "GPG keys"],
+  [".kube", "cluster credentials"],
+  [".docker", "container registry login"],
+  [".azure", "Azure login"],
+]);
+const secretFilePatterns: ReadonlyArray<readonly [RegExp, string]> = [
+  [/\.(key|p12|pfx|jks|keystore|ppk)$/i, "private key or key store"],
+  [/^id_(rsa|dsa|ecdsa|ed25519)(?!.*\.pub$)/i, "SSH private key"],
+  [/^(service-account|client_secret).*\.json$/i, "a cloud service account or OAuth secret"],
+];
+const secretByName = (name: string, isDir: boolean): string | null => {
+  const lower = name.toLowerCase();
+  if (isDir) return secretFolderNames.get(lower) ?? null;
+  if (isEnvName(name)) return "env file: it may hold secrets";
+  return secretFileNames.get(lower) ?? secretFilePatterns.find(([re]) => re.test(name))?.[1] ?? null;
+};
+
+/** The most a file is read for a content check. A larger one is not a settings file or a certificate, so it counts as secret. */
+const CHECK_BYTES = 64 * 1024;
+// A registry login in .npmrc: `_auth`, `_authToken` or `_password`, bare or for one registry. A value that is only `${VARIABLE}` holds nothing.
+const npmrcCredential = /^\s*(?:\/\/[^=\s]*:)?_(?:auth|authToken|password)\s*=\s*(?!\$\{[^}]*\}\s*$)\S/im;
+
+/**
+ * Files whose name alone does not decide. `.npmrc` is often only registry settings that a build needs, so it is sent unless it
+ * holds a credential. A `.pem` is a certificate (public, often needed) or a private key: sent only when it says it is a certificate.
+ */
+async function secretByContent(abs: string, name: string, size: number): Promise<string | null> {
+  const lower = name.toLowerCase();
+  if (lower !== ".npmrc" && !lower.endsWith(".pem")) return null;
+  if (size > CHECK_BYTES) return `${lower === ".npmrc" ? "an .npmrc" : "a .pem"} too large to check`;
+  const text = await readFile(abs, "utf8").catch(() => "");
+  if (lower === ".npmrc") return npmrcCredential.test(text) ? "an .npmrc that holds a registry credential" : null;
+  return /BEGIN (CERTIFICATE|PUBLIC KEY)/.test(text) && !/PRIVATE KEY/.test(text) ? null : "a .pem that is not a plain certificate (a private key, or unreadable)";
+}
+
+/** A small .json file with the shape of this tool's own config file: a saved login, whatever it is called or wherever it was copied. */
+async function isSavedLogin(abs: string, name: string, size: number): Promise<boolean> {
+  if (size > CHECK_BYTES || !(/\.json$/i.test(name) || name.startsWith("config.json"))) return false;
+  try {
+    const text = await readFile(abs, "utf8");
+    return text.includes('"servers"') && configFileSchema.safeParse(JSON.parse(text)).success;
+  } catch {
+    return false;
+  }
+}
+const loginRule = (what: string) => `${what} holds a saved login of this tool: never uploaded, with or without ${secretsFlag}`;
+const sameFolder = (a: string, b: string) => (process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b);
 
 /**
  * What the server refuses to unpack. These are the server's fixed defaults (`defaultUnpackLimits` in
@@ -58,6 +133,8 @@ export interface LeftOut {
   /** Why, in words: a built-in rule, or `<ignore file>: <pattern>`. */
   rule: string;
   kind: "file" | "directory";
+  /** Left out because it may hold a secret: `--include-secrets` sends it. (A saved login is never sent and is not marked.) */
+  secret?: boolean;
 }
 export interface Skipped {
   path: string;
@@ -102,12 +179,20 @@ function ignoredBy(layers: readonly Layer[], rel: string, isDir: boolean): strin
 }
 
 export interface PlanOptions {
-  /** Send env files too. */
-  includeEnv?: boolean;
+  /** Send the files that may hold secrets too. Never the tool's own saved login. */
+  includeSecrets?: boolean;
+  /** The folder this tool keeps its saved login in. Never sent, wherever it is. */
+  configDir?: string;
 }
 
 export async function planPack(root: string, options: PlanOptions = {}): Promise<PackPlan> {
   const plan: PackPlan = { root, files: [], leftOut: [], skipped: [], totalBytes: 0, ignoreFilesRead: [], problems: [] };
+  const configFolders = new Set<string>();
+  if (options.configDir) {
+    configFolders.add(resolve(options.configDir));
+    try { configFolders.add(realpathSync(options.configDir)); } catch { /* the folder does not exist, so nothing is in it */ }
+  }
+  const isConfigFolder = (abs: string) => [...configFolders].some((c) => sameFolder(resolve(abs), c));
 
   async function walk(abs: string, rel: string, inherited: readonly Layer[]): Promise<void> {
     const ig = ignore();
@@ -130,8 +215,10 @@ export async function planPack(root: string, options: PlanOptions = {}): Promise
       const isDir = ent.isDirectory();
       const kind = isDir ? "directory" : "file";
 
-      const builtIn = alwaysLeftOut.get(ent.name) ?? (!options.includeEnv && isEnvName(ent.name) ? envRule : null);
+      const builtIn = alwaysLeftOut.get(ent.name) ?? (isDir && isConfigFolder(join(abs, ent.name)) ? loginRule("this folder") : null);
       if (builtIn) { plan.leftOut.push({ path, rule: builtIn, kind }); continue; }
+      const why = options.includeSecrets ? null : secretByName(ent.name, isDir);
+      if (why) { plan.leftOut.push({ path, rule: secretRule(why), kind, secret: true }); continue; }
       const rule = ignoredBy(layers, path, isDir);
       if (rule) { plan.leftOut.push({ path, rule, kind }); continue; }
 
@@ -141,6 +228,9 @@ export async function planPack(root: string, options: PlanOptions = {}): Promise
       if (ent.name.includes("\\")) { plan.skipped.push({ path, why: "the name contains a backslash, which the server refuses" }); continue; }
 
       const st = await lstat(join(abs, ent.name));
+      if (await isSavedLogin(join(abs, ent.name), ent.name, st.size)) { plan.leftOut.push({ path, rule: loginRule("this file"), kind }); continue; }
+      const content = options.includeSecrets ? null : await secretByContent(join(abs, ent.name), ent.name, st.size);
+      if (content) { plan.leftOut.push({ path, rule: secretRule(content), kind, secret: true }); continue; }
       plan.files.push({ path, size: st.size, executable: (st.mode & 0o111) !== 0 });
       plan.totalBytes += st.size;
       if (st.size > packLimits.maxFileBytes) {

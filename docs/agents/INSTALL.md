@@ -984,7 +984,7 @@ Run the command, read the exit code, find the row. Where a row says "stop", chan
 | `nd` stack trace with `EPIPE` | You piped `nd --help` into `head` | harmless; write to a file instead |
 | Setup page shows "Not secure" | The page is plain http today | expected until phase 2. Tell the person (section 5) |
 | An app address does not resolve | Your machine cannot resolve `sslip.io` | use `--resolve` (section 7) or another machine |
-| `nd deploy` exit 6, folder too big or empty | Over 50,000 files, 256 MB per file or 2 GB | deploy a smaller folder. `nd` leaves out `.git`, `node_modules` and `.env` files already |
+| `nd deploy` exit 6, folder too big or empty | Over 50,000 files, 256 MB per file or 2 GB | deploy a smaller folder. `nd` leaves out `.git`, `node_modules` and files that may hold secrets (`.env`, private keys, `.npmrc` with a login) already; the deploy says which |
 
 #### Updating
 

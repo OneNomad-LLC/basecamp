@@ -8,6 +8,7 @@ import { apiError } from "@nomad-deploy/schema/errors";
 import { idPrefixes, newId } from "@nomad-deploy/schema/ids";
 import { diagnose } from "../../../apps/server/src/deploy/diagnose.ts";
 import { extractUpload } from "../../../apps/server/src/build/upload.ts";
+import { createConfigStore } from "../src/config.ts";
 import { exitCodes } from "../src/errors.ts";
 import { cleanTempDirs, runCli, sendJson, startFakeServer, type Result } from "../src/testing.ts";
 
@@ -274,7 +275,7 @@ describe("a good deploy", () => {
     const dir = site({ "app.js": "a", ".env": "SECRET=1", ".gitignore": "*.log\n", "x.log": "l", ".nd/link.json": "{}", "node_modules/m/i.js": "m" });
     const r = await w.cli(["deploy", dir, "--app", "web"]);
     expect(r.code).toBe(0);
-    expect(r.stderr).toMatch(/Did not upload 1 env file \(\.env\).*leaked secret.*--include-env/);
+    expect(r.stderr).toMatch(/Did not upload 1 file that may hold secrets \(\.env\).*leaked secret.*--include-secrets/);
     const data = mkdtempSync(join(tmpdir(), "nd-deploy-data-"));
     folders.push(data);
     const uploadId = newId(idPrefixes.sourceUpload);
@@ -283,6 +284,25 @@ describe("a good deploy", () => {
     mkdirSync(join(data, "out"));
     await extractUpload({ dataDir: data, uploadId, destDir: join(data, "out") });
     expect(readdirSync(join(data, "out")).sort()).toEqual([".gitignore", "app.js"]);
+  });
+
+  it("C12: a config folder inside the app is never sent, and the dry run and the deploy say which files were left out as secrets", async () => {
+    const w = await world({ stream: goodRun });
+    const dir = site({ "app.js": "a", ".npmrc": "//r.test/:_authToken=abc\n", ".env": "S=1" });
+    const cfg = join(dir, "my-config");
+    createConfigStore(cfg).saveServer(w.url, TOKEN);
+    const env = { ND_CONFIG_DIR: cfg };
+    const dry = await w.cli(["deploy", dir, "--app", "web", "--dry-run", "--json"], { env });
+    const files = dry.json<{ files: { list: string[]; secrets: { path: string }[] } }>().files;
+    expect(files.list).toEqual(["app.js"]);
+    expect(files.secrets.map((s) => s.path).sort()).toEqual([".env", ".npmrc"]);
+    const text = await w.cli(["deploy", dir, "--app", "web", "--dry-run"], { env });
+    expect(text.stdout).toMatch(/Left out as possible secrets \(2\).*--include-secrets/s);
+    const real = await w.cli(["deploy", dir, "--app", "web"], { env });
+    expect(real.stderr).toMatch(/Did not upload 2 files that may hold secrets \(\.env, \.npmrc\).*--include-secrets/);
+    const sent = await w.cli(["deploy", dir, "--app", "web", "--include-secrets"], { env });
+    expect(sent.stderr).not.toMatch(/may hold secrets/);
+    expect(JSON.stringify([...w.uploads.map((u) => u.toString("latin1"))])).not.toContain("my-config");
   });
 
   it("--json: JSON lines with the same shapes login uses, a final deployed event and an end line, and no secret", async () => {

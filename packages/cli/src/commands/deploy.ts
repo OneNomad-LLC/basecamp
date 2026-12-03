@@ -1,7 +1,7 @@
 import { createReadStream, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import type { App } from "@nomad-deploy/schema/entities/app";
 import type { Deployment, DeploymentFailure } from "@nomad-deploy/schema/entities/deployment";
 import type { DryRunPlan } from "@nomad-deploy/schema/routes/define";
@@ -14,7 +14,7 @@ import { printLog } from "../log-stream.ts";
 import { linkApplies as linkAppliesTo, linkPath, readLink, usableLink, type Link } from "../folder-link.ts";
 import { helpAfter, nd } from "../help.ts";
 import { describeError, type Context } from "../main.ts";
-import { assertFits, ignoreFileNames, planPack, size, toolFolder, writeArchive, type PackPlan } from "../pack.ts";
+import { assertFits, ignoreFileNames, planPack, secretsFlag, size, toolFolder, writeArchive, type PackPlan } from "../pack.ts";
 import { resolveProject } from "../resolve.ts";
 
 // `nd deploy`: from a folder to a live URL, for a person or an agent with nobody watching.
@@ -54,7 +54,7 @@ interface Flags {
   prod?: boolean;
   wait: boolean;
   timeout: string;
-  includeEnv?: boolean;
+  includeSecrets?: boolean;
   verbose?: boolean;
 }
 
@@ -129,9 +129,14 @@ async function resolveTarget(ctx: Context, dir: string, flags: Flags, link: Link
 
 /** Say, on stderr, what the packer left out that a person might not expect. */
 function reportPlan(ctx: Context, plan: PackPlan): void {
-  const env = plan.leftOut.filter((l) => l.rule.startsWith("env file"));
-  if (env.length) {
-    ctx.out.info(`Did not upload ${env.length} env file${env.length === 1 ? "" : "s"} (${env.map((l) => l.path).join(", ")}): an uploaded .env is a leaked secret. Secrets management arrives in a later version; --include-env sends them anyway.`);
+  const secrets = plan.leftOut.filter((l) => l.secret);
+  if (secrets.length) {
+    const names = secrets.slice(0, 8).map((l) => l.path).join(", ");
+    ctx.out.info(`Did not upload ${secrets.length} file${secrets.length === 1 ? "" : "s"} that may hold secrets (${names}${secrets.length > 8 ? ", ..." : ""}): an uploaded secret is a leaked secret. ${secretsFlag} sends them anyway; \`${nd} deploy --dry-run --verbose\` says why each was left out. A build that needs one (a private registry login in .npmrc) needs ${secretsFlag}.`);
+  }
+  const logins = plan.leftOut.filter((l) => !l.secret && l.rule.includes("saved login"));
+  if (logins.length) {
+    ctx.out.warn(`Did not upload ${logins.map((l) => l.path).join(", ")}: it holds a saved login of ${nd}, and that is never uploaded. Keep the config folder (${envNames.configDir}) outside the app folder.`);
   }
   if (plan.skipped.length) {
     const names = plan.skipped.slice(0, 5).map((s) => s.path).join(", ");
@@ -144,6 +149,8 @@ const filesDocument = (plan: PackPlan, verbose: boolean) => ({
   totalBytes: plan.totalBytes,
   list: plan.files.map((f) => f.path),
   leftOutCount: plan.leftOut.length,
+  /** Left out because they may hold secrets, with the rule: always listed, `--include-secrets` sends them. */
+  secrets: plan.leftOut.filter((l) => l.secret).map(({ path, rule }) => ({ path, rule })),
   ...(verbose && { leftOut: plan.leftOut }),
   skipped: plan.skipped,
   ignoreFilesRead: plan.ignoreFilesRead,
@@ -197,7 +204,10 @@ async function dryRun(ctx: Context, dir: string, flags: Flags, plan: PackPlan, l
     ...plan.files.slice(0, LIST_FIRST).map((f) => `  ${f.path}  ${size(f.size)}`),
     ...(plan.files.length > LIST_FIRST ? [`  ... and ${plan.files.length - LIST_FIRST} more (--json lists them all)`] : []),
     "",
-    `Left out: ${plan.leftOut.length} (.git, node_modules, ${toolFolder}, env files and what ${ignoreFileNames.join(" / ")} ignore). ${flags.verbose ? "" : "Add --verbose to see each one and its rule."}`.trimEnd(),
+    `Left out: ${plan.leftOut.length} (.git, node_modules, ${toolFolder}, files that may hold secrets and what ${ignoreFileNames.join(" / ")} ignore). ${flags.verbose ? "" : "Add --verbose to see each one and its rule."}`.trimEnd(),
+    ...(plan.leftOut.some((l) => l.secret)
+      ? [`Left out as possible secrets (${plan.leftOut.filter((l) => l.secret).length}): ${plan.leftOut.filter((l) => l.secret).map((l) => l.path).join(", ")}. ${secretsFlag} sends them.`]
+      : []),
     ...(flags.verbose ? plan.leftOut.map((l) => `  ${l.path}${l.kind === "directory" ? "/" : ""}  <- ${l.rule}`) : []),
     ...(plan.skipped.length ? ["", `Skipped: ${plan.skipped.length}`, ...plan.skipped.map((s) => `  ${s.path}  <- ${s.why}`)] : []),
     "",
@@ -222,7 +232,7 @@ export default function register(program: Command, ctx: Context): void {
     .option("--prod", "deploy to production: the default, and the only environment today (accepted so the command printed after a failure works as written)")
     .option("--no-wait", "return as soon as the deployment is created; print its id and how to check on it")
     .option("--timeout <duration>", `stop waiting for the deployment after this long: 90s, 15m, 2h; the deployment itself carries on`, DEFAULT_TIMEOUT)
-    .option("--include-env", "also upload .env and .env.* files (left out by default: an uploaded .env is a leaked secret)")
+    .option("--include-secrets", "also upload the files that may hold secrets: .env files, .npmrc with a login, private keys and the like (left out by default; --dry-run lists them)")
     .option("--verbose", "with --dry-run: list every file that was left out and the rule that left it out");
   ctx.supportsDryRun(command);
 
@@ -239,7 +249,7 @@ export default function register(program: Command, ctx: Context): void {
     const stored = readLink(dir);
     const link = usableLink(ctx, dir, stored);
 
-    const plan = await planPack(dir, { includeEnv: Boolean(flags.includeEnv) });
+    const plan = await planPack(dir, { includeSecrets: Boolean(flags.includeSecrets), configDir: dirname(ctx.store.path) });
     if (ctx.dryRun) return dryRun(ctx, dir, flags, plan, link);
 
     // Ask the server before the long part: a wrong token or app name should not cost a pack and an upload.
@@ -412,11 +422,15 @@ export default function register(program: Command, ctx: Context): void {
       "  It is ignored when it is for another server. Add .nd/ to .gitignore if you do not want it in git.",
       "",
       "WHAT IS SENT",
-      "  Every regular file in the folder except: .git, node_modules and .nd at any depth; .env and .env.* (but .env.example, .env.sample,",
-      "  .env.template, .env.dist are sent) unless --include-env; anything matched by .gitignore or .ndignore files in the folder and its",
+      "  Every regular file in the folder except: .git, node_modules and .nd at any depth; files that may hold secrets unless --include-secrets (below);",
+      "  this tool's own saved login, never (the config folder wherever it is, and any small .json file shaped like the config file); anything matched by .gitignore or .ndignore files in the folder and its",
       "  sub-folders (git's rules: deeper files override, .ndignore overrides .gitignore, `!pattern` re-includes; .git/info/exclude and the",
       "  global git ignore are not read). Symbolic links, sockets and devices are skipped with a warning (links are never followed out of the folder).",
-      "  Why .env is left out: an uploaded .env is a leaked secret. Environment variables and secrets management arrive in a later version.",
+      "  Possible secrets, left out by default because an uploaded secret is a leaked secret (the dry run and the deploy list which ones and why): .env and .env.* (but .env.example, .env.sample,",
+      "  .env.template, .env.dist are sent), .envrc, .pypirc, .netrc, .pgpass, .git-credentials, .dockercfg, .htpasswd, *.key, *.p12, *.pfx, *.jks, *.keystore, *.ppk,",
+      "  id_rsa*, id_dsa*, id_ecdsa*, id_ed25519* (not *.pub), credentials.json, secrets.json/.yml/.yaml, service-account*.json, client_secret*.json, terraform.tfstate,",
+      "  the folders .aws, .ssh, .gnupg, .kube, .docker and .azure, a .npmrc that holds a registry login (one with only settings is sent), and a .pem unless it is a plain certificate.",
+      "  --include-secrets sends all of them: a build that needs a private registry login in .npmrc needs it. Environment variables and secrets management arrive in a later version.",
       "  Limits the server enforces, checked here first (exit 6): 50,000 files, 256 MB per file, 2 GB unpacked. The upload size limit is a server",
       "  setting; if it is exceeded the server's own error is shown.",
       "",

@@ -17,7 +17,7 @@ export const envNames = {
 } as const;
 
 const savedServerSchema = z.object({ token: z.string().min(1).optional() });
-const configFileSchema = z.object({
+export const configFileSchema = z.object({
   version: z.literal(1),
   /** The server used when no flag or environment variable names one. Null when none is chosen. */
   current: z.string().nullable(),
