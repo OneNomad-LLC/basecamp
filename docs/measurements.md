@@ -1,0 +1,213 @@
+# Measurements
+
+Measured numbers about the platform, with the method beside them so a reader can judge them. One section per measurement. Dates and commits are in each section.
+
+## Memory of the idle platform (task 1.38)
+
+Measured 2026-12-03 on commit `3d916b8` (the tip of `build/phase-1-core-loop` when the task started; the task adds only this document, `install/measure-memory.sh` and its test). Question: does the platform (server, Postgres, Caddy) leave enough of a 2 GB server for apps and for a build? The SOW's risk table says to raise the minimum if the idle platform exceeds 700 MB.
+
+### Result in short
+
+- **Idle platform: about 135 MiB by `docker stats`, about 220 MiB counting what the processes hold resident.** Median of two separate installs, with the highest sample about 150 MiB. That is under a third of the 700 MB threshold. Server about 82, Postgres about 40, Caddy about 12 (all `docker stats`).
+- The server's start-up peak is far higher than its steady state: the cgroup high-water mark since start was about 410 MiB (process peak resident 388 MiB), against 80 MiB at rest.
+- After two builds the server process stays about 90 MiB larger (idle 85, then 173 `docker stats`). The platform then reads about 235 (`docker stats`) or about 310 (resident view).
+- **Builds are the tight part.** The build's memory limit is the app's memory limit, default 512 MiB. The smallest Next.js fixture did not finish at 512 MiB (stopped by me after 24 minutes, never out of memory, never done) and finished in 80 s at 1024 MiB. A plain Node app builds in 93 s at 512 MiB.
+- On a 2 GB server (about 1,900 MiB usable) the arithmetic below fits a build at 512 MiB comfortably and a 1,024 MiB build only barely, with 66 to 406 MiB left for running apps. A question for the owner is filed (Q-17).
+- These figures are for the containers. They are **not** a measurement of a 2 GB server. See "What this does not tell you".
+
+### Environment
+
+| | |
+|---|---|
+| Machine | Windows 11, Docker Desktop 29.9.3 (Linux VM: kernel 6.18.58.1-microsoft-standard-WSL2, 16 CPUs, 15.9 GB, 4 GB swap), cgroup v2 (cgroupfs driver) |
+| Stack | the real installed stack: `install/install.sh --build-from` run in an Ubuntu 24.04 container against the host's Docker socket, the way `apps/server/test/install.e2e.test.ts` does it (unique names, random ports, removed afterwards). Postgres 17.6-alpine (`shared_buffers=64MB`, `max_connections=50`), Caddy 2.11.2-alpine, server image built from the checkout (Node 24.23.0) |
+| Limits | none on the three platform containers (`HostConfig.Memory` is 0). App and builder containers carry the app's limit (512 MiB, 1 CPU by default) |
+| Other load | the daemon was shared with other workers: 47 containers were running before my install, and builds and tests ran beside mine. That adds noise to timings and to the VM's total, not to a container's own cgroup figure. Foreign builder containers show up in some of the script's tables and are ignored below |
+| Runs | run A (full: idle, after use, builds, growth), install id `ndm47f578`; run B (idle again, plus the checks of the method), install id `ndmbc16ff`. Run B used the final version of the script |
+
+### Method: what the figures mean
+
+- **`docker stats` figure** (the "median" and "highest" columns everywhere). This Docker (29.9.3) is on cgroup v2, and on v2 `docker stats` reports `memory.current` minus `inactive_file` from `memory.stat`: the cache the kernel drops first is left out; active file cache, kernel memory (slab, stacks) and shared memory are included. I checked it: read from the VM side, outside the container, `memory.current - inactive_file` was 82.6 / 36.1 / 11.2 MiB for server / Postgres / Caddy against `docker stats` 83.0 / 36.1 / 11.3 at the same moment. Postgres shows why it matters: `memory.current` was 74.0 MiB, of which 38.0 inactive file cache.
+- **Sampling.** `install/measure-memory.sh` takes one `docker stats --no-stream` call per sample, every 8 s (a call takes a couple of seconds itself), for 150 to 240 s. "Median" and "highest" are over those samples. The platform total is the three added up within the same sample.
+- **Resident view (an upper bound).** `docker stats` can miss memory: file pages that a process maps (the Node and Caddy binaries) are charged to whichever cgroup first read them, and in this setup that is not always the container that runs them. The server's PID 1 holds 135 MiB resident (78 MiB anonymous, 60 MiB file-backed, mostly the Node binary) against 82 MiB by `docker stats`; Caddy's holds 44 MiB against 12. For a conservative total I use the server's and Caddy's resident set plus Postgres' `docker stats` figure (about 43 MiB). Postgres' resident figures cannot be added (its processes all count the shared buffers; PID 1 alone shows 22 MiB). Shared buffers are one allocation, counted once in the cgroup (14 MiB `shmem` touched at idle of the 64 MB configured).
+- **Highest ever.** The cgroup's `memory.peak` (since the container started) includes reclaimable cache, so it overstates the need. The server's process high-water mark (`VmHWM`) is the cleaner number for the server.
+- **Anonymous versus file.** In the builder, "anon" (memory no one can reclaim without swap) is what has to fit; the rest of the cap fills with cache the kernel reclaims, so a build that hits its cap with no out-of-memory kill is normal. Swap is disabled for builders (`MemorySwap` equals `Memory`).
+- **Reading from inside costs a little.** The script reads the cgroup with `docker exec`, and that shell is itself a few MiB inside the container, so its ANON, FILE, CG-PEAK and PID1-RSS columns read slightly high. The MEDIAN and HIGHEST columns come from `docker stats` and do not have this.
+- **Settling.** After the installer printed its result I sampled the three containers every 8 s and called the stack settled when the last six readings (about 50 s) spanned 3 MiB or less and at least 90 s had passed. That took 94 s in run A (130.7 MiB) and 141 s in run B (129.5 MiB). Memory kept creeping up for about two minutes after start-up (mostly Postgres filling its cache), so the first samples read about 10 MiB low.
+- **Request load.** From the host through Caddy's published port, with the public address as the Host header and a signed-in session cookie, one request at a time.
+
+### 1. Idle platform (setup complete, nothing deployed)
+
+Run A: 23 samples over 240 s. Run B: 24 samples over 240 s. MiB, `docker stats` figure.
+
+| Container | Run A median | Run A highest | Run B median | Run B highest | Resident set of PID 1 (B) | cgroup peak since start (B) |
+|---|---|---|---|---|---|---|
+| server | 81.0 | 90.4 | 82.0 | 98.5 | 135.3 | 409.9 |
+| postgres | 42.9 | 46.1 | 37.1 | 41.1 | 22.1 (shared buffers counted per process) | 82.2 (includes data cache) |
+| caddy | 12.8 | 14.3 | 12.6 | 13.2 | 44.4 | 18.3 |
+| **platform, three added up** | **136.9** | **145.6** | **131.9** | **148.3** | about 220 as defined above | |
+
+Server process high-water mark (`VmHWM`) at idle: 388 MiB (both runs), which is the start-up peak.
+
+### 2. After some use: one app live and a few requests
+
+Run A. 42 requests (health, projects, apps, deployments, logs, and the app itself), all answered 200, then 20 s, then 14 samples over 150 s.
+
+| Container | Median | Highest |
+|---|---|---|
+| server | 85.2 | 86.2 |
+| postgres | 42.9 | 48.4 |
+| caddy | 13.8 | 14.1 |
+| **platform** | **142.2** | **147.3** |
+| the app (a busybox web server, for context) | 0.5 | 0.5 |
+
+After two builds more (a plain Node app and the Next.js fixture, three apps live), 7 samples over 60 s, 20 s after the last build ended:
+
+| Container | Median | Highest |
+|---|---|---|
+| server | 172.8 | 174.1 |
+| postgres | 45.0 | 45.9 |
+| caddy | 14.6 | 15.3 |
+| **platform** | **233.6** | **234.0** |
+| the three apps (context): busybox, plain Node, Next.js | 0.5, 24.5, 55.5 | 0.5, 24.5, 62.1 |
+
+The server did not give the memory back in the following few minutes (172 to 189).
+
+### 3. During a build
+
+Automatic builder (Railpack in a rootless BuildKit container), default limits: 1 CPU, memory limit 512 MiB with swap disabled, from the app's own settings. The VM shows the builder 16 CPUs, which matters for Next.js (see below). Builder figures from the builder's own cgroup, polled about every 3 s while it ran. Platform columns are median / highest over the same window. MiB.
+
+| | node-api, plain Node (512 cap) | Next.js fixture (512 cap) | Next.js fixture (1024 cap) |
+|---|---|---|---|
+| Outcome | live in 93 s | **no result in 24 min; I killed the builder** | live in 80 s |
+| Builder cgroup peak (`memory.peak`) | 513.8 | 516.0 | 1,024 |
+| Builder highest, `docker stats` figure | 445.9 | 511.3 | 791.4 |
+| Builder highest anonymous memory | 235.7 | 438.3 | 507.5 |
+| Cap hit count (`memory.events`, at the sample with the most anonymous memory) / out-of-memory kills | 28,553 / 0 | 123,106 / 0 | 166 / 0 |
+| server | 86.3 / 155.8 | 153.4 / 171.7 | 166.3 / 197.3 |
+| postgres | 44.8 / 46.1 | 44.8 / 50.8 | 44.6 / 50.4 |
+| caddy | 13.1 / 13.9 | 14.0 / 17.0 | 14.0 / 14.5 |
+| **platform (three added up)** | **144.4 / 214.0** | **212.5 / 231.6** | **226.1 / 257.0** |
+
+What happened at 512 MiB with Next.js: anonymous memory sat at 430 to 440 MiB, the build step printed "Creating an optimized production build" and nothing after, the builder ran at about 98% of its one CPU, memory pressure (PSI) was only about 4%, and the kernel never killed anything. I stopped it with `docker kill` after 23 minutes 54 seconds; the server marked the deployment failed with an unrecognised cause. There is no build time limit in the server. Two things to keep in mind: (a) Turbopack starts a thread per visible CPU and this VM shows 16, where a 2-core server shows 2, so the real behaviour on a small server may differ in either direction; (b) it is one fixture and one run. At 1024 MiB it took 80 s. The builder also takes the build context and writes the image tar to the server's disk and the server loads it. That is probably where the server's extra 90 MiB comes from (155 to 197 during the builds); I did not trace it.
+
+### 4. Does the server grow with requests? (a quick check, not a leak hunt)
+
+Run A, after the builds, one server process, 400 requests in 19 s (392 reads through Caddy and 8 sign-ins, which hash a password).
+
+| Moment | `docker stats` | Resident set of PID 1 |
+|---|---|---|
+| before (three readings, 15 s) | 172.4, 173.0, 172.6 | 215.2 |
+| after 50 / 200 / 350 / 400 requests | 176.0 / 175.2 / 189.6 / 181.9 | 215.5 / 217.6 / 221.0 / 223.9 |
+| 30 s after | 181.8 | 224.1 |
+| 120 s after | 189.1 | 224.0 |
+
+It rose by about 16 MiB (`docker stats`) or 9 MiB (resident) over 400 requests and did not come back within two minutes. That is what a Node heap does after a burst, and this check cannot tell it from a slow leak. It does say there is no sign of tens of MiB per hundred requests.
+
+### Images on disk
+
+Docker's own sizes (uncompressed, decimal MB, layers shared between images counted in each): server 469 MB, Postgres 398 MB, Caddy 88 MB, automatic builder 415 MB (built on `moby/buildkit:v0.34.2-rootless`, 384 MB, mostly the same layers). Built app images were not recorded. The platform's images are about 1.4 GB on disk before any app, builds or build cache, against the installer's 10 GB disk check.
+
+### The arithmetic for a 2 GB server
+
+A "2 GB" server reports about 1.9 GB usable; the installer's floor is 1,800 MB. I use **1,900 MiB**. The host's share is **estimated, not measured on a server**: Ubuntu 24.04 with systemd, journald, sshd, cloud-init and the provider's agent at about 150 to 250 MiB, `dockerd` about 60 to 100 MiB and `containerd` about 40 to 60 MiB (typical figures from memory, to be replaced by the droplet measurement), plus about 10 MiB per running container for its `containerd-shim` (I measured 10 to 11 MiB each in the VM). That gives **about 350 MiB (range 250 to 500)** with the three platform containers, a few apps and a builder. Inside the Docker Desktop VM I measured `dockerd` at 315 MiB and `containerd` at 113 to 125 MiB, but with 47 containers and hundreds of images, so they say little about a small server.
+
+| | MiB | Source |
+|---|---|---|
+| Usable memory | 1,900 | provider's "2 GB" as the OS reports it |
+| Host (kernel, OS, Docker, shims) | 350 (250 to 500) | estimated, not measured |
+| Platform idle (resident view) | 220 | measured here |
+| Platform after builds (resident view) | 310 | measured here |
+| **Left after the host and an idle platform** | **about 1,330** | |
+| **Left after the host and a platform that has built** | **about 1,240** | |
+| Build at the 512 default | 512 | cap |
+| Left for apps while it builds | about 730 | |
+| Build at 1,024 (what Next.js needed here) | 1,024 | cap |
+| Left for apps while it builds | **about 220** (66 with the pessimistic host and platform, 406 with the optimistic) | |
+| Three small apps as measured (busybox, plain Node, Next.js) | about 80 | measured here |
+
+Reading it plainly:
+
+- Platform and apps alone fit with a lot of room: the platform is about 7 to 16 percent of a 2 GB server.
+- A build at the 512 MiB default fits beside the platform and a handful of small apps. It does not fit beside two apps that each use their full 512 MiB default limit (1,024 > 730), though the default is a ceiling and the apps measured here use 0.5 to 55 MiB.
+- A build that needs 1 GiB (the smallest Next.js app here) fits only if everything else stays small. There is no swap on a default server, and none of the platform containers has a memory limit, so if the machine runs out the kernel kills the biggest process it can, which might be Postgres. The builder's own limit protects the host from the builder, not the platform from running apps.
+- So the 2 GB floor holds for the platform itself with a wide margin. What is uncertain is Next.js-class builds on a 2 GB server, and the number to decide on is the build limit, not the platform's idle size. The options are a lower build limit on small servers (which fails Next.js builds, as seen), a higher minimum (4 GB is already the SOW's recommendation), swap, or a build limit separate from the app's runtime limit. I have not chosen.
+
+Uncertainty, stated once: host share (estimated within a factor of two); one Next.js fixture, one run each; the VM shows 16 CPUs to the builder; Docker Desktop's kernel and memory accounting are not an Ubuntu 24.04 server's; other workers' load on the daemon; two idle runs agree within 5 MiB, the builds were run once.
+
+### What this does not tell you
+
+- It is not a measurement of a 2 GB server and says nothing about the host's own use (kernel, Docker daemon, containerd, system services, page cache, the provider's agent). Those are estimated above and must be measured on the droplet.
+- It does not include Garage, app databases or anything later than phase 1, which the SOW also puts on this server.
+- It is one machine, one Docker version, cgroup v2. A server on cgroup v1 reports usage differently (the script reads `total_rss` and `total_cache` there; I did not test it).
+- No concurrent builds and no load tests. Build memory depends on the app; the Next.js fixture is the smallest that builds.
+- The server's 410 MiB start-up peak was seen, not explained.
+
+### Things noticed, not changed
+
+- The server's start-up high-water mark (about 410 MiB cgroup, 388 MiB resident) is five times its idle use. Worth finding what allocates it (migrations, start-up pruning, or the Docker module) before a 1 GB-class server is ever considered; no change made.
+- The server keeps about 90 MiB after building (the image tar passes through it). No change made.
+- No platform container has a memory limit. A limit on Postgres and the server would keep a runaway build or app from starving them, at the price of the platform being killed instead of the host. A decision for later, not made here.
+- Postgres at `shared_buffers=64MB` touches about 14 MiB at idle; the setting costs nothing until data grows. Nothing wasteful found in `compose.yml`.
+
+### How the numbers were produced
+
+A throwaway driver (not committed) installed the stack with the installer, waited for it to settle, ran `install/measure-memory.sh` for each stage, made the requests and deployments through the HTTP API with a signed-in owner, polled the builder's cgroup while it built, and removed every container, network, volume and image tag it created (checked afterwards: none left). The measuring script is committed and its parsing is tested against a stand-in `docker` (`apps/server/test/measure-memory.test.ts`).
+
+## On a real server
+
+Not measured yet. To fill in on the first install, an 8 GB DigitalOcean droplet running Ubuntu 24.04 (task 1.44). **An 8 GB droplet says nothing about a 2 GB server by itself**: the memory of each container and of the host is what is read, and the 2 GB arithmetic is redone with the host's real figure.
+
+Run from the checkout the install used (the script is not installed by `install.sh`), as root or a docker-group user, with the prefix the install used (`nomad` by default):
+
+```sh
+# Facts about the machine
+uname -r; nproc; free -m; swapon --show; docker version --format '{{.Server.Version}}'
+docker info --format 'cgroup={{.CgroupVersion}} {{.CgroupDriver}}'
+git rev-parse --short HEAD
+
+# The host's own use, with the platform up and idle: used = total - available, and the two daemons
+free -m
+ps -eo comm,rss --sort=-rss | head -15
+ps -eo comm,rss | awk '$1=="dockerd"||$1=="containerd"||$1=="containerd-shim-runc-v2"{a[$1]+=$2;n[$1]++} END{for(k in a) printf "%s %d MiB in %d process(es)\n",k,a[k]/1024,n[k]}'
+
+# 1. Idle: after setup is complete, nothing deployed, 5 minutes after the install finished
+sh install/measure-memory.sh --name nomad --seconds 300 --interval 10 --json > idle.json
+sh install/measure-memory.sh --name nomad --seconds 60 --interval 10          # the table
+
+# 2. After use: one tiny app live and a few requests
+sh install/measure-memory.sh --name nomad --seconds 150 --interval 8 --json > after-use.json
+
+# 3. During a build: start this, then in another shell run `nd deploy e2e/fixtures/nextjs --app nx --create`
+#    (and again with `nd apps set nx --memory 1024` if the first build does not finish; stop a build that runs over 10 minutes)
+sh install/measure-memory.sh --name nomad --seconds 240 --interval 3 --json > build.json
+docker ps --filter label=dev.nomad-deploy.role=builder --format '{{.Names}}'   # the builder's name, while it runs
+docker exec <builder> sh -c 'cat /sys/fs/cgroup/memory.peak /sys/fs/cgroup/memory.max; grep -E "^(anon|file) " /sys/fs/cgroup/memory.stat; cat /sys/fs/cgroup/memory.events'
+
+# 4. Growth: the server's figure before and after a few hundred requests (any client), two minutes apart
+docker stats --no-stream nomad-server
+
+# Dropped connections: copy the proxy's dropped-connection count from the deploy test's output (task 1.43/1.44) here.
+```
+
+Fill in, one row per container as the script prints them (MiB):
+
+| Scenario | Container | Median | Highest | PID 1 resident | cgroup peak |
+|---|---|---|---|---|---|
+| Idle | server | | | | |
+| Idle | postgres | | | | |
+| Idle | caddy | | | | |
+| Idle | **platform** | | | | |
+| After use | server / postgres / caddy / **platform** / app | | | | |
+| During a build | server / postgres / caddy / **platform** / builder | | | | |
+| Growth | server before and after N requests | | | | |
+
+| Host | Value |
+|---|---|
+| Kernel, cgroup version, CPUs, swap | |
+| Total, available, used (`free -m`) before the install and after it settled | |
+| `dockerd`, `containerd`, shims (RSS, MiB) | |
+| Proxy's dropped-connection count (deploy test) | |
+| Date, commit | |
+
+Then redo the table "The arithmetic for a 2 GB server" with the host's real use and say whether the conclusion above changes.
