@@ -216,7 +216,24 @@ export function describeError(e: unknown): { report: ErrorReport; exitCode: Exit
   };
 }
 
+/** The status of a program whose output reader has gone away: 128 plus SIGPIPE, what the shell reports for `nd ... | head`. */
+export const closedPipeExitCode = 141;
+
+/**
+ * A reader that exits early (`nd --help | head -1`) makes the next write fail with EPIPE, an unhandled stream error
+ * that prints a stack trace. Nobody is listening, so end quietly. Every line the CLI prints goes through the two
+ * process streams, so this is the one place that needs to know.
+ */
+function endQuietlyWhenClosed(stream: NodeJS.WriteStream): void {
+  stream.once("error", (e: NodeJS.ErrnoException) => {
+    if (e.code !== "EPIPE") throw e;
+    process.exit(closedPipeExitCode);
+  });
+}
+
 export async function run(argv: readonly string[], deps: RunDeps = {}): Promise<number> {
+  if (!deps.stdout) endQuietlyWhenClosed(process.stdout);
+  if (!deps.stderr) endQuietlyWhenClosed(process.stderr);
   const io: Io = {
     stdout: deps.stdout ?? process.stdout,
     stderr: deps.stderr ?? process.stderr,
