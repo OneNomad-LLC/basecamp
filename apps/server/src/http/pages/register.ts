@@ -23,7 +23,8 @@ export const pageCsp =
 const securityHeaders = (reply: FastifyReply, cache: string) => reply
   .header("content-security-policy", pageCsp)
   .header("x-content-type-options", "nosniff")
-  .header("referrer-policy", "no-referrer")
+  // same-origin, not no-referrer: under no-referrer Firefox sends `Origin: null` on same-origin POSTs (Fetch standard), which csrf.ts refuses. Nothing is sent to other sites either way.
+  .header("referrer-policy", "same-origin")
   .header("cache-control", cache);
 
 export function registerPages(app: FastifyInstance, deps: Deps): void {

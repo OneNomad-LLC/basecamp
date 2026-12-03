@@ -47,7 +47,7 @@ const networkError = {
  * where `error` is the API's error model (`code`, `message`, `hint`, `detail`) or a stand-in with
  * code "network" or "unexpected". A body is sent only when given: Fastify refuses an empty JSON body.
  * The default fetch mode ("cors") matters: it is what makes the browser send a real `Origin` header
- * under `Referrer-Policy: no-referrer`, which the server's cross-site check needs.
+ * under the pages' `Referrer-Policy: same-origin`, which the server's cross-site check needs.
  */
 export async function request(fetchFn, method, path, body) {
   let res;

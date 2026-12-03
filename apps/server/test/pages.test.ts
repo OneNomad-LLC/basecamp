@@ -29,7 +29,7 @@ describe("the pages", () => {
         "frame-ancestors 'none'", "base-uri 'none'", "form-action 'self'"]) expect(csp, url).toContain(part);
       expect(csp).not.toMatch(/unsafe|\*|data:/);
       expect(res.headers["x-content-type-options"], url).toBe("nosniff");
-      expect(res.headers["referrer-policy"], url).toBe("no-referrer");
+      expect(res.headers["referrer-policy"], url).toBe("same-origin");
       expect(res.headers["cache-control"], url).toBe("no-store");
     }
   });
