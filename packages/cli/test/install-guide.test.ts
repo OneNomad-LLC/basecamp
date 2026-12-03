@@ -144,6 +144,75 @@ describe("the install guide: placeholders and secrets", () => {
   });
 });
 
+describe("the install guide: running the CLI on a fresh server", () => {
+  const nodeInDockerfile = /^FROM node:([\d.]+)-/m.exec(readFileSync(join(root, "apps/server/Dockerfile"), "utf8"))![1]!;
+
+  it("installs the Node version the server image uses, checked against a SHA-256 for each CPU", () => {
+    expect(guide).toContain(`NODE_VERSION=${nodeInDockerfile}`);
+    const hashes = [...guide.matchAll(/NODE_SHA256=([0-9a-f]+)/g)].map((m) => m[1]!);
+    expect(hashes).toHaveLength(2);
+    for (const h of hashes) expect(h).toMatch(/^[0-9a-f]{64}$/);
+    expect(guide).toContain("sha256sum -c -"); // checked before it is unpacked
+  });
+
+  it("keeps the installer's output out of /tmp, where its names would be guessable and readable by every user", () => {
+    for (const line of shLines) expect(line, line).not.toMatch(/\/tmp\/nd-/);
+    expect(guide).toContain('mkdir -p -m 700 "$RUN_DIR"');
+  });
+
+  it("pipes nothing from the network into a shell, and never points the saved login at another folder", () => {
+    for (const line of shLines) {
+      expect(line, line).not.toMatch(/curl[^|]*\|\s*(sudo\s+)?(sh|bash)\b/);
+      expect(line, line).not.toMatch(/ND_CONFIG_DIR/); // the default folder is outside every app folder; see section 6.1
+    }
+  });
+});
+
+describe("the install guide: the backup", () => {
+  it("has one command that takes all four things a usable backup needs, in a folder only root can read", () => {
+    const line = shLines.find((l) => l.includes("pg_dump"));
+    expect(line, "a backup command").toBeDefined();
+    expect(line).toContain("umask 077"); // the database dump, the env file, and the data and secrets folder:
+    expect(line).toContain("docker exec nomad-postgres pg_dump");
+    expect(line).toContain("/opt/nomad/.env");
+    expect(line).toContain("-C /var/lib/nomad .");
+    expect(guide).toMatch(/four things/);
+  });
+});
+
+describe("the install guide: security notes", () => {
+  it("states the accepted risk of apps reaching the metadata address and the host's ports", () => {
+    const notes = section("### Security notes");
+    expect(notes).toContain("169.254.169.254");
+    expect(notes).toContain("accepted risk");
+    expect(notes).toMatch(/everyone who can deploy is trusted/);
+  });
+});
+
+describe("the install guide: the firewall", () => {
+  it("never changes the server's firewall: Docker's published ports bypass ufw, so it is not the cure", () => {
+    for (const line of shLines) expect(line, line).not.toMatch(/ufw (allow|enable|reset|deny|delete)|iptables|nft /);
+    expect(guide).toMatch(/Docker publishes ports 80 and 443/);
+  });
+});
+
+describe("the install guide: the health route", () => {
+  it("checks the body, because the route answers 200 when it is degraded and curl -f cannot see that", () => {
+    const checks = shLines.filter((l) => l.includes("/v1/health"));
+    expect(checks.length).toBeGreaterThan(0);
+    for (const l of checks) expect(l, l).toMatch(/\$\(curl|\|\s*grep -q '"status":"ok"'/); // a capture, whose body the next line checks, or a pipe into the check
+    expect(shLines.some((l) => /grep -q '"status":"ok"'/.test(l) && l.includes("HEALTH"))).toBe(true);
+  });
+});
+
+describe("the install guide: tokens", () => {
+  it("never runs a command that creates a token without capturing the secret", () => {
+    const creating = shLines.filter((l) => /token create/.test(l));
+    expect(creating.length).toBeGreaterThan(0);
+    for (const l of creating) expect(l, l).toMatch(/^[A-Z_]+="\$\(.*token create.*\)"$/); // a bare run prints the secret into the agent's transcript
+  });
+});
+
 describe("the sample app", () => {
   it("has its files, and a README of at most three lines", () => {
     const pkg = JSON.parse(readFileSync(join(sampleDir, "package.json"), "utf8")) as { scripts: { start: string }; dependencies?: object };

@@ -162,9 +162,14 @@ slowDescribe("core loop: install, set up, deploy, fail safely, roll back, restar
     const logDir = process.env.ND_E2E_LOG_DIR;
     if (logDir) {
       mkdirSync(logDir, { recursive: true });
+      // The workflow uploads these files: cut out the setup link's token and every token secret first (D13), the ones this
+      // run made by value and anything shaped like one.
+      const secrets = [setupUrl.split("#token=")[1], agentToken].filter((s): s is string => !!s);
+      const scrub = (text: string) =>
+        secrets.reduce((t, s) => t.split(s).join("<cut>"), text).replace(/ndt_[A-Za-z0-9_-]{8,}/g, "ndt_<cut>").replace(/token=[A-Za-z0-9_-]{16,}/g, "token=<cut>");
       for (const n of [names.server, names.postgres, names.caddy]) {
         const l = docker(["logs", n]);
-        writeFileSync(join(logDir, `${n}.log`), `${l.stdout}\n${l.stderr}`);
+        writeFileSync(join(logDir, `${n}.log`), scrub(`${l.stdout}\n${l.stderr}`));
       }
     }
     // Only what this run made: its app's containers, images (by label) and cache volume, then the stack by its random prefix.

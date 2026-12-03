@@ -40,16 +40,17 @@ const postgres = `${id}-postgres`;
 const caddy = `${id}-caddy`;
 const apps = `${id}-apps`;
 const client = `${id}-client`; // stands in for an app container: on the apps network and nothing else
+const clash = `${id}-clash`; // a network that takes the range the first install attempt asks for
 const tmp = mkdtempSync(join(tmpdir(), "nd-e2e-"));
 
 const docker = (args: string[], input?: string) => spawnSync("docker", args, { encoding: "utf8", input });
 
-function install(extra: string[]) {
+function install(extra: string[], net = adminNet, build = true) {
   const r = docker([
     "run", "--rm", "-v", "/var/run/docker.sock:/var/run/docker.sock", "-v", `${root}:/src:ro`, "-v", `${hostDir}:${hostDir}`,
     "-e", `ND_INSTALL_NAME=${id}`, "-e", `ND_INSTALL_DIR=${hostDir}/opt`, "-e", `ND_INSTALL_HTTP_PORT=${httpPort}`,
-    "-e", `ND_INSTALL_HTTPS_PORT=${Number(httpPort) + 1}`, "-e", `ND_INSTALL_ADMIN_NET=${adminNet}`,
-    testImage, "sh", "/src/install/install.sh", "--json", "--build-from", "/src", "--data-dir", `${hostDir}/data`, ...extra,
+    "-e", `ND_INSTALL_HTTPS_PORT=${Number(httpPort) + 1}`, "-e", `ND_INSTALL_ADMIN_NET=${net}`,
+    testImage, "sh", "/src/install/install.sh", "--json", ...(build ? ["--build-from", "/src"] : []), "--data-dir", `${hostDir}/data`, ...extra,
   ]);
   return { code: r.status, err: r.stderr, json: JSON.parse(r.stdout.trim().split("\n").at(-1) ?? "{}") as Record<string, unknown> };
 }
@@ -173,6 +174,7 @@ slowDescribe("install.sh, a real install", () => {
   let clientIp = "";
   let appId = "";
   let firstDeployment = "";
+  let upgradeImage = "";
   const appHost = `web-demo.${publicHost.replaceAll(".", "-")}.sslip.io`;
 
   beforeAll(() => {
@@ -190,24 +192,36 @@ slowDescribe("install.sh, a real install", () => {
       if (containers.length) docker(["rm", "-f", ...containers]);
     }
     docker(["rm", "-f", client, server, postgres, caddy]);
+    if (upgradeImage) docker(["rmi", "--no-prune", upgradeImage]);
     if (appId) {
       const images = docker(["images", "-q", ...owned]).stdout.split(/\s+/).filter(Boolean);
       // --no-prune: a plain rmi also deletes untagged parent layers, which a build elsewhere on this daemon may be using (task 1.46).
       if (images.length) docker(["rmi", "--no-prune", "-f", ...images]);
       docker(["volume", "rm", `nomad-buildcache-${appId}`]);
     }
-    for (const n of [apps, `${id}_db`, `${id}_edge`, `${id}_admin`]) docker(["network", "rm", n]);
+    for (const n of [apps, `${id}_db`, `${id}_edge`, `${id}_admin`, clash]) docker(["network", "rm", n]);
     for (const v of [`${id}_pgdata`, `${id}_caddy_data`, `${id}_caddy_config`]) docker(["volume", "rm", v]);
     docker(["run", "--rm", "-v", "/tmp:/t", "alpine", "rm", "-rf", `/t/${id}`]);
     rmSync(tmp, { recursive: true, force: true });
   }, 120_000);
 
   it("installs, answers, hands out a setup link, and a second run changes nothing", () => {
+    // D5: the way out of a clashing admin range (exit 22) is to run again with another range. Occupy a range, install
+    // into it, then retry with the free one: that retry used to be refused as "conflicts with the existing install".
+    const clashNet = `10.199.${Math.floor(Math.random() * 250)}`;
+    expect(docker(["network", "create", "--subnet", `${clashNet}.0/24`, clash]).status).toBe(0);
+    const clashed = install(["--public-url", origin], clashNet);
+    expect(clashed.code, clashed.err.slice(-1500)).toBe(22);
+    expect(clashed.json).toMatchObject({ ok: false, error: { code: "start" } });
+    docker(["network", "rm", clash]);
+
     const first = install(["--public-url", origin]);
-    expect(first.code).toBe(0);
+    expect(first.code, first.err.slice(-1500)).toBe(0);
+    expect(first.err).toContain("never started the server");
     expect(first.json).toMatchObject({ ok: true, publicUrl: origin, setupComplete: false, dataDir: `${hostDir}/data` });
     expect(first.json.setupUrl).toMatch(/^http:\/\/203\.0\.113\.9\/setup#token=/);
-    expect(first.json.changed).toEqual(["postgres", "server", "caddy"]);
+    // Postgres is already there: the attempt that hit the clash started it before it failed on the admin network.
+    expect(first.json.changed).toEqual(["server", "caddy"]);
 
     // The server answers through Caddy, by host name, and Postgres is not published.
     const viaCaddyHealth = docker(["exec", caddy, "wget", "-qO-", `--header=Host: ${publicHost}`, "http://127.0.0.1/v1/health"]);
@@ -229,6 +243,13 @@ slowDescribe("install.sh, a real install", () => {
     expect(second.json).toMatchObject({ ok: true, publicUrl: origin, changed: [] });
     expect(second.json.setupUrl).not.toBe(first.json.setupUrl);
     setupUrl = second.json.setupUrl as string;
+
+    // D4: no lock is left behind, and D5: the install is marked as started.
+    const left = docker(["run", "--rm", "-v", "/tmp:/t", "alpine", "sh", "-c", `test -e /t/${id}/opt.lock && echo lock-left || echo lock-gone; test -e /t/${id}/opt/.started && echo started`]).stdout;
+    expect(left).toBe("lock-gone\nstarted\n");
+    // D15: the data folder, the uploads and logs folder and the key's folder are private to root.
+    const modes = docker(["run", "--rm", "-v", "/tmp:/t", "alpine", "stat", "-c", "%a %n", `/t/${id}/data`, `/t/${id}/data/data`, `/t/${id}/data/secrets`, `/t/${id}/opt/.env`]).stdout.trim().split("\n");
+    expect(modes.map((m) => m.split(" ")[0])).toEqual(["700", "700", "700", "600"]);
   }, 900_000);
 
   it("believes forwarded addresses from Caddy only, and an app container reaches the server's API but not Postgres or Caddy's admin API", () => {
@@ -325,6 +346,46 @@ console.log(r.status);`)).toBe("200");
     // And the owner can still sign in through the public address.
     expect(post("/v1/auth/sign-in", { email: "owner@example.test", password: "correct horse battery staple" }).status).toBe(200);
   }, 300_000);
+
+  it("saves the database before replacing the server with a different image, and keeps the newest five dumps (D12)", () => {
+    // The cheapest honest trigger: another image id for the saved image name, as a rebuild from a newer checkout or a pull gives.
+    const upgraded = `${id}-upgrade:1`;
+    upgradeImage = upgraded;
+    expect(docker(["build", "-q", "-t", upgraded, "-"], "FROM nomad-server:local\nLABEL nd.test=upgrade\n").status).toBe(0);
+    const onVm = (script: string) => docker(["run", "--rm", "-v", "/tmp:/t", "alpine", "sh", "-c", script]).stdout;
+    onVm(`mkdir -p /t/${id}/data/backups; for d in 1 2 3 4 5 6; do echo old > /t/${id}/data/backups/nomad-2020010$d-000000.dump; done; sed -i "s#^ND_IMAGE=.*#ND_IMAGE=${upgraded}#" /t/${id}/opt/.env`);
+
+    const r = install([], adminNet, false); // no --build-from: it reuses the image named in the env file
+    expect(r.code, r.err.slice(-1500)).toBe(0);
+    expect(r.json).toMatchObject({ ok: true, changed: ["server"] });
+    expect(r.err).toContain("Updating the server: nomad-server:local");
+    expect(r.err).toContain(`-> ${upgraded}`);
+
+    // Mode 700 folder, five dumps: the two oldest of the seven are gone, and the newest is the real one, mode 600.
+    const listing = onVm(`stat -c '%a' /t/${id}/data/backups; stat -c '%a %n' /t/${id}/data/backups/* | sed 's#/t/${id}/data/backups/##'`).trim().split("\n");
+    expect(listing[0]).toBe("700");
+    const files = listing.slice(1);
+    expect(files).toHaveLength(5);
+    expect(files.at(-1)).toMatch(/^600 nomad-/); // the one the installer wrote (the old ones were made by this test)
+    expect(files.some((f) => f.includes("nomad-20200101") || f.includes("nomad-20200102"))).toBe(false);
+    const newest = files.at(-1)!.split(" ")[1]!;
+    expect(newest).not.toContain("nomad-2020");
+    const toc = docker(["run", "--rm", "-v", "/tmp:/t", "postgres:17.6-alpine", "pg_restore", "--list", `/t/${id}/data/backups/${newest}`]).stdout;
+    expect(toc).toContain("TABLE public deployment");
+    expect(docker(["inspect", "-f", "{{.Config.Image}}", server]).stdout.trim()).toBe(upgraded);
+    // And a run with nothing to change dumps nothing.
+    expect(install([], adminNet, false).json).toMatchObject({ ok: true, changed: [] });
+    expect(onVm(`ls /t/${id}/data/backups | wc -l`).trim()).toBe("5");
+  }, 600_000);
+
+  it("reports the server container unhealthy when its database is down, and healthy again when it is back (D8)", async () => {
+    const healthOf = () => docker(["inspect", "-f", "{{.State.Health.Status}}", server]).stdout.trim();
+    expect(docker(["stop", postgres]).status).toBe(0);
+    // The route still answers 200 ("degraded"); only a check of the body can tell, 3 failed checks 10 s apart.
+    await until("the server container to be unhealthy", 120, () => healthOf() === "unhealthy");
+    expect(docker(["start", postgres]).status).toBe(0);
+    await until("the server container to be healthy again", 180, () => healthOf() === "healthy");
+  }, 400_000);
 });
 
 /** Where Caddy sends the public address, read from Caddy's admin API from inside the server container (the only place that can). */

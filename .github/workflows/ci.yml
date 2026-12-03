@@ -8,12 +8,19 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request replaces its running check; runs on main always finish.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   check:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -23,6 +30,8 @@ jobs:
       - run: pnpm lint
       - run: pnpm typecheck
       # The full set: ND_SLOW_TESTS turns on the automatic-builder builds and the real install (see apps/server/test/slow.ts).
-      - run: pnpm test
+      # Not the end-to-end test: e2e.yml runs it on its own, on the host as on a real server. Run here too it would install a
+      # second stack beside the real install test and the two would share one runner for 45 minutes.
+      - run: pnpm test --exclude 'e2e/**'
         env:
           ND_SLOW_TESTS: "1"

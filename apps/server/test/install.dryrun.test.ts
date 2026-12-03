@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { dirname, resolve } from "node:path";
+import { readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
 
@@ -112,7 +113,7 @@ describe("install.sh --dry-run", () => {
     expect(run("ubuntu:24.04", ["--nope"]).code).toBe(2);
     const help = run("ubuntu:24.04", ["--help"]);
     expect(help.code).toBe(0);
-    for (const code of [0, 1, 2, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]) expect(help.out).toMatch(new RegExp(`^\\s+${code}  `, "m"));
+    for (const code of [0, 1, 2, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30]) expect(help.out).toMatch(new RegExp(`^\\s+${code}  `, "m"));
     for (const flag of ["--dry-run", "--json", "--public-url", "--image", "--build-from", "--data-dir"]) expect(help.out).toContain(flag);
   });
 
@@ -215,8 +216,16 @@ describe("install.sh --public-url", () => {
 describe("install.sh, settings it saves in the env file", () => {
   // A previous install, as the script wrote it: only the env file is needed for a dry run.
   const saved = "ND_NAME=nomad\\nND_IMAGE=example/x:1\\nND_POSTGRES_PASSWORD=pw\\nND_PUBLIC_BASE_URL=http://203.0.113.7\\nND_DATA_DIR=/var/lib/nomad\\nND_HTTP_PORT=8080\\nND_HTTPS_PORT=8443\\nND_ADMIN_NET=10.9.9\\n";
-  const rerun = (env: Record<string, string> = {}) =>
-    run("ubuntu:24.04", [], { env, shell: `mkdir -p /opt/nomad && printf '${saved}' > /opt/nomad/.env && sh /install/install.sh --dry-run --json` });
+  // `started`: the earlier run got as far as the server answering (the installer leaves .started then). Before that, its settings may still be changed.
+  const rerun = (env: Record<string, string> = {}, started = true) =>
+    run("ubuntu:24.04", [], { env, shell: `mkdir -p /opt/nomad && printf '${saved}' > /opt/nomad/.env${started ? " && touch /opt/nomad/.started" : ""} && sh /install/install.sh --dry-run --json` });
+
+  it("lets a retry change the range when the earlier run never started the server (D5)", () => {
+    const r = rerun({ ND_INSTALL_ADMIN_NET: "10.8.8" }, false);
+    expect(r.code).toBe(0);
+    expect((r.json.plan as string[]).join("\n")).toContain("the private admin network 10.8.8.0/29");
+    expect(r.err).toContain("never started the server, so 10.8.8 replaces it");
+  });
 
   it("keeps the saved range, ports and name when nothing is given", () => {
     const r = rerun();
@@ -248,4 +257,195 @@ describe("install.sh, settings it saves in the env file", () => {
       expect(hint).toContain("down");
     });
   }
+});
+
+/** The compose file as Docker reads it, with the values the installer's env file would give. */
+function composeConfig(): { services: Record<string, Record<string, unknown>> } {
+  const env = { ...process.env, ND_NAME: "nomad", ND_IMAGE: "example/x:1", ND_POSTGRES_PASSWORD: "pw", ND_PUBLIC_BASE_URL: "http://203.0.113.7", ND_DATA_DIR: "/var/lib/nomad", ND_ADMIN_NET: "10.255.77" };
+  const r = spawnSync("docker", ["compose", "-f", join(installDir, "compose.yml"), "config", "--format", "json"], { encoding: "utf8", env });
+  if (r.status !== 0) throw new Error(`docker compose config failed: ${r.stderr}`);
+  return JSON.parse(r.stdout) as { services: Record<string, Record<string, unknown>> };
+}
+
+describe("install/compose.yml", () => {
+  it("rotates the log of all three platform containers (D7)", () => {
+    const { services } = composeConfig();
+    for (const name of ["postgres", "server", "caddy"]) {
+      expect(services[name]!.logging, name).toEqual({ driver: "json-file", options: { "max-size": "10m", "max-file": "3" } });
+    }
+  });
+});
+
+describe("install.sh, pulling the platform images (D14)", () => {
+  // A stand-in docker that passes every check, lists the compose file's images, has none of them, and cannot pull postgres.
+  const fake = `mkdir -p /fake /tmp/t && cat > /fake/docker <<'EOF'
+#!/bin/sh
+case "$1" in
+  version) echo 29.0.0 ;;
+  compose) case "$*" in *"config --images"*) printf 'postgres:17.6-alpine\\ncaddy:2.11.2-alpine\\nexample/x:1\\n' ;; esac ;;
+  pull) case "$2" in postgres*) echo "Error response from daemon: unauthorized" >&2; exit 1 ;; esac ;;
+  volume|image|inspect) exit 1 ;;
+  network) [ "$2" != inspect ] || exit 1 ;;
+esac
+exit 0
+EOF
+chmod +x /fake/docker && export PATH=/fake:$PATH`;
+
+  it("reports a registry failure as such, with its own exit code, and never as a container problem", () => {
+    const r = run("ubuntu:24.04", [], { env: { ND_INSTALL_DIR: "/tmp/t/opt" }, shell: `${fake}\nsh /install/install.sh --json --image example/x:1 --public-url http://203.0.113.7 --data-dir /tmp/t/data` });
+    expect(r.code).toBe(30);
+    expect(r.json).toMatchObject({ ok: false, error: { code: "platform_pull" } });
+    expect((r.json.error as { message: string }).message).toContain("postgres:17.6-alpine");
+    expect(r.err).not.toContain("Could not start Postgres");
+  });
+
+  it("checks the database over TCP, not the socket", () => {
+    const { services } = composeConfig();
+    expect((services.postgres!.healthcheck as { test: string[] }).test.join(" ")).toContain("pg_isready -h 127.0.0.1");
+  });
+});
+
+describe("install.sh, updates (D12)", () => {
+  // A stand-in docker whose Postgres container runs the given image.
+  const withPostgres = (image: string) =>
+    `mkdir /fake && printf '#!/bin/sh\\ncase "$1" in version) echo 29.0.0;; inspect) case "$*" in *Config.Image*) echo ${image};; *) exit 1;; esac;; volume|network|image) exit 1;; *) exit 0;; esac\\n' > /fake/docker && chmod +x /fake/docker && PATH=/fake:$PATH`;
+
+  it("refuses a change of Postgres's major version, with what to do, and changes nothing", () => {
+    const r = run("ubuntu:24.04", [], { shell: `${withPostgres("postgres:16.3-alpine")} sh /install/install.sh --dry-run ${common.join(" ")}` });
+    expect(r.code).toBe(28);
+    expect(r.json).toMatchObject({ ok: false, error: { code: "postgres_major" } });
+    const { message, hint } = r.json.error as { message: string; hint: string };
+    expect(message).toContain("from version 16 to 17");
+    expect(hint).toContain("pg_dump");
+    expect(hint).toContain("Nothing was changed");
+  });
+
+  it("lets a minor change through", () => {
+    const r = run("ubuntu:24.04", [], { shell: `${withPostgres("postgres:17.2-alpine")} sh /install/install.sh --dry-run ${common.join(" ")}` });
+    expect(r.code).toBe(0);
+    expect(r.err).toContain("Postgres stays on version 17");
+  });
+});
+
+describe("install.sh, a Docker that cannot work (D6)", () => {
+  // A stand-in docker that answers the version and compose checks; `compose` is what `docker compose version` calls.
+  const fakeDocker = (dir: string, composeWorks: boolean) =>
+    `mkdir -p ${dir} && printf '#!/bin/sh\\ncase "$1" in version) echo 29.0.0;; compose) exit ${composeWorks ? 0 : 1};; volume|network|image) exit 1;; *) exit 0;; esac\\n' > ${dir}/docker && chmod +x ${dir}/docker`;
+
+  it("refuses Docker from snap with its own code and a way out", () => {
+    const r = run("ubuntu:24.04", [], { shell: `${fakeDocker("/snap/bin", true)} && PATH=/snap/bin:$PATH sh /install/install.sh --dry-run ${common.join(" ")}` });
+    expect(r.code).toBe(27);
+    expect(r.json).toMatchObject({ ok: false, error: { code: "docker_snap" } });
+    expect((r.json.error as { hint: string }).hint).toContain("snap remove docker");
+  });
+
+  it("names the package that exists when the compose plugin is missing", () => {
+    const r = run("ubuntu:24.04", [], { shell: `${fakeDocker("/fake", false)} && PATH=/fake:$PATH sh /install/install.sh --dry-run ${common.join(" ")}` });
+    expect(r.code).toBe(17);
+    expect(r.json).toMatchObject({ error: { code: "compose_missing" } });
+    const hint = (r.json.error as { hint: string }).hint;
+    expect(hint).toContain("docker-compose-plugin");
+    expect(hint).toContain("Docker's own repository");
+  });
+});
+
+describe("install.sh, one run at a time (D4)", () => {
+  const real = ["--json", "--image", "example/x:1", "--public-url", "http://203.0.113.7"];
+  const env = { ND_INSTALL_DIR: "/tmp/t/opt" };
+  const lock = "/tmp/t/opt.lock";
+
+  it("a second real run while one is going exits 26 and leaves the first one's lock alone", () => {
+    const r = run("ubuntu:24.04", [], { env, shell: `mkdir -p ${lock} && echo 1 > ${lock}/pid && sh /install/install.sh ${real.join(" ")}; echo "after:$(cat ${lock}/pid)" >&2` });
+    expect(r.code).toBe(0); // the shell's own status: the echo
+    expect(r.json).toMatchObject({ ok: false, error: { code: "install_running" } });
+    expect(r.err).toContain("Another run of this installer is already going (process 1)");
+    expect(r.err).toContain("after:1");
+  });
+
+  it("exits 26 on the installer's own status", () => {
+    const r = run("ubuntu:24.04", [], { env, shell: `mkdir -p ${lock} && echo 1 > ${lock}/pid && exec sh /install/install.sh ${real.join(" ")}` });
+    expect(r.code).toBe(26);
+  });
+
+  it("a dry run does not take the lock, reports anyway, and says that a real run is going", () => {
+    const r = run("ubuntu:24.04", [], { env, shell: `mkdir -p ${lock} && echo 1 > ${lock}/pid && sh /install/install.sh --dry-run ${real.join(" ")}; test -d ${lock} && echo lock-left >&2` });
+    expect(r.json).toMatchObject({ ok: true, dryRun: true });
+    expect(r.err).toContain("another run of this installer is going (process 1)");
+    expect(r.err).toContain("lock-left");
+  });
+
+  it("replaces a stale lock, and releases its own on a failing exit", () => {
+    const r = run("ubuntu:24.04", [], { env: { ...env, ND_INSTALL_ARCH: "armv7l" }, shell: `mkdir -p ${lock} && echo 999999 > ${lock}/pid && sh /install/install.sh ${real.join(" ")}; test -e ${lock} && echo lock-left >&2 || echo lock-gone >&2` });
+    expect(r.json).toMatchObject({ ok: false, error: { code: "unsupported_arch" } });
+    expect(r.err).toContain("lock-gone");
+  });
+
+  it("releases the lock when it is stopped from outside", () => {
+    // Held up in the apt wait of a server that has apt but no network: a TERM must still clean up.
+    const r = run("ubuntu:24.04", [], { env, shell: `sh /install/install.sh ${real.join(" ")} >/dev/null 2>&1 & p=$!; sleep 3; test -d ${lock} && echo lock-held >&2; kill -TERM $p; wait $p; echo "status:$?" >&2; test -e ${lock} && echo lock-left >&2 || echo lock-gone >&2` });
+    expect(r.err).toContain("lock-held");
+    expect(r.err).toContain("status:1"); // "unexpected failure", the documented 1
+    expect(r.err).toContain("lock-gone");
+  });
+
+  it("says why, in JSON too, when something fails that no check expected", () => {
+    // A fake docker that passes every check, and a data directory that cannot be made: `mkdir` fails under set -e.
+    const fake = `mkdir /fake && printf '#!/bin/sh\\ncase "$1" in version) echo 29.0.0;; volume|network|image) exit 1;; *) exit 0;; esac\\n' > /fake/docker && chmod +x /fake/docker && PATH=/fake:$PATH`;
+    const r = run("ubuntu:24.04", [], { env, shell: `${fake} sh /install/install.sh ${real.join(" ")} --data-dir /etc/hostname/x; echo "status:$?" >&2; test -e ${lock} && echo lock-left >&2 || echo lock-gone >&2` });
+    expect(r.json).toMatchObject({ ok: false, error: { code: "unexpected" } });
+    expect(r.err).toContain("status:1");
+    expect(r.err).toContain("lock-gone");
+  });
+});
+
+describe("install.sh, values that go into the env file", () => {
+  it("refuses a data directory or an image name that the env file could not hold, with exit 2", () => {
+    const dir = run("ubuntu:24.04", ["--dry-run", "--json", "--image", "example/x:1", "--public-url", "http://203.0.113.7", "--data-dir", "'/srv/my data'"]);
+    expect(dir.code).toBe(2);
+    expect(dir.json).toMatchObject({ ok: false, error: { code: "usage" } });
+    expect(dir.err).toContain("has a space");
+    const image = run("ubuntu:24.04", ["--dry-run", "--json", "--image", "'ex ample:1'", "--public-url", "http://203.0.113.7"]);
+    expect(image.code).toBe(2);
+    expect((image.json.error as { message: string }).message).toContain("image name");
+  });
+});
+
+describe("the server image's build files", () => {
+  const repo = resolve(installDir, "..");
+  const patterns = (file: string) => readFileSync(join(repo, file), "utf8").split("\n").filter((l) => l.trim() && !l.startsWith("#"));
+
+  it("has the same ignore patterns for BuildKit (per-Dockerfile file) and for the classic builder (root file)", () => {
+    expect(patterns(".dockerignore")).toEqual(patterns("apps/server/Dockerfile.dockerignore"));
+  });
+
+  it("pins the base image by digest as well as by tag, and leaves no package store or npm cache in a layer", () => {
+    const dockerfile = readFileSync(join(repo, "apps/server/Dockerfile"), "utf8");
+    expect(dockerfile).toMatch(/^FROM node:[\d.]+-bookworm-slim@sha256:[0-9a-f]{64}$/m);
+    expect(dockerfile).toContain("npm cache clean --force");
+    expect(dockerfile).toContain("rm -rf /tmp/pnpm-store");
+  });
+
+  it("gives Postgres time to shut down", () => {
+    expect(composeConfig().services.postgres!.stop_grace_period).toBe("1m0s");
+  });
+});
+
+describe("install.sh, rules for the real server that a container cannot show", () => {
+  const source = readFileSync(join(installDir, "install.sh"), "utf8");
+
+  it("runs every apt command through the helpers that wait for apt's locks", () => {
+    // `apt-get install` waits for the dpkg lock only when told to, and `apt-get update` needs its own retry (checked in an ubuntu:24.04 container).
+    expect(source).toMatch(/apt-get -o "DPkg::Lock::Timeout=\$APT_WAIT_SECONDS"/);
+    expect(source.split("\n").filter((l) => /^\s*apt-get\s/.test(l))).toEqual([]);
+  });
+
+  it("gives every download a connect time-out, a total time-out and retries", () => {
+    const curls = source.split("\n").filter((l) => /^\s*(?:[a-z_]+ &&\s*)?curl /.test(l));
+    expect(curls.length).toBeGreaterThan(0);
+    for (const l of curls) {
+      expect(l).toContain("--connect-timeout");
+      expect(l).toContain("--max-time");
+      expect(l).toContain("--retry");
+    }
+  });
 });

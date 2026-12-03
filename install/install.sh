@@ -22,6 +22,7 @@ MIN_DISK_MB=10240      # free space where Docker keeps its images
 MIN_DATA_DISK_MB=1024  # free space where the data directory goes
 MIN_DOCKER_MAJOR=24
 READY_WAIT_SECONDS=180
+KEEP_DUMPS=5           # database dumps kept in <data dir>/backups, newest first
 
 # Deployment-time names and paths. The ND_INSTALL_* variables exist so the script can be tested; an
 # operator does not need them.
@@ -51,12 +52,20 @@ EX_START=22
 EX_NOT_READY=23
 EX_BUILDER=24
 EX_ADMIN=25
+EX_BUSY=26
+EX_DOCKER_SNAP=27
+EX_PG_MAJOR=28
+EX_BACKUP=29
+EX_PULL=30
 
 # ----------------------------------------------------------------------------------------------------------
 # Output
 # ----------------------------------------------------------------------------------------------------------
 DRY_RUN=0
 JSON=0
+REPORTED=0        # set once the run has said why it stopped (the JSON error and the message); on_exit says it if nothing did
+LOCK_DIR=""
+LOCK_HELD=0
 FAILS=""          # dry run only: failures found so far, one per line: name|exit|message|hint
 PLAN=""           # what would be done, one step per line
 
@@ -119,12 +128,21 @@ Exit codes:
   23  the server did not become healthy in time
   24  the automatic builder image could not be prepared
   25  could not install nd-admin or get the setup link
+  26  another run of this installer is already going (wait for it; only one runs at a time)
+  27  Docker on this server comes from snap, which cannot work (remove it; the installer then installs Docker itself)
+  28  this update would change Postgres to another major version, which cannot read the existing data (nothing was changed)
+  29  the database could not be saved before the server was replaced (nothing was changed)
+  30  the Postgres or Caddy image could not be pulled (a registry or network problem, not a container problem)
 
 What it does, in order: checks the machine; installs Docker from Docker's official apt repository if it is
 missing; creates the private networks and volumes; writes /opt/nomad/.env (readable by root only) and
 compose.yml; starts Postgres, the server and Caddy; waits for the server's health route; prepares the
 automatic builder image; installs nd-admin into /usr/local/bin; prints the setup link. The only network
-traffic is Docker's apt repository, image pulls, and the builder image. Nothing is reported anywhere.
+traffic is Docker's apt repository, image pulls, and the builder image. Nothing is reported anywhere. (App
+addresses resolve through the public sslip.io DNS service: a lookup of a name, nothing about this server is sent.)
+
+The server expects Docker to itself: when it starts it removes unused image layers on this Docker, which would
+also touch layers other software sharing this Docker keeps. Do not install it on a shared Docker.
 
 Running it again keeps the database password and the encryption key, never recreates a volume, restarts only
 what changed, and prints a new setup link only if setup is not complete.
@@ -137,6 +155,7 @@ EOF
 # Stop with an error. In a dry run a failed check is recorded and the run goes on, so one dry run
 # shows everything wrong with the server.
 fail_now() { # name exit message hint
+  REPORTED=1
   if [ "$JSON" = 1 ]; then
     printf '{"ok":false,"error":{"code":"%s","message":"%s","hint":"%s"}}\n' \
       "$(json_str "$1")" "$(json_str "$3")" "$(json_str "$4")"
@@ -158,9 +177,63 @@ check_fail() { # name exit message hint
 ok() { say "ok    $*"; }
 
 # ----------------------------------------------------------------------------------------------------------
+# One run at a time, and what is said when a run stops without saying why
+# ----------------------------------------------------------------------------------------------------------
+# A real run takes a lock: a directory beside the install directory holding the process number (mkdir is atomic in
+# POSIX sh; flock is not POSIX). A lock whose process is gone is stale and is replaced. A dry run takes no lock: it
+# changes nothing, so it cannot collide with a real run, and it must be able to report while one is going; it says so
+# when it sees one. The lock is released by on_exit on every way out, signals included.
+lock_holder() { # prints the process number in the lock, when it is alive
+  h="$(cat "$LOCK_DIR/pid" 2>/dev/null || true)"
+  if [ -n "$h" ] && kill -0 "$h" 2>/dev/null; then printf '%s' "$h"; fi
+}
+take_lock() {
+  LOCK_DIR="${INSTALL_DIR}.lock"
+  mkdir -p "$(dirname "$LOCK_DIR")" 2>/dev/null || true
+  waited=0
+  while ! mkdir "$LOCK_DIR" 2>/dev/null; do
+    h="$(lock_holder)"
+    if [ -n "$h" ]; then
+      fail_now install_running $EX_BUSY "Another run of this installer is already going (process $h)." \
+        "Wait for it to finish (its output file shows how far it is), then run this again if you still need to. If you know nothing is running, remove the folder $LOCK_DIR and run this again."
+    fi
+    # No live holder: either its owner died (stale), or it has just made the folder and not written its number yet.
+    if [ -z "$(cat "$LOCK_DIR/pid" 2>/dev/null || true)" ] && [ "$waited" -lt 3 ]; then waited=$((waited + 1)); sleep 1; continue; fi
+    rm -rf "$LOCK_DIR"
+  done
+  printf '%s\n' "$$" > "$LOCK_DIR/pid"
+  LOCK_HELD=1
+}
+note_running_install() { # dry run: say so when a real run is going
+  LOCK_DIR="${INSTALL_DIR}.lock"
+  h="$(lock_holder)"
+  if [ -n "$h" ]; then warn "another run of this installer is going (process $h). This dry run may report a half-finished state."; fi
+  LOCK_DIR=""
+}
+on_exit() {
+  rc=$?
+  trap - EXIT
+  if [ "$LOCK_HELD" = 1 ]; then rm -rf "$LOCK_DIR"; LOCK_HELD=0; fi
+  if [ "$rc" -ne 0 ] && [ "$REPORTED" = 0 ]; then
+    # Something failed that no check expected (a command under set -e), or the run was interrupted.
+    if [ "$JSON" = 1 ]; then
+      printf '{"ok":false,"error":{"code":"unexpected","message":"The installer stopped unexpectedly (status %s).","hint":"Read the messages above it on stderr, fix the cause, and run it again: it is safe to repeat."}}\n' "$rc"
+    fi
+    say "error: the installer stopped unexpectedly (status $rc)."
+    say "  Read the messages above it, fix the cause, and run it again: it is safe to repeat. Nothing it had finished is undone, and it keeps the database password and the key."
+    exit 1
+  fi
+  if [ "$rc" -ne 0 ] && [ "$DRY_RUN" = 0 ] && [ -f "${ENV_FILE:-/nonexistent}" ]; then
+    say "The install stopped part way. Run it again with the same flags: it keeps what was made and does the rest."
+  fi
+}
+
+# ----------------------------------------------------------------------------------------------------------
 # Small helpers
 # ----------------------------------------------------------------------------------------------------------
 have() { command -v "$1" >/dev/null 2>&1; }
+# A value that goes into the env file: docker compose reads it back, and a space, a quote, a backslash or a $ would change it.
+plain_value() { case "$1" in *[[:space:]]*|*\"*|*\'*|*\\*|*\$*) return 1 ;; esac; }
 run() { "$@" </dev/null >&2; }   # a child command: stdout to stderr, never reads stdin
 
 env_get() { # key  (from the existing env file)
@@ -170,11 +243,18 @@ env_get() { # key  (from the existing env file)
 # A setting that tests override through ND_INSTALL_* and that is saved in the env file. Nothing given: the saved value
 # wins, then the default, so a re-run does not quietly put the default back. A different value given for an existing
 # install is refused: applying it would recreate containers on another range, port or name while the old ones run.
+# "Installed" means the server has started at least once (the marker is written when it first answers) or its container
+# exists. A run that stopped before that, for example on a range that clashes with another Docker network, saved its
+# settings but never ran anything on them, so a retry may change them: that is the documented way out of exit 22.
+install_started() { [ -f "$INSTALL_DIR/.started" ] || { have docker && docker inspect "$(env_get ND_NAME)-server" </dev/null >/dev/null 2>&1; }; }
 settle() { # label variable given default env-key  (sets SETTLED)
   saved="$(env_get "$5")"
   if [ -n "$3" ] && [ -n "$saved" ] && [ "$3" != "$saved" ]; then
-    fail_now usage $EX_USAGE "This server is already installed with $1 $saved, not $3." \
-      "Run it without setting $2. To change it: stop the containers (docker compose -p $(env_get ND_NAME) --env-file $ENV_FILE down; the data volumes are kept), edit $5 in $ENV_FILE, and run this again."
+    if install_started; then
+      fail_now usage $EX_USAGE "This server is already installed with $1 $saved, not $3." \
+        "Run it without setting $2. To change it: stop the containers (docker compose -p $(env_get ND_NAME) --env-file $ENV_FILE down; the data volumes are kept), edit $5 in $ENV_FILE, and run this again."
+    fi
+    say "note: an earlier run saved $1 $saved but never started the server, so $3 replaces it."
   fi
   SETTLED="${3:-${saved:-$4}}"
 }
@@ -301,6 +381,12 @@ check_ports() {
 }
 
 DOCKER_PRESENT=0
+docker_is_snap() {
+  p="$(command -v docker)"
+  case "$p" in /snap/*|/var/lib/snapd/*) return 0 ;; esac
+  case "$(readlink -f "$p" 2>/dev/null || true)" in /snap/*|/usr/bin/snap|/var/lib/snapd/*) return 0 ;; esac
+  have snap && snap list docker </dev/null >/dev/null 2>&1
+}
 check_docker() {
   if ! have docker; then
     if [ "$DRY_RUN" = 1 ]; then
@@ -312,6 +398,11 @@ check_docker() {
     return
   fi
   DOCKER_PRESENT=1
+  if docker_is_snap; then
+    check_fail docker_snap $EX_DOCKER_SNAP "Docker on this server comes from snap." \
+      "Snap's Docker cannot read /opt or bind /var/lib (its confinement), so the install would start and then fail in confusing ways. Ask the person; if no containers on this server matter, remove it (snap remove docker) and run this again: the installer then installs Docker from Docker's own apt repository."
+    return
+  fi
   if ! docker info </dev/null >/dev/null 2>&1; then
     if [ "$DRY_RUN" = 1 ]; then
       ok "Docker is installed but not answering; the real run would try to start it"
@@ -327,11 +418,31 @@ check_docker() {
   case "$major" in ''|*[!0-9]*) major=0 ;; esac
   if [ "$major" -lt "$MIN_DOCKER_MAJOR" ]; then
     check_fail docker_too_old $EX_DOCKER_OLD "Docker ${dv:-unknown} is too old; ${MIN_DOCKER_MAJOR} or newer is needed." \
-      "Update Docker (apt-get install --only-upgrade docker-ce docker-ce-cli), then run this again."
+      "If Docker came from Docker's repository: apt-get install --only-upgrade docker-ce docker-ce-cli. If it came from the distribution (the docker.io package), remove it (apt-get remove docker.io) when no containers matter, and run this again: the installer then installs Docker from Docker's own repository."
   elif ! docker compose version </dev/null >/dev/null 2>&1; then
     check_fail compose_missing $EX_DOCKER_OLD "Docker ${dv} has no compose plugin." \
-      "Install it (apt-get install docker-compose-plugin from Docker's repository), then run this again."
+      "Docker's own repository has it as the package docker-compose-plugin (https://docs.docker.com/engine/install/). The distribution's docker.io has no plugin by that name (Ubuntu 24.04 calls it docker-compose-v2, Debian 12 has none): if Docker came from the distribution, remove it (apt-get remove docker.io) when no containers matter, and run this again so the installer installs Docker from Docker's repository."
   else ok "Docker ${dv} with compose"; fi
+}
+
+# A new cloud server runs cloud-init and unattended upgrades in its first minutes, and both hold apt's locks. apt-get install
+# and upgrade wait for the dpkg lock when told to (-o DPkg::Lock::Timeout, checked on Ubuntu 24.04); apt-get update does
+# not wait for the lists lock whatever the option says (checked too), so it is tried again here while its message says
+# the lock is taken. Both give up after about ten minutes.
+APT_WAIT_SECONDS=600
+apt_get() { apt-get -o "DPkg::Lock::Timeout=$APT_WAIT_SECONDS" -o Acquire::Retries=3 "$@" </dev/null; }
+apt_update() {
+  tries=0
+  while :; do
+    out="$(apt_get update -y 2>&1)" && { printf '%s\n' "$out" >&2; return 0; }
+    rc=$?
+    printf '%s\n' "$out" >&2
+    case "$out" in *"Could not get lock"*) ;; *) return "$rc" ;; esac
+    tries=$((tries + 1))
+    [ "$tries" -lt $((APT_WAIT_SECONDS / 10)) ] || return "$rc"
+    say "waiting for another apt process to finish (try $tries of $((APT_WAIT_SECONDS / 10)))"
+    sleep 10
+  done
 }
 
 install_docker() {
@@ -339,17 +450,17 @@ install_docker() {
   have apt-get || { check_fail docker_install $EX_DOCKER_INSTALL "apt-get is not available, so Docker cannot be installed here." "Install Docker Engine 24 or newer and the compose plugin yourself, then run this again."; return; }
   export DEBIAN_FRONTEND=noninteractive
   {
-    apt-get update -y </dev/null &&
-    apt-get install -y ca-certificates curl </dev/null &&
+    apt_update &&
+    apt_get install -y ca-certificates curl &&
     install -m 0755 -d /etc/apt/keyrings &&
-    curl -fsSL "https://download.docker.com/linux/${OS_ID}/gpg" -o /etc/apt/keyrings/docker.asc </dev/null &&
+    curl -fsSL --connect-timeout 20 --max-time 120 --retry 3 --retry-delay 2 "https://download.docker.com/linux/${OS_ID}/gpg" -o /etc/apt/keyrings/docker.asc </dev/null &&
     chmod a+r /etc/apt/keyrings/docker.asc &&
     printf 'deb [arch=%s signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/%s %s stable\n' \
       "$(dpkg --print-architecture)" "$OS_ID" "$OS_CODENAME" > /etc/apt/sources.list.d/docker.list &&
-    apt-get update -y </dev/null &&
-    apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin </dev/null
+    apt_update &&
+    apt_get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
   } >&2 || { fail_now docker_install $EX_DOCKER_INSTALL "Installing Docker failed." \
-    "Read the apt output above. Fix the cause (network, a locked apt, disk space), then run this again: it is safe to repeat."; }
+    "Read the apt output above. It waited up to ${APT_WAIT_SECONDS} seconds for another apt process (a new server's first updates) before giving up. Fix the cause (network, a locked apt that stays locked, disk space), then run this again: it is safe to repeat."; }
   have systemctl && { systemctl enable --now docker </dev/null >&2 2>&1 || true; }
   docker info </dev/null >/dev/null 2>&1 || fail_now docker_install $EX_DOCKER_INSTALL "Docker was installed but its daemon will not start." \
     "Check 'systemctl status docker' and 'journalctl -u docker', then run this again."
@@ -397,6 +508,9 @@ resolve_sources() {
   if [ -z "$IMAGE" ]; then
     check_fail no_image $EX_NO_IMAGE "No server image to use: nothing is published yet and no flag was given." \
       "Pass --image <reference> to use a published image, or --build-from <path to a checkout> to build it here."
+  elif ! plain_value "$IMAGE"; then
+    check_fail usage $EX_USAGE "The image name \"$IMAGE\" has a space, a quote, a backslash or a dollar sign, which the env file cannot hold." \
+      "Give the image as one plain reference, for example --image ghcr.io/example/nomad-server:0.1.0."
   else ok "server image: ${IMAGE} (${IMAGE_MODE})"; fi
 }
 
@@ -460,6 +574,8 @@ resolve_data_dir() {
     *) fail_now usage $EX_USAGE "--data-dir must be an absolute path, but it is \"$DATA_DIR\"." "Example: --data-dir /srv/nomad" ;;
   esac
   DATA_DIR="${DATA_DIR%/}"
+  plain_value "$DATA_DIR" || fail_now usage $EX_USAGE "--data-dir \"$DATA_DIR\" has a space, a quote, a backslash or a dollar sign, which the env file cannot hold." \
+    "Use a plain path, for example --data-dir /srv/nomad."
   if [ -n "$existing" ] && [ "$existing" != "$DATA_DIR" ]; then
     fail_now usage $EX_USAGE "This server is already installed with data in $existing, not $DATA_DIR." \
       "Run it without --data-dir. To move the data, stop the containers, move the directory, edit ND_DATA_DIR in $ENV_FILE, and run this again."
@@ -475,7 +591,9 @@ compose() { docker compose -p "$NAME" --env-file "$ENV_FILE" -f "$INSTALL_DIR/co
 write_files() {
   step "Writing the install files in $INSTALL_DIR"
   mkdir -p "$INSTALL_DIR" "$DATA_DIR/data"
-  mkdir -p "$DATA_DIR/secrets" && chmod 700 "$DATA_DIR/secrets"
+  # Uploaded sources, build logs and the key's folder: root only (the server runs as root; nothing else reads them).
+  mkdir -p "$DATA_DIR/secrets"
+  chmod 700 "$DATA_DIR" "$DATA_DIR/data" "$DATA_DIR/secrets"
   chmod 755 "$INSTALL_DIR"
 
   PASSWORD="$(env_get ND_POSTGRES_PASSWORD)"
@@ -500,6 +618,49 @@ EOF
   else cp "$SRC_COMPOSE" "$INSTALL_DIR/compose.yml"; ok "compose.yml written"; fi
 }
 
+# Postgres cannot open data written by another major version. Running this installer from a newer checkout whose
+# compose file names another major would recreate the container on the old volume and the database would not start,
+# so refuse before anything is changed.
+pg_major_of() { sed -n 's/^[[:space:]]*image:[[:space:]]*postgres:\([0-9][0-9]*\).*/\1/p' "$1" | head -n 1; }
+check_postgres_major() {
+  [ -n "${SRC_COMPOSE:-}" ] || return 0
+  have docker || return 0
+  running_image="$(docker inspect -f '{{.Config.Image}}' "$POSTGRES" </dev/null 2>/dev/null || true)"
+  [ -n "$running_image" ] || return 0
+  cur="${running_image#*:}"; cur="${cur%%[!0-9]*}"
+  new="$(pg_major_of "$SRC_COMPOSE")"
+  if [ -n "$cur" ] && [ -n "$new" ] && [ "$cur" != "$new" ]; then
+    check_fail postgres_major $EX_PG_MAJOR "This update would change Postgres from version $cur to $new, and Postgres $new cannot open the data Postgres $cur wrote in the volume ${NAME}_pgdata." \
+      "Nothing was changed. Do not run this version on this server. Either stay on the version installed now, or move the data deliberately: make a backup (docs/agents/INSTALL.md, section 11), dump the database with pg_dump from the running Postgres $cur, and load it into a new volume under Postgres $new. This installer does not do that for you."
+  else ok "Postgres stays on version ${cur:-?}"; fi
+}
+
+# Before the server container is replaced with one running a different image, which runs its database migrations forward
+# on start (no way back), save the database: <data dir>/backups/nomad-<date>-<time>.dump, mode 600, newest KEEP_DUMPS kept.
+backup_before_upgrade() {
+  have_img="$(docker inspect -f '{{.Image}}' "$SERVER" </dev/null 2>/dev/null || true)"
+  [ -n "$have_img" ] || return 0   # no server yet: a first install, nothing to save
+  new_img="$(docker image inspect -f '{{.Id}}' "$IMAGE" </dev/null 2>/dev/null || true)"
+  [ "$have_img" != "$new_img" ] || return 0
+  step "Updating the server: $(docker inspect -f '{{.Config.Image}}' "$SERVER" </dev/null 2>/dev/null) (${have_img#sha256:}) -> $IMAGE (${new_img#sha256:}) on this server. Saving the database first"
+  wait_healthy "$POSTGRES" || fail_now backup $EX_BACKUP "Postgres is not healthy, so the database cannot be saved before the update." "Nothing was changed. Read the log above (docker logs ${POSTGRES}), then run this again."
+  mkdir -p "$DATA_DIR/backups" && chmod 700 "$DATA_DIR/backups"
+  dump="$DATA_DIR/backups/nomad-$(date +%Y%m%d-%H%M%S).dump"
+  if ! ( umask 077; docker exec "$POSTGRES" pg_dump -U nomad -d nomad -Fc </dev/null > "$dump" ) || [ ! -s "$dump" ]; then
+    rm -f "$dump"
+    fail_now backup $EX_BACKUP "The database could not be saved before the update." "Nothing was changed: the old server is still running. Check free disk space in $DATA_DIR and 'docker logs ${POSTGRES}', then run this again."
+  fi
+  chmod 600 "$dump"
+  # The names sort by date, so the glob lists the oldest first: remove from the front until KEEP_DUMPS are left.
+  total=0
+  for f in "$DATA_DIR"/backups/nomad-*.dump; do [ -e "$f" ] && total=$((total + 1)); done
+  for f in "$DATA_DIR"/backups/nomad-*.dump; do
+    [ "$total" -gt "$KEEP_DUMPS" ] || break
+    rm -f "$f"; total=$((total - 1))
+  done
+  ok "database saved to $dump (the newest $KEEP_DUMPS dumps are kept)"
+}
+
 get_image() {
   case "$IMAGE_MODE" in
     build)
@@ -517,6 +678,20 @@ get_image() {
         fail_now image_missing $EX_IMAGE "The image $IMAGE from the last install is not on this server." "Run again with --image or --build-from."
       ;;
   esac
+}
+
+# Postgres and Caddy are pulled here, not inside "docker compose up", so a registry failure is reported as that and not as
+# a network or container problem. Only images that are not on this server are pulled: a re-run works without the registry.
+pull_platform_images() {
+  imgs="$(docker compose -p "$NAME" --env-file "$ENV_FILE" -f "$INSTALL_DIR/compose.yml" config --images </dev/null 2>/dev/null | sort -u)" ||
+    fail_now start $EX_START "Docker could not read the compose file." "Read the compose output with 'docker compose -p ${NAME} --env-file ${ENV_FILE} -f ${INSTALL_DIR}/compose.yml config', then run this again."
+  for img in $imgs; do
+    [ "$img" != "$IMAGE" ] || continue
+    docker image inspect "$img" </dev/null >/dev/null 2>&1 && continue
+    step "Pulling $img"
+    run docker pull "$img" ||
+      fail_now platform_pull $EX_PULL "Pulling $img failed." "Check that this server can reach its registry (Docker Hub), and its disk space and clock, then run this again: it is safe to repeat."
+  done
 }
 
 wait_healthy() { # container
@@ -608,6 +783,7 @@ dry_run_report() {
     names="$(printf '%s\n' "$FAILS" | sed 's/|.*//' | tr '\n' ' ' | sed -e 's/ $//' -e 's/ /, /g')"
     say "Dry run: $n check(s) failed ($names). Nothing would be done until they pass: fix them and run the dry run again."
     say "Nothing was changed. Exit code $code."
+    REPORTED=1
     exit "$code"
   fi
   say "Dry run: every check passed. Nothing was changed. This is what a real run would do:"
@@ -629,6 +805,10 @@ dry_run_report() {
 }
 
 main() {
+  trap on_exit EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  trap 'exit 129' HUP
   parse_args "$@"
   ENV_FILE="$INSTALL_DIR/.env"
   settle_saved_settings
@@ -637,6 +817,7 @@ main() {
 
   resolve_data_dir
   check_root
+  if [ "$DRY_RUN" = 1 ]; then note_running_install; else take_lock; fi
   check_os
   check_memory
   check_disk
@@ -645,11 +826,13 @@ main() {
   check_existing_data
   resolve_sources
   resolve_public_url
+  check_postgres_major
 
   if [ "$DRY_RUN" = 1 ]; then
     installed=""; [ -f "$ENV_FILE" ] && installed=1
     if [ -n "$installed" ]; then
       plan "keep the existing database password and encryption key, the name ${NAME}, ports ${HTTP_PORT} and ${HTTPS_PORT} and the private admin network ${ADMIN_NET}.0/29; only change what differs, with docker compose up -d"
+      plan "when the server container runs a different image from the one to be used (an update): save the database first to $DATA_DIR/backups (mode 600, the newest ${KEEP_DUMPS} kept), then replace it; a change of Postgres's major version is refused"
     else
       plan "create the directories $DATA_DIR/data and $DATA_DIR/secrets (mode 700) and $INSTALL_DIR"
       plan "write $ENV_FILE (mode 600, with a new random database password that is never printed) and $INSTALL_DIR/compose.yml"
@@ -680,12 +863,14 @@ main() {
     ok "network ${APPS_NET} created"
   fi
   get_image
+  pull_platform_images
 
   before_pg="$(container_state "$POSTGRES")"; before_server="$(container_state "$SERVER")"; before_caddy="$(container_state "$CADDY")"
   step "Starting Postgres"
   compose up -d postgres ||
     fail_now start $EX_START "Could not start Postgres." "Read the output above. If it names the network ${ADMIN_NET}.0/29, set ND_INSTALL_ADMIN_NET to a free private range and run again."
   step "Starting the server (it runs its database migrations)"
+  backup_before_upgrade
   compose up -d server || fail_now start $EX_START "Could not start the server container." "Read the output above, then run this again."
   step "Starting Caddy"
   compose up -d caddy || fail_now start $EX_START "Could not start Caddy." "Read the output above (a port conflict names the port), then run this again."
@@ -695,6 +880,7 @@ main() {
     "Read the server's log above (docker logs ${SERVER}). A common cause is a bad ND_ setting or an unreachable database. Run this again after fixing it."
   set_control_route || fail_now not_ready $EX_NOT_READY "Caddy did not accept the route to the server." "Check 'docker logs ${CADDY}' and 'docker logs ${SERVER}', then run this again."
   docker exec "$SERVER" test -f /secrets/secret.key </dev/null || fail_now not_ready $EX_NOT_READY "The server started but has not created its encryption key." "Check 'docker logs ${SERVER}'."
+  : > "$INSTALL_DIR/.started" # from here on the saved name, ports and range are the install's (see settle)
   ok "server healthy, address routed, encryption key present"
 
   step "Preparing the automatic builder image (first install only; this downloads BuildKit and Railpack)"

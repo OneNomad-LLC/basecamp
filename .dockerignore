@@ -1,0 +1,14 @@
+# The same patterns as apps/server/Dockerfile.dockerignore (a test keeps them equal). BuildKit reads that file for the server
+# image; the classic builder has no per-Dockerfile ignore file and reads this one, so the build context is the same either way.
+# Keeps out host node_modules (they may be for another OS), version-control data, and everything the server does not run.
+**/node_modules
+.git
+.*
+docs
+design
+e2e
+install
+packages/cli
+packages/sdk
+**/*.test.ts
+**/test
