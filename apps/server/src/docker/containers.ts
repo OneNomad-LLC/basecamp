@@ -188,6 +188,16 @@ export async function inspectContainer(idOrName: string): Promise<ContainerInfo 
   }
 }
 
+/** The image of every container we created, running or not: one list call, no inspect per container. */
+export async function containerImages(): Promise<Set<string>> {
+  try {
+    const list = await docker().listContainers({ all: true, filters: { label: ownerFilter() } });
+    return new Set(list.map((c) => c.Image));
+  } catch (err) {
+    throw mapDockerError(err, "container list");
+  }
+}
+
 /** List containers we created (running or not), optionally narrowed to an app or deployment. */
 export async function listContainers(owner: Partial<Owner> = {}): Promise<ContainerInfo[]> {
   try {
