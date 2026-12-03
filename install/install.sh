@@ -535,8 +535,13 @@ finish() { # setup_url setup_complete version changed
   printf '              BACK THIS FILE UP somewhere safe, off this server. If it is lost, every stored\n'
   printf '              secret is lost with it, and no one can recover them.\n'
   printf '  Data:       %s (uploads, logs). The database is in the Docker volume %s_pgdata.\n' "$DATA_DIR" "$NAME"
-  printf '\nNext: open the setup link, create the owner account, then log the CLI in.\n'
-  printf 'More on this server: nd-admin status   |   nd-admin token create --name <name>\n'
+  if [ "$2" = true ]; then
+    printf '\nNext: create a token for the CLI or an agent: nd-admin token create --name <name>\n'
+    printf 'More on this server: nd-admin status\n'
+  else
+    printf '\nNext: open the setup link, create the owner account, then log the CLI in.\n'
+    printf 'More on this server: nd-admin status   |   nd-admin token create --name <name>\n'
+  fi
 }
 
 dry_run_report() {

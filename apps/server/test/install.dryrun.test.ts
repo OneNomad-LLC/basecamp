@@ -148,3 +148,30 @@ describe("install.sh, a dry run in which a check failed", () => {
     expect(r.err.indexOf("would:")).toBeGreaterThan(r.err.indexOf("every check passed"));
   });
 });
+
+describe("install.sh, what it says at the end", () => {
+  // The script runs main on load, so the function is cut out of the script and run on its own.
+  const finishWith = (args: string, jsonFlag = 0) =>
+    run("ubuntu:24.04", [], {
+      shell: `sed -n '/^json_str()/p;/^json_or_null()/p;/^finish()/,/^}/p' /install/install.sh > /tmp/f.sh; PUBLIC_URL=http://203.0.113.7 KEY_FILE=/k/secret.key DATA_DIR=/d NAME=nomad JSON=${jsonFlag}; . /tmp/f.sh; finish ${args}`,
+    });
+
+  it("when setup is not complete: the setup link, and the next step is to open it", () => {
+    const r = finishWith("http://203.0.113.7/setup#token=abc false 0.1.0 ''");
+    expect(r.out).toContain("Setup link: http://203.0.113.7/setup#token=abc");
+    expect(r.out).toContain("Next: open the setup link, create the owner account, then log the CLI in.");
+  });
+
+  it("when setup is already complete: says so, gives no link, and the next step is a token from the admin command", () => {
+    const r = finishWith("'' true 0.1.0 ''");
+    expect(r.out).toContain("already complete");
+    expect(r.out).not.toContain("Setup link:");
+    expect(r.out).not.toContain("open the setup link");
+    expect(r.out).toContain("Next: create a token for the CLI or an agent: nd-admin token create --name <name>");
+  });
+
+  it("the JSON agrees with the text in both states", () => {
+    expect(finishWith("'' true 0.1.0 ''", 1).json).toMatchObject({ ok: true, setupComplete: true, setupUrl: null });
+    expect(finishWith("http://203.0.113.7/setup#token=abc false 0.1.0 ''", 1).json).toMatchObject({ ok: true, setupComplete: false, setupUrl: "http://203.0.113.7/setup#token=abc" });
+  });
+});
