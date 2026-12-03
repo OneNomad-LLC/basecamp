@@ -986,6 +986,15 @@ The server keeps an encryption key in the file named by `keyFile` in the install
 - Do not use `--token` on the command line.
 - Do not create more tokens than you need. Each one stays valid until the owner revokes it.
 
+### Security notes: what this version does not protect against
+
+An accepted risk, decided for this first version: the apps you deploy run on the same server and the same Docker network as the platform, and nothing stops them from looking around.
+
+- An app can reach the cloud provider's metadata address (`169.254.169.254` on most clouds). On a droplet that address serves the server's user-data, which is where first-boot scripts and keys sometimes are. Do not put secrets in the server's user-data or cloud-init.
+- An app can reach the server's own listening ports through the Docker gateway address, and the platform server's API port by name. The API still needs a session or a token. Postgres and Caddy's admin port are not reachable from an app (checked by the repository's install test).
+- The accepted reason: in this version everyone who can deploy is trusted (the owner, and the tokens the owner made), so an app is code you chose to run. No firewall rule is added, because it is more machinery than this version should carry. Do not deploy code from someone the person does not trust. A hosted version would need this closed first.
+- The server expects Docker to itself: when it starts it removes unused image layers on this Docker, which would also touch layers other software on the same Docker keeps. Do not install it on a Docker that other software shares.
+
 ## 11. Leaving it tidy
 
 Tell the person all of this, in plain words:

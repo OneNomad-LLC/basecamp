@@ -168,6 +168,15 @@ describe("the install guide: running the CLI on a fresh server", () => {
   });
 });
 
+describe("the install guide: security notes", () => {
+  it("states the accepted risk of apps reaching the metadata address and the host's ports", () => {
+    const notes = section("### Security notes");
+    expect(notes).toContain("169.254.169.254");
+    expect(notes).toContain("accepted risk");
+    expect(notes).toMatch(/everyone who can deploy is trusted/);
+  });
+});
+
 describe("the install guide: the firewall", () => {
   it("never changes the server's firewall: Docker's published ports bypass ufw, so it is not the cure", () => {
     for (const line of shLines) expect(line, line).not.toMatch(/ufw (allow|enable|reset|deny|delete)|iptables|nft /);
