@@ -66,7 +66,7 @@ buildctl build --frontend gateway.v0 \\
   --opt "build-arg:secrets-hash=$HASH" \\
   --local context=/src --local dockerfile=/tmp/plan --opt filename=railpack-plan.json \\
   --progress plain "$@" \\
-  --output type=docker,name=nomad-build:out
+  --output type=docker,name=nomad-build:$OUT_TAG
 `;
 
 export interface BuildLimits {
@@ -206,11 +206,14 @@ export async function runRailpack(options: RailpackBuildOptions): Promise<string
     workDir = await mkdtemp(join(tmpdir(), "nd-image-"));
     const imageTar = join(workDir, "image.tar");
 
+    // Its own tag: two builds run at once, and a shared name would let one load, find or remove the other's image.
+    const outTag = `out-${randomBytes(6).toString("hex")}`;
     const container = await d.createContainer({
       Image: BUILDER_TAG,
       name: `nd-builder-${randomBytes(6).toString("hex")}`,
       Entrypoint: ["sh", "-c", SCRIPT],
       Env: [
+        `OUT_TAG=${outTag}`,
         ...(commands.install ? [`RAILPACK_INSTALL_CMD=${commands.install}`] : []),
         ...(commands.build ? [`RAILPACK_BUILD_CMD=${commands.build}`] : []),
         ...(commands.start ? [`RAILPACK_START_CMD=${commands.start}`] : []),
@@ -271,7 +274,7 @@ export async function runRailpack(options: RailpackBuildOptions): Promise<string
       d.modem.followProgress(loaded, (e: Error | null) => (e ? reject(e) : resolve()));
     });
     // The tarball carries no labels: commit once to add ours and the final tag.
-    const tmpImage = (await d.listImages({ filters: { reference: ["nomad-build:out"] } }))[0];
+    const tmpImage = (await d.listImages({ filters: { reference: [`nomad-build:${outTag}`] } }))[0];
     if (!tmpImage) throw new Error("The builder produced no image.");
     const holder = await d.createContainer({ Image: tmpImage.Id });
     try {
@@ -284,7 +287,7 @@ export async function runRailpack(options: RailpackBuildOptions): Promise<string
       });
     } finally {
       await holder.remove({ force: true }).catch(() => undefined);
-      await d.getImage("nomad-build:out").remove().catch(() => undefined);
+      await d.getImage(`nomad-build:${outTag}`).remove().catch(() => undefined);
     }
     const built = await inspectImage(tag);
     if (!built) throw new Error(`Build of "${tag}" finished but the image is missing.`);

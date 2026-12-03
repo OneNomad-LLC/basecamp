@@ -14,6 +14,7 @@ import { removeImage } from "../docker/images.ts";
 import { resetHandlers } from "../jobs/queue.ts";
 import { readLogs } from "../logs/store.ts";
 import { seedOrganisation, seedProject, seedServer, seedUser, withTestDb } from "../../test/db.ts";
+import { slowIt } from "../../test/slow.ts";
 import { rawTar } from "../../test/tarfix.ts";
 import registerBuildJob, { BUILD_GROUP, enqueueBuild, imageTag, runBuild } from "./build.job.ts";
 import { uploadPath } from "./upload.ts";
@@ -120,7 +121,8 @@ describe("build job", () => {
     expect(existsSync(join(s.dataDir, "builds", id))).toBe(false);
   }, 120_000);
 
-  it("fails the broken fixture with its step, the last lines and the reason in the log, and rethrows", async () => {
+  // The broken fixture needs the automatic builder: a cold build of about a minute.
+  slowIt("fails the broken fixture with its step, the last lines and the reason in the log, and rethrows", async () => {
     const s = await seedApp();
     const id = await seedDeployment(s, fixture("broken"));
     await expect(run(s, id)).rejects.toThrow();

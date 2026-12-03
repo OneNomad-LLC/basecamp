@@ -229,6 +229,38 @@ describe("docker module against the real daemon", () => {
     await expect(runContainer({ image: BASE, name, owner, network: netName })).rejects.toMatchObject({ code: "container_name_conflict" });
   });
 
+  // Pins "unable to find image sha256:...": removing one app's image must not delete layers another build is using.
+  it("removing an image does not break a build that shares its layers and is still running", async () => {
+    const mk = async (extra: string) => {
+      const d = await mkdtemp(join(tmpdir(), "nd-docker-share-"));
+      await writeFile(join(d, "Dockerfile"), `FROM ${BASE}
+RUN echo shared-${run}
+${extra}`);
+      return d;
+    };
+    const a = await mk("");
+    const b = await mk("RUN sleep 4 && echo second-step\n");
+    const tagA = `nd-test/share-a-${run}:1`;
+    const tagB = `nd-test/share-b-${run}:1`;
+    try {
+      await buildImage({ contextDir: a, tag: tagA, owner: { appId: `app_share${run}` } });
+      let sleeping: () => void = () => undefined;
+      const reached = new Promise<void>((r) => (sleeping = r));
+      const building = buildImage({
+        contextDir: b, tag: tagB, owner: { appId: `app_share${run}` },
+        onOutput: (l) => /Step 3\/\d+ : RUN sleep/.test(l) && sleeping(),
+      });
+      await reached; // B has taken the shared layer from the cache and is running the step after it
+      await removeImage(tagA, { force: true });
+      await expect(building).resolves.toMatch(/^sha256:/);
+    } finally {
+      await removeImage(tagA, { force: true }).catch(() => undefined);
+      await removeImage(tagB, { force: true }).catch(() => undefined);
+      await rm(a, { recursive: true, force: true });
+      await rm(b, { recursive: true, force: true });
+    }
+  });
+
   it("removes an image it built, and tolerates it being gone", async () => {
     await removeImage(tag, { force: true });
     await removeImage(tag);

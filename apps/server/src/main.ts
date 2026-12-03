@@ -3,6 +3,7 @@ import { hostname } from "node:os";
 import { fileURLToPath } from "node:url";
 import { closeDb, createDb, migrateDb } from "./db/client.ts";
 import { loadOrCreateKey } from "./crypto.ts";
+import { pruneDanglingLayers } from "./docker/images.ts";
 import { runWorker } from "./jobs/queue.ts";
 import { ensureBaseConfig, listRoutes } from "./proxy/caddy.ts";
 import { cookieSettings } from "./http/cookie.ts";
@@ -44,6 +45,11 @@ async function main() {
   await loadJobFiles(fileURLToPath(new URL(".", import.meta.url)), deps);
   const app = await createServer(deps, { logger: { level: s.logLevel } });
   if (!proxy.ready) app.log.warn(`Caddy is not reachable at ${s.caddyAdminUrl}. The server is starting anyway; health will say degraded until it answers.`);
+
+  // Before the worker claims any job, so no build of ours is running: removing an image keeps its untagged layers
+  // (see removeImage), and this is where they are reclaimed. Only here, never from a job: a layer an old build left
+  // can be the cache hit of a build that is starting.
+  await pruneDanglingLayers().catch((e: unknown) => app.log.warn(`Could not remove unused image layers: ${String(e)}`));
 
   const stopWorker = new AbortController();
   const worker = runWorker({
