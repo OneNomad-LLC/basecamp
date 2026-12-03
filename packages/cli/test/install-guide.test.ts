@@ -1,0 +1,186 @@
+import { spawn } from "node:child_process";
+import { cpSync, readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterAll, describe, expect, it } from "vitest";
+import { brand } from "@nomad-deploy/schema/brand";
+import { apiError } from "@nomad-deploy/schema/errors";
+import { runAdmin, exitCodes as adminCodes } from "../../../apps/server/src/admin/cli.ts";
+import { exitCodes } from "../src/errors.ts";
+import { cleanTempDirs, makeTempDir, runCli, sendJson, startFakeServer } from "../src/testing.ts";
+
+// Keeps docs/agents/INSTALL.md true. Conventions of the guide: a `sh` fence holds commands, `text` and `json` fences hold
+// output, `sh-future` holds commands that do not work yet, and publish-time placeholders are <UPPER-CASE>.
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
+const guide = readFileSync(join(root, "docs/agents/INSTALL.md"), "utf8");
+const installSh = readFileSync(join(root, "install/install.sh"), "utf8");
+const sampleDir = join(root, "e2e/fixtures/sample-app");
+
+afterAll(cleanTempDirs);
+
+const fences = [...guide.matchAll(/^```(\S*)\n([\s\S]*?)^```/gm)].map((m) => ({ kind: m[1]!, body: m[2]! }));
+const shLines = fences.filter((f) => f.kind === "sh").flatMap((f) => f.body.split("\n")).map((l) => l.trim()).filter((l) => l && !l.startsWith("#"));
+
+/** The text under a heading, up to the next heading. */
+function section(heading: string): string {
+  const i = guide.indexOf(heading);
+  expect(i, `heading ${heading}`).toBeGreaterThanOrEqual(0);
+  const rest = guide.slice(i + heading.length);
+  return rest.slice(0, rest.search(/^#{1,4} /m) === -1 ? undefined : rest.search(/^#{1,4} /m));
+}
+const firstCells = (text: string): string[] => [...text.matchAll(/^\| ([^|]+?) \|/gm)].map((m) => m[1]!.trim());
+const codesIn = (text: string): number[] => firstCells(text).filter((c) => /^\d+$/.test(c)).map(Number);
+
+function words(line: string): string[] {
+  return [...line.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map((m) => m[1] ?? m[2] ?? m[3] ?? "");
+}
+
+describe("the install guide: the nd commands", () => {
+  const commands = shLines
+    .flatMap((l) => l.split(/&&|\|\||;|\|/))
+    .map((s) => s.trim())
+    .filter((s) => s.startsWith("nd ") && !s.startsWith("nd()"));
+
+  it("has commands to check", () => {
+    expect(commands.length).toBeGreaterThan(12);
+  });
+
+  it("parses every one with the real CLI", async () => {
+    const fake = await startFakeServer((_req, res) => sendJson(res, 404, apiError("not_found")));
+    const sample = makeTempDir("nd-sample-");
+    cpSync(sampleDir, sample, { recursive: true });
+    try {
+      for (const command of commands) {
+        const argv = words(
+          command
+            .replace(/\s\d?>\s*\S+/g, "")
+            .replace(/\s<\s*\S+/g, "")
+            .replace(/"?\$ND_SERVER"?/g, fake.url)
+            .replace(/"?\$\{?[A-Z_]+\}?"?/g, "x")
+            .replace(/<[^>]*>/g, "x"),
+        ).slice(1);
+        if (argv[0] === "deploy") argv.splice(1, 0, sample); // never pack the working folder
+        const r = await runCli(argv, { env: { ND_SERVER: fake.url, ND_TOKEN: `${brand.tokenPrefix}x`.padEnd(24, "x") }, stdinText: "token" });
+        const usage = r.code === 2 && /unknown (option|command)|missing required argument|too many arguments|argument missing|required option|invalid argument|excess arguments/i.test(r.stderr);
+        expect(usage, `${command}\n${r.stderr}`).toBe(false);
+      }
+    } finally {
+      await fake.close();
+    }
+  });
+});
+
+describe("the install guide: the installer", () => {
+  const help = /usage\(\) \{\n {2}cat <<'EOF'\n([\s\S]*?)\nEOF/.exec(installSh)![1]!;
+  const helpCodes = [...(help.split("Exit codes:")[1] ?? "").matchAll(/^\s+(\d+)\s\s/gm)].map((m) => Number(m[1]));
+  const helpFlags = [...help.matchAll(/^\s+(?:-h, )?(--[a-z-]+)/gm)].map((m) => m[1]!);
+
+  it("lists exactly the exit codes of install.sh --help", () => {
+    expect(helpCodes.length).toBeGreaterThan(10);
+    expect(codesIn(section("### Installer exit codes")).sort((a, b) => a - b)).toEqual([...helpCodes].sort((a, b) => a - b));
+  });
+
+  it("lists exactly the flags of install.sh --help, and every flag it uses exists", () => {
+    const table = firstCells(section("#### Installer flags")).map((c) => c.replaceAll("`", "")).filter((c) => c.startsWith("--"));
+    expect(table.sort()).toEqual([...helpFlags].sort());
+    for (const line of shLines.filter((l) => l.includes("install.sh"))) {
+      for (const flag of line.match(/--[a-z-]+/g) ?? []) expect(helpFlags, line).toContain(flag);
+    }
+  });
+});
+
+describe("the install guide: nd-admin and the CLI's exit codes", () => {
+  it("uses only subcommands and flags the admin command has", async () => {
+    let help = "";
+    await runAdmin(["--help"], { stdout: (s) => (help += s), stderr: () => {}, env: {} });
+    expect(help).toContain("token create");
+    let used = 0;
+    for (const line of shLines.filter((l) => l.includes("nd-admin"))) {
+      for (const m of line.matchAll(/nd-admin\s+((?:--[a-z]+|[a-z-]+|"[^"]*")(?:\s+(?:--[a-z]+|[a-z-]+|"[^"]*"))*)/g)) {
+        const [sub, ...rest] = m[1]!.split(/\s+/);
+        expect(["setup-link", "status", "token"], line).toContain(sub);
+        if (sub === "token") expect(rest[0], line).toBe("create");
+        for (const flag of m[1]!.match(/--[a-z]+/g) ?? []) expect(help, line).toContain(flag);
+        used++;
+      }
+    }
+    expect(used).toBeGreaterThan(4);
+  });
+
+  it("lists exactly the nd-admin exit codes, plus the wrapper's 126 and 127", () => {
+    expect(codesIn(section("#### nd-admin exit codes")).sort((a, b) => a - b)).toEqual([...Object.values(adminCodes), 126, 127].sort((a, b) => a - b));
+  });
+
+  it("lists exactly the CLI's exit codes, plus 130", () => {
+    expect(codesIn(section("### CLI exit codes")).sort((a, b) => a - b)).toEqual([...Object.values(exitCodes), 130].sort((a, b) => a - b).filter((c) => c !== 0 || true));
+  });
+});
+
+describe("the install guide: placeholders and secrets", () => {
+  const re = /<[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*>/g;
+  it("lists exactly the placeholders it uses", () => {
+    const table = section("## Placeholders");
+    const listed = new Set(firstCells(table).map((c) => c.replaceAll("`", "")).filter((c) => /^<[A-Z][A-Z0-9-]*>$/.test(c)));
+    const used = new Set(guide.replace(table, "").match(re) ?? []);
+    expect([...used].sort()).toEqual([...listed].sort());
+    expect(listed.size).toBeGreaterThan(2);
+  });
+
+  it("names the stand-ins as they are today", () => {
+    const stand = section("These names are stand-ins today");
+    expect(stand).toContain(`\`${brand.productName}\``);
+    expect(stand).toContain(`\`${brand.cliCommand}\``);
+    expect(stand).toContain(`\`${brand.npmScope}\``);
+  });
+
+  it("keeps future commands out of runnable blocks and never prints a secret", () => {
+    for (const line of shLines.filter((l) => !l.includes("git clone"))) {
+      expect(line, line).not.toMatch(/<[A-Z][A-Z0-9-]*>/); // only a sh-future block or the clone line may hold one
+    }
+    for (const line of shLines) {
+      expect(line, line).not.toMatch(/echo[^|]*\$\{?(ND_TOKEN|RESULT|SETUP_URL)|printenv|cat [^|]*secret\.key|cat [^|]*\.env\b/);
+    }
+  });
+});
+
+describe("the sample app", () => {
+  it("has its files, and a README of at most three lines", () => {
+    const pkg = JSON.parse(readFileSync(join(sampleDir, "package.json"), "utf8")) as { scripts: { start: string }; dependencies?: object };
+    expect(pkg.scripts.start).toBe("node server.js");
+    expect(pkg.dependencies).toBeUndefined();
+    expect(readFileSync(join(sampleDir, "README.md"), "utf8").trim().split("\n").length).toBeLessThanOrEqual(3);
+    expect(readFileSync(join(sampleDir, "server.js"), "utf8").split("\n").length).toBeLessThan(40);
+  });
+
+  it("starts with plain node on PORT and answers / and /health", async () => {
+    const port = 20000 + Math.floor(Math.random() * 20000);
+    const child = spawn(process.execPath, ["server.js"], { cwd: sampleDir, env: { ...process.env, PORT: String(port) } });
+    try {
+      await new Promise<void>((ok, bad) => {
+        child.stdout.on("data", (d: Buffer) => { if (String(d).includes("listening")) ok(); });
+        child.on("error", bad);
+        child.on("exit", () => bad(new Error("sample app exited")));
+      });
+      const home = await fetch(`http://127.0.0.1:${port}/`);
+      expect(home.status).toBe(200);
+      expect(await home.text()).toContain("hello from sample-app v1");
+      const health = await fetch(`http://127.0.0.1:${port}/health`);
+      expect(health.status).toBe(200);
+    } finally {
+      child.kill();
+    }
+  });
+
+  it("is edited by the guide's sed commands the way the guide says", () => {
+    let src = readFileSync(join(sampleDir, "server.js"), "utf8");
+    const edits = [...guide.matchAll(/sed -i 's\/([^/]+)\/([^/]+)\/' server\.js/g)].map((m) => [m[1]!, m[2]!] as const);
+    expect(edits).toHaveLength(3);
+    for (const [from, to] of edits) {
+      expect(src, from).toContain(from); // the search text exists, so the edit changes something
+      src = src.replace(from, to);
+    }
+    expect(src).toContain('const VERSION = "v3";');
+    expect(src).toContain("const port = 4000;");
+  });
+});
