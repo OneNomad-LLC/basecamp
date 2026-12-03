@@ -1,0 +1,63 @@
+import { describe, expect, it } from "vitest";
+import { autoAddress } from "./address.ts";
+
+const base = { appSlug: "web", projectSlug: "tidewater", serverIp: "203.0.113.24" };
+const label = (host: string) => host.split(".")[0] ?? "";
+const isDnsLabel = (l: string) => /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(l) && l.length <= 63;
+
+describe("autoAddress", () => {
+  it("builds the sslip.io form from the SOW", () => {
+    expect(autoAddress(base)).toBe("web-tidewater.203-0-113-24.sslip.io");
+  });
+
+  it("is deterministic", () => {
+    expect(autoAddress(base)).toBe(autoAddress({ ...base }));
+  });
+
+  it("adds a preview branch, cleaned and hashed", () => {
+    const a = autoAddress({ ...base, previewBranch: "feat/Login Page" });
+    expect(a).toMatch(/^web-tidewater-feat-login-page-[0-9a-f]{8}\.203-0-113-24\.sslip\.io$/);
+    expect(autoAddress({ ...base, previewBranch: "feat-login-page" })).not.toBe(a);
+    expect(autoAddress({ ...base, previewBranch: "pr-12" })).toBe("web-tidewater-pr-12.203-0-113-24.sslip.io");
+  });
+
+  it("keeps names that differ only in case or punctuation apart", () => {
+    const names = ["Web App", "web-app", "web_app", "WEB  APP"].map((appSlug) => autoAddress({ ...base, appSlug }));
+    expect(new Set(names).size).toBe(4);
+    for (const n of names) expect(isDnsLabel(label(n))).toBe(true);
+  });
+
+  it("shortens long names to 63 characters and keeps different long names apart", () => {
+    const long = "a".repeat(100);
+    const one = autoAddress({ ...base, appSlug: long });
+    const two = autoAddress({ ...base, appSlug: long + "b" });
+    expect(label(one).length).toBeLessThanOrEqual(63);
+    expect(label(one)).not.toBe(label(two));
+    expect(isDnsLabel(label(one))).toBe(true);
+  });
+
+  it("never leaves a hyphen at either end or doubles up", () => {
+    for (const appSlug of ["-web-", "--", "web--app", "a".repeat(54) + "-b", "ünï cödé", "日本語", ""]) {
+      const l = label(autoAddress({ ...base, appSlug }));
+      expect(isDnsLabel(l), `${appSlug} -> ${l}`).toBe(true);
+      expect(l).not.toContain("--");
+    }
+  });
+
+  it("handles IPv6 addresses", () => {
+    expect(autoAddress({ ...base, serverIp: "2001:db8::1" })).toBe("web-tidewater.2001-db8--1.sslip.io");
+    expect(autoAddress({ ...base, serverIp: "2001:DB8:0:0:0:0:0:1" })).toBe("web-tidewater.2001-db8-0-0-0-0-0-1.sslip.io");
+    expect(autoAddress({ ...base, serverIp: "::1" })).toBe("web-tidewater.0--1.sslip.io");
+    expect(autoAddress({ ...base, serverIp: "fe80::" })).toBe("web-tidewater.fe80--0.sslip.io");
+    for (const ip of ["::1", "fe80::", "2001:db8::1", "::ffff:192.0.2.1"]) {
+      const host = autoAddress({ ...base, serverIp: ip });
+      expect(host.split(".").every((l) => l === "" || isDnsLabel(l))).toBe(true);
+    }
+  });
+
+  it("rejects a server address that is not an IP", () => {
+    for (const serverIp of ["", "example.com", "1.2.3", "fe80::1%eth0"]) {
+      expect(() => autoAddress({ ...base, serverIp })).toThrow(/not an IP address/);
+    }
+  });
+});

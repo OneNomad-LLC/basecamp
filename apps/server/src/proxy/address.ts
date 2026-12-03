@@ -1,0 +1,54 @@
+import { createHash } from "node:crypto";
+import { isIPv4, isIPv6 } from "node:net";
+import { apiError, ApiException } from "@nomad-deploy/schema/errors";
+
+const MAX_LABEL = 63;
+const HASH_LENGTH = 8;
+
+const clean = (s: string): string =>
+  s
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+
+// Slugs that are already valid pass through unchanged. Anything cleaned up or cut short gets a hash
+// of the original input, so "Web App" and "web-app" (or two long names with the same start) differ.
+// shortcut: ("a-b", "c") and ("a", "b-c") both give "a-b-c"; slugs are unique per project, so
+// revisit if two projects on one server can use these names.
+function hostLabel(parts: string[]): string {
+  const cleaned = parts.map(clean);
+  const joined = cleaned.filter(Boolean).join("-");
+  if (joined && joined.length <= MAX_LABEL && cleaned.every((c, i) => c === parts[i])) return joined;
+  const hash = createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, HASH_LENGTH);
+  const base = joined.slice(0, MAX_LABEL - HASH_LENGTH - 1).replace(/-+$/, "");
+  return base ? `${base}-${hash}` : hash;
+}
+
+// sslip.io reads the IP out of the name: dots (IPv4) and colons (IPv6) become hyphens.
+function ipLabel(ip: string): string {
+  if (isIPv4(ip)) return ip.replaceAll(".", "-");
+  if (isIPv6(ip) && !ip.includes("%")) {
+    // A label cannot start or end with a hyphen, and "0::1" is the same address as "::1".
+    return ip.toLowerCase().replace(/^:/, "0:").replace(/:$/, ":0").replaceAll(/[:.]/g, "-");
+  }
+  throw new ApiException(
+    apiError(
+      "validation_failed",
+      { serverIp: ip },
+      {
+        message: `"${ip}" is not an IP address, so no automatic address can be made from it.`,
+        hint: "Set the server's public IPv4 or IPv6 address, then try again.",
+      },
+    ),
+  );
+}
+
+export function autoAddress(input: {
+  appSlug: string;
+  projectSlug: string;
+  serverIp: string;
+  previewBranch?: string;
+}): string {
+  const parts = [input.appSlug, input.projectSlug, ...(input.previewBranch ? [input.previewBranch] : [])];
+  return `${hostLabel(parts)}.${ipLabel(input.serverIp)}.sslip.io`;
+}
