@@ -18,7 +18,13 @@ export async function startSharedPostgres(project: TestProject): Promise<() => P
     .withCommand(["-c", "max_connections=1000", "-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off"])
     .start();
   const adminUrl = container.getConnectionUri(); // the `test` database; `postgres` exists too
-  const at = (database: string) => { const u = new URL(adminUrl); u.pathname = `/${database}`; return u.toString(); };
+  // 127.0.0.1, not `localhost`: Node tries ::1 and 127.0.0.1 for the name, and one connection reset on connect (ECONNRESET) was seen under load; one address removes the dual-stack path (a precaution, not a proven fix).
+  const at = (database: string) => {
+    const u = new URL(adminUrl);
+    if (u.hostname === "localhost") u.hostname = "127.0.0.1";
+    u.pathname = `/${database}`;
+    return u.toString();
+  };
 
   const admin = createDb(at("postgres"));
   await admin.$client.query(`create database ${TEMPLATE_DB}`);
