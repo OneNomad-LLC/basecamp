@@ -1,0 +1,97 @@
+import { OpenAPIRegistry, OpenApiGeneratorV31 } from "@asteasolutions/zod-to-openapi";
+import { z } from "zod";
+import { brand } from "./brand.ts";
+import { apiErrorSchema, apiError, type ErrorCode } from "./errors.ts";
+import { routeList } from "./routes/registry.ts";
+
+type Responses = Record<string, { description: string; content?: Record<string, { schema: z.ZodType }> }>;
+
+const errorResponses = (codes: readonly ErrorCode[]): Responses => {
+  const byStatus = new Map<number, ErrorCode[]>();
+  for (const code of codes) {
+    const status = apiError(code).status;
+    byStatus.set(status, [...(byStatus.get(status) ?? []), code]);
+  }
+  return Object.fromEntries(
+    [...byStatus].map(([status, list]) => [
+      String(status),
+      { description: `Error. code is one of: ${list.join(", ")}.`, content: { "application/json": { schema: apiErrorSchema } } },
+    ]),
+  );
+};
+
+export function generateOpenApi(version = "0.0.0") {
+  const registry = new OpenAPIRegistry();
+  registry.registerComponent("securitySchemes", "bearerToken", { type: "http", scheme: "bearer" });
+  registry.registerComponent("securitySchemes", "sessionCookie", { type: "apiKey", in: "cookie", name: "session" });
+
+  for (const r of routeList) {
+    const security =
+      r.access.kind === "public"
+        ? []
+        : r.access.kind === "session"
+          ? [{ sessionCookie: [] }]
+          : // A browser session passes any scope check; a token needs the scope.
+            [{ sessionCookie: [] }, { bearerToken: r.access.kind === "scope" ? [r.access.scope] : [] }];
+    const accessNote =
+      r.access.kind === "public"
+        ? "No sign-in needed."
+        : r.access.kind === "session"
+          ? "Signed-in person only; tokens are refused."
+          : r.access.kind === "scope"
+            ? `Needs a session, or a token with the \`${r.access.scope}\` scope.`
+            : "Needs a session or any valid token.";
+    const dryRun = r.stateChanging ? " Add `?dryRun=true` to see what would happen without changing anything." : "";
+    const ok = (description: string, schema: z.ZodType) => ({ description, content: { "application/json": { schema } } });
+    // A dry run answers 200 with a plan. Where success is also 200, the body is one of the two.
+    const success: Responses = r.stream
+      ? {
+          "200": {
+            description: "A stream of server-sent events. `event: log` with the JSON below as `data`.",
+            content: { "text/event-stream": { schema: r.response } },
+          },
+        }
+      : r.dryRunResponse && r.successStatus === 200
+        ? { "200": ok("Success, or with dryRun=true the plan of what would happen.", z.union([r.response, r.dryRunResponse])) }
+        : {
+            [String(r.successStatus)]: ok("Success.", r.response),
+            ...(r.dryRunResponse && { "200": ok("Dry run: what would happen. Nothing changed.", r.dryRunResponse) }),
+          };
+
+    registry.registerPath({
+      method: r.method.toLowerCase() as "get" | "post" | "patch" | "delete",
+      path: r.path,
+      operationId: r.operationId,
+      summary: r.summary,
+      description: accessNote + dryRun,
+      security,
+      "x-required-scope": r.access.kind === "scope" ? r.access.scope : null,
+      "x-access": r.access.kind,
+      "x-state-changing": r.stateChanging,
+      request: {
+        params: r.params,
+        query: r.query,
+        ...(r.body && {
+          body: {
+            required: true,
+            content: { [r.bodyEncoding === "multipart" ? "multipart/form-data" : "application/json"]: { schema: r.body } },
+          },
+        }),
+      },
+      responses: {
+        ...success,
+        ...errorResponses(r.errors),
+      },
+    } as unknown as Parameters<typeof registry.registerPath>[0]);
+  }
+
+  return new OpenApiGeneratorV31(registry.definitions).generateDocument({
+    openapi: "3.1.0",
+    info: {
+      title: `${brand.productName} API`,
+      version,
+      description: "Generated from the route contract in @nomad-deploy/schema. Every error body is the ApiError shape.",
+    },
+    servers: [{ url: "/" }],
+  });
+}

@@ -1,0 +1,105 @@
+import { z } from "zod";
+import { tokenCreatedSchema, tokenScopeSchema, defaultTokenScopes } from "../entities/token.ts";
+import { userSchema } from "../entities/user.ts";
+import { access, defineRoute } from "./define.ts";
+
+const password = z.string().min(12).max(200);
+const email = z.email();
+
+export const userResultSchema = z.object({ user: userSchema });
+
+export const setup = defineRoute({
+  operationId: "authSetup",
+  method: "POST",
+  path: "/v1/auth/setup",
+  summary: "Create the owner account from the one-time setup link. Signs the new owner in.",
+  access: access.public,
+  body: z.object({ setupToken: z.string().min(1).describe("The token in the setup link."), email, password }),
+  successStatus: 201,
+  response: userResultSchema,
+  errors: ["setup_link_invalid", "conflict"],
+});
+
+export const signIn = defineRoute({
+  operationId: "authSignIn",
+  method: "POST",
+  path: "/v1/auth/sign-in",
+  summary: "Sign in with email and password. Sets the session cookie.",
+  access: access.public,
+  body: z.object({ email, password: z.string().min(1).max(200), totpCode: z.string().regex(/^\d{6}$/).optional() }),
+  response: userResultSchema,
+  errors: ["invalid_credentials"],
+});
+
+export const signOut = defineRoute({
+  operationId: "authSignOut",
+  method: "POST",
+  path: "/v1/auth/sign-out",
+  summary: "End the current session.",
+  access: access.session,
+  response: z.object({ signedOut: z.literal(true) }),
+});
+
+export const me = defineRoute({
+  operationId: "authMe",
+  method: "GET",
+  path: "/v1/auth/me",
+  summary: "The signed-in user. With a token, the user the token acts for, and the token's scopes.",
+  access: access.authenticated,
+  response: z.object({
+    user: userSchema,
+    // null for a browser session, which carries the user's full permissions.
+    token: z.object({ id: z.string(), scopes: z.array(tokenScopeSchema) }).nullable(),
+  }),
+});
+
+// Device-style login for `nd login`: the CLI starts, the person approves in a browser (on any machine),
+// and the CLI polls until the token arrives. The CLI prints verificationUrl when it cannot open a browser.
+export const cliLoginStart = defineRoute({
+  operationId: "cliLoginStart",
+  method: "POST",
+  path: "/v1/auth/cli-login",
+  summary: "Start a CLI login. Returns a code for the person to approve and a secret to poll with.",
+  access: access.public,
+  body: z.object({
+    clientName: z.string().min(1).max(100).default("cli").describe("Shown on the approval page, for example the machine name."),
+  }),
+  successStatus: 201,
+  response: z.object({
+    deviceCode: z.string().describe("Secret. Only the polling client holds it."),
+    userCode: z.string().describe("Short code the person sees and confirms."),
+    verificationUrl: z.string().describe("Page where a signed-in person approves. Includes the code."),
+    expiresInSeconds: z.number().int().positive(),
+    intervalSeconds: z.number().int().positive().describe("Minimum gap between polls."),
+  }),
+});
+
+export const cliLoginApprove = defineRoute({
+  operationId: "cliLoginApprove",
+  method: "POST",
+  path: "/v1/auth/cli-login/approve",
+  summary: "Approve or deny a pending CLI login. On approval the CLI receives a token with the chosen scopes.",
+  access: access.session,
+  body: z.object({
+    userCode: z.string().min(1),
+    scopes: z.array(tokenScopeSchema).min(1).default([...defaultTokenScopes]),
+    deny: z.boolean().default(false),
+  }),
+  response: z.object({ status: z.enum(["approved", "denied"]) }),
+  errors: ["not_found"],
+});
+
+export const cliLoginPoll = defineRoute({
+  operationId: "cliLoginPoll",
+  method: "POST",
+  path: "/v1/auth/cli-login/poll",
+  summary: "Poll for the result of a CLI login. The token is returned once, on the first poll after approval.",
+  access: access.public,
+  body: z.object({ deviceCode: z.string().min(1) }),
+  response: z.discriminatedUnion("status", [
+    z.object({ status: z.literal("pending") }),
+    z.object({ status: z.literal("approved"), token: tokenCreatedSchema }),
+    z.object({ status: z.literal("denied") }),
+    z.object({ status: z.literal("expired") }),
+  ]),
+});

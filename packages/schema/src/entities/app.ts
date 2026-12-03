@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { idPrefixes } from "../ids.ts";
-import { idSchema, timestamp } from "./common.ts";
+import { idSchema, slug, timestamp } from "./common.ts";
 
 export const appSourceSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("upload") }),
@@ -41,6 +41,8 @@ export const appSchema = z.object({
   projectId: idSchema(idPrefixes.project),
   serverId: idSchema(idPrefixes.server),
   name: z.string().min(1).max(100),
+  // Derived from the name on create, unique per project, never changed afterwards. Routes address apps by it.
+  slug,
   source: appSourceSchema,
   ...appConfigShape,
   createdAt: timestamp,

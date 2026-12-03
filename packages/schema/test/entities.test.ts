@@ -30,6 +30,7 @@ const app = {
   projectId: prj,
   serverId: newId("srv"),
   name: "web",
+  slug: "web",
   source: { type: "upload" },
   buildSettings: {},
   port: 3000,

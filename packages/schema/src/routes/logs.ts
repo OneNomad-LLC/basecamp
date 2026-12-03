@@ -1,0 +1,69 @@
+import { z } from "zod";
+import { timestamp } from "../entities/common.ts";
+import { access, defineRoute } from "./define.ts";
+import { appParams } from "./apps.ts";
+import { deploymentParams } from "./deployments.ts";
+
+export const logLineSchema = z.object({
+  timestamp,
+  stream: z.enum(["stdout", "stderr", "system"]),
+  line: z.string(),
+});
+export type LogLine = z.infer<typeof logLineSchema>;
+
+export const recentLogsQuery = z.object({
+  tail: z.coerce.number().int().min(1).max(1000).default(200).describe("How many of the most recent lines."),
+  since: timestamp.optional(),
+});
+// Stream routes take no `tail`: they send recent lines first, then new ones as they arrive.
+export const streamLogsQuery = z.object({ since: timestamp.optional() });
+
+export const recentLogsSchema = z.object({ lines: z.array(logLineSchema) });
+
+// A stream route answers `text/event-stream`. Each event is `event: log` with a logLineSchema as JSON `data`.
+// Deployment streams end with `event: end` carrying `{ "reason": "finished" | "failed" | "cancelled" }`, then close.
+export const deploymentLogs = defineRoute({
+  operationId: "deploymentLogs",
+  method: "GET",
+  path: "/v1/deployments/{deploymentId}/logs",
+  summary: "Recent build and deploy log lines for a deployment.",
+  access: access.scope("logs:read"),
+  params: deploymentParams,
+  query: recentLogsQuery,
+  response: recentLogsSchema,
+});
+
+export const deploymentLogStream = defineRoute({
+  operationId: "deploymentLogStream",
+  method: "GET",
+  path: "/v1/deployments/{deploymentId}/logs/stream",
+  summary: "Follow a deployment's log live (server-sent events).",
+  access: access.scope("logs:read"),
+  params: deploymentParams,
+  query: streamLogsQuery,
+  response: logLineSchema,
+  stream: "sse",
+});
+
+export const runtimeLogs = defineRoute({
+  operationId: "runtimeLogs",
+  method: "GET",
+  path: "/v1/projects/{project}/apps/{app}/logs",
+  summary: "Recent log lines from the running app.",
+  access: access.scope("logs:read"),
+  params: appParams,
+  query: recentLogsQuery,
+  response: recentLogsSchema,
+});
+
+export const runtimeLogStream = defineRoute({
+  operationId: "runtimeLogStream",
+  method: "GET",
+  path: "/v1/projects/{project}/apps/{app}/logs/stream",
+  summary: "Follow the running app's log live (server-sent events).",
+  access: access.scope("logs:read"),
+  params: appParams,
+  query: streamLogsQuery,
+  response: logLineSchema,
+  stream: "sse",
+});
