@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { beforeEach, expect, test } from "vitest";
+import { beforeEach, expect, expectTypeOf, test } from "vitest";
 import { auditEventSchema } from "@nomad-deploy/schema/entities/audit-event";
 import { newId } from "@nomad-deploy/schema/ids";
 import { routeList } from "@nomad-deploy/schema/routes/registry";
@@ -129,6 +129,12 @@ test("every state-changing route has an audit action, or is a known unaudited pu
   }
   expect(Object.keys(routeAuditAction).sort()).toEqual(routeList.map((r) => r.operationId).sort());
   expect(new Set(auditActions).size).toBe(auditActions.length);
+});
+
+// A11: the table's literals are known to the type checker, so call sites need no `!` (checked by `pnpm typecheck`).
+test("the audit action table keeps its literal types", () => {
+  expectTypeOf(routeAuditAction.projectsCreate).toEqualTypeOf<"project.create">();
+  expectTypeOf(routeAuditAction.authMe).toEqualTypeOf<null>();
 });
 
 test("an audit row cannot be updated or deleted through the database", async () => {

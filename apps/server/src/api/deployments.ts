@@ -120,7 +120,7 @@ export default (handle: Registrar) => {
         actorTokenId: principal.kind === "token" ? principal.tokenId : null, createdAt: clock(),
       }).returning();
       await recordAudit(tx, {
-        by: principal, action: routeAuditAction.deploymentsCreate!, target: { type: "deployment", id }, organisationId: theApp.organisationId,
+        by: principal, action: routeAuditAction.deploymentsCreate, target: { type: "deployment", id }, organisationId: theApp.organisationId,
         projectId: proj.id, detail: { app: theApp.slug, project: proj.slug, uploadId: upload.id, environment: kind }, ip: ctx.ip,
       });
       await enqueueBuild(tx, { id, organisationId: theApp.organisationId });
@@ -179,7 +179,7 @@ export default (handle: Registrar) => {
       }).where(and(eq(deployment.id, dep.id), inArray(deployment.status, [...CANCELLABLE]))).returning({ id: deployment.id });
       if (rows.length === 0) return false;
       await recordAudit(tx, {
-        by: principal, action: routeAuditAction.deploymentsCancel!, target: { type: "deployment", id: dep.id }, organisationId: dep.organisationId,
+        by: principal, action: routeAuditAction.deploymentsCancel, target: { type: "deployment", id: dep.id }, organisationId: dep.organisationId,
         projectId: theApp.projectId, detail: { app: theApp.slug, from: dep.status }, ip: ctx.ip,
       });
       return true;

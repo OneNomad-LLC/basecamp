@@ -27,7 +27,7 @@ export type AuditAction = (typeof auditActions)[number];
  * `setup_link.create` has no route: only the server-only admin command makes setup links. `auth.sign_in_failed` is the
  * failed attempt of `authSignIn` (one route, two outcomes): the sign-in handler records it.
  */
-export const routeAuditAction: Record<OperationId, AuditAction | null> = {
+export const routeAuditAction = {
   health: null,
   authSetup: "auth.setup",
   authSignIn: "auth.sign_in",
@@ -60,7 +60,7 @@ export const routeAuditAction: Record<OperationId, AuditAction | null> = {
   runtimeLogs: null,
   runtimeLogStream: null,
   rollback: "deployment.rollback",
-};
+} as const satisfies Record<OperationId, AuditAction | null>;
 
 /** The server-only admin command: no session or token, so it names the organisation's owner. Recorded with origin "server". */
 export interface ServerOrigin {

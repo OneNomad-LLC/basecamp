@@ -75,7 +75,7 @@ export default (handle: Registrar) => {
         projectIds, expiresAt: body.expiresAt ? new Date(body.expiresAt) : null, createdFrom: "api", createdAt: now,
       });
       await recordAudit(tx, {
-        by: principal, action: routeAuditAction.tokensCreate!, target: { type: "token", id: created.id }, organisationId: principal.organisationId,
+        by: principal, action: routeAuditAction.tokensCreate, target: { type: "token", id: created.id }, organisationId: principal.organisationId,
         detail: { tokenId: created.id, name: created.name, scopes: created.scopes, projectIds: created.projectIds }, ip: ctx.ip,
       });
       return created;
@@ -121,7 +121,7 @@ export default (handle: Registrar) => {
       const revoked = await revokeToken(tx, { tokenId: row.id, userId: row.userId, organisationId: row.organisationId });
       if (!row.revokedAt) {
         await recordAudit(tx, {
-          by: principal, action: routeAuditAction.tokensRevoke!, target: { type: "token", id: row.id }, organisationId: row.organisationId,
+          by: principal, action: routeAuditAction.tokensRevoke, target: { type: "token", id: row.id }, organisationId: row.organisationId,
           detail: { tokenId: row.id, name: row.name, ownerUserId: row.userId }, ip: ctx.ip,
         });
       }
