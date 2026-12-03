@@ -14,6 +14,7 @@ export const exitCodes = {
   operationFailed: 7,
   unreachable: 8,
   rateLimited: 9,
+  timedOut: 10,
 } as const;
 export type ExitCode = (typeof exitCodes)[keyof typeof exitCodes];
 
@@ -28,6 +29,7 @@ export const exitCodeMeanings: Record<ExitCode, string> = {
   7: "the operation failed (a build, deploy or rollback did not succeed)",
   8: "the server could not be reached",
   9: "rate limited: wait, then try again",
+  10: "gave up waiting: the work was not cancelled and may still be running (a deploy that did not finish in time)",
 };
 
 // Every API error code maps to an exit code on purpose. The `Record` type makes adding a code to the
@@ -64,6 +66,7 @@ export type CliErrorCode =
   | "server_unreachable"
   | "version_mismatch"
   | "operation_failed"
+  | "timed_out"
   | "config_invalid"
   | "unexpected_error";
 
