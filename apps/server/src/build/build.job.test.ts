@@ -142,6 +142,7 @@ describe("build job", () => {
 
     const logs = await readLogs({ dataDir: s.dataDir, deploymentId: id });
     expect(logs.at(-1)).toMatchObject({ stream: "system", text: r.failure!.reason });
+    expect(existsSync(join(s.dataDir, "logs", `${id}.closed`))).toBe(true); // a failed build closes its own log (B7)
     expect(await deployJobs()).toHaveLength(0);
     expect(existsSync(join(s.dataDir, "builds", id))).toBe(false);
   }, 240_000);
@@ -158,6 +159,7 @@ describe("build job", () => {
     expect(r.failure!.nextAction).toMatch(/Add a Dockerfile/);
     expect(r.failure!.lastLines.join("\n")).toMatch(/Nothing in .* says how to build this app\. Add a Dockerfile/);
     expectValidEntity(r);
+    expect(existsSync(join(s.dataDir, "logs", `${id}.closed`))).toBe(true); // a failed build closes its own log (B7)
     expect(await deployJobs()).toHaveLength(0);
     expect(existsSync(join(s.dataDir, "builds", id))).toBe(false);
   });
@@ -171,6 +173,7 @@ describe("build job", () => {
     expect(r.failure!.lastLines.join("\n")).toMatch(/Pack the folder again/);
     expect(r.failure!.lastLines.join("\n")).toMatch(/\.\./);
     expectValidEntity(r);
+    expect(existsSync(join(s.dataDir, "logs", `${id}.closed`))).toBe(true); // a failed build closes its own log (B7)
     expect(await deployJobs()).toHaveLength(0);
     expect(existsSync(join(s.dataDir, "builds", id))).toBe(false);
   });
@@ -204,6 +207,7 @@ describe("build job", () => {
     expect(r.failure).toMatchObject({ step: "build", kind: "cancelled", servingDeploymentId: null });
     expectValidEntity(r);
     expect((await readLogs(target)).at(-1)?.text).toMatch(/cancelled/i);
+    expect(existsSync(join(s.dataDir, "logs", `${id}.closed`))).toBe(true); // a cancelled build closes its own log (B7)
     expect(await deployJobs()).toHaveLength(0);
     expect(existsSync(join(s.dataDir, "builds", id))).toBe(false);
     // Other test files start containers too, so look only for this build's own step container (it runs `sleep 120`).
@@ -246,6 +250,7 @@ describe("build job", () => {
     await two;
     await one;
     expect((await row(second)).status).toBe("cancelled");
+    expect(existsSync(join(s.dataDir, "logs", `${second}.closed`))).toBe(true);
     expect((await row(first)).status).toBe("starting");
     expect(await deployJobs()).toHaveLength(1);
   }, 120_000);

@@ -11,7 +11,7 @@ import type { Deps } from "../http/deps.ts";
 import { diagnose } from "../deploy/diagnose.ts";
 import { buildLimitsFor, loadBaseFacts } from "../deploy/facts.ts";
 import { enqueue, registerHandler, type JobInfo } from "../jobs/queue.ts";
-import { appendLog, lastLines, type LogTarget } from "../logs/store.ts";
+import { appendLog, closeLog, lastLines, type LogTarget } from "../logs/store.ts";
 import { BuildStepError, executePlan, planBuild } from "./plan.ts";
 import { extractUpload } from "./upload.ts";
 
@@ -126,6 +126,11 @@ export async function runBuild(ctx: BuildContext, job: Pick<JobInfo, "payload">,
   const timeoutMs = ctx.timeoutMs ?? buildLimits.timeoutMinutes * 60_000;
   const tag = imageTag(theApp.id, deploymentId);
   let startedAt = new Date();
+  // A build that ends here (failed or cancelled) never reaches the deploy job, which is what closes a log otherwise.
+  const finishLog = async () => {
+    await Promise.all(writes);
+    await closeLog(target).catch(() => undefined);
+  };
   const cancel = async () => {
     const at = iso();
     await db.update(deployment).set({
@@ -135,6 +140,7 @@ export async function runBuild(ctx: BuildContext, job: Pick<JobInfo, "payload">,
       steps: stepsWith({ status: "skipped", startedAt: iso(startedAt), finishedAt: at }, "skipped"),
     }).where(and(eq(deployment.id, deploymentId), sql`${deployment.status} in ('queued', 'building')`));
     log("system", "Build cancelled.");
+    await finishLog();
   };
 
   // The time limit stops the build the way a cancel does: through this signal, which the builder watches. The outer
@@ -201,6 +207,7 @@ export async function runBuild(ctx: BuildContext, job: Pick<JobInfo, "payload">,
         status: "failed", failure, finishedAt: sql`now()`,
         steps: stepsWith({ status: "failed", startedAt: iso(startedAt), finishedAt: iso() }, "skipped"),
       }).where(and(eq(deployment.id, deploymentId), eq(deployment.status, "building")));
+      await finishLog();
       throw err;
     }
 
