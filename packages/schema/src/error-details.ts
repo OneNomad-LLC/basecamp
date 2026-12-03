@@ -41,6 +41,7 @@ export const conflictReasons = [
   "same_image", // a rollback to a deployment whose image the live one already runs
   "rollback_running", // the rollback is still starting (`status`): do not retry
   "rollback_not_switched", // the rollback ended without going live, for example because a newer deployment won (`status`)
+  "source_removed", // a redeploy from an earlier deployment whose source is no longer kept (`deploymentId`)
 ] as const;
 export type ConflictReason = (typeof conflictReasons)[number];
 

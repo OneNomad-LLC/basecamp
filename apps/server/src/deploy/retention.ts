@@ -103,10 +103,14 @@ async function removeArtifacts(db: Db, scope: { environmentId: string }, dataDir
       id: deployment.id, status: deployment.status, steps: deployment.steps, createdAt: deployment.createdAt,
       finishedAt: deployment.finishedAt, sourceUploadId: deployment.sourceUploadId,
     }).from(deployment).where(eq(deployment.environmentId, scope.environmentId));
-    for (const r of planArtifacts(rows, options.keep)) {
+    const expired = planArtifacts(rows, options.keep);
+    // A redeploy shares its source with the deployment it was made from: the archive stays while any deployment that is not expiring uses it.
+    const gone = new Set(expired.map((r) => r.id));
+    const stillUsed = new Set(rows.filter((r) => !gone.has(r.id) && r.sourceUploadId).map((r) => r.sourceUploadId));
+    for (const r of expired) {
       try {
         await expireLog({ dataDir, deploymentId: r.id });
-        if (r.sourceUploadId) {
+        if (r.sourceUploadId && !stillUsed.has(r.sourceUploadId)) {
           // The same archive can be deployed again while it is still queued or being built.
           const [wanted] = await db.select({ id: deployment.id }).from(deployment)
             .where(and(eq(deployment.sourceUploadId, r.sourceUploadId), inArray(deployment.status, BUILDING))).limit(1);

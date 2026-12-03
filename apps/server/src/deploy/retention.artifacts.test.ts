@@ -89,6 +89,18 @@ describe("retention removes the log and source of deployments it lets go (B13)",
     expect((await t.db.select().from(deployment).where(eq(deployment.id, failed[1]!.d.id)))[0]).toMatchObject({ status: "failed", sourceUploadId: null });
   });
 
+  it("keeps an archive that a deployment it keeps shares (a redeploy of an old source)", async () => {
+    const x = await setup();
+    const failed = [];
+    for (let i = 0; i < 12; i++) failed.push(await withFiles(x, { status: "failed", index: i, failure: null }));
+    // The oldest failure is beyond the kept ten, but the live deployment was built from its archive.
+    await seedDeployment(t.db, x.s, x.user.id, { status: "live", index: 50, steps: wentLive(), sourceUploadId: failed[0]!.upload });
+    await applyRetention(t.db, { environmentId: x.s.env.id }, { dataDir: x.dataDir });
+    expect(await logExpired({ dataDir: x.dataDir, deploymentId: failed[0]!.d.id })).toBe(true);
+    expect(existsSync(uploadPath(x.dataDir, failed[0]!.upload))).toBe(true);
+    expect(existsSync(uploadPath(x.dataDir, failed[1]!.upload))).toBe(false);
+  });
+
   it("running it again changes nothing", async () => {
     const x = await setup();
     for (let i = 0; i < 12; i++) await withFiles(x, { status: "failed", index: i });

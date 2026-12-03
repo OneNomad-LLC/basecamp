@@ -1,11 +1,14 @@
+import { stat } from "node:fs/promises";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import type { Deployment, StoredFailure, StoredStep } from "@nomad-deploy/schema/entities/deployment";
 import { ApiException, apiError } from "@nomad-deploy/schema/errors";
 import { idPrefixes, newId, type Id } from "@nomad-deploy/schema/ids";
+import { redeployCommand } from "@nomad-deploy/schema/brand";
 import { routes } from "@nomad-deploy/schema/routes/registry";
 import { routeAuditAction, recordAudit } from "../audit.ts";
 import type { DbOrTx } from "../db/client.ts";
 import { app, deployment, environment, job, sourceUpload, user } from "../db/schema.ts";
+import { uploadPath } from "../build/upload.ts";
 import { enqueueBuild, BUILD_JOB_TYPE, DEPLOY_JOB_TYPE } from "../build/build.job.ts";
 import { loadActorLabels, toActor, type ActorLabels } from "../auth/actors.ts";
 import { canReadLogs } from "../auth/authorize.ts";
@@ -75,6 +78,42 @@ export async function findDeployment(db: DbOrTx, organisationId: string, id: str
   return row;
 }
 
+const sourceGone = (deploymentId: string, why: string, hint: string) =>
+  new ApiException(apiError("conflict", { reason: "source_removed", deploymentId }, { message: `Deployment ${deploymentId} cannot be redeployed: ${why}`, hint }));
+
+/**
+ * The upload a new deployment is built from: the one named, or the source an earlier deployment of this app still has. Retention keeps the
+ * source of the live deployment, of the ones that can be rolled back to and of recent failures (`planArtifacts`); of the rest the file and the
+ * row are gone, and so is the link from the deployment.
+ */
+async function resolveSource(db: DbOrTx, dataDir: string, theApp: AppRow, from: { uploadId: string | undefined; fromDeploymentId: string | undefined }) {
+  if (from.uploadId !== undefined) {
+    const [upload] = await db.select().from(sourceUpload)
+      .where(and(eq(sourceUpload.id, from.uploadId), eq(sourceUpload.appId, theApp.id), eq(sourceUpload.organisationId, theApp.organisationId)));
+    if (upload) return upload;
+    throw new ApiException(apiError("not_found", { reason: "upload_not_found", uploadId: from.uploadId }, {
+      message: "That upload does not exist for this app.",
+      hint: "Upload the source again (`nd deploy` does it for you) and use the id it returns. An upload belongs to one app.",
+    }));
+  }
+  const id = from.fromDeploymentId!;
+  const [earlier] = await db.select().from(deployment).where(and(eq(deployment.id, id), eq(deployment.appId, theApp.id), eq(deployment.organisationId, theApp.organisationId)));
+  if (!earlier) {
+    throw new ApiException(apiError("not_found", undefined, { message: "That deployment does not exist for this app.", hint: "Use the id of one of this app's deployments." }));
+  }
+  const [upload] = earlier.sourceUploadId ? await db.select().from(sourceUpload).where(eq(sourceUpload.id, earlier.sourceUploadId)) : [];
+  const onDisk = upload ? await stat(uploadPath(dataDir, upload.id)).then(() => true, () => false) : false;
+  if (upload && onDisk) return upload;
+  const rolledBackFrom = rolledBackFromOf(earlier);
+  throw sourceGone(
+    id,
+    rolledBackFrom ? "it is a rollback, which reuses an image and has no source of its own." : "its source was removed to save disk space.",
+    rolledBackFrom
+      ? `Redeploy from the deployment it rolled back to (${rolledBackFrom}) if its source is still kept, or deploy the folder again with \`${redeployCommand}\`.`
+      : `Only the sources of the live version, the ones that can be rolled back to and recent failures are kept. Deploy the folder again with \`${redeployCommand}\`.`,
+  );
+}
+
 const notCancellable = (status: string) =>
   new ApiException(apiError("conflict", { reason: "deployment_ended", status }, {
     message: `This deployment has already ended (${status}), so it cannot be cancelled.`,
@@ -88,16 +127,9 @@ export default (handle: Registrar) => {
     const { db, clock } = ctx.deps;
     const { project: proj, app: theApp } = await findProjectAndApp(db, ctx.principal!.organisationId, ctx.params.project, ctx.params.app);
     const principal = await ctx.authorize({ organisationId: theApp.organisationId, projectId: proj.id });
-    const { uploadId } = ctx.body;
+    const { uploadId, fromDeploymentId } = ctx.body;
     const kind = "production"; // the only environment there is in this version; the request does not name one
-    const [upload] = await db.select().from(sourceUpload)
-      .where(and(eq(sourceUpload.id, uploadId), eq(sourceUpload.appId, theApp.id), eq(sourceUpload.organisationId, theApp.organisationId)));
-    if (!upload) {
-      throw new ApiException(apiError("not_found", { reason: "upload_not_found", uploadId }, {
-        message: "That upload does not exist for this app.",
-        hint: "Upload the source again (`nd deploy` does it for you) and use the id it returns. An upload belongs to one app.",
-      }));
-    }
+    const upload = await resolveSource(db, ctx.deps.config.dataDir, theApp, { uploadId, fromDeploymentId });
     const [env] = await db.select().from(environment).where(and(eq(environment.appId, theApp.id), eq(environment.kind, kind)));
     if (!env) {
       throw new ApiException(apiError("conflict", { reason: "no_environment", environment: kind }, {
@@ -111,9 +143,9 @@ export default (handle: Registrar) => {
       const [busy] = await db.select({ id: deployment.id }).from(deployment)
         .where(and(eq(deployment.appId, theApp.id), inArray(deployment.status, BUILDING))).limit(1);
       return ctx.plan({
-        summary: `Would build ${proj.slug}/${theApp.slug} from upload ${upload.id} and, if it is healthy, serve it at ${address}.`,
+        summary: `Would build ${proj.slug}/${theApp.slug} from ${fromDeploymentId ? `the source of deployment ${fromDeploymentId} (upload ${upload.id})` : `upload ${upload.id}`} and, if it is healthy, serve it at ${address}.`,
         wouldDo: [
-          { action: "create deployment", target: `${proj.slug}/${theApp.slug}`, detail: { uploadId: upload.id, sizeBytes: upload.sizeBytes, environment: kind } },
+          { action: "create deployment", target: `${proj.slug}/${theApp.slug}`, detail: { uploadId: upload.id, ...(fromDeploymentId ? { fromDeploymentId } : {}), sizeBytes: upload.sizeBytes, environment: kind } },
           { action: "build image, start it, check its health, then switch traffic", target: address },
         ],
         warnings: busy ? ["Another deployment of this app is still building. This one waits for it, then builds."] : [],
@@ -132,7 +164,7 @@ export default (handle: Registrar) => {
       }).returning();
       await recordAudit(tx, {
         by: principal, action: routeAuditAction.deploymentsCreate, target: { type: "deployment", id }, organisationId: theApp.organisationId,
-        projectId: proj.id, detail: { app: theApp.slug, project: proj.slug, uploadId: upload.id, environment: kind }, ip: ctx.ip,
+        projectId: proj.id, detail: { app: theApp.slug, project: proj.slug, uploadId: upload.id, ...(fromDeploymentId ? { fromDeploymentId } : {}), environment: kind }, ip: ctx.ip,
       });
       await enqueueBuild(tx, { id, organisationId: theApp.organisationId });
       return created!;

@@ -145,7 +145,11 @@ describe("route shapes", () => {
     // only production exists, so a deploy does not name an environment (it would be a field the server can only refuse)
     expect(routes.deploymentsCreate.body.safeParse({ uploadId: newId("upl"), environment: "preview" }).success).toBe(false); // refused, not ignored into a production deploy
     expect(routes.deploymentsCreate.body.safeParse({ uploadId: newId("upl") }).success).toBe(true);
-    expect(Object.keys(routes.deploymentsCreate.body.shape)).toEqual(["uploadId"]);
+    expect(Object.keys(routes.deploymentsCreate.body.shape)).toEqual(["uploadId", "fromDeploymentId"]);
+    // exactly one of them: a new upload, or the source of an earlier deployment
+    expect(routes.deploymentsCreate.body.safeParse({ fromDeploymentId: newId("dep") }).success).toBe(true);
+    expect(routes.deploymentsCreate.body.safeParse({}).success).toBe(false);
+    expect(routes.deploymentsCreate.body.safeParse({ uploadId: newId("upl"), fromDeploymentId: newId("dep") }).success).toBe(false);
     expect(routes.deploymentsCreate.body.safeParse({ uploadId: newId("dep") }).success).toBe(false);
     // an update applies no defaults: what is not sent stays not sent
     expect(routes.appsUpdate.body.parse({ buildSettings: { startCommand: "node x.js" } })).toEqual({ buildSettings: { startCommand: "node x.js" } });

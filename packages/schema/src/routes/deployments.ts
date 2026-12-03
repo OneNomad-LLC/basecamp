@@ -11,14 +11,15 @@ export const create = defineRoute({
   operationId: "deploymentsCreate",
   method: "POST",
   path: "/v1/projects/{project}/apps/{app}/deployments",
-  summary: "Deploy an uploaded source archive. Returns at once with status queued; follow it with deploymentsGet or the log stream.",
+  summary: "Deploy a source archive: a new upload (`uploadId`), or the source of an earlier deployment of this app that is still kept (`fromDeploymentId`, a redeploy that rebuilds it with the app's current settings). Send exactly one. Returns at once with status queued; follow it with deploymentsGet or the log stream. A redeploy whose source is gone answers 409 `conflict`, reason `source_removed`.",
   access: access.scope("deploy"),
   params: appParams,
   // No `environment`: only production exists in this version, so there is nothing to choose. It comes back when previews do.
   // Strict: a client that still sends `environment` (for example `preview`) is told so, not silently given a production deploy.
   body: z.strictObject({
-    uploadId: idSchema(idPrefixes.sourceUpload),
-  }),
+    uploadId: idSchema(idPrefixes.sourceUpload).optional().describe("A source upload of this app (uploadsCreate)."),
+    fromDeploymentId: idSchema(idPrefixes.deployment).optional().describe("An earlier deployment of this app whose source is still kept: it is built again with the app's settings as they are now. Retention keeps the sources of the live deployment, the ones that can still be rolled back to and the most recent failures."),
+  }).refine((b) => (b.uploadId === undefined) !== (b.fromDeploymentId === undefined), { message: "Send exactly one of uploadId and fromDeploymentId." }),
   successStatus: 202,
   response: deploymentSchema,
   errors: ["conflict"],

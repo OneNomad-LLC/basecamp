@@ -308,6 +308,42 @@ describe("deployments cancel", () => {
   });
 });
 
+describe("deployments redeploy", () => {
+  const earlier = live();
+  const app = { ...appRow("web"), id: appId };
+  const queued = dep({ status: "queued", ref: "upl_x", finishedAt: null, startedAt: null, url: null, steps: stepsOf(["pending", "pending", "pending", "pending"]) });
+  const table = () => ({
+    [`GET /v1/deployments/${earlier.id}`]: [200, earlier] as [number, unknown],
+    [`GET /v1/projects/my-site/apps/${appId}`]: [200, app] as [number, unknown],
+    [`POST /v1/projects/my-site/apps/${appId}/deployments`]: [202, queued] as [number, unknown],
+  });
+
+  it("asks the server to build the earlier deployment's source again, and with --no-wait says how to check on it", async () => {
+    const s = await fake(table());
+    const r = await s.cli(["deployments", "redeploy", earlier.id, "--no-wait", "--json"]);
+    expect(r.code).toBe(0);
+    expect(s.calls.find((c) => c.method === "POST")?.body).toEqual({ fromDeploymentId: earlier.id });
+    expect(r.json()).toMatchObject({ deployment: { id: queued.id, status: "queued" }, redeployedFrom: earlier.id, next: { state: `${nd} deployments get ${queued.id}` } });
+  });
+
+  it("--dry-run prints the plan and creates nothing", async () => {
+    const s = await fake({ ...table(), [`POST /v1/projects/my-site/apps/${appId}/deployments`]: [200, plan("Would build my-site/web from the source of an earlier deployment.")] });
+    const r = await s.cli(["deployments", "redeploy", earlier.id, "--dry-run"]);
+    expect(r.code).toBe(0);
+    expect(r.stdout).toContain("Would build my-site/web");
+    expect(s.calls.find((c) => c.method === "POST")?.query.get("dryRun")).toBe("true");
+  });
+
+  it("shows the server's refusal when the source is gone: exit 11, with how to deploy the folder instead", async () => {
+    const gone = apiError("conflict", { reason: "source_removed", deploymentId: earlier.id }, { message: `Deployment ${earlier.id} cannot be redeployed: its source was removed to save disk space.`, hint: `Deploy the folder again with \`${nd} deploy --prod\`.` });
+    const s = await fake({ ...table(), [`POST /v1/projects/my-site/apps/${appId}/deployments`]: failure(gone) });
+    const r = await s.cli(["deployments", "redeploy", earlier.id]);
+    expect(r.code).toBe(exitCodes.conflict);
+    expect(r.stderr).toContain("its source was removed");
+    expect(r.stderr).toContain(`${nd} deploy --prod`);
+  });
+});
+
 describe("logs", () => {
   const webApp = appRow("web");
 const depId = newId(idPrefixes.deployment);
