@@ -194,7 +194,18 @@ describe("get", () => {
     expect(failure.nextAction).toBeTruthy();
     expect(failure).toMatchObject({ kind: "wrong_port", servingDeploymentId: null });
     expect(failure.command).toContain("web");
-    console.log("FAILED DEPLOYMENT RESPONSE", JSON.stringify(res.json(), null, 2));
+  });
+
+  it("still returns a failure stored before kind, command and servingDeploymentId existed, with their defaults", async () => {
+    const { owner, s } = await setup();
+    const row = await seedDeployment(t.db, s, owner.userId, { status: "failed", finishedAt: new Date() });
+    const old: Record<string, unknown> = { ...sameDiagnosis(row.id) };
+    for (const key of ["kind", "command", "servingDeploymentId"]) delete old[key];
+    await t.db.update(deployment).set({ failure: old as never }).where(eq(deployment.id, row.id));
+    const res = await get(owner, row.id);
+    expect(res.statusCode).toBe(200);
+    valid(res.json());
+    expect(res.json().failure).toMatchObject({ step: "health check", kind: "unrecognised", command: null, servingDeploymentId: null });
   });
 
   it("is not found for another organisation, and for a non-member; forbidden shapes follow the role", async () => {

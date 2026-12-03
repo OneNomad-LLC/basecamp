@@ -22,13 +22,11 @@ const stepNames = ["build", "start container", "health check", "switch traffic"]
 const CANCELLABLE: readonly DeploymentStatus[] = ["queued", "building", "starting", "checking"];
 const STEP_OF: Record<string, (typeof stepNames)[number]> = { queued: "build", building: "build", starting: "start container", checking: "health check" };
 
+const legacyFailure = { kind: "unrecognised", command: null, servingDeploymentId: null } as const;
+
 const notFound = () => new ApiException(apiError("not_found"));
 
-/**
- * The deployment row in the API's shape. `failure` is the stored diagnosis as it is: it also holds `kind`,
- * `command` and `servingDeploymentId`, which the contract does not name yet. They pass through (the response schema
- * does not forbid extra keys), so task 1.41 only has to add them to the schema.
- */
+/** The deployment row in the API's shape. A `failure` stored before `kind`, `command` and `servingDeploymentId` existed gets their defaults. */
 export function toDeployment(r: DeploymentRow): Deployment {
   const createdBy: Deployment["createdBy"] = r.actorType === "token" && r.actorTokenId
     ? { type: "token", tokenId: r.actorTokenId as Id<typeof idPrefixes.token>, userId: r.actorUserId as Id<typeof idPrefixes.user> }
@@ -36,7 +34,7 @@ export function toDeployment(r: DeploymentRow): Deployment {
   return {
     id: r.id as Deployment["id"], organisationId: r.organisationId as Deployment["organisationId"],
     appId: r.appId as Deployment["appId"], environmentId: r.environmentId as Deployment["environmentId"],
-    ref: r.ref, image: r.image, status: r.status, steps: r.steps, failure: r.failure, createdBy,
+    ref: r.ref, image: r.image, status: r.status, steps: r.steps, failure: r.failure && { ...legacyFailure, ...r.failure }, createdBy,
     createdAt: r.createdAt.toISOString(), startedAt: r.startedAt?.toISOString() ?? null, finishedAt: r.finishedAt?.toISOString() ?? null,
   };
 }
