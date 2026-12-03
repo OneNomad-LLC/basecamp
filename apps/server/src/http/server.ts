@@ -8,6 +8,7 @@ import type { Deps } from "./deps.ts";
 import { sendError } from "./errors.ts";
 import { createRegistrar } from "./handle.ts";
 import { loadApiFiles } from "./load.ts";
+import { registerPages } from "./pages/register.ts";
 
 declare module "fastify" {
   interface FastifyInstance {
@@ -51,6 +52,7 @@ export async function createServer(deps: Deps, options: ServerOptions = {}): Pro
 
   const files = await loadApiFiles(options.apiDir ?? defaultApiDir, createRegistrar(app, deps, handled));
   app.log.info({ files }, "loaded api files");
+  registerPages(app, deps);
   const missing = unhandledRoutes(app);
   if (missing.length) app.log.warn({ routes: missing }, `${missing.length} routes in the contract have no handler yet`);
   return app;
