@@ -1,10 +1,11 @@
 import type { LogLine } from "@nomad-deploy/schema/routes/logs";
 import type { Command } from "commander";
 import { deploymentIdArg } from "../deployment-view.ts";
-import { exitCodes } from "../errors.ts";
+import { exitCodes, usageError } from "../errors.ts";
 import { helpAfter, nd } from "../help.ts";
 import { followLog, parseSince, parseTail, printLog, type LogEvent, type LogSource } from "../log-stream.ts";
 import type { Context } from "../main.ts";
+import { resolveApp } from "../resolve.ts";
 import { resolveAppOrOnly } from "../target-app.ts";
 
 interface Flags {
@@ -39,6 +40,21 @@ export default function register(program: Command, ctx: Context): void {
       let open: (from: string | undefined, signal: AbortSignal) => AsyncIterable<LogEvent>;
       if (opts.deployment !== undefined) {
         const params = { deploymentId: deploymentIdArg(opts.deployment, "--deployment") };
+        if (appArg !== undefined) {
+          // The form the help shows (`logs web --deployment dep_...`) names an app, so it has to be that app's deployment.
+          const named = await resolveApp(ctx, appArg);
+          const [row, found] = await Promise.all([
+            client.appsGet({ params: named, signal: ctx.signal }),
+            client.deploymentsGet({ params, signal: ctx.signal }),
+          ]);
+          if (found.appId !== row.id) {
+            throw usageError(
+              `Deployment ${params.deploymentId} does not belong to app ${row.slug}.`,
+              `Leave the app name out (\`${nd} logs --deployment ${params.deploymentId}\`), or name the app it belongs to. \`${nd} deployments list ${row.slug}\` shows the deployments of ${row.slug}.`,
+              { deploymentId: params.deploymentId, app: row.slug },
+            );
+          }
+        }
         source = "build";
         recent = (query) => client.deploymentLogs({ params, query, signal: ctx.signal });
         open = (from, signal) => client.deploymentLogStream({ params, query: from ? { since: from } : {}, signal });

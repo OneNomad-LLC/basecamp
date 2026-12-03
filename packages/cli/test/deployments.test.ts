@@ -308,7 +308,8 @@ describe("deployments cancel", () => {
 });
 
 describe("logs", () => {
-  const depId = newId(idPrefixes.deployment);
+  const webApp = appRow("web");
+const depId = newId(idPrefixes.deployment);
 
   it("prints a deployment's stored log with time and source, needs no project or app, and exits", async () => {
     const s = await fake({
@@ -326,8 +327,32 @@ describe("logs", () => {
     expect(s.calls[0]!.query.get("since")).toBeNull();
   });
 
+  it("C23: `logs <app> --deployment <id>` checks that the deployment is that app's, and says so when it is not", async () => {
+    const other = appRow("api");
+    const s = await fake({
+      [`GET /v1/deployments/${depId}/logs`]: [200, { lines: [logLine(1, "one")] }],
+      [`GET /v1/deployments/${depId}`]: [200, dep({ id: depId, appId: webApp.id })],
+      "GET /v1/projects/my-site/apps/web": [200, webApp],
+      "GET /v1/projects/my-site/apps/api": [200, other],
+      "GET /v1/projects/my-site/apps/nothere": failure(apiError("not_found")),
+    });
+    expect((await s.cli(["logs", "web", "--deployment", depId])).code).toBe(0);
+    expect((await s.cli(["logs", "--deployment", depId])).code).toBe(0); // no app named: nothing to check
+    const wrong = await s.cli(["logs", "api", "--deployment", depId]);
+    expect(wrong.code).toBe(exitCodes.usage);
+    expect(wrong.stderr).toContain(`Deployment ${depId} does not belong to app api`);
+    expect(wrong.stderr).toContain(`${nd} logs --deployment ${depId}`);
+    expect(wrong.stdout).toBe("");
+    expect((await s.cli(["logs", "api", "--deployment", depId, "--follow"])).code).toBe(exitCodes.usage);
+    expect((await s.cli(["logs", "nothere", "--deployment", depId])).code).toBe(exitCodes.notFound);
+  });
+
   it("--raw prints only the lines, and JSON is one object per line with a final end event", async () => {
-    const s = await fake({ [`GET /v1/deployments/${depId}/logs`]: [200, { lines: [logLine(1, "one"), logLine(2, "two", "stderr")] }] });
+    const s = await fake({
+      [`GET /v1/deployments/${depId}/logs`]: [200, { lines: [logLine(1, "one"), logLine(2, "two", "stderr")] }],
+      [`GET /v1/deployments/${depId}`]: [200, dep({ id: depId, appId: webApp.id })],
+      "GET /v1/projects/my-site/apps/web": [200, webApp],
+    });
     expect((await s.cli(["logs", "web", "--deployment", depId, "--raw"])).stdout).toBe("one\ntwo\n");
     const json = await s.cli(["logs", "--deployment", depId, "--json"]);
     expect(json.stderr).toBe("");
@@ -792,9 +817,10 @@ describe("the commands the server prints", () => {
       const s = await fake({
         "GET /v1/projects": page([prj]),
         [`GET /v1/projects/${prj.id}/apps`]: page([only]),
-        [`GET /v1/projects/${prj.id}/apps/${slug}/deployments`]: page([dep({ id })]),
-        [`GET /v1/projects/${prj.id}/apps/${only.id}/deployments`]: page([dep({ id })]),
-        [`GET /v1/deployments/${id}`]: [200, dep({ id })],
+        [`GET /v1/projects/${prj.id}/apps/${slug}`]: [200, only],
+        [`GET /v1/projects/${prj.id}/apps/${slug}/deployments`]: page([dep({ id, appId: only.id })]),
+        [`GET /v1/projects/${prj.id}/apps/${only.id}/deployments`]: page([dep({ id, appId: only.id })]),
+        [`GET /v1/deployments/${id}`]: [200, dep({ id, appId: only.id })],
         [`GET /v1/deployments/${id}/logs`]: [200, { lines: [logLine(1, "build output")] }],
       });
       const r = await runCli(argv, { env: { ND_SERVER: s.url, ND_TOKEN: TOKEN }, now: () => NOW });
