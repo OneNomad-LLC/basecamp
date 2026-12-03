@@ -27,6 +27,7 @@ const get = (as: Credentials, id: string) => t.call(routes.deploymentsGet, { as,
 const cancel = (as: Credentials, id: string, query: { dryRun?: true } = {}) => t.call(routes.deploymentsCancel, { as, params: { deployment: id as never }, query });
 const list = (as: Credentials, s: Deployable, query: Record<string, string | number> = {}) =>
   t.call(routes.deploymentsList, { as, params: { project: s.project.slug, app: s.app.slug }, query: query as never });
+const emailOf = async (userId: string) => (await t.db.select({ email: userTable.email }).from(userTable).where(eq(userTable.id, userId)))[0]!.email;
 const valid = (body: unknown) => { const r = deploymentSchema.safeParse(body); expect(r.error?.issues).toBeUndefined(); };
 
 async function setup() {
@@ -45,7 +46,7 @@ describe("create", () => {
     valid(body);
     expect(body).toMatchObject({
       status: "queued", image: null, failure: null, startedAt: null, finishedAt: null, ref: up.id, appId: s.app.id, environmentId: s.env.id, environmentKind: "production",
-      createdBy: { type: "user", userId: owner.userId },
+      createdBy: { type: "user", userId: owner.userId, label: await emailOf(owner.userId) },
     });
     expect(body.steps.map((x: { name: string; status: string }) => [x.name, x.status])).toEqual([
       ["build", "pending"], ["start_container", "pending"], ["health_check", "pending"], ["switch_traffic", "pending"],
@@ -62,10 +63,13 @@ describe("create", () => {
   it("records a token as the creator", async () => {
     const { owner, s } = await setup();
     const up = await seedUploadRow(t.db, s);
-    const tok = await t.tokenFor(owner, { scopes: ["deploy"] });
+    const tok = await t.tokenFor(owner, { scopes: ["deploy"], name: "ci-deployer" });
     const res = await create(tok, s, { uploadId: up.id });
     expect(res.statusCode).toBe(202);
-    expect(res.json().createdBy).toEqual({ type: "token", tokenId: tok.tokenId, userId: owner.userId });
+    expect(res.json().createdBy).toEqual({ type: "token", tokenId: tok.tokenId, userId: owner.userId, label: "ci-deployer" });
+    // The list and the single read name the actor the same way.
+    expect((await list(owner, s)).json().items[0].createdBy.label).toBe("ci-deployer");
+    expect((await get(owner, res.json().id)).json().createdBy.label).toBe("ci-deployer");
     valid(res.json());
   });
 
@@ -347,10 +351,10 @@ describe("a creator who no longer exists", () => {
     const [tok] = await t.db.select().from(token).where(eq(token.userId, gone.userId));
     const viaToken = await seedDeployment(t.db, s, gone.userId, { status: "superseded", index: 1, actorType: "token", actorTokenId: tok!.id });
     expect(byToken).toBeTruthy();
-    expect((await get(owner, byUser.id)).json().createdBy).toEqual({ type: "user", userId: gone.userId });
+    expect((await get(owner, byUser.id)).json().createdBy).toEqual({ type: "user", userId: gone.userId, label: await emailOf(gone.userId) });
 
     await t.db.delete(userTable).where(eq(userTable.id, gone.userId));
-    for (const [row, createdBy] of [[byUser, { type: "user", userId: null }], [viaToken, { type: "token", tokenId: null, userId: null }]] as const) {
+    for (const [row, createdBy] of [[byUser, { type: "user", userId: null, label: null }], [viaToken, { type: "token", tokenId: null, userId: null, label: null }]] as const) {
       const res = await get(owner, row.id);
       expect(res.statusCode).toBe(200);
       valid(res.json());

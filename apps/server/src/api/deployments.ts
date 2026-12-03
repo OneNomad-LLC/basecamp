@@ -7,6 +7,7 @@ import { routeAuditAction, recordAudit } from "../audit.ts";
 import type { DbOrTx } from "../db/client.ts";
 import { app, deployment, environment, job, sourceUpload, user } from "../db/schema.ts";
 import { enqueueBuild, BUILD_JOB_TYPE, DEPLOY_JOB_TYPE } from "../build/build.job.ts";
+import { loadActorLabels, toActor, type ActorLabels } from "../auth/actors.ts";
 import { canReadLogs } from "../auth/authorize.ts";
 import { diagnose } from "../deploy/diagnose.ts";
 import { failureView } from "../deploy/failure-view.ts";
@@ -46,15 +47,12 @@ function rolledBackFromOf(r: DeploymentRow): Deployment["rolledBackFrom"] {
  * The deployment row in the API's shape. A `failure` stored before `kind`, `command` and `servingDeploymentId` existed gets their defaults (the
  * schema defaults them the same way). `logs` is whether the caller may read this deployment's logs: without it the failure's log tail is empty and its
  * reason does not quote the log (see failure-view.ts). The caller decides with `canReadLogs`; there is no default, so no route can forget.
- * `environmentKind` is the kind of the row's environment (`environmentKindOf`).
+ * `environmentKind` is the kind of the row's environment (`environmentKindOf`). `actors` holds the labels of `createdBy` (`loadActorLabels`).
  */
-export function toDeployment(r: DeploymentRow, how: { url: string | null; logs: boolean; environmentKind: string }): Deployment {
+export function toDeployment(r: DeploymentRow, how: { url: string | null; logs: boolean; environmentKind: string; actors: ActorLabels }): Deployment {
   const { url, logs, environmentKind } = how;
   // The ids are null once the user or token was deleted (the database sets them null); the row is still returned.
-  const userId = r.actorUserId as Id<typeof idPrefixes.user> | null;
-  const createdBy: Deployment["createdBy"] = r.actorType === "token"
-    ? { type: "token", tokenId: r.actorTokenId as Id<typeof idPrefixes.token> | null, userId }
-    : { type: "user", userId };
+  const createdBy = toActor(r, how.actors);
   return {
     id: r.id as Deployment["id"], organisationId: r.organisationId as Deployment["organisationId"],
     appId: r.appId as Deployment["appId"], environmentId: r.environmentId as Deployment["environmentId"], environmentKind,
@@ -139,7 +137,7 @@ export default (handle: Registrar) => {
       await enqueueBuild(tx, { id, organisationId: theApp.organisationId });
       return created!;
     });
-    return toDeployment(row, { url: null, logs: false, environmentKind: kind }); // just queued: no failure yet, so nothing of the log to show
+    return toDeployment(row, { url: null, logs: false, environmentKind: kind, actors: await loadActorLabels(db, [row]) }); // just queued: no failure yet, so nothing of the log to show
   });
 
   handle(routes.deploymentsList, async (ctx) => {
@@ -153,7 +151,8 @@ export default (handle: Registrar) => {
       .orderBy(desc(deployment.createdAt), desc(deployment.id)).limit(limit + 1);
     const urls = new Map(await Promise.all(rows.filter((r) => r.status === "live").map(async (r) => [r.id, await deploymentUrl(db, ctx.deps.config, r)] as const)));
     const kinds = await environmentKinds(db, theApp.id);
-    return pageOfRows(rows, limit, (r) => toDeployment(r, { url: urls.get(r.id) ?? null, logs, environmentKind: kinds.get(r.environmentId) ?? "production" }));
+    const actors = await loadActorLabels(db, rows);
+    return pageOfRows(rows, limit, (r) => toDeployment(r, { url: urls.get(r.id) ?? null, logs, environmentKind: kinds.get(r.environmentId) ?? "production", actors }));
   });
 
   handle(routes.deploymentsGet, async (ctx) => {
@@ -162,7 +161,7 @@ export default (handle: Registrar) => {
     const principal = await ctx.authorize({ organisationId: dep.organisationId, projectId: theApp.projectId });
     const logs = await canReadLogs(db, principal, { organisationId: dep.organisationId, projectId: theApp.projectId });
     const kind = (await environmentKinds(db, theApp.id)).get(dep.environmentId) ?? "production";
-    return toDeployment(dep, { url: await deploymentUrl(db, ctx.deps.config, dep), logs, environmentKind: kind });
+    return toDeployment(dep, { url: await deploymentUrl(db, ctx.deps.config, dep), logs, environmentKind: kind, actors: await loadActorLabels(db, [dep]) });
   });
 
   handle(routes.deploymentsCancel, async (ctx) => {
@@ -213,6 +212,6 @@ export default (handle: Registrar) => {
     }
     const logs = await canReadLogs(db, principal, { organisationId: dep.organisationId, projectId: theApp.projectId });
     const kind = (await environmentKinds(db, theApp.id)).get(now!.environmentId) ?? "production";
-    return toDeployment(now!, { url: await deploymentUrl(db, ctx.deps.config, now!), logs, environmentKind: kind });
+    return toDeployment(now!, { url: await deploymentUrl(db, ctx.deps.config, now!), logs, environmentKind: kind, actors: await loadActorLabels(db, [now!]) });
   });
 };

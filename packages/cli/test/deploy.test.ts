@@ -41,9 +41,9 @@ const stepsOf = (state: "pending" | "done" | "failed") => ["build", "start_conta
 const depOf = (appId: string, id: string, status: string, over: Record<string, unknown> = {}) => ({
   id, organisationId: org, appId, environmentId: newId(idPrefixes.environment), environmentKind: "production", ref: newId(idPrefixes.sourceUpload), image: null, status,
   url: status === "live" ? URL_OF : null, rolledBackFrom: null, steps: stepsOf(status === "live" ? "done" : status === "failed" ? "failed" : "pending"), failure: null,
-  createdBy: { type: "token", tokenId: newId(idPrefixes.token), userId: newId(idPrefixes.user) }, createdAt: stamp, startedAt: null, finishedAt: null, ...over,
+  createdBy: { type: "token", tokenId: newId(idPrefixes.token), userId: newId(idPrefixes.user), label: null }, createdAt: stamp, startedAt: null, finishedAt: null, ...over,
 });
-const logLine = (n: number, line: string, stream = "stdout") => ({ timestamp: at(n), stream, line });
+const logLine = (n: number, line: string, stream = "stdout") => ({ timestamp: at(n), stream, line, step: "build" });
 const plan = (summary: string) => ({ dryRun: true, summary, wouldDo: [{ action: "do it", target: "thing" }], warnings: [] });
 
 interface Script {

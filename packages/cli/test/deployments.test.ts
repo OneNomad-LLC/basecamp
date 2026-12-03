@@ -49,7 +49,7 @@ const stepsOf = (states: [StepState, StepState, StepState, StepState], ago = 10)
   });
 const dep = (over: Record<string, unknown> = {}) => ({
   id: newId(idPrefixes.deployment), organisationId: org, appId, environmentId: envId, environmentKind: "production", ref: "abc1234", image: "nomad/app:img", status: "superseded",
-  url: null, rolledBackFrom: null, steps: stepsOf(["succeeded", "succeeded", "succeeded", "succeeded"]), failure: null, createdBy: { type: "user", userId },
+  url: null, rolledBackFrom: null, steps: stepsOf(["succeeded", "succeeded", "succeeded", "succeeded"]), failure: null, createdBy: { type: "user", userId, label: null },
   createdAt: minutesAgo(10), startedAt: minutesAgo(10), finishedAt: minutesAgo(9), ...over,
 });
 const live = (over: Record<string, unknown> = {}) => dep({ status: "live", url: "https://web.example.test", createdAt: minutesAgo(5), ...over });
@@ -115,9 +115,9 @@ const logLine = (second: number, line: string, stream: "stdout" | "stderr" | "sy
 const log = (second: number, line: string, stream: "stdout" | "stderr" | "system" = "stdout"): [string, unknown] => ["log", logLine(second, line, stream)];
 
 describe("deployments list", () => {
-  const liveNow = live({ createdBy: { type: "user", userId: null } });
-  const rolled = rollbackDep({ status: "superseded", url: null, createdBy: { type: "token", tokenId: newId(idPrefixes.token), userId }, createdAt: minutesAgo(60) });
-  const old = dep({ createdAt: minutesAgo(3 * 24 * 60), createdBy: { type: "user", userId } });
+  const liveNow = live({ createdBy: { type: "user", userId: null, label: null } });
+  const rolled = rollbackDep({ status: "superseded", url: null, createdBy: { type: "token", tokenId: newId(idPrefixes.token), userId, label: null }, createdAt: minutesAgo(60) });
+  const old = dep({ createdAt: minutesAgo(3 * 24 * 60), createdBy: { type: "user", userId, label: null } });
 
   it("is a table with status, kind, age, who made it, ref and the address of the live one", async () => {
     const s = await fake({ [`GET ${appPath}/deployments`]: page([liveNow, rolled, old], "n1") });
@@ -248,13 +248,13 @@ describe("deployments get", () => {
   });
 
   it("marks a rollback, and prints a deleted token's creator without breaking", async () => {
-    const d = rollbackDep({ createdBy: { type: "token", tokenId: null, userId: null } });
+    const d = rollbackDep({ createdBy: { type: "token", tokenId: null, userId: null, label: null } });
     const s = await fake({ [`GET /v1/deployments/${d.id}`]: [200, d] });
     const r = await s.cli(["deployments", "get", d.id]);
     expect(r.stdout).toContain(`kind:     rollback to ${rollbackTarget} (no build`);
     expect(r.stdout).toContain("by:       deleted token");
     expect(r.stdout).toMatch(/build\s+skipped\s+-/);
-    const gone = dep({ createdBy: { type: "user", userId: null } });
+    const gone = dep({ createdBy: { type: "user", userId: null, label: null } });
     const s2 = await fake({ [`GET /v1/deployments/${gone.id}`]: [200, gone] });
     expect((await s2.cli(["deployments", "get", gone.id])).stdout).toContain("by:       deleted user");
   });

@@ -66,7 +66,7 @@ const deployment = {
   rolledBackFrom: null,
   steps: [{ name: "build", status: "pending", startedAt: null, finishedAt: null }],
   failure: null,
-  createdBy: { type: "token", tokenId: token.id, userId: usr },
+  createdBy: { type: "token", tokenId: token.id, userId: usr, label: null },
   createdAt: now,
   startedAt: null,
   finishedAt: null,
@@ -87,7 +87,7 @@ describe("entity schemas validate fixtures", () => {
       id: newId("aud"),
       organisationId: org,
       projectId: null,
-      actor: { type: "user", userId: usr },
+      actor: { type: "user", userId: usr, label: "a@example.com" },
       origin: "server",
       action: "token.created",
       target: { type: "token", id: token.id },
@@ -116,12 +116,12 @@ describe("enums", () => {
 
 describe("actor", () => {
   it("is a user or a token carrying its user", () => {
-    expect(actorSchema.safeParse({ type: "user", userId: usr }).success).toBe(true);
-    expect(actorSchema.safeParse({ type: "token", tokenId: token.id, userId: usr }).success).toBe(true);
-    expect(actorSchema.safeParse({ type: "token", tokenId: token.id }).success).toBe(false);
+    expect(actorSchema.safeParse({ type: "user", userId: usr, label: "a@example.com" }).success).toBe(true);
+    expect(actorSchema.safeParse({ type: "token", tokenId: token.id, userId: usr, label: "ci" }).success).toBe(true);
+    expect(actorSchema.safeParse({ type: "token", tokenId: token.id, label: "ci" }).success).toBe(false);
     // a deleted user or token reads as null, not as a missing key
-    expect(actorSchema.safeParse({ type: "user", userId: null }).success).toBe(true);
-    expect(actorSchema.safeParse({ type: "token", tokenId: null, userId: null }).success).toBe(true);
+    expect(actorSchema.safeParse({ type: "user", userId: null, label: null }).success).toBe(true);
+    expect(actorSchema.safeParse({ type: "token", tokenId: null, userId: null, label: null }).success).toBe(true);
   });
 });
 

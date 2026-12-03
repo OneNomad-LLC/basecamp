@@ -28,7 +28,7 @@ test("a session principal is recorded as a user actor", async () => {
   const { items } = await listAudit(t.db, { organisationId: org.id, limit: 10 });
   expect(items).toHaveLength(1);
   expect(auditEventSchema.parse(items[0])).toMatchObject({
-    id, actor: { type: "user", userId: owner.id }, origin: "api", action: "project.update",
+    id, actor: { type: "user", userId: owner.id, label: owner.email }, origin: "api", action: "project.update",
     target: { type: "project", id: project.id }, projectId: project.id, detail: { name: "New" }, ip: "198.51.100.7",
   });
 });
@@ -39,7 +39,8 @@ test("a token principal is recorded with the token and its owner", async () => {
   const by: Principal = { kind: "token", userId: owner.id, organisationId: org.id, isOwner: true, tokenId, scopes: ["deploy"], projectIds: null };
   await recordAudit(t.db, { by, action: "deployment.create", target: { type: "deployment", id: newId("dep") }, organisationId: org.id });
   const { items } = await listAudit(t.db, { organisationId: org.id, limit: 10 });
-  expect(auditEventSchema.parse(items[0]).actor).toEqual({ type: "token", tokenId, userId: owner.id });
+  // The token is not in the table (an audit row keeps the id of one that was deleted): no label, the ids stay.
+  expect(auditEventSchema.parse(items[0]).actor).toEqual({ type: "token", tokenId, userId: owner.id, label: null });
   expect(items[0]!.origin).toBe("api");
 });
 

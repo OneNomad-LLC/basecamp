@@ -28,7 +28,7 @@ const steps = [
 ];
 const deployment = (id: string, status: string, over: Record<string, unknown> = {}) => ({
   id, organisationId: org, appId: app.id, environmentId: newId(idPrefixes.environment), environmentKind: "production", ref: newId(idPrefixes.sourceUpload), image: null, status,
-  url: null, rolledBackFrom: null, steps, failure: null, createdBy: { type: "user", userId: newId(idPrefixes.user) },
+  url: null, rolledBackFrom: null, steps, failure: null, createdBy: { type: "user", userId: newId(idPrefixes.user), label: null },
   createdAt: stamp, startedAt: null, finishedAt: null, ...over,
 });
 const failure = {

@@ -163,7 +163,7 @@ describe("route shapes", () => {
       ref: "upl", image: null, status: "failed", url: null, rolledBackFrom: null,
       steps: [{ name: "build", status: "failed", startedAt: null, finishedAt: null }],
       failure: { step: "build", reason: "npm ci failed", lastLines: ["error"], nextAction: "Fix package-lock.json" },
-      createdBy: { type: "user", userId: newId("usr") },
+      createdBy: { type: "user", userId: newId("usr"), label: null },
       createdAt: "2026-12-03T10:00:00.000Z", startedAt: null, finishedAt: null,
     };
     // A failure stored before kind, command and servingDeploymentId existed reads with their defaults.
