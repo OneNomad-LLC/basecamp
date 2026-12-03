@@ -62,6 +62,7 @@ const deployment = {
   image: null,
   status: "queued",
   url: null,
+  rolledBackFrom: null,
   steps: [{ name: "build", status: "pending", startedAt: null, finishedAt: null }],
   failure: null,
   createdBy: { type: "token", tokenId: token.id, userId: usr },

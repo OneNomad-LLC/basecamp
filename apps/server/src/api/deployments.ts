@@ -27,6 +27,12 @@ const legacyFailure = { kind: "unrecognised", command: null, servingDeploymentId
 
 const notFound = () => new ApiException(apiError("not_found"));
 
+/** A rollback's row keeps the deployment whose image it reuses in its configuration snapshot (`rollback.toDeploymentId`, written by `createRollbackRow`); no column. */
+function rolledBackFromOf(r: DeploymentRow): Deployment["rolledBackFrom"] {
+  const id = (r.configSnapshot?.rollback as { toDeploymentId?: unknown } | undefined)?.toDeploymentId;
+  return typeof id === "string" ? (id as Id<typeof idPrefixes.deployment>) : null;
+}
+
 /** The deployment row in the API's shape. A `failure` stored before `kind`, `command` and `servingDeploymentId` existed gets their defaults. */
 export function toDeployment(r: DeploymentRow, url: string | null = null): Deployment {
   // The ids are null once the user or token was deleted (the database sets them null); the row is still returned.
@@ -37,7 +43,7 @@ export function toDeployment(r: DeploymentRow, url: string | null = null): Deplo
   return {
     id: r.id as Deployment["id"], organisationId: r.organisationId as Deployment["organisationId"],
     appId: r.appId as Deployment["appId"], environmentId: r.environmentId as Deployment["environmentId"],
-    ref: r.ref, image: r.image, status: r.status, url, steps: r.steps, failure: r.failure && { ...legacyFailure, ...r.failure }, createdBy,
+    ref: r.ref, image: r.image, status: r.status, url, rolledBackFrom: rolledBackFromOf(r), steps: r.steps, failure: r.failure && { ...legacyFailure, ...r.failure }, createdBy,
     createdAt: r.createdAt.toISOString(), startedAt: r.startedAt?.toISOString() ?? null, finishedAt: r.finishedAt?.toISOString() ?? null,
   };
 }

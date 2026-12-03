@@ -359,6 +359,20 @@ describe("a creator who no longer exists", () => {
   });
 });
 
+describe("rolledBackFrom", () => {
+  it("names the deployment whose image a rollback reuses (from its snapshot), and is null for a built one, in get and list", async () => {
+    const { owner, s } = await setup();
+    const built = await seedDeployment(t.db, s, owner.userId, { status: "superseded", index: 0 });
+    const rolled = await seedDeployment(t.db, s, owner.userId, { status: "live", index: 1 });
+    await t.db.update(deployment).set({ configSnapshot: { port: 3000, rollback: { toDeploymentId: built.id, fromDeploymentId: null } } }).where(eq(deployment.id, rolled.id));
+    expect((await get(owner, rolled.id)).json().rolledBackFrom).toBe(built.id);
+    expect((await get(owner, built.id)).json().rolledBackFrom).toBeNull();
+    const page = (await list(owner, s)).json().items as { id: string; rolledBackFrom: string | null }[];
+    expect(page.map((d) => [d.id, d.rolledBackFrom])).toEqual([[rolled.id, built.id], [built.id, null]]);
+    valid((await get(owner, rolled.id)).json());
+  });
+});
+
 describe("live address", () => {
   // Server 203.0.113.10, project "proj", app "web", and the test server is served over plain http.
   const address = "http://web-proj.203-0-113-10.sslip.io";
