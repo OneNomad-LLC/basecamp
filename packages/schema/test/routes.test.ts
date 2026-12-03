@@ -1,0 +1,179 @@
+import { Validator } from "@seriousme/openapi-schema-validator";
+import { describe, expect, it } from "vitest";
+import { generateOpenApi } from "@nomad-deploy/schema/openapi";
+import { fillPath, toFastifyPath, dryRunPlanSchema } from "@nomad-deploy/schema/routes/define";
+import { routeList, routes } from "@nomad-deploy/schema/routes/registry";
+import * as auth from "@nomad-deploy/schema/routes/auth";
+import * as apps from "@nomad-deploy/schema/routes/apps";
+import * as deployments from "@nomad-deploy/schema/routes/deployments";
+import * as health from "@nomad-deploy/schema/routes/health";
+import * as logs from "@nomad-deploy/schema/routes/logs";
+import * as projects from "@nomad-deploy/schema/routes/projects";
+import * as rollback from "@nomad-deploy/schema/routes/rollback";
+import * as tokens from "@nomad-deploy/schema/routes/tokens";
+import * as uploads from "@nomad-deploy/schema/routes/uploads";
+import { newId } from "@nomad-deploy/schema/ids";
+import { idSchema } from "@nomad-deploy/schema/entities/common";
+import { errorCodes } from "@nomad-deploy/schema/errors";
+import { tokenScopes } from "@nomad-deploy/schema/entities/token";
+
+describe("route registry", () => {
+  it("gives every route a unique operation id, and the keyed registry matches the list", () => {
+    const ids = routeList.map((r) => r.operationId);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(Object.keys(routes).sort()).toEqual([...ids].sort());
+  });
+
+  it("gives method plus path no duplicates and keeps every path under /v1", () => {
+    const keys = routeList.map((r) => `${r.method} ${r.path}`);
+    expect(new Set(keys).size).toBe(keys.length);
+    for (const r of routeList) expect(r.path.startsWith("/v1/")).toBe(true);
+  });
+
+  it("makes every non-public route name a scope or say session only (or any valid token, for reads)", () => {
+    for (const r of routeList) {
+      if (r.access.kind === "public") continue;
+      if (r.access.kind === "scope") expect(tokenScopes).toContain(r.access.scope);
+      else if (r.access.kind === "authenticated") expect(r.method, r.operationId).toBe("GET");
+      else expect(r.access.kind).toBe("session");
+    }
+  });
+
+  it("makes every state-changing route accept the dry-run flag and define the dry-run response", () => {
+    for (const r of routeList) {
+      expect(r.stateChanging, r.operationId).toBe(r.method !== "GET");
+      if (r.stateChanging) {
+        expect(Object.keys(r.query.shape), r.operationId).toContain("dryRun");
+        expect(r.dryRunResponse, r.operationId).toBe(dryRunPlanSchema);
+        expect(r.query.parse({ dryRun: "true" })).toMatchObject({ dryRun: true });
+      } else {
+        expect(Object.keys(r.query.shape), r.operationId).not.toContain("dryRun");
+        expect(r.dryRunResponse).toBeNull();
+      }
+    }
+  });
+
+  it("lists only real error codes, and missing_scope exactly on scoped routes", () => {
+    for (const r of routeList) {
+      for (const c of r.errors) expect(errorCodes).toContain(c);
+      expect(r.errors.includes("missing_scope"), r.operationId).toBe(r.access.kind === "scope");
+      expect(r.errors).toContain("internal");
+    }
+  });
+
+  it("covers every area the phase needs", () => {
+    expect(Object.keys(routes).sort()).toEqual(
+      [
+        "appsCreate", "appsDelete", "appsGet", "appsList", "appsUpdate",
+        "authMe", "authSetup", "authSignIn", "authSignOut",
+        "cliLoginApprove", "cliLoginPoll", "cliLoginStart",
+        "deploymentLogStream", "deploymentLogs",
+        "deploymentsCancel", "deploymentsCreate", "deploymentsGet", "deploymentsList",
+        "health",
+        "projectsCreate", "projectsDelete", "projectsGet", "projectsList", "projectsUpdate",
+        "rollback", "runtimeLogStream", "runtimeLogs",
+        "tokensCreate", "tokensList", "tokensRevoke",
+        "uploadsCreate",
+      ].sort(),
+    );
+  });
+
+  it("registers every route defined in a routes file", () => {
+    const modules: Record<string, unknown>[] = [auth, apps, deployments, health, logs, projects, rollback, tokens, uploads];
+    let found = 0;
+    for (const mod of modules) {
+      for (const v of Object.values(mod)) {
+        if (v && typeof v === "object" && "operationId" in v) {
+          found++;
+          expect(routes).toHaveProperty([(v as { operationId: string }).operationId]);
+        }
+      }
+    }
+    expect(found).toBe(routeList.length);
+  });
+
+  it("marks the log streams as server-sent events and nothing else", () => {
+    expect(routeList.filter((r) => r.stream === "sse").map((r) => r.operationId).sort()).toEqual(["deploymentLogStream", "runtimeLogStream"]);
+  });
+});
+
+describe("route shapes", () => {
+  it("validates request bodies and applies defaults", () => {
+    expect(routes.appsCreate.body.parse({ name: "web" })).toMatchObject({ name: "web", port: 3000 });
+    expect(routes.authSetup.body.safeParse({ setupToken: "x", email: "a@b.co", password: "short" }).success).toBe(false);
+    expect(routes.deploymentsCreate.body.parse({ uploadId: newId("upl") }).environment).toBe("production");
+    expect(routes.deploymentsCreate.body.safeParse({ uploadId: newId("dep") }).success).toBe(false);
+  });
+
+  it("parses paging and log queries from strings", () => {
+    expect(routes.projectsList.query.parse({ limit: "10" })).toEqual({ limit: 10 });
+    expect(routes.runtimeLogs.query.parse({ tail: "5" })).toEqual({ tail: 5 });
+    expect(routes.runtimeLogs.query.parse({})).toEqual({ tail: 200 });
+  });
+
+  it("carries the failure diagnosis on a deployment response", () => {
+    const dep = {
+      id: newId("dep"), organisationId: newId("org"), appId: newId("app"), environmentId: newId("env"),
+      ref: "upl", image: null, status: "failed",
+      steps: [{ name: "build", status: "failed", startedAt: null, finishedAt: null }],
+      failure: { step: "build", reason: "npm ci failed", lastLines: ["error"], nextAction: "Fix package-lock.json" },
+      createdBy: { type: "user", userId: newId("usr") },
+      createdAt: "2026-12-03T10:00:00.000Z", startedAt: null, finishedAt: null,
+    };
+    expect(routes.deploymentsGet.response.parse(dep).failure?.nextAction).toBe("Fix package-lock.json");
+  });
+
+  it("fills and converts paths", () => {
+    expect(toFastifyPath("/v1/projects/{project}/apps/{app}")).toBe("/v1/projects/:project/apps/:app");
+    expect(fillPath(routes.appsGet.path, { project: "my proj", app: "web" })).toBe("/v1/projects/my%20proj/apps/web");
+    expect(() => fillPath(routes.appsGet.path, { project: "p" })).toThrow();
+  });
+});
+
+describe("generateOpenApi", () => {
+  const doc = generateOpenApi("1.2.3");
+
+  it("produces a document that validates as OpenAPI 3.1", async () => {
+    const result = await new Validator().validate(JSON.parse(JSON.stringify(doc)));
+    expect(result.errors ?? "").toBe("");
+    expect(result.valid).toBe(true);
+    expect(doc.openapi).toBe("3.1.0");
+    expect(doc.info.version).toBe("1.2.3");
+  });
+
+  it("has one operation per route with its operation id, scope and dry-run flag", () => {
+    const seen = new Map<string, { path: string; op: Record<string, unknown> }>();
+    for (const [path, item] of Object.entries(doc.paths ?? {})) {
+      for (const [method, op] of Object.entries(item as Record<string, Record<string, unknown>>)) {
+        if (["get", "post", "patch", "delete"].includes(method)) seen.set(op.operationId as string, { path, op });
+      }
+    }
+    expect(seen.size).toBe(routeList.length);
+    for (const r of routeList) {
+      const { path, op } = seen.get(r.operationId)!;
+      expect(path).toBe(r.path);
+      expect(op["x-required-scope"]).toBe(r.access.kind === "scope" ? r.access.scope : null);
+      const names = ((op.parameters ?? []) as { name: string; in: string }[]).filter((p) => p.in === "query").map((p) => p.name);
+      expect(names.includes("dryRun"), r.operationId).toBe(r.stateChanging);
+      expect((op.responses as Record<string, unknown>)["500"], r.operationId).toBeDefined();
+    }
+  });
+
+  it("renders ids as strings with their pattern", () => {
+    const json = JSON.stringify(doc);
+    expect(json).toContain('"pattern":"^dep_[0-9a-hjkmnp-tv-z]{26}$"');
+    const dep = (doc.paths!["/v1/deployments/{deploymentId}"] as { get: { parameters: { schema: { type: string } }[] } }).get;
+    expect(dep.parameters[0]!.schema.type).toBe("string");
+  });
+
+  it("describes errors with the ApiError shape", () => {
+    const op = (doc.paths!["/v1/projects/{project}"] as { delete: { responses: Record<string, { description: string }> } }).delete;
+    expect(op.responses["403"]!.description).toContain("missing_scope");
+  });
+
+  it("matches the id pattern to what newId produces", () => {
+    const pattern = new RegExp(`^dep_[0-9a-hjkmnp-tv-z]{26}$`);
+    for (let i = 0; i < 50; i++) expect(pattern.test(newId("dep"))).toBe(true);
+    expect(idSchema("dep").safeParse("dep_bad").success).toBe(false);
+  });
+});

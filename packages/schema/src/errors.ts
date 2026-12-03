@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { brand } from "./brand.ts";
 
 // One error shape for the API, SDK and CLI. Every error says what went wrong (code, message)
 // and what to do next (hint). Nothing here carries secrets, stack traces or file paths.
@@ -6,18 +7,19 @@ import { z } from "zod";
 type Detail = Record<string, z.core.util.JSONType>;
 type Defaults = { status: number; message: string; hint: string | ((detail: Detail) => string) };
 
+const nd = brand.cliCommand;
 const str = (v: unknown, fallback: string): string => (typeof v === "string" && v ? v : fallback);
 
 const defaults = {
   auth_required: {
     status: 401,
     message: "This request needs you to be signed in.",
-    hint: "Sign in with `nd login`, or send a token in the Authorization header as `Bearer <token>`.",
+    hint: `Sign in with \`${nd} login\`, or send a token in the Authorization header as \`Bearer <token>\`.`,
   },
   session_expired: {
     status: 401,
     message: "Your session has expired.",
-    hint: "Sign in again with `nd login` or from the dashboard.",
+    hint: `Sign in again with \`${nd} login\` or from the dashboard.`,
   },
   invalid_credentials: {
     status: 401,
@@ -27,7 +29,7 @@ const defaults = {
   token_invalid: {
     status: 401,
     message: "The token is not valid. It may be mistyped, revoked or expired.",
-    hint: "Create a new token under Tokens in the dashboard or with `nd tokens create`, then use it instead.",
+    hint: `Create a new token under Tokens in the dashboard or with \`${nd} tokens create\`, then use it instead.`,
   },
   setup_link_invalid: {
     status: 410,
@@ -48,7 +50,7 @@ const defaults = {
   not_found: {
     status: 404,
     message: "That item does not exist, or you do not have access to it.",
-    hint: "Check the ID or name. List the items with the matching `nd ... list` command to see what you can reach.",
+    hint: `Check the ID or name. List the items with the matching \`${nd} ... list\` command to see what you can reach.`,
   },
   validation_failed: {
     status: 400,
@@ -76,7 +78,7 @@ const defaults = {
   upload_unsafe: {
     status: 422,
     message: "The upload was rejected because the archive is unsafe.",
-    hint: "Pack the folder again with `nd deploy`. Archives with paths outside the folder, links or device files are refused.",
+    hint: `Pack the folder again with \`${nd} deploy\`. Archives with paths outside the folder, links or device files are refused.`,
   },
   build_failed: {
     status: 422,
@@ -97,7 +99,7 @@ const defaults = {
   rollback_target_unusable: {
     status: 409,
     message: "That version cannot be rolled back to.",
-    hint: "Pick another recent deployment from `nd deployments list`. Traffic stays on the current version.",
+    hint: `Pick another recent deployment from \`${nd} deployments list\`. Traffic stays on the current version.`,
   },
   internal: {
     status: 500,
@@ -115,7 +117,8 @@ export const apiErrorSchema = z.object({
   hint: z.string(),
   docs: z.string().optional(),
   status: z.number().int(),
-  detail: z.record(z.string(), z.json()).optional(),
+  // z.json() is recursive, which OpenAPI generation cannot expand: say "any JSON object" explicitly.
+  detail: z.record(z.string(), z.json()).meta({ type: "object", additionalProperties: true }).optional(),
 });
 export type ApiError = z.infer<typeof apiErrorSchema>;
 

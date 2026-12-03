@@ -1,0 +1,53 @@
+import * as auth from "./auth.ts";
+import * as apps from "./apps.ts";
+import * as deployments from "./deployments.ts";
+import { health } from "./health.ts";
+import * as logs from "./logs.ts";
+import * as projects from "./projects.ts";
+import { rollback } from "./rollback.ts";
+import * as tokens from "./tokens.ts";
+import * as uploads from "./uploads.ts";
+
+// The one list of routes. The server registers each, the SDK has a method for each, openapi.ts documents each.
+// Adding a route means adding it here; a test fails if a route is defined but missing.
+export const routeList = [
+  health,
+  auth.setup,
+  auth.signIn,
+  auth.signOut,
+  auth.me,
+  auth.cliLoginStart,
+  auth.cliLoginApprove,
+  auth.cliLoginPoll,
+  tokens.create,
+  tokens.list,
+  tokens.revoke,
+  projects.create,
+  projects.list,
+  projects.get,
+  projects.update,
+  projects.remove,
+  apps.create,
+  apps.list,
+  apps.get,
+  apps.update,
+  apps.remove,
+  uploads.create,
+  deployments.create,
+  deployments.list,
+  deployments.get,
+  deployments.cancel,
+  logs.deploymentLogs,
+  logs.deploymentLogStream,
+  logs.runtimeLogs,
+  logs.runtimeLogStream,
+  rollback,
+] as const;
+
+export type AnyRoute = (typeof routeList)[number];
+export type OperationId = AnyRoute["operationId"];
+
+type ById = { [R in AnyRoute as R["operationId"]]: R };
+
+// Keyed by operation id, with each route's exact type, so `routes.deploymentsGet.response` is typed.
+export const routes = Object.fromEntries(routeList.map((r) => [r.operationId, r])) as ById;
