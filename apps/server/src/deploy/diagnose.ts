@@ -49,6 +49,8 @@ export interface DiagnoseFacts {
   /** The deployment is cancelled; `cancelledBy` is a display name, if known. */
   cancelled?: boolean;
   cancelledBy?: string | null;
+  /** The server stopped while this deployment was in progress, so nothing finished it. */
+  interrupted?: boolean;
   /** The deployment serving traffic now (a previous version, or null if none). */
   liveDeploymentId: string | null;
   /** Secret values to mask again in anything echoed. Belt and braces: lines are already redacted. */
@@ -57,6 +59,8 @@ export interface DiagnoseFacts {
 
 export const diagnosisKinds = [
   "cancelled",
+  "server_restarted",
+  "proxy_unavailable",
   "out_of_memory",
   "no_build_method",
   "lockfile_missing",
@@ -179,6 +183,31 @@ const matchCancelled: Matcher = {
       command: c.redeploy,
     };
   },
+};
+
+const matchServerRestarted: Matcher = {
+  kind: "server_restarted",
+  match: (c) =>
+    c.facts.interrupted
+      ? {
+          reason: "The server restarted while this deployment was in progress, so it was stopped before it finished. Nothing is wrong with the app.",
+          nextAction: `Run \`${c.redeploy}\` to start it again.`,
+          command: c.redeploy,
+        }
+      : null,
+};
+
+// The new version was healthy; the proxy would not take the route change. Nothing is wrong with the app.
+const matchProxyUnavailable: Matcher = {
+  kind: "proxy_unavailable",
+  match: (c) =>
+    c.facts.step === "switch traffic"
+      ? {
+          reason: "The new version started and passed its health check, but the proxy did not accept the route change, so it never received traffic. Nothing is wrong with the app.",
+          nextAction: `Check that the proxy (Caddy) is running and reachable from the server, then run \`${c.redeploy}\`. The proxy's answer is in lastLines.`,
+          command: c.redeploy,
+        }
+      : null,
 };
 
 const matchOutOfMemory: Matcher = {
@@ -532,6 +561,8 @@ const unrecognised: Matcher = {
 /** In precedence order: specific beats generic, and a visible cause beats an inferred one. */
 export const matchers: readonly Matcher[] = [
   matchCancelled,
+  matchServerRestarted,
+  matchProxyUnavailable,
   matchOutOfMemory,
   matchNoBuildMethod,
   matchLockfileMissing,

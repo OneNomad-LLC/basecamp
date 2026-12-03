@@ -22,7 +22,12 @@ export interface RunContainerOptions {
   /** Only with restart "on-failure". */
   restartMaxRetries?: number;
   command?: string[];
+  /** Cap the container's log file (json-file, 10 MB, 3 files) so an app's output cannot fill the disk. Default true. */
+  logRotation?: boolean;
 }
+
+/** Docker's json-file driver, rotated: at most about 30 MB of log per container. */
+export const LOG_ROTATION = { Type: "json-file", Config: { "max-size": "10m", "max-file": "3" } } as const;
 
 /**
  * Create and start a container. App containers never get the Docker socket, privileged mode,
@@ -51,6 +56,7 @@ export async function runContainer(options: RunContainerOptions): Promise<string
         Privileged: false,
         ReadonlyRootfs: false,
         SecurityOpt: ["no-new-privileges"],
+        ...(options.logRotation === false ? {} : { LogConfig: { Type: LOG_ROTATION.Type, Config: { ...LOG_ROTATION.Config } } }),
         RestartPolicy: {
           Name: options.restart ?? "no",
           ...(options.restart === "on-failure" && options.restartMaxRetries ? { MaximumRetryCount: options.restartMaxRetries } : {}),
@@ -78,6 +84,16 @@ export async function stopContainer(idOrName: string, options: { timeoutSeconds?
   } catch (err) {
     const status = (err as { statusCode?: number }).statusCode;
     if (status === 404 || status === 304) return;
+    throw mapDockerError(err, `container "${idOrName}"`);
+  }
+}
+
+/** Change the restart policy of a container we own, running or not. */
+export async function setRestartPolicy(idOrName: string, policy: NonNullable<RunContainerOptions["restart"]>): Promise<void> {
+  try {
+    await assertManaged(idOrName);
+    await docker().getContainer(idOrName).update({ RestartPolicy: { Name: policy } });
+  } catch (err) {
     throw mapDockerError(err, `container "${idOrName}"`);
   }
 }

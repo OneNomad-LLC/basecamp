@@ -13,7 +13,8 @@ import { listContainers, removeContainer, runContainer } from "../src/docker/con
 import { DockerError } from "../src/docker/errors.ts";
 import { buildImage, ensureImagePulled, listImages, removeImage } from "../src/docker/images.ts";
 import { ensureNetwork, removeNetwork } from "../src/docker/networks.ts";
-import { buildCacheVolume, realOps, removeAppOutsideDatabase, type TeardownOps } from "../src/projects/teardown.ts";
+import { buildCacheVolume } from "../src/docker/volumes.ts";
+import { realOps, removeAppOutsideDatabase, type TeardownOps } from "../src/projects/teardown.ts";
 import { seedProject, seedServer } from "./db.ts";
 import { withTestApp } from "./app.ts";
 

@@ -1,13 +1,15 @@
 import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { and, eq, sql } from "drizzle-orm";
-import type { DeploymentFailure, DeploymentStep } from "@nomad-deploy/schema/entities/deployment";
+import type { DeploymentStep } from "@nomad-deploy/schema/entities/deployment";
 import { deploymentStepNames } from "@nomad-deploy/schema/entities/deployment";
 import { ApiException } from "@nomad-deploy/schema/errors";
 import type { Db, DbOrTx } from "../db/client.ts";
 import { app, deployment } from "../db/schema.ts";
 import { removeImage } from "../docker/images.ts";
 import type { Deps } from "../http/deps.ts";
+import { diagnose } from "../deploy/diagnose.ts";
+import { loadBaseFacts } from "../deploy/facts.ts";
 import { enqueue, registerHandler, type JobInfo } from "../jobs/queue.ts";
 import { appendLog, lastLines, type LogTarget } from "../logs/store.ts";
 import { BuildStepError, executePlan, planBuild } from "./plan.ts";
@@ -20,8 +22,6 @@ export const BUILD_GROUP = "build";
 
 const LAST_LINES = 20;
 const LOCK_POLL_MS = 250;
-/** Shown on every build failure until task 1.26's diagnosis replaces it with something specific. */
-const GENERIC_NEXT_ACTION = "Read the last lines of the build log, fix the problem in your code or build settings, then deploy again.";
 
 /** The one place that knows the job type, the concurrency group and the payload shape. Call inside the transaction that creates the deployment. */
 export function enqueueBuild(db: DbOrTx, d: { id: string; organisationId: string }): Promise<string> {
@@ -80,9 +80,16 @@ async function lockApp(db: Db, appId: string, signal: AbortSignal): Promise<(() 
   return null;
 }
 
-/** Why a build failed, in one sentence for the failure record and the log. */
-function reasonFor(err: unknown): string {
-  if (err instanceof BuildStepError) return `The build failed at "${err.step}": ${err.message}`;
+/** What the diagnosis calls the failing build step: the builder's own step, "detect" when the folder was not recognised, nothing for anything else. */
+function buildStepOf(err: unknown): string | undefined {
+  if (err instanceof BuildStepError) return err.step;
+  if (err instanceof ApiException && err.error.code === "build_failed") return "detect";
+  return undefined;
+}
+
+/** What to tell the log about an error that is not already in the build output, so the diagnosis can quote it. */
+function explain(err: unknown): string | null {
+  if (err instanceof BuildStepError) return null; // its output is already in the log
   if (err instanceof ApiException) return `${err.error.message} ${err.error.hint}`;
   return "The server hit an unexpected error while building. Check the server logs, then deploy again.";
 }
@@ -115,7 +122,9 @@ export async function runBuild(ctx: BuildContext, job: Pick<JobInfo, "payload">,
   const cancel = async () => {
     const at = iso();
     await db.update(deployment).set({
-      status: "cancelled", finishedAt: sql`now()`,
+      status: "cancelled", finishedAt: sql`now()`, failure: diagnose({
+        ...(await loadBaseFacts(db, dep, theApp)), step: "build", buildStep: "cancelled", cancelled: true, lastLines: [], secrets,
+      }),
       steps: stepsWith({ status: "skipped", startedAt: iso(startedAt), finishedAt: at }, "skipped"),
     }).where(and(eq(deployment.id, deploymentId), sql`${deployment.status} in ('queued', 'building')`));
     log("system", "Build cancelled.");
@@ -157,11 +166,15 @@ export async function runBuild(ctx: BuildContext, job: Pick<JobInfo, "payload">,
       }
     } catch (err) {
       if (signal.aborted) return await cancel();
+      const why = explain(err);
+      if (why) log("system", why);
       await Promise.all(writes);
       const lines = (await lastLines(target, LAST_LINES, "build")).map((r) => r.text);
-      const reason = reasonFor(err);
-      log("system", reason);
-      const failure: DeploymentFailure = { step: "build", reason, lastLines: lines, nextAction: GENERIC_NEXT_ACTION };
+      const buildStep = buildStepOf(err);
+      const failure = diagnose({
+        ...(await loadBaseFacts(db, dep, theApp)), step: "build", lastLines: lines, secrets, ...(buildStep ? { buildStep } : {}),
+      });
+      log("system", failure.reason);
       await db.update(deployment).set({
         status: "failed", failure, finishedAt: sql`now()`,
         steps: stepsWith({ status: "failed", startedAt: iso(startedAt), finishedAt: iso() }, "skipped"),

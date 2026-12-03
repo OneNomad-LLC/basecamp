@@ -10,6 +10,7 @@ import { type DockerError, mapDockerError } from "../docker/errors.ts";
 import { buildImage, inspectImage } from "../docker/images.ts";
 import { type Owner, ownerLabels } from "../docker/labels.ts";
 import { removeContainer } from "../docker/containers.ts";
+import { buildCacheVolume } from "../docker/volumes.ts";
 
 // The automatic builder is Railpack, run as a pinned binary inside a pinned rootless BuildKit image.
 // The whole build (BuildKit and every build step it starts) lives in one container, so that container's
@@ -175,7 +176,7 @@ function lines(onLine: (line: string) => void) {
 export async function runRailpack(options: RailpackBuildOptions): Promise<string> {
   const { contextDir, tag, owner, limits, commands, onOutput, signal } = options;
   const d = docker();
-  const cacheVolume = options.cacheVolume ?? `nomad-buildcache-${owner.appId.replace(/[^a-zA-Z0-9_.-]/g, "_")}`;
+  const cacheVolume = options.cacheVolume ?? buildCacheVolume(owner.appId);
   const tail: string[] = [];
   let step = "start builder";
   let vertexNames = new Map<string, string>();

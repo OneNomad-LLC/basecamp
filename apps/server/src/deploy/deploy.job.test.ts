@@ -1,0 +1,607 @@
+import { randomBytes } from "node:crypto";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { request } from "node:http";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { eq, sql } from "drizzle-orm";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { deploymentSchema } from "@nomad-deploy/schema/entities/deployment";
+import { idPrefixes, newId } from "@nomad-deploy/schema/ids";
+import { seedOrganisation, seedProject, seedServer, seedUser, withTestDb } from "../../test/db.ts";
+import { DEPLOY_JOB_TYPE } from "../build/build.job.ts";
+import { app, deployment, environment, job, project } from "../db/schema.ts";
+import { docker } from "../docker/client.ts";
+import { inspectContainer, listContainers, removeContainer, runContainer } from "../docker/containers.ts";
+import { buildImage, ensureImagePulled, removeImage } from "../docker/images.ts";
+import { ensureNetwork, removeNetwork } from "../docker/networks.ts";
+import { resetHandlers } from "../jobs/queue.ts";
+import { readLogs } from "../logs/store.ts";
+import { ensureBaseConfig, getRoute } from "../proxy/caddy.ts";
+import registerDeployJob, { containerName, DeployFailedError, defaultReach, recoverInterruptedWork, routeHostname, runDeploy, type DeployContext } from "./deploy.job.ts";
+
+// Real Docker, real Caddy, real Postgres. Images are a few lines on busybox, built once.
+const CADDY_IMAGE = "caddy:2.11.2-alpine"; // keep in step with proxy/caddy.test.ts and the install script
+const BASE = "busybox:1.36";
+const t = withTestDb();
+const sfx = randomBytes(4).toString("hex");
+const net = `nd-test-apps-${sfx}`;
+const caddyName = `nd-test-caddy-${sfx}`;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const dataDirs: string[] = [];
+const appIds: string[] = [];
+const extraContainers: string[] = [];
+const imageTags: string[] = [];
+let adminUrl = "";
+let httpPort = 0;
+const reach = defaultReach();
+
+const freePort = () =>
+  new Promise<number>((resolve, reject) => {
+    const s = createServer();
+    s.once("error", reject);
+    s.listen(0, "127.0.0.1", () => {
+      const { port } = s.address() as { port: number };
+      s.close(() => resolve(port));
+    });
+  });
+
+async function until<T>(fn: () => Promise<T | undefined | false>, what: string, ms = 30_000): Promise<T> {
+  const end = Date.now() + ms;
+  for (;;) {
+    const v = await fn();
+    if (v) return v;
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    await sleep(100);
+  }
+}
+
+// ---- images ----------------------------------------------------------------------------------------------------
+const serve = (body: string) => `FROM ${BASE}\nRUN mkdir /www && echo ${body} > /www/index.html\n`;
+const dockerfiles = {
+  a: `${serve("A")}CMD ["sh","-c","exec httpd -f -p $PORT -h /www"]\n`,
+  b: `${serve("B")}CMD ["sh","-c","exec httpd -f -p $PORT -h /www"]\n`,
+  // Prints that it listens on 4000, and does, while the app is configured for 3000.
+  wrongPort: `${serve("W")}CMD ["sh","-c","echo 'Server listening on port 4000'; exec httpd -f -p 4000 -h /www"]\n`,
+  exits: `FROM ${BASE}\nCMD ["sh","-c","echo 'fatal: cannot read config file'; exit 3"]\n`,
+  // `tail` on an endless line holds it all in memory: PID 1 is killed by the memory limit.
+  oom: `FROM ${BASE}\nCMD ["sh","-c","echo allocating; exec tail /dev/zero"]\n`,
+  // Starts fine and never listens.
+  silent: `FROM ${BASE}\nCMD ["sh","-c","echo booting; exec sleep 600"]\n`,
+} as const;
+const images = {} as Record<keyof typeof dockerfiles, string>;
+const imageOwner = { appId: `app_imgs${sfx}` };
+
+// ---- seeding ---------------------------------------------------------------------------------------------------
+interface Seeded { orgId: string; userId: string; appId: string; envId: string; slug: string; dataDir: string }
+
+async function seedApp(): Promise<Seeded> {
+  const org = await seedOrganisation(t.db);
+  const user = await seedUser(t.db, org.id, "x", { isOwner: true });
+  const server = await seedServer(t.db, org.id);
+  const proj = await seedProject(t.db, org.id);
+  await t.db.update(project).set({ slug: "proj" }).where(eq(project.id, proj.id));
+  const appId = newId(idPrefixes.app);
+  const slug = `web${randomBytes(3).toString("hex")}`;
+  await t.db.insert(app).values({
+    id: appId, organisationId: org.id, projectId: proj.id, serverId: server.id, name: "Web", slug, port: 3000, healthCheckPath: "/",
+    source: { type: "upload" }, buildSettings: { builder: "auto", rootDirectory: ".", installCommand: null, buildCommand: null, startCommand: null },
+  });
+  const envId = newId(idPrefixes.environment);
+  await t.db.insert(environment).values({ id: envId, organisationId: org.id, appId, kind: "production" });
+  appIds.push(appId);
+  const dataDir = await mkdtemp(join(tmpdir(), `nd-deployjob-${sfx}-`));
+  dataDirs.push(dataDir);
+  return { orgId: org.id, userId: user.id, appId, envId, slug, dataDir };
+}
+
+/** A deployment as the build job leaves it: `starting`, image set, build succeeded, the rest pending. */
+async function seedDeployment(s: Seeded, image: string, over: { status?: "starting" | "checking"; memoryLimitMb?: number; healthCheckPath?: string } = {}) {
+  const id = newId(idPrefixes.deployment);
+  const at = new Date().toISOString();
+  await t.db.insert(deployment).values({
+    id, organisationId: s.orgId, appId: s.appId, environmentId: s.envId, ref: "ref", image, status: over.status ?? "starting",
+    steps: [
+      { name: "build", status: "succeeded", startedAt: at, finishedAt: at },
+      ...(["start container", "health check", "switch traffic"] as const).map((name) => ({ name, status: "pending" as const, startedAt: null, finishedAt: null })),
+    ],
+    configSnapshot: { port: 3000, healthCheckPath: over.healthCheckPath ?? "/", cpuLimit: 0.5, memoryLimitMb: over.memoryLimitMb ?? 64, buildSettings: {} },
+    actorType: "user", actorUserId: s.userId, startedAt: new Date(),
+  });
+  return id;
+}
+
+const row = async (id: string) => (await t.db.select().from(deployment).where(eq(deployment.id, id)))[0]!;
+const liveIds = async (envId: string) => (await t.db.select({ id: deployment.id }).from(deployment).where(sql`${deployment.environmentId} = ${envId} and ${deployment.status} = 'live'`)).map((r) => r.id);
+const ctxFor = (s: Seeded, over: Partial<DeployContext> = {}): DeployContext => ({
+  db: t.db, dataDir: s.dataDir, caddyAdminUrl: adminUrl, appsNetwork: net, graceMs: 300, stopTimeoutSeconds: 2,
+  health: { intervalMs: 250, requestTimeoutMs: 2000, startupMs: 4000 }, ...over,
+});
+const run = (s: Seeded, id: string, over: Partial<DeployContext> = {}, signal = new AbortController().signal) =>
+  runDeploy(ctxFor(s, over), { payload: { deploymentId: id } }, signal);
+const containersOf = (id: string, appId: string) => listContainers({ appId, deploymentId: id });
+const logsOf = (s: Seeded, id: string) => readLogs({ dataDir: s.dataDir, deploymentId: id });
+const isClosed = (s: Seeded, id: string) => existsSync(join(s.dataDir, "logs", `${id}.closed`));
+const hostOf = async (s: Seeded, id: string) => routeHostname(t.db, await row(id));
+
+/** The row as the API would show it: it must satisfy the public entity. */
+function expectValidEntity(r: Awaited<ReturnType<typeof row>>) {
+  const parsed = deploymentSchema.safeParse({
+    id: r.id, organisationId: r.organisationId, appId: r.appId, environmentId: r.environmentId, ref: r.ref, image: r.image,
+    status: r.status, steps: r.steps, failure: r.failure, createdBy: { type: "user", userId: r.actorUserId },
+    createdAt: r.createdAt.toISOString(), startedAt: r.startedAt?.toISOString() ?? null, finishedAt: r.finishedAt?.toISOString() ?? null,
+  });
+  expect(parsed.error?.issues).toBeUndefined();
+}
+
+// fetch cannot set the Host header, and the proxy routes on it.
+const get = (hostname: string) =>
+  new Promise<{ status: number; body: string }>((resolve, reject) => {
+    const req = request({ host: "127.0.0.1", port: httpPort, headers: { host: hostname }, agent: false }, (res) => {
+      let body = "";
+      res.on("data", (d) => (body += d));
+      res.on("end", () => resolve({ status: res.statusCode ?? 0, body: body.trim() }));
+    });
+    req.on("error", reject);
+    req.setTimeout(5000, () => req.destroy(new Error("timeout")));
+    req.end();
+  });
+/** Through Docker Desktop's published port a connection can reset for reasons unrelated to Caddy: try again. */
+async function answer(hostname: string, expected?: string) {
+  let last: unknown;
+  for (let i = 0; i < 5; i++) {
+    try {
+      const r = await get(hostname);
+      if (!expected || r.body === expected) return r;
+      last = r;
+    } catch (e) { last = e; }
+    await sleep(200);
+  }
+  throw new Error(`no good answer from ${hostname}: ${JSON.stringify(last)}`);
+}
+
+async function rawRun(name: string, image: string, cmd: string, extra: Record<string, unknown> = {}) {
+  const c = await docker().createContainer({ name, Image: image, Cmd: ["sh", "-c", cmd], ...extra, HostConfig: { NetworkMode: net, ...((extra.HostConfig as object) ?? {}) } });
+  extraContainers.push(c.id);
+  await c.start();
+  return c;
+}
+
+beforeAll(async () => {
+  const adminPort = await freePort();
+  httpPort = await freePort();
+  adminUrl = `http://127.0.0.1:${adminPort}`;
+  try {
+    await Promise.all([ensureImagePulled(CADDY_IMAGE), ensureImagePulled(BASE)]);
+    await ensureNetwork(net);
+    const config = JSON.stringify({ admin: { listen: "0.0.0.0:2019", origins: [`127.0.0.1:${adminPort}`] } });
+    await rawRun(caddyName, CADDY_IMAGE, `echo '${config}' > /c.json && exec caddy run --config /c.json`, {
+      ExposedPorts: { "2019/tcp": {}, "80/tcp": {} },
+      HostConfig: { PortBindings: { "2019/tcp": [{ HostIp: "127.0.0.1", HostPort: String(adminPort) }], "80/tcp": [{ HostIp: "127.0.0.1", HostPort: String(httpPort) }] } },
+    });
+    await until(() => fetch(`${adminUrl}/config/`, { headers: { origin: adminUrl } }).then((r) => r.ok).catch(() => false), "Caddy");
+    await ensureBaseConfig({ adminUrl });
+    const ctxDir = await mkdtemp(join(tmpdir(), `nd-deployimg-${sfx}-`));
+    dataDirs.push(ctxDir);
+    for (const [key, text] of Object.entries(dockerfiles)) {
+      const dir = join(ctxDir, key);
+      await mkdir(dir);
+      await writeFile(join(dir, "Dockerfile"), text);
+      const tag = `nd-test/${sfx}-${key.toLowerCase()}:1`;
+      await buildImage({ contextDir: dir, tag, owner: imageOwner });
+      imageTags.push(tag);
+      images[key as keyof typeof dockerfiles] = tag;
+    }
+  } catch (e) {
+    await cleanup();
+    throw e;
+  }
+}, 180_000);
+
+async function cleanup() {
+  for (const appId of appIds) for (const c of await listContainers({ appId }).catch(() => [])) await removeContainer(c.id, { force: true }).catch(() => undefined);
+  await Promise.allSettled(extraContainers.map((id) => docker().getContainer(id).remove({ force: true })));
+  for (const tag of imageTags) await removeImage(tag, { force: true }).catch(() => undefined);
+  await removeNetwork(net).catch(() => undefined);
+  for (const d of dataDirs) await rm(d, { recursive: true, force: true });
+}
+afterAll(cleanup);
+beforeEach(async () => {
+  await t.reset();
+  resetHandlers();
+});
+
+/** Deploy version A of a fresh app and return it live. */
+async function liveA() {
+  const s = await seedApp();
+  const first = await seedDeployment(s, images.a);
+  await run(s, first);
+  expect((await row(first)).status).toBe("live");
+  return { s, first, host: await hostOf(s, first) };
+}
+
+describe("a first deploy", () => {
+  it("goes live, answers on its address, and records every step", async () => {
+    const s = await seedApp();
+    const id = await seedDeployment(s, images.a);
+    await run(s, id);
+
+    const r = await row(id);
+    expect(r.status).toBe("live");
+    expect(r.finishedAt).not.toBeNull();
+    expect(r.failure).toBeNull();
+    expect(r.steps.map((x) => [x.name, x.status])).toEqual([["build", "succeeded"], ["start container", "succeeded"], ["health check", "succeeded"], ["switch traffic", "succeeded"]]);
+    for (const st of r.steps.slice(1)) expect(Date.parse(st.finishedAt!)).toBeGreaterThanOrEqual(Date.parse(st.startedAt!));
+    expectValidEntity(r);
+    expect(await liveIds(s.envId)).toEqual([id]);
+
+    const host = await hostOf(s, id);
+    expect(await getRoute(host, { adminUrl })).toEqual({ hostname: host, upstream: `${containerName(id)}:3000`, deploymentId: id });
+    expect(await answer(host)).toEqual({ status: 200, body: "A" });
+
+    // The container: named from the deployment, labelled, limited, on the apps network, PORT set, restart policy, log rotation.
+    const [c] = await containersOf(id, s.appId);
+    expect(c).toMatchObject({ name: containerName(id), running: true, owner: { appId: s.appId, deploymentId: id } });
+    const raw = await docker().getContainer(c!.id).inspect();
+    expect(raw.Config.Env).toContain("PORT=3000");
+    expect(raw.HostConfig).toMatchObject({ NetworkMode: net, Memory: 64 * 1024 * 1024, NanoCpus: 5e8, RestartPolicy: { Name: "unless-stopped" } });
+    expect(raw.HostConfig.LogConfig).toEqual({ Type: "json-file", Config: { "max-size": "10m", "max-file": "3" } });
+    // Only the dev setup publishes a port (on 127.0.0.1) so the server can reach the container.
+    expect(Object.keys(raw.HostConfig.PortBindings ?? {}).length).toBe(reach === "published" ? 1 : 0);
+
+    const logs = await logsOf(s, id);
+    expect(isClosed(s, id)).toBe(true);
+    expect(logs.map((l) => l.step)).toEqual(expect.arrayContaining(["start container", "health check", "switch traffic"]));
+    expect(logs.every((l) => l.stream === "system")).toBe(true);
+  }, 90_000);
+
+  it("registers the handler for the deploy job type through the default export, once", () => {
+    const deps = { db: t.db, config: { dataDir: "/x", caddyAdminUrl: adminUrl, appsNetwork: net } };
+    registerDeployJob(deps);
+    expect(() => registerDeployJob(deps)).toThrow(/already registered/);
+    expect(DEPLOY_JOB_TYPE).toBe("deploy");
+  });
+});
+
+describe("a second deploy", () => {
+  it("replaces the first while requests run throughout, keeps one live row at every look, and stops the old container after the grace period", async () => {
+    const { s, first, host } = await liveA();
+    const second = await seedDeployment(s, images.b);
+
+    // The requests come from a container on the apps network (through Docker Desktop's published port connections
+    // reset at random, which has nothing to do with Caddy). "bad" is any answer that is not 200 with A or B: a missing
+    // route, a 502, a wrong body. "neterr" is a connection closed with no answer, which a Caddy reload can cause (Q-9).
+    const hammer = await rawRun(
+      `nd-test-load-${sfx}`, BASE,
+      `end=$(( $(date +%s) + 90 )); ok=0; bad=0; neterr=0
+       while [ ! -f /tmp/stop ] && [ $(date +%s) -lt $end ]; do
+         body=$(wget -S -O- -T 3 --header 'Host: ${host}' http://${caddyName}:80/ 2>/tmp/err)
+         if grep -q -e "error getting response" -e "Connection reset by peer" /tmp/err; then neterr=$((neterr+1))
+         elif grep -q "HTTP/1.1 200" /tmp/err && { [ "$body" = A ] || [ "$body" = B ]; }; then ok=$((ok+1))
+         else bad=$((bad+1)); { echo "BAD body=[$body]"; cat /tmp/err; } >> /tmp/bad; fi
+       done; cat /tmp/bad 2>/dev/null; echo ok=$ok bad=$bad neterr=$neterr`,
+    );
+    await sleep(1500); // some traffic to the old version first
+
+    // Look at the database every 40 ms for the whole deploy.
+    let watching = true;
+    const looks: number[] = [];
+    let liveAt = 0;
+    let oldGoneAt = 0;
+    let oldRunningWhileLive = false;
+    const watcher = (async () => {
+      while (watching) {
+        const ids = await liveIds(s.envId);
+        looks.push(ids.length);
+        if (ids[0] === second && !liveAt) liveAt = Date.now();
+        if (liveAt && !oldGoneAt) {
+          if (await inspectContainer(containerName(first))) oldRunningWhileLive = true;
+          else oldGoneAt = Date.now();
+        }
+        await sleep(40);
+      }
+    })();
+
+    const began = Date.now();
+    await run(s, second, { graceMs: 2500 });
+    const finished = Date.now();
+    watching = false;
+    await watcher;
+    oldGoneAt ||= finished; // run() returns after the old container is removed
+    await sleep(500);
+    await (await hammer.exec({ Cmd: ["touch", "/tmp/stop"] })).start({});
+    await hammer.wait();
+    const logs = (await hammer.logs({ stdout: true, stderr: true })).toString();
+    const [, ok, bad, neterr] = /ok=(\d+) bad=(\d+) neterr=(\d+)/.exec(logs) ?? [];
+    console.log(`deploy switch under load: ${ok} ok, ${bad} bad, ${neterr} closed connections, deploy took ${finished - began} ms`);
+
+    expect(Number(ok)).toBeGreaterThan(30);
+    expect(bad, logs).toBe("0");
+    // The same allowance proxy/caddy.test.ts documents: Caddy closes a rare new connection while it reloads.
+    expect(Number(neterr)).toBeLessThanOrEqual(Number(ok) * 0.05);
+
+    expect(looks.length).toBeGreaterThan(20);
+    expect(looks.every((n) => n === 1)).toBe(true); // never none, never two
+    expect(await liveIds(s.envId)).toEqual([second]);
+    expect((await row(first)).status).toBe("superseded");
+    expect((await row(second)).status).toBe("live");
+    expectValidEntity(await row(first));
+    expectValidEntity(await row(second));
+
+    // The old container kept running after the switch, then went, and the new one remains.
+    expect(oldRunningWhileLive).toBe(true);
+    expect(oldGoneAt - liveAt).toBeGreaterThanOrEqual(2000);
+    expect(await containersOf(first, s.appId)).toHaveLength(0);
+    expect(await containersOf(second, s.appId)).toHaveLength(1);
+    expect(await answer(host, "B")).toMatchObject({ status: 200, body: "B" });
+    expect(await getRoute(host, { adminUrl })).toMatchObject({ deploymentId: second });
+  }, 150_000);
+
+  it("removes containers left by superseded deployments the next time a deploy finishes (a grace period cut short)", async () => {
+    const { s, first } = await liveA();
+    const second = await seedDeployment(s, images.b);
+    // Simulate a process that died during the grace period: abort the job right after the switch.
+    const ctl = new AbortController();
+    const done = run(s, second, { graceMs: 60_000 }, ctl.signal);
+    await until(async () => (await row(second)).status === "live", "second live");
+    ctl.abort();
+    await done; // returns normally, the old container is still there
+    expect(await containersOf(first, s.appId)).toHaveLength(1);
+
+    const third = await seedDeployment(s, images.a);
+    await run(s, third);
+    expect(await liveIds(s.envId)).toEqual([third]);
+    expect(await containersOf(first, s.appId)).toHaveLength(0);
+    expect(await containersOf(second, s.appId)).toHaveLength(0);
+  }, 120_000);
+});
+
+describe("a deploy that fails before the switch leaves the old version serving", () => {
+  async function expectOldStillServing(s: Seeded, first: string, host: string, bad: string) {
+    expect(await liveIds(s.envId)).toEqual([first]);
+    expect((await row(first)).status).toBe("live");
+    expect(await getRoute(host, { adminUrl })).toMatchObject({ deploymentId: first });
+    expect(await answer(host, "A")).toMatchObject({ body: "A" });
+    expect(await containersOf(bad, s.appId)).toHaveLength(0);
+    expect(await containersOf(first, s.appId)).toHaveLength(1);
+  }
+
+  it("a new version listening on the wrong port: failed as wrong_port, container gone", async () => {
+    const { s, first, host } = await liveA();
+    const bad = await seedDeployment(s, images.wrongPort);
+    const err = await run(s, bad).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(DeployFailedError);
+
+    const r = await row(bad);
+    expect(r.status).toBe("failed");
+    expect(r.finishedAt).not.toBeNull();
+    expect(r.failure).toMatchObject({ step: "health check", kind: "wrong_port", servingDeploymentId: first });
+    expect(r.failure!.reason).toMatch(/4000/);
+    expect(r.failure!.nextAction).toMatch(/--port 4000/);
+    expect(r.failure!.lastLines.join("\n")).toMatch(/listening on port 4000/);
+    expect((err as DeployFailedError).message).toBe(r.failure!.reason);
+    expect(r.steps.map((x) => [x.name, x.status])).toEqual([["build", "succeeded"], ["start container", "succeeded"], ["health check", "failed"], ["switch traffic", "skipped"]]);
+    expectValidEntity(r);
+
+    const logs = await logsOf(s, bad);
+    expect(logs.at(-1)).toMatchObject({ stream: "system", text: r.failure!.reason });
+    expect(isClosed(s, bad)).toBe(true);
+    await expectOldStillServing(s, first, host, bad);
+  }, 90_000);
+
+  it("a new version that exits at once: failed as exited_early with the exit code, old version still serves", async () => {
+    const { s, first, host } = await liveA();
+    const bad = await seedDeployment(s, images.exits);
+    await expect(run(s, bad)).rejects.toBeInstanceOf(DeployFailedError);
+
+    const r = await row(bad);
+    expect(r.status).toBe("failed");
+    expect(r.failure).toMatchObject({ step: "health check", kind: "exited_early", servingDeploymentId: first });
+    expect(r.failure!.reason).toMatch(/code 3/);
+    expect(r.failure!.reason).toMatch(/cannot read config file/);
+    expect(r.failure!.lastLines.join("\n")).toMatch(/fatal: cannot read config file/);
+    expectValidEntity(r);
+    expect(isClosed(s, bad)).toBe(true);
+    await expectOldStillServing(s, first, host, bad);
+  }, 90_000);
+
+  it("a new version killed for memory: failed as out_of_memory", async () => {
+    const { s, first, host } = await liveA();
+    const bad = await seedDeployment(s, images.oom, { memoryLimitMb: 32 });
+    await expect(run(s, bad)).rejects.toBeInstanceOf(DeployFailedError);
+    const r = await row(bad);
+    expect(r.status).toBe("failed");
+    expect(r.failure).toMatchObject({ kind: "out_of_memory" });
+    expect(r.failure!.reason).toMatch(/32 MB/);
+    expectValidEntity(r);
+    await expectOldStillServing(s, first, host, bad);
+  }, 90_000);
+
+  it("with no earlier version, a failed first deploy leaves nothing live and says so", async () => {
+    const s = await seedApp();
+    const bad = await seedDeployment(s, images.exits);
+    await expect(run(s, bad)).rejects.toBeInstanceOf(DeployFailedError);
+    const r = await row(bad);
+    expect(r.failure).toMatchObject({ kind: "exited_early", servingDeploymentId: null });
+    expect(r.failure!.reason).toMatch(/nothing is serving traffic/);
+    expect(await getRoute(await hostOf(s, bad), { adminUrl })).toBeNull();
+    expect(await containersOf(bad, s.appId)).toHaveLength(0);
+  }, 60_000);
+
+  it("a missing image fails at start container with the reason in the log", async () => {
+    const { s, first, host } = await liveA();
+    const bad = await seedDeployment(s, `nd-test/missing-${sfx}:1`);
+    await expect(run(s, bad)).rejects.toBeInstanceOf(DeployFailedError);
+    const r = await row(bad);
+    expect(r.status).toBe("failed");
+    expect(r.failure!.step).toBe("start container");
+    expect(r.steps.map((x) => x.status)).toEqual(["succeeded", "failed", "skipped", "skipped"]);
+    expect((await logsOf(s, bad)).some((l) => l.step === "start container" && /not found/i.test(l.text))).toBe(true);
+    expectValidEntity(r);
+    await expectOldStillServing(s, first, host, bad);
+  }, 60_000);
+
+  it("a route switch the proxy refuses fails at switch traffic; the route and old version are untouched", async () => {
+    const { s, first, host } = await liveA();
+    const bad = await seedDeployment(s, images.b);
+    const dead = `http://127.0.0.1:${await freePort()}`;
+    await expect(run(s, bad, { caddyAdminUrl: dead })).rejects.toBeInstanceOf(DeployFailedError);
+    const r = await row(bad);
+    expect(r.status).toBe("failed");
+    expect(r.failure).toMatchObject({ step: "switch traffic", kind: "proxy_unavailable", servingDeploymentId: first });
+    expect(r.steps.map((x) => x.status)).toEqual(["succeeded", "succeeded", "succeeded", "failed"]);
+    expectValidEntity(r);
+    expect(isClosed(s, bad)).toBe(true);
+    await expectOldStillServing(s, first, host, bad);
+  }, 90_000);
+
+  it("if the database refuses the final write after the route changed, the old route is put back", async () => {
+    const { s, first, host } = await liveA();
+    const bad = await seedDeployment(s, images.b);
+    await t.db.execute(sql.raw(`create or replace function nd_block_${sfx}() returns trigger language plpgsql as $$ begin raise exception 'blocked'; end $$`));
+    await t.db.execute(sql.raw(`create trigger nd_block_${sfx} before update on deployment for each row when (new.status = 'live' and new.id = '${bad}') execute function nd_block_${sfx}()`));
+    try {
+      await expect(run(s, bad)).rejects.toBeInstanceOf(DeployFailedError);
+    } finally {
+      await t.db.execute(sql.raw(`drop trigger if exists nd_block_${sfx} on deployment`));
+    }
+    expect((await row(bad)).failure).toMatchObject({ step: "switch traffic" });
+    await expectOldStillServing(s, first, host, bad);
+  }, 90_000);
+});
+
+describe("cancel", () => {
+  it("during the health check: container removed, status cancelled, log closed, old version untouched, returns normally", async () => {
+    const { s, first, host } = await liveA();
+    const dep = await seedDeployment(s, images.silent);
+    const ctl = new AbortController();
+    const done = run(s, dep, { health: { intervalMs: 200, requestTimeoutMs: 1000, startupMs: 60_000 } }, ctl.signal);
+    await until(async () => (await row(dep)).status === "checking", "checking");
+    await sleep(500);
+    ctl.abort();
+    await done; // does not throw
+
+    const r = await row(dep);
+    expect(r.status).toBe("cancelled");
+    expect(r.finishedAt).not.toBeNull();
+    expect(r.failure).toMatchObject({ kind: "cancelled", servingDeploymentId: first });
+    expect(r.steps.map((x) => x.status)).toEqual(["succeeded", "succeeded", "skipped", "skipped"]);
+    expectValidEntity(r);
+    expect(isClosed(s, dep)).toBe(true);
+    expect(await containersOf(dep, s.appId)).toHaveLength(0);
+    expect(await liveIds(s.envId)).toEqual([first]);
+    expect(await getRoute(host, { adminUrl })).toMatchObject({ deploymentId: first });
+    expect(await answer(host, "A")).toMatchObject({ body: "A" });
+  }, 90_000);
+
+  it("an endpoint that already marked it cancelled: the job still cleans up and does not overwrite the row", async () => {
+    const s = await seedApp();
+    const dep = await seedDeployment(s, images.silent);
+    const ctl = new AbortController();
+    const done = run(s, dep, { health: { intervalMs: 200, requestTimeoutMs: 1000, startupMs: 60_000 } }, ctl.signal);
+    await until(async () => (await row(dep)).status === "checking", "checking");
+    // What the cancel endpoint does: mark the row, then cancelJob aborts the signal.
+    await t.db.update(deployment).set({ status: "cancelled", finishedAt: new Date() }).where(eq(deployment.id, dep));
+    ctl.abort();
+    await done;
+    const r = await row(dep);
+    expect(r.status).toBe("cancelled");
+    expect(r.failure).toBeNull();
+    expect(isClosed(s, dep)).toBe(true);
+    expect(await containersOf(dep, s.appId)).toHaveLength(0);
+  }, 90_000);
+});
+
+describe("running the handler again", () => {
+  it("does nothing for a deployment that is live, failed or not yet built", async () => {
+    const { s, first } = await liveA();
+    const before = (await containersOf(first, s.appId))[0]!.id;
+    await run(s, first);
+    expect((await containersOf(first, s.appId)).map((c) => c.id)).toEqual([before]);
+
+    const queued = await seedDeployment(s, images.a);
+    await t.db.update(deployment).set({ status: "queued" }).where(eq(deployment.id, queued));
+    await run(s, queued);
+    expect((await row(queued)).status).toBe("queued");
+    expect(await containersOf(queued, s.appId)).toHaveLength(0);
+  }, 90_000);
+
+  it("after a crash while starting: removes the leftover container and ends with exactly one, live, with the right route", async () => {
+    const s = await seedApp();
+    const id = await seedDeployment(s, images.a);
+    // What a dead run leaves: a container under the deployment's name.
+    await runContainer({ image: images.a, name: containerName(id), owner: { appId: s.appId, deploymentId: id }, network: net, port: 3000, env: { PORT: "3000" } });
+    const [leftover] = await containersOf(id, s.appId);
+
+    await run(s, id);
+    const all = await containersOf(id, s.appId);
+    expect(all).toHaveLength(1);
+    expect(all[0]!.id).not.toBe(leftover!.id);
+    expect((await row(id)).status).toBe("live");
+    expect(await getRoute(await hostOf(s, id), { adminUrl })).toMatchObject({ deploymentId: id });
+  }, 90_000);
+
+  it("after a crash while checking: starts over, never two containers", async () => {
+    const s = await seedApp();
+    const id = await seedDeployment(s, images.a, { status: "checking" });
+    await runContainer({ image: images.a, name: containerName(id), owner: { appId: s.appId, deploymentId: id }, network: net, port: 3000, env: { PORT: "3000" } });
+    await run(s, id);
+    expect(await containersOf(id, s.appId)).toHaveLength(1);
+    const r = await row(id);
+    expect(r.status).toBe("live");
+    expect(r.steps.map((x) => x.status)).toEqual(["succeeded", "succeeded", "succeeded", "succeeded"]);
+  }, 90_000);
+
+  it("after a crash between the route switch and the commit: only finishes the commit, keeping the running container", async () => {
+    const { s, first } = await liveA();
+    const before = (await containersOf(first, s.appId))[0]!.id;
+    // The state a crash right after setRoute would leave: route to this deployment, row still `checking`.
+    await t.db.update(deployment).set({ status: "checking", finishedAt: null }).where(eq(deployment.id, first));
+    await run(s, first);
+    expect((await row(first)).status).toBe("live");
+    expect((await containersOf(first, s.appId)).map((c) => c.id)).toEqual([before]);
+    expect(await getRoute(await hostOf(s, first), { adminUrl })).toMatchObject({ deploymentId: first });
+    expectValidEntity(await row(first));
+  }, 90_000);
+});
+
+describe("after a server restart", () => {
+  it("fails the job rows left running, fails a stuck build, re-queues a stuck deploy, leaves queued work alone, closes logs", async () => {
+    const s = await seedApp();
+    const building = await seedDeployment(s, images.a);
+    await t.db.update(deployment).set({ status: "building", image: null }).where(eq(deployment.id, building));
+    const starting = await seedDeployment(s, images.a);
+    const waiting = await seedDeployment(s, images.a);
+    await t.db.insert(job).values({ id: newId(idPrefixes.job), organisationId: s.orgId, type: "deploy", payload: { deploymentId: waiting }, status: "queued" });
+    await t.db.insert(job).values({ id: newId(idPrefixes.job), organisationId: s.orgId, type: "deploy", payload: { deploymentId: starting }, status: "running", claimedBy: "dead-worker", claimedAt: sql`now()` });
+
+    const out = await recoverInterruptedWork({ db: t.db, dataDir: s.dataDir });
+    expect(out).toEqual({ failed: [building], requeued: [starting] });
+
+    const b = await row(building);
+    expect(b.status).toBe("failed");
+    expect(b.failure).toMatchObject({ step: "build", kind: "server_restarted" });
+    expect(b.steps.map((x) => x.status)).toEqual(["failed", "skipped", "skipped", "skipped"]);
+    expect(b.finishedAt).not.toBeNull();
+    expectValidEntity(b);
+    expect(isClosed(s, building)).toBe(true);
+
+    expect((await row(waiting)).status).toBe("starting");
+    const jobs = await t.db.select().from(job).where(eq(job.type, "deploy"));
+    expect(jobs.filter((j) => j.status === "queued").map((j) => (j.payload as { deploymentId: string }).deploymentId).sort()).toEqual([starting, waiting].sort());
+    expect(jobs.find((j) => j.claimedBy === "dead-worker")!.status).toBe("failed");
+
+    // The re-queued deployment can now run to the end.
+    await run(s, starting);
+    expect((await row(starting)).status).toBe("live");
+  }, 90_000);
+
+  it("removes containers of superseded deployments", async () => {
+    const { s, first } = await liveA();
+    await t.db.update(deployment).set({ status: "superseded" }).where(eq(deployment.id, first));
+    expect(await containersOf(first, s.appId)).toHaveLength(1);
+    await recoverInterruptedWork({ db: t.db, dataDir: s.dataDir, stopTimeoutSeconds: 2 });
+    expect(await containersOf(first, s.appId)).toHaveLength(0);
+  }, 90_000);
+});
