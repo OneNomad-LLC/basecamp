@@ -1,0 +1,127 @@
+import { and, desc, eq, inArray } from "drizzle-orm";
+import { ApiException, apiError } from "@nomad-deploy/schema/errors";
+import { elevatedTokenScopes, type Token } from "@nomad-deploy/schema/entities/token";
+import { routes } from "@nomad-deploy/schema/routes/registry";
+import { recordAudit, routeAuditAction } from "../audit.ts";
+import { createToken, revokeToken } from "../auth/tokens.ts";
+import { project, projectMember, token } from "../db/schema.ts";
+import type { Registrar } from "../http/handle.ts";
+import { afterCursor, pageOfRows } from "../projects/lookup.ts";
+
+// Token management is for signed-in people only (the contract says session access). A token never
+// exceeds the person it belongs to: create checks every scope and project against the creator.
+
+const elevated = new Set<string>(elevatedTokenScopes);
+const toToken = (r: typeof token.$inferSelect): Token => ({
+  id: r.id as Token["id"], organisationId: r.organisationId as Token["organisationId"], userId: r.userId as Token["userId"], name: r.name, scopes: r.scopes, projectIds: r.projectIds as Token["projectIds"],
+  createdFrom: r.createdFrom, createdAt: r.createdAt.toISOString(), lastUsedAt: r.lastUsedAt?.toISOString() ?? null,
+  expiresAt: r.expiresAt?.toISOString() ?? null, revokedAt: r.revokedAt?.toISOString() ?? null,
+});
+
+const invalid = (field: string, message: string, hint: string) =>
+  new ApiException(apiError("validation_failed", { issues: [{ path: field, message }] }, { message, hint }));
+
+export default (handle: Registrar) => {
+  handle(routes.tokensCreate, async (ctx) => {
+    const { db, clock } = ctx.deps;
+    const principal = ctx.principal!;
+    const body = ctx.body;
+    const now = clock();
+    const projectIds = body.projectIds ? [...new Set(body.projectIds)] : null;
+
+    if (body.expiresAt && new Date(body.expiresAt) <= now) {
+      throw invalid("expiresAt", "The expiry date is in the past.", "Choose a date in the future, or leave it out for a token that does not expire.");
+    }
+    if (projectIds && projectIds.length === 0) {
+      throw invalid("projectIds", "The project list is empty.", "List at least one project, or leave it out for every project you can reach.");
+    }
+    // A project the person cannot see answers like one that does not exist.
+    const roles = new Map<string, string>();
+    if (projectIds) {
+      if (principal.isOwner) {
+        const rows = await db.select({ id: project.id }).from(project)
+          .where(and(eq(project.organisationId, principal.organisationId), inArray(project.id, projectIds)));
+        for (const r of rows) roles.set(r.id, "owner");
+      } else {
+        const rows = await db.select({ id: projectMember.projectId, role: projectMember.role }).from(projectMember)
+          .where(and(eq(projectMember.organisationId, principal.organisationId), eq(projectMember.userId, principal.userId), inArray(projectMember.projectId, projectIds)));
+        for (const r of rows) roles.set(r.id, r.role);
+      }
+      if (roles.size !== projectIds.length) throw new ApiException(apiError("not_found"));
+    }
+    const wanted = body.scopes.filter((s) => elevated.has(s));
+    if (wanted.length && !principal.isOwner) {
+      const list = wanted.join(", ");
+      if (!projectIds) {
+        throw new ApiException(apiError("forbidden", { needs: "owner", scopes: wanted }, {
+          message: `Only the owner can create a token with ${list} that covers every project.`,
+          hint: "Limit the token to projects you are an admin of, or ask the owner to create it.",
+        }));
+      }
+      if (projectIds.some((id) => roles.get(id) !== "admin")) {
+        throw new ApiException(apiError("forbidden", { needs: "admin", scopes: wanted }, {
+          message: `The scope ${list} needs the admin role on every project the token covers.`,
+          hint: "Remove the projects where you are not an admin, drop the elevated scope, or ask a project admin or the owner to create the token.",
+        }));
+      }
+    }
+
+    if (ctx.dryRun) {
+      return ctx.plan({
+        summary: `Would create the token "${body.name}".`,
+        wouldDo: [{ action: "create token", target: body.name, detail: { scopes: body.scopes, projectIds, expiresAt: body.expiresAt } }],
+        warnings: ["The secret is shown once, in the response to the real request. It cannot be shown again."],
+      });
+    }
+
+    return db.transaction(async (tx) => {
+      const created = await createToken(tx, {
+        organisationId: principal.organisationId, userId: principal.userId, name: body.name, scopes: body.scopes,
+        projectIds, expiresAt: body.expiresAt ? new Date(body.expiresAt) : null, createdFrom: "api", createdAt: now,
+      });
+      await recordAudit(tx, {
+        by: principal, action: routeAuditAction.tokensCreate!, target: { type: "token", id: created.id }, organisationId: principal.organisationId,
+        detail: { tokenId: created.id, name: created.name, scopes: created.scopes, projectIds: created.projectIds }, ip: ctx.ip,
+      });
+      return created;
+    });
+  });
+
+  handle(routes.tokensList, async (ctx) => {
+    const { db } = ctx.deps;
+    const principal = ctx.principal!;
+    // The contract has no way to ask for another person's tokens, so this is always the caller's own.
+    const rows = await db.select().from(token)
+      .where(and(eq(token.organisationId, principal.organisationId), eq(token.userId, principal.userId), afterCursor(token.createdAt, token.id, ctx.query.cursor)))
+      .orderBy(desc(token.createdAt), desc(token.id)).limit(ctx.query.limit + 1);
+    return pageOfRows(rows, ctx.query.limit, toToken);
+  });
+
+  handle(routes.tokensRevoke, async (ctx) => {
+    const { db } = ctx.deps;
+    const caller = ctx.principal!;
+    const [row] = await db.select().from(token)
+      .where(and(eq(token.id, ctx.params.tokenId), eq(token.organisationId, caller.organisationId)));
+    // Someone else's token is invisible to everyone but the owner.
+    if (!row || (row.userId !== caller.userId && !caller.isOwner)) throw new ApiException(apiError("not_found"));
+    const principal = await ctx.authorize({ organisationId: row.organisationId, projectId: null });
+
+    if (ctx.dryRun) {
+      return ctx.plan({
+        summary: row.revokedAt ? `The token "${row.name}" is already revoked. Nothing would change.` : `Would revoke the token "${row.name}".`,
+        wouldDo: row.revokedAt ? [] : [{ action: "revoke token", target: row.id, detail: { name: row.name } }],
+        warnings: row.revokedAt ? [] : ["Anything using this token is refused from its next request."],
+      });
+    }
+    return db.transaction(async (tx) => {
+      const revoked = await revokeToken(tx, { tokenId: row.id, userId: row.userId, organisationId: row.organisationId });
+      if (!row.revokedAt) {
+        await recordAudit(tx, {
+          by: principal, action: routeAuditAction.tokensRevoke!, target: { type: "token", id: row.id }, organisationId: row.organisationId,
+          detail: { tokenId: row.id, name: row.name, ownerUserId: row.userId }, ip: ctx.ip,
+        });
+      }
+      return revoked;
+    });
+  });
+};
