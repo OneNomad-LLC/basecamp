@@ -6,7 +6,8 @@ import { filterVisibleProjectIds, loadMemberProjectIds } from "../auth/authorize
 import type { Db } from "../db/client.ts";
 import { app, deployment, project, projectMember } from "../db/schema.ts";
 import type { Registrar } from "../http/handle.ts";
-import { afterCursor, findProject, pageOfRows, toProject } from "../projects/lookup.ts";
+import { afterCursor, pageOfRows } from "../db/paging.ts";
+import { findProject, toProject } from "../projects/lookup.ts";
 import { freeSlug, isUniqueViolation, slugConflict, slugify } from "../projects/slug.ts";
 import { removeAppOutsideDatabase } from "../projects/teardown.ts";
 

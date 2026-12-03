@@ -1,22 +1,17 @@
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { ApiException, apiError } from "@nomad-deploy/schema/errors";
-import { elevatedTokenScopes, type Token, type TokenListItem } from "@nomad-deploy/schema/entities/token";
+import { elevatedTokenScopes, type TokenListItem } from "@nomad-deploy/schema/entities/token";
 import { routes } from "@nomad-deploy/schema/routes/registry";
 import { recordAudit, routeAuditAction } from "../audit.ts";
-import { createToken, revokeToken } from "../auth/tokens.ts";
+import { createToken, revokeToken, toTokenEntity } from "../auth/tokens.ts";
 import { project, projectMember, token, user } from "../db/schema.ts";
 import type { Registrar } from "../http/handle.ts";
-import { afterCursor, pageOfRows } from "../projects/lookup.ts";
+import { afterCursor, pageOfRows } from "../db/paging.ts";
 
 // Token management is for signed-in people only (the contract says session access). A token never
 // exceeds the person it belongs to: create checks every scope and project against the creator.
 
 const elevated = new Set<string>(elevatedTokenScopes);
-const toToken = (r: typeof token.$inferSelect): Token => ({
-  id: r.id as Token["id"], organisationId: r.organisationId as Token["organisationId"], userId: r.userId as Token["userId"], name: r.name, scopes: r.scopes, projectIds: r.projectIds as Token["projectIds"],
-  createdFrom: r.createdFrom, createdAt: r.createdAt.toISOString(), lastUsedAt: r.lastUsedAt?.toISOString() ?? null,
-  expiresAt: r.expiresAt?.toISOString() ?? null, revokedAt: r.revokedAt?.toISOString() ?? null,
-});
 
 const invalid = (field: string, message: string, hint: string) =>
   new ApiException(apiError("validation_failed", { issues: [{ path: field, message }] }, { message, hint }));
@@ -103,7 +98,7 @@ export default (handle: Registrar) => {
       .orderBy(desc(token.createdAt), desc(token.id)).limit(ctx.query.limit + 1);
     // pageOfRows pages on createdAt and id, which sit on the token.
     return pageOfRows(rows.map((r) => ({ ...r.token, ownerEmail: r.ownerEmail })), ctx.query.limit,
-      (r): TokenListItem => ({ ...toToken(r), owner: { id: r.userId as TokenListItem["owner"]["id"], email: r.ownerEmail } }));
+      (r): TokenListItem => ({ ...toTokenEntity(r), owner: { id: r.userId as TokenListItem["owner"]["id"], email: r.ownerEmail } }));
   });
 
   handle(routes.tokensRevoke, async (ctx) => {

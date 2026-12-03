@@ -1,8 +1,10 @@
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { and, asc, eq, gt, isNull, sql } from "drizzle-orm";
 import { ApiException, apiError } from "@nomad-deploy/schema/errors";
 import { idPrefixes, newId } from "@nomad-deploy/schema/ids";
 import { recordAudit } from "../audit.ts";
+import { sessionPrincipal } from "./authorize.ts";
+import { hashSecret } from "./hash.ts";
 import type { Db, DbOrTx } from "../db/client.ts";
 import { organisation, server, setupLink, user } from "../db/schema.ts";
 import { assertPasswordPolicy, hashPassword } from "./password.ts";
@@ -14,9 +16,6 @@ import { createSession } from "./sessions.ts";
 export const SETUP_LINK_LIFETIME_MS = 24 * 60 * 60 * 1000;
 
 export const PLACEHOLDER_ORGANISATION_NAME = "My organisation";
-
-// The link carries 256 random bits, so a fast hash is enough and lookup is an indexed equality.
-const hashToken = (raw: string) => createHash("sha256").update(raw).digest("hex");
 
 const invalidLink = () => new ApiException(apiError("setup_link_invalid"));
 
@@ -64,7 +63,7 @@ export async function createSetupLink(
     const id = newId(idPrefixes.setupLink);
     const expiresAt = new Date(now.getTime() + SETUP_LINK_LIFETIME_MS);
     await tx.insert(setupLink).values({
-      id, organisationId: input.organisationId, tokenHash: hashToken(token),
+      id, organisationId: input.organisationId, tokenHash: hashSecret(token),
       createdFrom: input.createdFrom, createdAt: now, expiresAt,
     });
     return { token, id, expiresAt };
@@ -98,7 +97,7 @@ export async function completeSetup(
     // Succeeds only for an unused, unexpired link; a concurrent second request waits on the row
     // lock, then sees usedAt set and matches nothing.
     const [link] = await tx.update(setupLink).set({ usedAt: now }).where(and(
-      eq(setupLink.tokenHash, hashToken(input.rawToken)), isNull(setupLink.usedAt), gt(setupLink.expiresAt, now),
+      eq(setupLink.tokenHash, hashSecret(input.rawToken)), isNull(setupLink.usedAt), gt(setupLink.expiresAt, now),
     )).returning();
     if (!link) throw invalidLink();
     if (await hasOwner(tx, link.organisationId)) throw invalidLink();
@@ -121,7 +120,7 @@ export async function completeSetup(
     const { token: sessionToken, expiresAt } = await createSession(tx, { userId: owner!.id, organisationId: link.organisationId });
     // Same transaction: if the audit row cannot be written, the link is not spent and there is no owner.
     await recordAudit(tx, {
-      by: { kind: "session", userId: owner!.id, organisationId: owner!.organisationId, isOwner: true },
+      by: sessionPrincipal({ userId: owner!.id, organisationId: owner!.organisationId, isOwner: true }),
       action: "auth.setup", target: { type: "user", id: owner!.id }, organisationId: owner!.organisationId, ip: input.ip ?? null,
     });
     return { user: owner!, sessionToken, expiresAt };

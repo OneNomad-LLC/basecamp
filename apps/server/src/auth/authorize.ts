@@ -26,8 +26,12 @@ export type Principal =
   | { kind: "session"; userId: string; organisationId: string; isOwner: boolean }
   | { kind: "token"; userId: string; organisationId: string; isOwner: boolean; tokenId: string; scopes: readonly TokenScope[]; projectIds: readonly string[] | null };
 
+/** The one place a signed-in person's principal is built. */
+export const sessionPrincipal = (u: { userId: string; organisationId: string; isOwner: boolean }): Principal =>
+  ({ kind: "session", userId: u.userId, organisationId: u.organisationId, isOwner: u.isOwner });
+
 export const principalFromSession = (s: SessionWithUser): Principal =>
-  ({ kind: "session", userId: s.userId, organisationId: s.organisationId, isOwner: s.user.isOwner });
+  sessionPrincipal({ userId: s.userId, organisationId: s.organisationId, isOwner: s.user.isOwner });
 
 export const principalFromToken = (t: TokenPrincipal): Principal =>
   ({ kind: "token", userId: t.userId, organisationId: t.organisationId, isOwner: t.isOwner, tokenId: t.tokenId, scopes: t.scopes, projectIds: t.projectIds });

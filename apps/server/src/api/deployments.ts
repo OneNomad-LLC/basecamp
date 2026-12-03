@@ -14,7 +14,8 @@ import { loadBaseFacts } from "../deploy/facts.ts";
 import type { Registrar } from "../http/handle.ts";
 import { cancelJob } from "../jobs/queue.ts";
 import { appendLog, closeLog } from "../logs/store.ts";
-import { afterCursor, findProjectAndApp, pageOfRows, type AppRow } from "../projects/lookup.ts";
+import { afterCursor, pageOfRows } from "../db/paging.ts";
+import { findProjectAndApp, type AppRow } from "../projects/lookup.ts";
 
 export type DeploymentRow = typeof deployment.$inferSelect;
 

@@ -4,7 +4,7 @@ import { elevatedTokenScopes } from "@nomad-deploy/schema/entities/token";
 import { userSchema } from "@nomad-deploy/schema/entities/user";
 import { ApiException, apiError } from "@nomad-deploy/schema/errors";
 import { routes } from "@nomad-deploy/schema/routes/registry";
-import type { Principal } from "../auth/authorize.ts";
+import { sessionPrincipal } from "../auth/authorize.ts";
 import { CLI_LOGIN_LIFETIME_MS, CLI_LOGIN_POLL_INTERVAL_SECONDS, createCliLoginStore } from "../auth/cli-login.ts";
 import { hashPassword, verifyPassword } from "../auth/password.ts";
 import { createSession, revokeSession } from "../auth/sessions.ts";
@@ -54,8 +54,6 @@ const toUser = (r: typeof userTable.$inferSelect) => userSchema.parse({
   twoFactorEnabled: r.twoFactorEnabled, createdAt: r.createdAt.toISOString(),
 });
 
-const asPrincipal = (u: { id: string; organisationId: string; isOwner: boolean }): Principal =>
-  ({ kind: "session", userId: u.id, organisationId: u.organisationId, isOwner: u.isOwner });
 
 // An unknown email still pays for one argon2 verification, so timing does not say which emails exist.
 let dummyHash: Promise<string> | undefined;
@@ -116,7 +114,7 @@ export default (handle: Registrar) => {
     const s = await db.transaction(async (tx) => {
       const created = await createSession(tx, { userId: row.id, organisationId: row.organisationId });
       await recordAudit(tx, {
-        by: asPrincipal(row), action: "auth.sign_in", target: { type: "user", id: row.id },
+        by: sessionPrincipal({ userId: row.id, organisationId: row.organisationId, isOwner: row.isOwner }), action: "auth.sign_in", target: { type: "user", id: row.id },
         organisationId: row.organisationId, ip: ctx.ip,
       });
       return created;
@@ -219,7 +217,7 @@ export default (handle: Registrar) => {
         scopes: g.scopes, projectIds: null, expiresAt: null, createdFrom: "api",
       });
       await recordAudit(tx, {
-        by: { kind: "session", userId: g.userId, organisationId: g.organisationId, isOwner: g.isOwner },
+        by: sessionPrincipal(g),
         action: "token.create", target: { type: "token", id: t.id }, organisationId: g.organisationId, ip: ctx.ip,
         detail: { via: "cli_login", scopes: g.scopes, tokenId: t.id },
       });

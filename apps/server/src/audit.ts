@@ -1,10 +1,10 @@
-import { and, desc, eq, lt, or, type SQL } from "drizzle-orm";
-import { ApiException, apiError } from "@nomad-deploy/schema/errors";
+import { and, desc, eq, type SQL } from "drizzle-orm";
 import { idPrefixes, newId } from "@nomad-deploy/schema/ids";
 import type { AuditEvent } from "@nomad-deploy/schema/entities/audit-event";
 import type { OperationId } from "@nomad-deploy/schema/routes/registry";
 import type { Principal } from "./auth/authorize.ts";
 import type { DbOrTx } from "./db/client.ts";
+import { afterCursor, pageOfRows } from "./db/paging.ts";
 import { auditEvent } from "./db/schema.ts";
 
 // Audit recording (F23). Insert and read only: the table is append-only at the database level (task 1.6),
@@ -147,31 +147,15 @@ export interface ListAuditQuery {
   cursor?: string;
 }
 
-const encodeCursor = (createdAt: Date, id: string) => Buffer.from(JSON.stringify([createdAt.toISOString(), id])).toString("base64url");
-function decodeCursor(cursor: string): [Date, string] {
-  try {
-    const [iso, id] = JSON.parse(Buffer.from(cursor, "base64url").toString()) as [string, string];
-    const at = new Date(iso);
-    if (typeof id === "string" && !Number.isNaN(at.getTime())) return [at, id];
-  } catch { /* fall through */ }
-  throw new ApiException(apiError("validation_failed", { field: "cursor" }, { message: "The cursor is not valid.", hint: "Start again without a cursor." }));
-}
-
 /** Newest first. `nextCursor` is null on the last page. */
 export async function listAudit(db: DbOrTx, q: ListAuditQuery): Promise<{ items: AuditEvent[]; nextCursor: string | null }> {
   const where: (SQL | undefined)[] = [eq(auditEvent.organisationId, q.organisationId)];
   if (q.projectId) where.push(eq(auditEvent.projectId, q.projectId));
   if (q.actorUserId) where.push(eq(auditEvent.actorUserId, q.actorUserId));
-  if (q.cursor) {
-    const [at, id] = decodeCursor(q.cursor);
-    where.push(or(lt(auditEvent.createdAt, at), and(eq(auditEvent.createdAt, at), lt(auditEvent.id, id))));
-  }
+  where.push(afterCursor(auditEvent.createdAt, auditEvent.id, q.cursor));
   const rows = await db.select().from(auditEvent).where(and(...where))
     .orderBy(desc(auditEvent.createdAt), desc(auditEvent.id)).limit(q.limit + 1);
-  const page = rows.slice(0, q.limit);
-  const last = page.at(-1);
-  return {
-    items: page.map((r) => ({
+  return pageOfRows(rows, q.limit, (r): AuditEvent => ({
       id: r.id as AuditEvent["id"],
       organisationId: r.organisationId as AuditEvent["organisationId"],
       projectId: r.projectId as AuditEvent["projectId"],
@@ -184,7 +168,5 @@ export async function listAudit(db: DbOrTx, q: ListAuditQuery): Promise<{ items:
       detail: r.detail as AuditEvent["detail"],
       ip: r.ip,
       createdAt: r.createdAt.toISOString(),
-    })),
-    nextCursor: rows.length > q.limit && last ? encodeCursor(last.createdAt, last.id) : null,
-  };
+  }));
 }
