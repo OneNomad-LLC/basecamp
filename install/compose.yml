@@ -42,7 +42,10 @@ services:
       - pgdata:/var/lib/postgresql/data
     networks: [db]
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U nomad -d nomad"]
+      # Over TCP, not the socket: on a first boot the image's start-up script runs a temporary server that listens on the
+      # socket only, so a socket check can say healthy before the real server listens, and the server container dials TCP.
+      # (Not seen to differ on a fast machine: both answered within 0.2 s of each other. Kept because it is the safe side.)
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U nomad -d nomad"]
       interval: 5s
       timeout: 5s
       retries: 20

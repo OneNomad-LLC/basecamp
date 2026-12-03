@@ -927,6 +927,7 @@ Run the command, read the exit code, find the row. Where a row says "stop", chan
 | 27 | `docker_snap` | Docker on this server comes from snap (`snap list docker` lists it). Its confinement cannot read `/opt` or bind `/var/lib`, so an install would fail in confusing ways | stop and ask the person. If no containers on the server matter, they can remove it (`sudo snap remove docker`); then run the installer again, which installs Docker from Docker's repository. UNVERIFIED on a real server: the snap check was run against a stand-in `docker` program under `/snap/bin`, not against a snap install |
 | 28 | `postgres_major` | this update would change Postgres to another major version, which cannot open the data the old one wrote | stop: nothing was changed. Tell the person. Do not remove the volume or edit the compose file |
 | 29 | `backup` | the database could not be saved before the server was replaced | nothing was changed and the old server still runs. Check free space (`df -h /var/lib/nomad`) and `sudo docker logs nomad-postgres`, then run again |
+| 30 | `platform_pull` | the Postgres or Caddy image could not be pulled: a registry or network problem, not a container problem | check the server can reach Docker Hub (`curl -sS -o /dev/null -w '%{http_code}\n' https://registry-1.docker.io/v2/` prints `401`, which means reachable), then run again: it is safe to repeat |
 
 ### CLI exit codes
 

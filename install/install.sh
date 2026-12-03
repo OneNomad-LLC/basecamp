@@ -56,6 +56,7 @@ EX_BUSY=26
 EX_DOCKER_SNAP=27
 EX_PG_MAJOR=28
 EX_BACKUP=29
+EX_PULL=30
 
 # ----------------------------------------------------------------------------------------------------------
 # Output
@@ -131,6 +132,7 @@ Exit codes:
   27  Docker on this server comes from snap, which cannot work (remove it; the installer then installs Docker itself)
   28  this update would change Postgres to another major version, which cannot read the existing data (nothing was changed)
   29  the database could not be saved before the server was replaced (nothing was changed)
+  30  the Postgres or Caddy image could not be pulled (a registry or network problem, not a container problem)
 
 What it does, in order: checks the machine; installs Docker from Docker's official apt repository if it is
 missing; creates the private networks and volumes; writes /opt/nomad/.env (readable by root only) and
@@ -665,6 +667,20 @@ get_image() {
   esac
 }
 
+# Postgres and Caddy are pulled here, not inside "docker compose up", so a registry failure is reported as that and not as
+# a network or container problem. Only images that are not on this server are pulled: a re-run works without the registry.
+pull_platform_images() {
+  imgs="$(docker compose -p "$NAME" --env-file "$ENV_FILE" -f "$INSTALL_DIR/compose.yml" config --images </dev/null 2>/dev/null | sort -u)" ||
+    fail_now start $EX_START "Docker could not read the compose file." "Read the compose output with 'docker compose -p ${NAME} --env-file ${ENV_FILE} -f ${INSTALL_DIR}/compose.yml config', then run this again."
+  for img in $imgs; do
+    [ "$img" != "$IMAGE" ] || continue
+    docker image inspect "$img" </dev/null >/dev/null 2>&1 && continue
+    step "Pulling $img"
+    run docker pull "$img" ||
+      fail_now platform_pull $EX_PULL "Pulling $img failed." "Check that this server can reach its registry (Docker Hub), and its disk space and clock, then run this again: it is safe to repeat."
+  done
+}
+
 wait_healthy() { # container
   i=0
   while [ "$i" -lt "$READY_WAIT_SECONDS" ]; do
@@ -834,6 +850,7 @@ main() {
     ok "network ${APPS_NET} created"
   fi
   get_image
+  pull_platform_images
 
   before_pg="$(container_state "$POSTGRES")"; before_server="$(container_state "$SERVER")"; before_caddy="$(container_state "$CADDY")"
   step "Starting Postgres"

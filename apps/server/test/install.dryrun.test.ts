@@ -113,7 +113,7 @@ describe("install.sh --dry-run", () => {
     expect(run("ubuntu:24.04", ["--nope"]).code).toBe(2);
     const help = run("ubuntu:24.04", ["--help"]);
     expect(help.code).toBe(0);
-    for (const code of [0, 1, 2, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29]) expect(help.out).toMatch(new RegExp(`^\\s+${code}  `, "m"));
+    for (const code of [0, 1, 2, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30]) expect(help.out).toMatch(new RegExp(`^\\s+${code}  `, "m"));
     for (const flag of ["--dry-run", "--json", "--public-url", "--image", "--build-from", "--data-dir"]) expect(help.out).toContain(flag);
   });
 
@@ -273,6 +273,35 @@ describe("install/compose.yml", () => {
     for (const name of ["postgres", "server", "caddy"]) {
       expect(services[name]!.logging, name).toEqual({ driver: "json-file", options: { "max-size": "10m", "max-file": "3" } });
     }
+  });
+});
+
+describe("install.sh, pulling the platform images (D14)", () => {
+  // A stand-in docker that passes every check, lists the compose file's images, has none of them, and cannot pull postgres.
+  const fake = `mkdir -p /fake /tmp/t && cat > /fake/docker <<'EOF'
+#!/bin/sh
+case "$1" in
+  version) echo 29.0.0 ;;
+  compose) case "$*" in *"config --images"*) printf 'postgres:17.6-alpine\\ncaddy:2.11.2-alpine\\nexample/x:1\\n' ;; esac ;;
+  pull) case "$2" in postgres*) echo "Error response from daemon: unauthorized" >&2; exit 1 ;; esac ;;
+  volume|image|inspect) exit 1 ;;
+  network) [ "$2" != inspect ] || exit 1 ;;
+esac
+exit 0
+EOF
+chmod +x /fake/docker && export PATH=/fake:$PATH`;
+
+  it("reports a registry failure as such, with its own exit code, and never as a container problem", () => {
+    const r = run("ubuntu:24.04", [], { env: { ND_INSTALL_DIR: "/tmp/t/opt" }, shell: `${fake}\nsh /install/install.sh --json --image example/x:1 --public-url http://203.0.113.7 --data-dir /tmp/t/data` });
+    expect(r.code).toBe(30);
+    expect(r.json).toMatchObject({ ok: false, error: { code: "platform_pull" } });
+    expect((r.json.error as { message: string }).message).toContain("postgres:17.6-alpine");
+    expect(r.err).not.toContain("Could not start Postgres");
+  });
+
+  it("checks the database over TCP, not the socket", () => {
+    const { services } = composeConfig();
+    expect((services.postgres!.healthcheck as { test: string[] }).test.join(" ")).toContain("pg_isready -h 127.0.0.1");
   });
 });
 
