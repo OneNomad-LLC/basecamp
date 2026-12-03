@@ -1,13 +1,11 @@
-import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
+import { randomBytes } from "node:crypto";
 import { sql } from "drizzle-orm";
-import { afterAll, beforeAll } from "vitest";
+import { afterAll, beforeAll, inject } from "vitest";
 import { idPrefixes, newId } from "@nomad-deploy/schema/ids";
 import type { ProjectRole } from "@nomad-deploy/schema/entities/project-role";
-import { closeDb, createDb, migrateDb, type Db, type DbOrTx } from "../src/db/client.ts";
+import { closeDb, createDb, type Db, type DbOrTx } from "../src/db/client.ts";
 import * as schema from "../src/db/schema.ts";
-
-// Pinned to the major version the install script will run.
-const POSTGRES_IMAGE = "postgres:17.6-alpine";
+import { TEMPLATE_DB } from "./pg-template.ts";
 
 export interface TestDb {
   /** Read these inside tests and hooks, not at module load: they are set in beforeAll. */
@@ -18,32 +16,40 @@ export interface TestDb {
 }
 
 /**
- * One throwaway migrated Postgres per test file. Call at the top level of a test file.
- * Testcontainers gives the container a random name and host port, and removes it in
- * afterAll, or via its reaper if the run is killed.
+ * One throwaway migrated database per test file, on the one Postgres the whole run shares (started by the global
+ * setup, see pg-global.ts): a copy of the migrated template, dropped in afterAll. Files never see each other's data.
+ * Call at the top level of a test file.
  */
 export function withTestDb(): TestDb {
-  let container: StartedPostgreSqlContainer | undefined;
+  let admin: Db | undefined;
+  let name: string | undefined;
+  let url: string | undefined;
   let db: Db | undefined;
   const ready = () => {
-    if (!db || !container) throw new Error("withTestDb: the database is only available inside tests and hooks");
-    return { db, container };
+    if (!db || !url) throw new Error("withTestDb: the database is only available inside tests and hooks");
+    return { db, url };
   };
 
   beforeAll(async () => {
-    container = await new PostgreSqlContainer(POSTGRES_IMAGE).start();
-    db = createDb(container.getConnectionUri());
-    await migrateDb(db);
+    const adminUrl = inject("pgAdminUrl");
+    name = `nd_${randomBytes(6).toString("hex")}`;
+    admin = createDb(adminUrl);
+    await admin.$client.query(`create database ${name} template ${TEMPLATE_DB}`);
+    const u = new URL(adminUrl);
+    u.pathname = `/${name}`;
+    url = u.toString();
+    db = createDb(url);
   });
 
   afterAll(async () => {
     if (db) await closeDb(db);
-    await container?.stop();
+    if (admin && name) await admin.$client.query(`drop database if exists ${name} with (force)`);
+    if (admin) await closeDb(admin);
   });
 
   return {
     get db() { return ready().db; },
-    get url() { return ready().container.getConnectionUri(); },
+    get url() { return ready().url; },
     async reset() {
       // Replica mode skips the append-only trigger on audit_event; the test user is a superuser.
       await ready().db.transaction(async (tx) => {

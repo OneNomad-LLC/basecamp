@@ -127,5 +127,5 @@ describe("deleting an app removes its container, image and build cache from Dock
     expect(await listContainers(theirs)).toHaveLength(1);
     expect(await listImages(theirs)).toHaveLength(1);
     expect(await t.db.select().from(app).where(eq(app.id, mine.app.id))).toHaveLength(0);
-  }, 120_000);
+  }, 240_000);
 });

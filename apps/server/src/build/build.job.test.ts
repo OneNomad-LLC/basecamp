@@ -196,7 +196,7 @@ describe("build job", () => {
     const ctl = new AbortController();
     const done = run(s, id, ctl.signal);
     const target = { dataDir: s.dataDir, deploymentId: id };
-    for (let i = 0; i < 400 && !(await readLogs(target)).some((l) => /sleep 120/.test(l.text)); i++) await sleep(100);
+    for (let i = 0; i < 1200 && !(await readLogs(target)).some((l) => /sleep 120/.test(l.text)); i++) await sleep(100);
     expect((await row(id)).status).toBe("building");
     ctl.abort();
     await done;
@@ -228,10 +228,11 @@ describe("build job", () => {
     const id = await seedDeployment(s, dir);
     const done = run(s, id).then(() => undefined, (e: unknown) => e);
     const target = { dataDir: s.dataDir, deploymentId: id };
-    for (let i = 0; i < 400 && !(await readLogs(target)).some((l) => /sleep 120/.test(l.text)); i++) await sleep(100);
+    for (let i = 0; i < 1200 && !(await readLogs(target)).some((l) => /sleep 120/.test(l.text)); i++) await sleep(100);
     expect((await row(id)).status).toBe("building");
-    // Postgres ends the session that holds the app's advisory lock, as a database restart would.
-    await t.db.execute(sql`select pg_terminate_backend(pid) from pg_locks where locktype = 'advisory' and granted and pid <> pg_backend_pid()`);
+    // Postgres ends the session that holds the app's advisory lock, as a database restart would. Only in this file's own
+    // database: pg_locks covers the whole shared Postgres, and ending another file's lock holder fails that file's build.
+    await t.db.execute(sql`select pg_terminate_backend(pid) from pg_locks where locktype = 'advisory' and granted and pid <> pg_backend_pid() and database = (select oid from pg_database where datname = current_database())`);
     await done;
     const r = await row(id);
     expect(r.status).toBe("failed");
@@ -285,7 +286,7 @@ describe("deleting an app while its build is running (B5)", () => {
     const worker = runWorker({ db: t.db, workerId: "test", pollIntervalMs: 50, concurrency: 2, groupLimits: { build: 2 }, signal: stop.signal });
     await enqueueBuild(t.db, { id, organisationId: s.orgId });
     const target = { dataDir: s.dataDir, deploymentId: id };
-    for (let i = 0; i < 400 && !(await readLogs(target)).some((l) => /sleep 120/.test(l.text)); i++) await sleep(100);
+    for (let i = 0; i < 1200 && !(await readLogs(target)).some((l) => /sleep 120/.test(l.text)); i++) await sleep(100);
     expect((await row(id)).status).toBe("building");
 
     await removeAppOutsideDatabase(t.db, { dataDir: s.dataDir, caddyAdminUrl: "http://127.0.0.1:1", stopWaitMs: 60_000 }, s.appId, { ...realOps, listRoutes: async () => [] });
