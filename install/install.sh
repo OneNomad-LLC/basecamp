@@ -25,12 +25,12 @@ READY_WAIT_SECONDS=180
 
 # Deployment-time names and paths. The ND_INSTALL_* variables exist so the script can be tested; an
 # operator does not need them.
-NAME="${ND_INSTALL_NAME:-nomad}"                       # prefix of every container, network and volume
 INSTALL_DIR="${ND_INSTALL_DIR:-/opt/nomad}"            # compose file and env file
 BIN_DIR="${ND_INSTALL_BIN:-/usr/local/bin}"            # where nd-admin goes
-HTTP_PORT="${ND_INSTALL_HTTP_PORT:-80}"
-HTTPS_PORT="${ND_INSTALL_HTTPS_PORT:-443}"
-ADMIN_NET="${ND_INSTALL_ADMIN_NET:-10.255.77}"         # first three bytes of the private /29 Caddy's admin API lives on
+# Four more settings are saved in the env file and settled by settle_saved_settings (below): the name prefix of every
+# container, network and volume (ND_INSTALL_NAME, default nomad), the two published ports (ND_INSTALL_HTTP_PORT, 80, and
+# ND_INSTALL_HTTPS_PORT, 443) and the first three bytes of the private /29 Caddy's admin API lives on
+# (ND_INSTALL_ADMIN_NET, default 10.255.77).
 DEFAULT_DATA_DIR="/var/lib/nomad"
 
 # Exit codes. Documented in --help; keep both in step.
@@ -63,8 +63,10 @@ PLAN=""           # what would be done, one step per line
 say() { printf '%s\n' "$*" >&2; }
 step() { printf '==> %s\n' "$*" >&2; }
 warn() { printf 'warning: %s\n' "$*" >&2; }
+# A step the real run would take. dry_run_report prints them, and only when every check passed: a plan beside a
+# failed check would read as if the install could go ahead.
 plan() { PLAN="${PLAN}${PLAN:+
-}$*"; printf '  would: %s\n' "$*" >&2; }
+}$*"; }
 
 json_str() { printf '%s' "$1" | tr -d '\n\r\t' | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'; }
 json_or_null() { if [ -n "$1" ]; then printf '"%s"' "$(json_str "$1")"; else printf 'null'; fi; }
@@ -79,8 +81,10 @@ containers, then prints a one-time setup link for the owner. Never asks a questi
 Options:
   --dry-run            Run every check and print what would be done. Changes nothing, installs nothing.
   --json               Print one JSON object on stdout at the end. Progress goes to stderr.
-  --public-url <url>   The address people will use, for example https://deploy.example.com or
-                       http://203.0.113.7. Default: http://<this server's address on its default route>.
+  --public-url <url>   The address people will use: http:// and this server's IPv4 address, for example
+                       http://203.0.113.7. No port, no IPv6 address and no domain name yet (the automatic app
+                       addresses are built from the IPv4 address; domain names come in a later version).
+                       Default: http://<this server's address on its default route>.
   --image <ref>        Use this published server image.
   --build-from <path>  Build the server image here from a checkout of the source (needs <path>/apps/server/Dockerfile).
                        One of --image or --build-from is required the first time; later runs reuse the last.
@@ -97,7 +101,8 @@ A dry run reports every failing check (the first one is "error", the rest are in
 Exit codes:
    0  success (or a dry run where every check passed)
    1  unexpected failure: read the messages above it
-   2  bad usage, or the flags conflict with an existing install
+   2  bad usage (a --public-url that is a domain name, has a port or is an IPv6 address, for one), or the
+      flags conflict with an existing install
   10  not running as root: run it with sudo
   11  unsupported operating system (supported: Ubuntu 22.04 and 24.04, Debian 12)
   12  unsupported CPU architecture (supported: x86-64 and arm64)
@@ -161,6 +166,23 @@ run() { "$@" </dev/null >&2; }   # a child command: stdout to stderr, never read
 env_get() { # key  (from the existing env file)
   [ -f "$ENV_FILE" ] || return 0
   sed -n "s/^$1=//p" "$ENV_FILE" | tail -n 1
+}
+# A setting that tests override through ND_INSTALL_* and that is saved in the env file. Nothing given: the saved value
+# wins, then the default, so a re-run does not quietly put the default back. A different value given for an existing
+# install is refused: applying it would recreate containers on another range, port or name while the old ones run.
+settle() { # label variable given default env-key  (sets SETTLED)
+  saved="$(env_get "$5")"
+  if [ -n "$3" ] && [ -n "$saved" ] && [ "$3" != "$saved" ]; then
+    fail_now usage $EX_USAGE "This server is already installed with $1 $saved, not $3." \
+      "Run it without setting $2. To change it: stop the containers (docker compose -p $(env_get ND_NAME) --env-file $ENV_FILE down; the data volumes are kept), edit $5 in $ENV_FILE, and run this again."
+  fi
+  SETTLED="${3:-${saved:-$4}}"
+}
+settle_saved_settings() {
+  settle "the name prefix" ND_INSTALL_NAME "${ND_INSTALL_NAME:-}" nomad ND_NAME; NAME="$SETTLED"
+  settle "HTTP port" ND_INSTALL_HTTP_PORT "${ND_INSTALL_HTTP_PORT:-}" 80 ND_HTTP_PORT; HTTP_PORT="$SETTLED"
+  settle "HTTPS port" ND_INSTALL_HTTPS_PORT "${ND_INSTALL_HTTPS_PORT:-}" 443 ND_HTTPS_PORT; HTTPS_PORT="$SETTLED"
+  settle "the private admin network range" ND_INSTALL_ADMIN_NET "${ND_INSTALL_ADMIN_NET:-}" 10.255.77 ND_ADMIN_NET; ADMIN_NET="$SETTLED"
 }
 os_get() { # key
   sed -n "s/^$1=//p" "$OS_RELEASE" 2>/dev/null | tail -n 1 | tr -d '"'
@@ -380,6 +402,16 @@ resolve_sources() {
 
 private_ip() { case "$1" in 10.*|192.168.*|127.*|169.254.*|172.1[6-9].*|172.2[0-9].*|172.3[0-1].*|100.6[4-9].*|100.[7-9][0-9].*|100.1[0-2][0-9].*) return 0 ;; *) return 1 ;; esac; }
 
+ipv4_ok() { # a.b.c.d, each part 0 to 255, nothing else
+  case "$1" in ''|*[!0-9.]*|.*|*.|*..*) return 1 ;; esac
+  old_ifs="$IFS"; IFS=.; set -f
+  # shellcheck disable=SC2086  # split on the dots on purpose; globbing is off
+  set -- $1
+  IFS="$old_ifs"; set +f
+  [ $# -eq 4 ] || return 1
+  for part in "$@"; do [ "${#part}" -le 3 ] && [ "$part" -le 255 ] || return 1; done
+}
+
 resolve_public_url() {
   PUBLIC_URL="$PUBLIC_URL_FLAG"
   [ -n "$PUBLIC_URL" ] || PUBLIC_URL="$(env_get ND_PUBLIC_BASE_URL)"
@@ -400,10 +432,23 @@ resolve_public_url() {
   fi
   case "$PUBLIC_URL" in
     http://*|https://*) ;;
-    *) check_fail usage $EX_USAGE "--public-url must start with http:// or https://, but it is \"$PUBLIC_URL\"." "Example: --public-url https://deploy.example.com"; PUBLIC_URL="http://unknown" ;;
+    *) check_fail usage $EX_USAGE "--public-url must start with http:// or https://, but it is \"$PUBLIC_URL\"." "Example: --public-url http://203.0.113.7"; PUBLIC_URL="http://unknown" ;;
   esac
   PUBLIC_URL="${PUBLIC_URL%/}"
-  PUBLIC_HOST="$(printf '%s' "$PUBLIC_URL" | sed -e 's#^[a-z]*://##' -e 's#[/?].*$##' -e 's#:[0-9]*$##')"
+  PUBLIC_HOST="${PUBLIC_URL#*://}"; PUBLIC_HOST="${PUBLIC_HOST%%[/?#]*}"
+  # What can work in this version: the automatic app addresses are built from the server's IPv4 address
+  # (<app>-<project>.<ip>.sslip.io) and the addresses the server reports carry no port. Domains arrive in phase 2.
+  supported="This version supports http:// and the server's IPv4 address alone, for example --public-url http://203.0.113.7. Domain names, ports and IPv6 addresses come in a later version."
+  bad=""
+  case "$PUBLIC_HOST" in
+    \[*) bad="is an IPv6 address, which the installer does not support yet" ;;
+    *:*) bad="has a port, and the addresses this version reports carry no port" ;;
+    *) ipv4_ok "$PUBLIC_HOST" || bad="is not an IPv4 address (a domain name cannot work yet)" ;;
+  esac
+  if [ -n "$bad" ]; then
+    check_fail usage $EX_USAGE "The public address \"$PUBLIC_URL\" ${bad}." "$supported"
+    PUBLIC_URL="http://unknown"; PUBLIC_HOST="unknown"
+  fi
   ok "public address: ${PUBLIC_URL}"
 }
 
@@ -533,8 +578,13 @@ finish() { # setup_url setup_complete version changed
   printf '              BACK THIS FILE UP somewhere safe, off this server. If it is lost, every stored\n'
   printf '              secret is lost with it, and no one can recover them.\n'
   printf '  Data:       %s (uploads, logs). The database is in the Docker volume %s_pgdata.\n' "$DATA_DIR" "$NAME"
-  printf '\nNext: open the setup link, create the owner account, then log the CLI in.\n'
-  printf 'More on this server: nd-admin status   |   nd-admin token create --name <name>\n'
+  if [ "$2" = true ]; then
+    printf '\nNext: create a token for the CLI or an agent: nd-admin token create --name <name>\n'
+    printf 'More on this server: nd-admin status\n'
+  else
+    printf '\nNext: open the setup link, create the owner account, then log the CLI in.\n'
+    printf 'More on this server: nd-admin status   |   nd-admin token create --name <name>\n'
+  fi
 }
 
 dry_run_report() {
@@ -555,10 +605,17 @@ dry_run_report() {
       printf '{"ok":false,"dryRun":true,"error":{"code":"%s","message":"%s","hint":"%s"},"otherFailures":[%s]}\n' \
         "$(json_str "$name")" "$(json_str "$msg")" "$(json_str "$hint")" "$others"
     fi
-    say "Dry run: $n check(s) failed. Nothing was changed. Exit code $code."
+    names="$(printf '%s\n' "$FAILS" | sed 's/|.*//' | tr '\n' ' ' | sed -e 's/ $//' -e 's/ /, /g')"
+    say "Dry run: $n check(s) failed ($names). Nothing would be done until they pass: fix them and run the dry run again."
+    say "Nothing was changed. Exit code $code."
     exit "$code"
   fi
-  say "Dry run: every check passed. Nothing was changed."
+  say "Dry run: every check passed. Nothing was changed. This is what a real run would do:"
+  old_ifs="$IFS"; IFS='
+'
+  for s in $PLAN; do printf '  would: %s\n' "$s" >&2; done
+  IFS="$old_ifs"
+  say "The encryption key would be created at $KEY_FILE on first start. Back it up: losing it loses every stored secret."
   if [ "$JSON" = 1 ]; then
     steps=""
     old_ifs="$IFS"; IFS='
@@ -574,6 +631,7 @@ dry_run_report() {
 main() {
   parse_args "$@"
   ENV_FILE="$INSTALL_DIR/.env"
+  settle_saved_settings
   SERVER="${NAME}-server"; POSTGRES="${NAME}-postgres"; CADDY="${NAME}-caddy"; APPS_NET="${NAME}-apps"
   if [ "$DRY_RUN" = 1 ]; then step "Dry run: checking this server, changing nothing"; else step "Checking this server"; fi
 
@@ -591,7 +649,7 @@ main() {
   if [ "$DRY_RUN" = 1 ]; then
     installed=""; [ -f "$ENV_FILE" ] && installed=1
     if [ -n "$installed" ]; then
-      plan "keep the existing database password and encryption key; only change what differs, with docker compose up -d"
+      plan "keep the existing database password and encryption key, the name ${NAME}, ports ${HTTP_PORT} and ${HTTPS_PORT} and the private admin network ${ADMIN_NET}.0/29; only change what differs, with docker compose up -d"
     else
       plan "create the directories $DATA_DIR/data and $DATA_DIR/secrets (mode 700) and $INSTALL_DIR"
       plan "write $ENV_FILE (mode 600, with a new random database password that is never printed) and $INSTALL_DIR/compose.yml"
@@ -608,7 +666,6 @@ main() {
     plan "prepare the automatic builder image (downloads BuildKit and Railpack, once)"
     plan "install nd-admin to $BIN_DIR/nd-admin"
     plan "print the setup link (or say setup is complete)"
-    say "The encryption key would be created at $KEY_FILE on first start. Back it up: losing it loses every stored secret."
     dry_run_report
   fi
 

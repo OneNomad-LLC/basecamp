@@ -29,7 +29,7 @@ const defaults = {
   token_invalid: {
     status: 401,
     message: "The token is not valid. It may be mistyped, revoked or expired.",
-    hint: `Create a new token under Tokens in the dashboard or with \`${nd} tokens create\`, then use it instead.`,
+    hint: `Create a new token under Tokens in the dashboard, or on the server with \`${brand.adminCommand} token create --name <name>\`, then use it instead.`,
   },
   setup_link_invalid: {
     status: 410,

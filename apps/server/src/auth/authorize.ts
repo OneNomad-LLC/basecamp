@@ -90,7 +90,7 @@ const scopeRoleFloor: Partial<Record<TokenScope, NeededRole>> = { delete: "admin
 export type Denial =
   | { code: "auth_required" }
   | { code: "not_found" }
-  | { code: "forbidden"; needs: NeededRole | "person" | "project" }
+  | { code: "forbidden"; needs: NeededRole | "person" | "project" | "unlimited_token" }
   | { code: "missing_scope"; scope: TokenScope };
 export type Decision = { ok: true } | { ok: false; denial: Denial };
 
@@ -127,7 +127,9 @@ export function decide(principal: Principal | null, route: RouteAction, target: 
   if (access.kind === "scope" && !principal.scopes.includes(access.scope)) return deny({ code: "missing_scope", scope: access.scope });
   if (principal.projectIds !== null) {
     // A project-limited token cannot act organisation-wide (it could create a project outside its list).
-    if (target.projectId === null ? access.kind === "scope" : !principal.projectIds.includes(target.projectId)) {
+    if (target.projectId === null) {
+      if (access.kind === "scope") return deny({ code: "forbidden", needs: "unlimited_token" });
+    } else if (!principal.projectIds.includes(target.projectId)) {
       return deny({ code: "forbidden", needs: "project" });
     }
   }
@@ -141,6 +143,8 @@ const hints = {
   owner: "Only the owner can do this. Ask the owner to do it.",
   person: `This needs a person signed in to the dashboard. Tokens cannot do it. To make a token on the server itself, run "${brand.adminCommand} token create --name <name>".`,
   project: "This token is limited to other projects. Create a token that includes this project.",
+  // No project exists yet when one is being created, so "this project" would point at nothing.
+  unlimited_token: "A token limited to certain projects cannot create new projects. Use a token made without a project limit.",
 } as const;
 
 export function denialToError(d: Denial): ApiError {
@@ -150,7 +154,7 @@ export function denialToError(d: Denial): ApiError {
     case "missing_scope": return apiError("missing_scope", { scope: d.scope });
     case "forbidden":
       return apiError("forbidden", { needs: d.needs }, {
-        hint: d.needs === "owner" || d.needs === "person" || d.needs === "project" ? hints[d.needs]
+        hint: d.needs === "owner" || d.needs === "person" || d.needs === "project" || d.needs === "unlimited_token" ? hints[d.needs]
           : `This needs the ${d.needs} role on the project or higher. Ask a project admin or the owner to change your role.`,
       });
   }

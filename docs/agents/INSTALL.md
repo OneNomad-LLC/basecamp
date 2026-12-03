@@ -200,7 +200,7 @@ exit 0
 {"ok":true,"dryRun":true,"publicUrl":"http://203.0.113.7","setupUrl":null,"setupComplete":null,"keyFile":"/var/lib/nomad/secrets/secret.key","dataDir":"/var/lib/nomad","version":null,"plan":["install Docker Engine and the compose plugin from https://download.docker.com/linux/ubuntu (noble, stable) with apt","create the directories /var/lib/nomad/data and /var/lib/nomad/secrets (mode 700) and /opt/nomad","write /opt/nomad/.env (mode 600, with a new random database password that is never printed) and /opt/nomad/compose.yml","create the Docker network nomad-apps (Caddy, the server and the app containers join it; private networks and volumes are created by compose)","build the server image nomad-server:local from /src/apps/server/Dockerfile","start nomad-postgres (postgres:17.6-alpine, not published), nomad-server (migrations run on start), nomad-caddy (caddy:2.11.2-alpine, ports 80 and 443)","wait up to 180s for the server's health route (/v1/health)","route 203.0.113.7 to the server through Caddy (over the private admin network, which is the only address the server trusts forwarded headers from)","prepare the automatic builder image (downloads BuildKit and Railpack, once)","install nd-admin to /usr/local/bin/nd-admin","print the setup link (or say setup is complete)"]}
 ```
 
-(Your `--build-from` path is `/usr/local/src/nomad-deploy`, so the build line reads that path.) The log file, `tail -n 22 /tmp/nd-dry-run.log`:
+(Your `--build-from` path is `/usr/local/src/nomad-deploy`, so the build line reads that path.) The log file, `cat /tmp/nd-dry-run.log` (the plan is printed last, and only when every check passed):
 
 ```text
 ok    running as root
@@ -210,12 +210,23 @@ ok    memory 15545 MB
 ok    disk 876914 MB free for Docker, 876914 MB free for data
 ok    ports 80 and 443 are free
 ok    Docker is not installed; it would be installed
-  would: install Docker Engine and the compose plugin from https://download.docker.com/linux/ubuntu (noble, stable) with apt
 ok    install files found in /src/install
 ok    server image: nomad-server:local (build)
 ok    public address: http://203.0.113.7
 
-Dry run: every check passed. Nothing was changed.
+Dry run: every check passed. Nothing was changed. This is what a real run would do:
+  would: install Docker Engine and the compose plugin from https://download.docker.com/linux/ubuntu (noble, stable) with apt
+  would: create the directories /var/lib/nomad/data and /var/lib/nomad/secrets (mode 700) and /opt/nomad
+  would: write /opt/nomad/.env (mode 600, with a new random database password that is never printed) and /opt/nomad/compose.yml
+  would: create the Docker network nomad-apps (Caddy, the server and the app containers join it; private networks and volumes are created by compose)
+  would: build the server image nomad-server:local from /src/apps/server/Dockerfile
+  would: start nomad-postgres (postgres:17.6-alpine, not published), nomad-server (migrations run on start), nomad-caddy (caddy:2.11.2-alpine, ports 80 and 443)
+  would: wait up to 180s for the server's health route (/v1/health)
+  would: route 203.0.113.7 to the server through Caddy (over the private admin network, which is the only address the server trusts forwarded headers from)
+  would: prepare the automatic builder image (downloads BuildKit and Railpack, once)
+  would: install nd-admin to /usr/local/bin/nd-admin
+  would: print the setup link (or say setup is complete)
+The encryption key would be created at /var/lib/nomad/secrets/secret.key on first start. Back it up: losing it loses every stored secret.
 ```
 
 How to read the JSON:
@@ -234,7 +245,7 @@ How to read the JSON:
 | `error.hint` | what to do about it. |
 | `otherFailures` | every other failed check, each with `code`, `exitCode`, `message` and `hint`. Only when `ok` is `false`. |
 
-The process exit code is the exit code of the first failed check, not the largest. A failed run prints `Dry run: N check(s) failed. Nothing was changed. Exit code C.` as its last stderr line.
+The process exit code is the exit code of the first failed check, not the largest. A failed run prints no plan (a plan next to a failed check would read as if the install could go ahead, and `plan` is not in the JSON). Its last two stderr lines are `Dry run: N check(s) failed (name, name). Nothing would be done until they pass: fix them and run the dry run again.` and `Nothing was changed. Exit code C.`
 
 Read `error` and every item of `otherFailures`. Fix what you can fix by yourself using section 9. If something you cannot fix remains, stop and tell the person.
 
@@ -264,7 +275,7 @@ exit 13
 |---|---|
 | `--dry-run` | runs every check, prints the plan, changes nothing |
 | `--json` | one JSON object on stdout; progress on stderr |
-| `--public-url` | the address people use. Always pass it (section 3) |
+| `--public-url` | the address people use: `http://` and the server's IPv4 address, no port, no domain name, no IPv6 (exit 2 otherwise). Always pass it (section 3) |
 | `--image` | use a published server image. Not available today |
 | `--build-from` | build the server image from a checkout. Use this today |
 | `--data-dir` | where uploads, logs and the key live. Do not change it |
@@ -361,13 +372,12 @@ What is supported today:
 
 What does not work yet, and what happens:
 
-- A domain name (`https://deploy.example.com`). The installer accepts it and the dashboard and setup link work, but the server records its own address from the public URL including any port. For anything that is not a bare IP address it cannot make app addresses. Every deploy then gets stuck in `starting` and never ends. Known defect, from reading `apps/server/src/api/auth.ts` and `apps/server/src/proxy/address.ts`; not run. Domains arrive in phase 2.
-- A port in the address (`http://203.0.113.9:8080`). Same defect.
+- A domain name (`https://deploy.example.com`), a port in the address (`http://203.0.113.9:8080`) and an IPv6 address (`http://[2001:db8::1]`). The installer refuses all three with exit code 2 (`usage`) and says what is supported. The reason: the automatic app addresses are built from the server's IPv4 address and the addresses the server reports carry no port, so a domain or a port could not make working app addresses. Domains arrive in phase 2. The server's own code can build addresses from an IPv6 address, but the installer's routing and address detection are only exercised with IPv4, so it refuses IPv6 rather than guess. The dry run reports the refusal like any failed check, so run it first.
 - `https://`. Nothing answers on port 443 yet, and the session cookie would be marked secure. Phase 2 adds HTTPS.
 
 If the dry run's `publicUrl` has a private address (`10.x.x.x`, `172.16.x.x` to `172.31.x.x`, `192.168.x.x`, `100.64.x.x` to `100.127.x.x`, `127.x.x.x`, `169.254.x.x`), the installer printed `warning: the address found, ... is a private one` on stderr. Do not install with it. Get the real public address from the person and pass it.
 
-The address can be changed later by running the installer again with a different `--public-url`. It recreates the server container, and the setup link, if setup is not complete, changes with it. Do not change it after the person has set up unless the address was wrong.
+The address can be changed later by running the installer again with a different IPv4 `--public-url`. It recreates the server container, and the setup link, if setup is not complete, changes with it. Do not change it after the person has set up unless the address was wrong.
 
 ## 4. Verify
 
@@ -644,7 +654,7 @@ package.json
 server.js
 ```
 
-First, who may create a project. Creating a project is allowed only to the owner (or a token the owner made without `--project`). A token made with `--project <slug>` is limited to those projects, so it cannot create a new one. This was run both ways: the default token created the project below; a token made with `--project` was refused with exit code 4 and the hint "This token is limited to other projects. Create a token that includes this project." If your token cannot create a project, make the project another way: ask the owner to create it, or make a new token on the server without `--project` (section 6.2).
+First, who may create a project. Creating a project is allowed only to the owner (or a token the owner made without `--project`). A token made with `--project <slug>` is limited to those projects, so it cannot create a new one. This was run both ways: the default token created the project below; a token made with `--project` was refused with exit code 4 and the hint "A token limited to certain projects cannot create new projects. Use a token made without a project limit." If your token cannot create a project, make the project another way: ask the owner to create it, or make a new token on the server without `--project` (section 6.2).
 
 Create the project. A dry run first:
 
@@ -817,7 +827,7 @@ curl -fsS "$APP_URL/"
 hello from sample-app v2
 ```
 
-The rollback starts the old image again, with no build, and switches traffic when its health check passes. It took 1.3 seconds. It does not ask a question, because there is no terminal. It restores the settings the old version ran with; the app's saved settings (here the port, 4000) stay as they are.
+The rollback starts the old image again, with no build, and switches traffic when its health check passes. It took 1.3 seconds. It does not ask a question, because there is no terminal. It restores the settings the old version ran with; the app's saved settings (here the port, 4000) stay as they are, so the next deploy uses them. The rollback's answer says so in its `note` field (printed as "Note:" in text mode) and names each setting that differs; `note` is `null` when nothing differs. Read it, and if the old settings are the right ones, change them with `nd apps set` before you deploy again.
 
 Confirm what is live:
 
@@ -847,7 +857,7 @@ Run the command, read the exit code, find the row. Where a row says "stop", chan
 |---|---|---|---|
 | 0 | | success, or a dry run where every check passed | go on |
 | 1 | | unexpected failure | read the last 40 lines of the log. If they name a network problem (could not resolve, timed out, connection reset), run the same command once more. Otherwise stop |
-| 2 | `usage`, `existing_data` | bad flag, or the flags conflict with an existing install | read `error.message`. Unknown option: remove it. Data directory differs: run without `--data-dir`. `existing_data` means a database volume exists but `/opt/nomad/.env` does not: stop and ask the person. Do not run the `down -v` command in its hint: it deletes the database |
+| 2 | `usage`, `existing_data` | bad flag, a `--public-url` that is a domain name, has a port or is an IPv6 address, or the flags conflict with an existing install | read `error.message`. Unknown option: remove it. Data directory differs: run without `--data-dir`. A bad `--public-url`: pass `http://` and the IPv4 address (section 3). "already installed with ... not ..." for `ND_INSTALL_ADMIN_NET`, a port or the name: run without that variable (the installer keeps the saved one). `existing_data` means a database volume exists but `/opt/nomad/.env` does not: stop and ask the person. Do not run the `down -v` command in its hint: it deletes the database |
 | 10 | `not_root` | not running as root | add `sudo` |
 | 11 | `unsupported_os` | not Ubuntu 22.04, 24.04 or Debian 12 | stop: tell the person which system the server runs |
 | 12 | `unsupported_arch` | not x86-64 or arm64 | stop |
@@ -890,14 +900,14 @@ Run the command, read the exit code, find the row. Where a row says "stop", chan
 | Installer exit 15, `ss` shows nginx or apache | Port in use by another web server | stop; ask the person. This installer needs the machine's ports 80 and 443 for itself |
 | Installer exit 17 | Docker from a distribution package is too old | see the row above |
 | `publicUrl` is a private address, or stderr says `the address found ... is a private one` | The server is behind NAT, which most clouds are | get the public address from the person and pass `--public-url http://<it>` |
-| Installer exit 22 and the output names `10.255.77.0/29` | The private admin network clashes with another Docker network or route | choose a free `/29` prefix, three bytes, for example `10.254.99`, and run `sudo env ND_INSTALL_ADMIN_NET=10.254.99 sh "$CHECKOUT/install/install.sh" ...` with the other flags as before. Pass the same variable on every later run, or the installer puts the default back and the clash returns. Check what is in use first: `docker network ls` and `ip -4 route` |
-| Installer run a second time | Not a failure | it is safe. It keeps the database password and key, restarts only what changed, and prints a new setup link only if setup is not complete. Real output with nothing to change: `"changed":[]`. A new link replaces the old one |
+| Installer exit 22 and the output names `10.255.77.0/29` | The private admin network clashes with another Docker network or route | choose a free `/29` prefix, three bytes, for example `10.254.99`, and run `sudo env ND_INSTALL_ADMIN_NET=10.254.99 sh "$CHECKOUT/install/install.sh" ...` with the other flags as before. The installer saves the range in `/opt/nomad/.env`: a later run without the variable keeps it, and a later run with a different one is refused with exit 2 (to change it on purpose: stop the containers with `docker compose -p nomad --env-file /opt/nomad/.env down`, which keeps the data, edit `ND_ADMIN_NET` in that file, and run the installer again). Check what is in use first: `docker network ls` and `ip -4 route` |
+| Installer run a second time | Not a failure | it is safe. It keeps the database password and key, restarts only what changed, and prints a new setup link only if setup is not complete. When setup is complete it says so (`setupComplete` is `true`, `setupUrl` is `null`) and its last lines name the next step: `nd-admin token create --name <name>`. Real output with nothing to change: `"changed":[]`. A new link replaces the old one |
 | The person lost the setup link | | `sudo nd-admin setup-link --json`, and give them the new `url`. The old one stops working |
 | The person finished setup but you did not see it | | `sudo nd-admin status --json`: `setupComplete` is `true` |
 | You lost your token | The secret is shown once and cannot be read again | run `sudo nd-admin token create --name "install-agent" --json` again. The old token still works until the owner revokes it (only the owner can, in a browser). Tell the person its name and id |
 | `nd` prints `not_signed_in`, `token_invalid` | The token was revoked, or the login file is gone | make a new token |
 | `nd` sits at "Using project ..." with several projects | Two projects exist | pass `--project <slug>` |
-| A deploy never ends, `nd deployments get` shows `starting` | The public address is a domain name or has a port (section 3) | not fixable today with this address: reinstall the address as a bare IPv4 (section 3) and deploy again |
+| A deploy never ends, `nd deployments get` shows `starting` | The server was installed with a domain name or a port in its address, by an installer from before it refused them (section 3) | not fixable today with this address: run the installer again with `--public-url http://<IPv4>` (section 3) and deploy again |
 | Build log ends with a killed process, or `out_of_memory` | A 2 GB server runs out of memory while building | ask the person before changing the server. If they agree, add swap. UNVERIFIED: `sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile` |
 | `nd` stack trace with `EPIPE` | You piped `nd --help` into `head` | harmless; write to a file instead |
 | Setup page shows "Not secure" | The page is plain http today | expected until phase 2. Tell the person (section 5) |
@@ -920,7 +930,7 @@ The server keeps an encryption key in the file named by `keyFile` in the install
 - Do not open the setup link, choose the owner's password, or ask the person for it.
 - Do not print secrets: the setup link (except once to the person), the token, the contents of the key file, or `/opt/nomad/.env`. Do not put them in logs, files you leave behind, command lines or the chat. Do not run `echo "$ND_TOKEN"`.
 - Do not delete Docker volumes, containers, networks or the key file to "fix" an install. `docker compose down -v` deletes the database.
-- Do not run the installer with a different `ND_INSTALL_NAME`, `ND_INSTALL_DIR` or `--data-dir` on a server that already has an install. Those are for testing and make a second install beside the first.
+- Do not run the installer with a different `ND_INSTALL_NAME`, `ND_INSTALL_DIR` or `--data-dir` on a server that already has an install. Those are for testing. The installer refuses a different `ND_INSTALL_NAME`, port or `ND_INSTALL_ADMIN_NET` there with exit 2, and a different `ND_INSTALL_DIR` would start a second install beside the first.
 - Do not run the installer a second time while the first is still running.
 - Do not use `--token` on the command line.
 - Do not create more tokens than you need. Each one stays valid until the owner revokes it.

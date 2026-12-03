@@ -123,3 +123,129 @@ describe("install.sh --dry-run", () => {
     if (r.code === 0) expect(r.err).toContain("private");
   });
 });
+
+describe("install.sh, a dry run in which a check failed", () => {
+  const noImage = ["--dry-run", "--json", "--public-url", "http://203.0.113.7"];
+
+  it("prints no plan, names the failed checks, and never shows an empty image name", () => {
+    const r = run("ubuntu:24.04", noImage, { env: { ND_INSTALL_MEM_MB: "1024" } });
+    expect(r.code).toBe(13);
+    expect(r.err).not.toContain("would:");
+    expect(r.err).not.toMatch(/image\s*$/m); // "reuse the server image " with nothing after it
+    expect(r.err).toContain("2 check(s) failed (too_little_memory, no_image)");
+    expect(r.err).toContain("Nothing would be done until they pass");
+    // The JSON keeps its documented shape: an error and the other failures, and no plan to mislead.
+    expect(r.json).toMatchObject({ ok: false, dryRun: true, error: { code: "too_little_memory" } });
+    expect((r.json.otherFailures as { code: string }[]).map((f) => f.code)).toEqual(["no_image"]);
+    expect(r.json).not.toHaveProperty("plan");
+  });
+
+  it("still prints the plan, after the checks, when every check passed", () => {
+    const r = run("ubuntu:24.04", common);
+    expect(r.code).toBe(0);
+    expect(r.err).toContain("every check passed");
+    expect(r.err).toMatch(/would: pull the server image example\/[0-9a-f]+:1\n/);
+    expect(r.err.indexOf("would:")).toBeGreaterThan(r.err.indexOf("every check passed"));
+  });
+});
+
+describe("install.sh, what it says at the end", () => {
+  // The script runs main on load, so the function is cut out of the script and run on its own.
+  const finishWith = (args: string, jsonFlag = 0) =>
+    run("ubuntu:24.04", [], {
+      shell: `sed -n '/^json_str()/p;/^json_or_null()/p;/^finish()/,/^}/p' /install/install.sh > /tmp/f.sh; PUBLIC_URL=http://203.0.113.7 KEY_FILE=/k/secret.key DATA_DIR=/d NAME=nomad JSON=${jsonFlag}; . /tmp/f.sh; finish ${args}`,
+    });
+
+  it("when setup is not complete: the setup link, and the next step is to open it", () => {
+    const r = finishWith("http://203.0.113.7/setup#token=abc false 0.1.0 ''");
+    expect(r.out).toContain("Setup link: http://203.0.113.7/setup#token=abc");
+    expect(r.out).toContain("Next: open the setup link, create the owner account, then log the CLI in.");
+  });
+
+  it("when setup is already complete: says so, gives no link, and the next step is a token from the admin command", () => {
+    const r = finishWith("'' true 0.1.0 ''");
+    expect(r.out).toContain("already complete");
+    expect(r.out).not.toContain("Setup link:");
+    expect(r.out).not.toContain("open the setup link");
+    expect(r.out).toContain("Next: create a token for the CLI or an agent: nd-admin token create --name <name>");
+  });
+
+  it("the JSON agrees with the text in both states", () => {
+    expect(finishWith("'' true 0.1.0 ''", 1).json).toMatchObject({ ok: true, setupComplete: true, setupUrl: null });
+    expect(finishWith("http://203.0.113.7/setup#token=abc false 0.1.0 ''", 1).json).toMatchObject({ ok: true, setupComplete: false, setupUrl: "http://203.0.113.7/setup#token=abc" });
+  });
+});
+
+describe("install.sh --public-url", () => {
+  const withUrl = (url: string, env: Record<string, string> = {}) =>
+    run("ubuntu:24.04", ["--dry-run", "--json", "--image", "example/x:1", "--public-url", url], { env });
+
+  it("accepts http:// and an IPv4 address, with or without a trailing slash", () => {
+    expect(withUrl("http://203.0.113.7").code).toBe(0);
+    expect(withUrl("http://203.0.113.7/").json).toMatchObject({ publicUrl: "http://203.0.113.7" });
+  });
+
+  for (const [what, url, why] of [
+    ["a domain name", "https://deploy.example.com", "not an IPv4 address"],
+    ["a domain name over http", "http://deploy.example.com", "not an IPv4 address"],
+    ["an address with a port", "http://203.0.113.7:8080", "has a port"],
+    ["an IPv6 address", "http://[2001:db8::1]", "IPv6"],
+    ["an IPv6 address with a port", "http://[2001:db8::1]:8080", "IPv6"],
+    ["four numbers that are not an address", "http://999.1.1.1", "not an IPv4 address"],
+  ] as const) {
+    it(`refuses ${what} with exit 2 and says what is supported`, () => {
+      const r = withUrl(`'${url}'`);
+      expect(r.code).toBe(2);
+      expect(r.json).toMatchObject({ ok: false, error: { code: "usage" } });
+      expect((r.json.error as { message: string }).message).toContain(why);
+      const hint = (r.json.error as { hint: string }).hint;
+      expect(hint).toContain("--public-url http://203.0.113.7");
+      expect(hint).toContain("come in a later version");
+    });
+  }
+
+  it("does not touch the test overrides: the published ports come from ND_INSTALL_*, not from the address", () => {
+    const r = withUrl("http://203.0.113.7", { ND_INSTALL_HTTP_PORT: "28080", ND_INSTALL_HTTPS_PORT: "28443" });
+    expect(r.code).toBe(0);
+    expect((r.json.plan as string[]).join("\n")).toContain("ports 28080 and 28443");
+    expect(r.json).toMatchObject({ publicUrl: "http://203.0.113.7" });
+  });
+});
+
+describe("install.sh, settings it saves in the env file", () => {
+  // A previous install, as the script wrote it: only the env file is needed for a dry run.
+  const saved = "ND_NAME=nomad\\nND_IMAGE=example/x:1\\nND_POSTGRES_PASSWORD=pw\\nND_PUBLIC_BASE_URL=http://203.0.113.7\\nND_DATA_DIR=/var/lib/nomad\\nND_HTTP_PORT=8080\\nND_HTTPS_PORT=8443\\nND_ADMIN_NET=10.9.9\\n";
+  const rerun = (env: Record<string, string> = {}) =>
+    run("ubuntu:24.04", [], { env, shell: `mkdir -p /opt/nomad && printf '${saved}' > /opt/nomad/.env && sh /install/install.sh --dry-run --json` });
+
+  it("keeps the saved range, ports and name when nothing is given", () => {
+    const r = rerun();
+    expect(r.code).toBe(0);
+    const plan = (r.json.plan as string[]).join("\n");
+    expect(plan).toContain("the private admin network 10.9.9.0/29");
+    expect(plan).toContain("ports 8080 and 8443");
+    expect(plan).toContain("the name nomad");
+  });
+
+  it("accepts the same value again", () => {
+    expect(rerun({ ND_INSTALL_ADMIN_NET: "10.9.9", ND_INSTALL_HTTP_PORT: "8080" }).code).toBe(0);
+  });
+
+  for (const [variable, value, label] of [
+    ["ND_INSTALL_ADMIN_NET", "10.8.8", "the private admin network range 10.9.9, not 10.8.8"],
+    ["ND_INSTALL_HTTP_PORT", "9090", "HTTP port 8080, not 9090"],
+    ["ND_INSTALL_HTTPS_PORT", "9443", "HTTPS port 8443, not 9443"],
+    ["ND_INSTALL_NAME", "other", "the name prefix nomad, not other"],
+  ] as const) {
+    it(`refuses a different ${variable} with exit 2 and says how to change it`, () => {
+      const r = rerun({ [variable]: value });
+      expect(r.code).toBe(2);
+      expect(r.json).toMatchObject({ ok: false, error: { code: "usage" } });
+      expect((r.json.error as { message: string }).message).toContain(label);
+      const hint = (r.json.error as { hint: string }).hint;
+      expect(hint).toContain(`without setting ${variable}`);
+      expect(hint).toContain("docker compose -p nomad");
+      expect(hint).toContain("down");
+    });
+  }
+});

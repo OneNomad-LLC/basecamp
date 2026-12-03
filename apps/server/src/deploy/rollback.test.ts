@@ -313,6 +313,15 @@ describe("rolling back", () => {
     expect(await auditOf("deployment.rollback")).toHaveLength(1);
   }, 150_000);
 
+  it("says nothing about settings when the saved ones are the ones the old version ran with", async () => {
+    const { s, v1 } = await aThenB();
+    const snap = (await row(v1)).configSnapshot as { port: number; healthCheckPath: string; cpuLimit: number; memoryLimitMb: number; buildSettings: never };
+    await t.db.update(app).set({ port: snap.port, healthCheckPath: snap.healthCheckPath, cpuLimit: snap.cpuLimit, memoryLimitMb: snap.memoryLimitMb, buildSettings: snap.buildSettings }).where(eq(app.id, s.appId));
+    const res = await rollbackReq(s);
+    expect(res.statusCode, res.body).toBe(200);
+    expect((res.json() as { note: string | null }).note).toBeNull();
+  }, 150_000);
+
   it("explicit target, with a token that holds the rollback scope for the project: the actor is the token; the default after it undoes the rollback", async () => {
     const s = await seedApp();
     const v1 = await deploy(s, "a");
@@ -321,8 +330,12 @@ describe("rolling back", () => {
     const host = await hostOf(v1);
     const token = await t.tokenFor(s.owner, { scopes: ["rollback"], projectIds: [s.projectId] });
 
+    // The app's saved settings move on after v1 was deployed: the rollback answers with a note that names the difference.
+    await t.db.update(app).set({ memoryLimitMb: 640 }).where(eq(app.id, s.appId));
     const res = await t.call(routes.rollback, { as: token, params: { project: s.projectId, app: s.slug }, body: { deploymentId: v1 as never } });
     expect(res.statusCode, res.body).toBe(200);
+    expect((res.json() as { note: string }).note).toMatch(/memoryLimitMb \d+ \(saved: 640\)/);
+    expect((res.json() as { note: string }).note).not.toContain("port ");
     const r1 = deploymentSchema.parse(res.json());
     expect(r1).toMatchObject({ status: "live", ref: (await row(v1)).ref, createdBy: { type: "token", tokenId: token.tokenId, userId: s.userId } });
     expect((await row(v2)).status).toBe("superseded"); // v2 was not touched by skipping over it

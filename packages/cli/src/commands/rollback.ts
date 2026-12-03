@@ -67,7 +67,11 @@ export default function register(program: Command, ctx: Context): void {
       }
       ctx.out.result(
         live,
-        [`Rolled back: deployment ${live.id} is live now.`, `  ref: ${live.ref}`, `  url: ${live.url ?? "-"}`, "", `It reuses the image of the version you chose; nothing was built. Check it with \`${nd} deployments get ${live.id}\`.`].join("\n"),
+        [
+          `Rolled back: deployment ${live.id} is live now.`, `  ref: ${live.ref}`, `  url: ${live.url ?? "-"}`, "",
+          `It reuses the image of the version you chose; nothing was built. Check it with \`${nd} deployments get ${live.id}\`.`,
+          ...(live.note ? ["", `Note: ${live.note}`] : []), // the server says so only when the saved settings differ from the old version's
+        ].join("\n"),
       );
     });
   ctx.supportsDryRun(rollback);

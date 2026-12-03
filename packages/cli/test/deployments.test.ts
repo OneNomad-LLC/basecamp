@@ -64,6 +64,8 @@ const failedDep = () => {
 const rollbackTarget = newId(idPrefixes.deployment);
 const rollbackDep = (over: Record<string, unknown> = {}) =>
   live({ steps: stepsOf(["skipped", "succeeded", "succeeded", "succeeded"]), rolledBackFrom: rollbackTarget, ref: "def5678", ...over });
+/** What the rollback route answers: the deployment and the settings note. */
+const rolledBack = (over: Record<string, unknown> = {}) => ({ ...rollbackDep(), note: null, ...over });
 
 const plan = (summary: string, warnings: string[] = []) => ({ dryRun: true, summary, wouldDo: [{ action: "start the old image", target: "my-site/web" }], warnings });
 
@@ -477,7 +479,7 @@ describe("rollback", () => {
     failure(apiError("rollback_target_unusable", { reason, ...extra }, { message, hint }));
 
   it("prints the deployment now live with its ref and address, and the API's deployment in JSON", async () => {
-    const d = rollbackDep();
+    const d = rolledBack();
     const s = await fake({ [`POST ${appPath}/rollback`]: [200, d] });
     const r = await s.cli(["rollback", "web"]);
     expect(r.code).toBe(0);
@@ -490,9 +492,19 @@ describe("rollback", () => {
     expect(json.json()).toEqual(d);
   });
 
+  it("prints the server's note about saved settings, and carries it in JSON; with no note it prints none", async () => {
+    const note = "This version runs with the settings it was deployed with: port 3000 (saved: 4000). A rollback restores a version, not its settings, so the next deploy uses the saved ones.";
+    const s = await fake({ [`POST ${appPath}/rollback`]: [200, rolledBack({ note })] });
+    const text = await s.cli(["rollback", "web"]);
+    expect(text.stdout).toContain(`Note: ${note}`);
+    expect((await s.cli(["rollback", "web", "--json"])).json()).toMatchObject({ note });
+    const plain = await (await fake({ [`POST ${appPath}/rollback`]: [200, rolledBack()] })).cli(["rollback", "web"]);
+    expect(plain.stdout).not.toContain("Note:");
+  });
+
   it("sends --to, and uses the only app when none is named", async () => {
     const only = appRow("web");
-    const d = rollbackDep();
+    const d = rolledBack();
     const s = await fake({ "GET /v1/projects/my-site/apps": page([only]), [`POST /v1/projects/my-site/apps/${only.id}/rollback`]: [200, d] });
     const r = await s.cli(["rollback", "--to", target]);
     expect(r.code, r.stderr).toBe(0);
@@ -514,7 +526,7 @@ describe("rollback", () => {
   });
 
   describe("asking first", () => {
-    const table = (d = rollbackDep()) => ({
+    const table = (d = rolledBack()) => ({
       [`POST ${appPath}/rollback`]: ((_req, res, call) => (call.query.get("dryRun") === "true" ? sendJson(res, 200, plan(summary, ["1 deployment is still being built."])) : sendJson(res, 200, d))) as Reply,
     });
     const dryRuns = (s: { calls: Call[] }) => s.calls.filter((c) => c.query.get("dryRun") === "true").length;
@@ -729,7 +741,7 @@ ${r.stderr}`).toBe(0);
 
   it("accepts the other command strings the CLI itself prints: deployments cancel <id> and rollback", async () => {
     const id = anId();
-    const s = await fake({ [`POST /v1/deployments/${id}/cancel`]: [200, dep({ id, status: "cancelled" })], [`POST ${appPath}/rollback`]: [200, rollbackDep()] });
+    const s = await fake({ [`POST /v1/deployments/${id}/cancel`]: [200, dep({ id, status: "cancelled" })], [`POST ${appPath}/rollback`]: [200, rolledBack()] });
     expect((await s.cli(`deployments cancel ${id}`.split(" "))).code).toBe(0);
     expect((await s.cli(["rollback", "web", "--yes"])).code).toBe(0);
   });

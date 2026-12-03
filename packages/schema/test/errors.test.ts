@@ -32,6 +32,12 @@ describe("error model", () => {
     expect(e).toMatchObject({ message: "No app called web.", hint: "Run `nd apps list`." });
   });
 
+  it("does not send a reader with a bad token to `nd tokens create`, which the server refuses to tokens", () => {
+    const hint = apiError("token_invalid").hint;
+    expect(hint).toContain("nd-admin token create --name <name>");
+    expect(hint).not.toContain("tokens create");
+  });
+
   it("recognises serialised errors", () => {
     expect(isApiError(JSON.parse(JSON.stringify(apiError("conflict"))))).toBe(true);
     expect(isApiError({ code: "nope" })).toBe(false);
