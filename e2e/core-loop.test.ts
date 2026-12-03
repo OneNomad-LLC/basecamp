@@ -380,6 +380,47 @@ slowDescribe("core loop: install, set up, deploy, fail safely, roll back, restar
     expect(dep.v3).not.toBe(dep.v3failed);
   }, 25 * 60_000);
 
+  step("6b. a build that fails (not a health check): exit 7, the failing step is the build, a kind, a next action and a command, the old version still serves, and the printed command runs (guide 8; F7, F13)", async () => {
+    // The `broken` fixture's build script exits 1 on purpose, with nothing to install: it fails in the build step, quickly.
+    const broken = join(tmp, "broken");
+    cpSync(join(root, "e2e/fixtures/broken"), broken, { recursive: true });
+    const run = await nd(["deploy", broken, ...projectArgs, "--app", "sample-app", "--json"]);
+    numbers["failed build seconds"] = Math.round(run.ms / 1000);
+    expect(run.code, why(run)).toBe(7);
+
+    // Judged from the JSON alone, as an agent would (guide 8 "How to read it").
+    const failed = lastEvent(run, "failed");
+    expect(failed, why(run)).toBeTruthy();
+    const { failure } = failed!.data;
+    const brokenId = failed!.data.deployment.id as string;
+    expect(failed!.data.deployment.status).toBe("failed");
+    expect(failure.step).toBe("build"); // not "health check": nothing was started
+    expect(failure.kind).toBe("unrecognised"); // the fixture's only output is its own message, which no matcher knows
+    expect(failure.reason).toEqual(expect.any(String));
+    expect(failure.lastLines.join("\n")).toContain("fixture-broken: build failed on purpose");
+    expect(failure.nextAction).toEqual(expect.any(String));
+    expect(failure.nextAction.length).toBeGreaterThan(10);
+    expect(failure.command).toEqual(expect.stringMatching(/^nd /));
+    expect(lastEvent(run, "end")!.data).toMatchObject({ reason: "failed", ok: false });
+    // The deployment's own record says the same, and no later step ran.
+    const record = doc(await nd(["deployments", "get", brokenId, "--json"]));
+    expect(record.steps.map((s: { name: string; status: string }) => `${s.name}:${s.status}`)).toEqual(["build:failed", "start container:skipped", "health check:skipped", "switch traffic:skipped"]);
+    // F7: production did not change (v3 is live, from step 6), and the failure says which deployment is serving.
+    expect(failed!.data.servingDeploymentId).toBe(dep.v3);
+    expect(failure.servingDeploymentId).toBe(dep.v3);
+    expect((await visit(appUrl)).body).toBe(v(3));
+    expect(sql(`select count(*) from deployment where status = 'live'`)).toBe("1");
+    expect(sql(`select count(*) from deployment where id = '${brokenId}' and image is null`)).toBe("1"); // no image was made, so nothing started
+
+    // F13: the printed command, as printed (here: read the log of that deployment). It is a plain `nd` command.
+    expect(failure.command as string).toMatch(/^[\w\-./: ]+$/);
+    const [head, ...argv] = (failure.command as string).split(/\s+/);
+    expect(head).toBe("nd");
+    const ran = await nd(argv, { cwd: app });
+    expect(ran.code, `${failure.command}\n${why(ran)}`).toBe(0);
+    expect(ran.stdout).toContain("fixture-broken: build failed on purpose");
+  }, 25 * 60_000);
+
   step("7. rollback to the previous version takes seconds and says what it rolled back to (guide 8; F10)", async () => {
     // Guide 8: look first, then do it.
     const plan = await nd(["rollback", "sample-app", ...projectArgs, "--dry-run", "--json"]);
