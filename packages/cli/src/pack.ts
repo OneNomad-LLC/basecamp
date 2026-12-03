@@ -159,7 +159,16 @@ interface Layer {
   ig: Ignore;
 }
 
-const byName = (a: { name: string }, b: { name: string }) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+const unreadableIgnoreFile = (file: string, why: string) =>
+  new CliError({
+    code: "validation_failed",
+    message: `The ignore file ${file} cannot be used: ${why}. Nothing was uploaded, because what it lists would be sent.`,
+    hint: `Make ${file} a regular file the current user can read (or remove it), then run it again.`,
+    exitCode: exitCodes.validation,
+    detail: { file },
+  });
+
+const byName =(a: { name: string }, b: { name: string }) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
 
 /**
  * The verdict of the layered ignore files for one path, as `<ignore file>: <pattern>`, or null when none of them ignores it.
@@ -199,14 +208,24 @@ export async function planPack(root: string, options: PlanOptions = {}): Promise
     let read = false;
     for (const name of ignoreFileNames) {
       const file = rel ? `${rel}/${name}` : name;
+      // Only "there is no such file" means nothing to apply. Anything else would silently upload what the file lists, so it is an error.
+      let st;
       try {
-        if (!(await lstat(join(abs, name))).isFile()) continue;
-        ig.add((await readFile(join(abs, name), "utf8")).split(/\r?\n/).map((pattern) => ({ pattern, mark: file })));
-        plan.ignoreFilesRead.push(file);
-        read = true;
-      } catch {
-        // No such ignore file here (or unreadable): nothing to apply.
+        st = await lstat(join(abs, name));
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === "ENOENT") continue;
+        throw unreadableIgnoreFile(file, e instanceof Error ? e.message : String(e));
       }
+      if (!st.isFile()) throw unreadableIgnoreFile(file, st.isSymbolicLink() ? "it is a symbolic link, which git does not follow either" : "it is not a regular file");
+      let text: string;
+      try {
+        text = await readFile(join(abs, name), "utf8");
+      } catch (e) {
+        throw unreadableIgnoreFile(file, e instanceof Error ? e.message : String(e));
+      }
+      ig.add(text.split(/\r?\n/).map((pattern) => ({ pattern, mark: file })));
+      plan.ignoreFilesRead.push(file);
+      read = true;
     }
     const layers = read ? [...inherited, { base: rel, ig }] : inherited;
 

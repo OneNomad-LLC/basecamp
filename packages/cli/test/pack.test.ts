@@ -240,6 +240,24 @@ describe("ignore files", () => {
   });
 });
 
+describe("an ignore file that cannot be read (C10)", () => {
+  it("is an error that names the file, not a silent drop that uploads everything it listed", async () => {
+    const root = folder({ "app.js": "a", "sub/x.js": "x" });
+    mkdirSync(join(root, "sub", ".gitignore")); // present, but not a file we can read as patterns
+    await expect(planPack(root)).rejects.toMatchObject({ code: "validation_failed", exitCode: 6, message: expect.stringContaining("sub/.gitignore") });
+  });
+
+  it.skipIf(!(() => { const d = temp(); try { symlinkSync("x", join(d, "l")); return true; } catch { return false; } })())("refuses a symbolic link, as git does", async () => {
+    const root = folder({ "real-ignore": "secret.txt\n", "secret.txt": "s" });
+    symlinkSync(join(root, "real-ignore"), join(root, ".gitignore"));
+    await expect(planPack(root)).rejects.toMatchObject({ code: "validation_failed", message: expect.stringMatching(/\.gitignore.*symbolic link/) });
+  });
+
+  it("still treats a missing ignore file as nothing to apply", async () => {
+    expect(paths(await planPack(folder({ "a.txt": "a" })))).toEqual(["a.txt"]);
+  });
+});
+
 describe("links and special files", () => {
   const canLink = (() => {
     const d = temp();
