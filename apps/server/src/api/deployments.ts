@@ -1,0 +1,190 @@
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import type { Deployment, DeploymentStatus, DeploymentStep } from "@nomad-deploy/schema/entities/deployment";
+import { ApiException, apiError } from "@nomad-deploy/schema/errors";
+import { idPrefixes, newId, type Id } from "@nomad-deploy/schema/ids";
+import { routes } from "@nomad-deploy/schema/routes/registry";
+import { routeAuditAction, recordAudit } from "../audit.ts";
+import type { DbOrTx } from "../db/client.ts";
+import { app, deployment, environment, job, sourceUpload, user } from "../db/schema.ts";
+import { enqueueBuild, BUILD_JOB_TYPE, DEPLOY_JOB_TYPE } from "../build/build.job.ts";
+import { diagnose } from "../deploy/diagnose.ts";
+import { routeHostname } from "../deploy/deploy.job.ts";
+import { loadBaseFacts } from "../deploy/facts.ts";
+import type { Registrar } from "../http/handle.ts";
+import { cancelJob } from "../jobs/queue.ts";
+import { appendLog, closeLog } from "../logs/store.ts";
+import { afterCursor, findProjectAndApp, pageOfRows, type AppRow } from "../projects/lookup.ts";
+
+export type DeploymentRow = typeof deployment.$inferSelect;
+
+const stepNames = ["build", "start container", "health check", "switch traffic"] as const;
+/** The states a cancel can still stop. */
+const CANCELLABLE: readonly DeploymentStatus[] = ["queued", "building", "starting", "checking"];
+const STEP_OF: Record<string, (typeof stepNames)[number]> = { queued: "build", building: "build", starting: "start container", checking: "health check" };
+
+const notFound = () => new ApiException(apiError("not_found"));
+
+/**
+ * The deployment row in the API's shape. `failure` is the stored diagnosis as it is: it also holds `kind`,
+ * `command` and `servingDeploymentId`, which the contract does not name yet. They pass through (the response schema
+ * does not forbid extra keys), so task 1.41 only has to add them to the schema.
+ */
+export function toDeployment(r: DeploymentRow): Deployment {
+  const createdBy: Deployment["createdBy"] = r.actorType === "token" && r.actorTokenId
+    ? { type: "token", tokenId: r.actorTokenId as Id<typeof idPrefixes.token>, userId: r.actorUserId as Id<typeof idPrefixes.user> }
+    : { type: "user", userId: r.actorUserId as Id<typeof idPrefixes.user> };
+  return {
+    id: r.id as Deployment["id"], organisationId: r.organisationId as Deployment["organisationId"],
+    appId: r.appId as Deployment["appId"], environmentId: r.environmentId as Deployment["environmentId"],
+    ref: r.ref, image: r.image, status: r.status, steps: r.steps, failure: r.failure, createdBy,
+    createdAt: r.createdAt.toISOString(), startedAt: r.startedAt?.toISOString() ?? null, finishedAt: r.finishedAt?.toISOString() ?? null,
+  };
+}
+
+/** A deployment in the caller's organisation, with its app. A miss, and another organisation's row, are both not_found. */
+export async function findDeployment(db: DbOrTx, organisationId: string, id: string): Promise<{ dep: DeploymentRow; app: AppRow }> {
+  const [row] = await db.select({ dep: deployment, app }).from(deployment)
+    .innerJoin(app, eq(app.id, deployment.appId))
+    .where(and(eq(deployment.id, id), eq(deployment.organisationId, organisationId)));
+  if (!row) throw notFound();
+  return row;
+}
+
+const notCancellable = (status: string) =>
+  new ApiException(apiError("conflict", { status }, {
+    message: `This deployment has already ended (${status}), so it cannot be cancelled.`,
+    hint: status === "live"
+      ? "It is serving traffic. Deploy a new version, or roll back to an earlier one, instead."
+      : "Nothing is running for it. Deploy again if you want a new version.",
+  }));
+
+export default (handle: Registrar) => {
+  handle(routes.deploymentsCreate, async (ctx) => {
+    const { db, clock } = ctx.deps;
+    const { project: proj, app: theApp } = await findProjectAndApp(db, ctx.principal!.organisationId, ctx.params.project, ctx.params.app);
+    const principal = await ctx.authorize({ organisationId: theApp.organisationId, projectId: proj.id });
+    const { uploadId, environment: kind } = ctx.body;
+
+    if (kind !== "production") {
+      throw new ApiException(apiError("validation_failed", { field: "environment" }, {
+        message: "Only the production environment can be deployed to in this version.",
+        hint: "Leave `environment` out, or set it to production.",
+      }));
+    }
+    const [upload] = await db.select().from(sourceUpload)
+      .where(and(eq(sourceUpload.id, uploadId), eq(sourceUpload.appId, theApp.id), eq(sourceUpload.organisationId, theApp.organisationId)));
+    if (!upload) {
+      throw new ApiException(apiError("not_found", { uploadId }, {
+        message: "That upload does not exist for this app.",
+        hint: "Upload the source again (`nd deploy` does it for you) and use the id it returns. An upload belongs to one app.",
+      }));
+    }
+    const [env] = await db.select().from(environment).where(and(eq(environment.appId, theApp.id), eq(environment.kind, kind)));
+    if (!env) {
+      throw new ApiException(apiError("conflict", { environment: kind }, {
+        message: "This app has no production environment.",
+        hint: "This should not happen. Create the app again, or contact the server owner.",
+      }));
+    }
+
+    if (ctx.dryRun) {
+      const address = await routeHostname(db, { appId: theApp.id, environmentId: env.id });
+      const [busy] = await db.select({ id: deployment.id }).from(deployment)
+        .where(and(eq(deployment.appId, theApp.id), inArray(deployment.status, ["queued", "building"]))).limit(1);
+      return ctx.plan({
+        summary: `Would build ${proj.slug}/${theApp.slug} from upload ${upload.id} and, if it is healthy, serve it at https://${address}.`,
+        wouldDo: [
+          { action: "create deployment", target: `${proj.slug}/${theApp.slug}`, detail: { uploadId: upload.id, sizeBytes: upload.sizeBytes, environment: kind } },
+          { action: "build image, start it, check its health, then switch traffic", target: address },
+        ],
+        warnings: busy ? ["Another deployment of this app is still building. This one waits for it, then builds."] : [],
+      });
+    }
+
+    const id = newId(idPrefixes.deployment);
+    // Row, audit and build job commit together: a failure in any leaves nothing behind.
+    const row = await db.transaction(async (tx) => {
+      const [created] = await tx.insert(deployment).values({
+        id, organisationId: theApp.organisationId, appId: theApp.id, environmentId: env.id, ref: upload.id, sourceUploadId: upload.id,
+        status: "queued",
+        steps: stepNames.map((name): DeploymentStep => ({ name, status: "pending", startedAt: null, finishedAt: null })),
+        actorType: principal.kind === "token" ? "token" : "user", actorUserId: principal.userId,
+        actorTokenId: principal.kind === "token" ? principal.tokenId : null, createdAt: clock(),
+      }).returning();
+      await recordAudit(tx, {
+        by: principal, action: routeAuditAction.deploymentsCreate!, target: { type: "deployment", id }, organisationId: theApp.organisationId,
+        projectId: proj.id, detail: { app: theApp.slug, project: proj.slug, uploadId: upload.id, environment: kind }, ip: ctx.ip,
+      });
+      await enqueueBuild(tx, { id, organisationId: theApp.organisationId });
+      return created!;
+    });
+    return toDeployment(row);
+  });
+
+  handle(routes.deploymentsList, async (ctx) => {
+    const { db } = ctx.deps;
+    const { project: proj, app: theApp } = await findProjectAndApp(db, ctx.principal!.organisationId, ctx.params.project, ctx.params.app);
+    await ctx.authorize({ organisationId: theApp.organisationId, projectId: proj.id });
+    const { status, cursor, limit } = ctx.query;
+    const rows = await db.select().from(deployment)
+      .where(and(eq(deployment.appId, theApp.id), status ? eq(deployment.status, status) : undefined, afterCursor(deployment.createdAt, deployment.id, cursor)))
+      .orderBy(desc(deployment.createdAt), desc(deployment.id)).limit(limit + 1);
+    return pageOfRows(rows, limit, toDeployment);
+  });
+
+  handle(routes.deploymentsGet, async (ctx) => {
+    const { db } = ctx.deps;
+    const { dep, app: theApp } = await findDeployment(db, ctx.principal!.organisationId, ctx.params.deploymentId);
+    await ctx.authorize({ organisationId: dep.organisationId, projectId: theApp.projectId });
+    return toDeployment(dep);
+  });
+
+  handle(routes.deploymentsCancel, async (ctx) => {
+    const { db } = ctx.deps;
+    const { dep, app: theApp } = await findDeployment(db, ctx.principal!.organisationId, ctx.params.deploymentId);
+    const principal = await ctx.authorize({ organisationId: dep.organisationId, projectId: theApp.projectId });
+    if (!CANCELLABLE.includes(dep.status)) throw notCancellable(dep.status);
+
+    if (ctx.dryRun) {
+      return ctx.plan({
+        summary: `Would cancel deployment ${dep.id} (${dep.status}).`,
+        wouldDo: [{ action: "cancel deployment", target: dep.id, detail: { status: dep.status } }],
+        warnings: ["The version that is serving traffic now, if any, keeps serving it."],
+      });
+    }
+
+    // The job first, so nothing new starts; then the guarded status change. The jobs also stop on their own if the status moves first.
+    const jobs = await db.select({ id: job.id }).from(job).where(and(
+      inArray(job.type, [BUILD_JOB_TYPE, DEPLOY_JOB_TYPE]), inArray(job.status, ["queued", "running"]), sql`${job.payload}->>'deploymentId' = ${dep.id}`,
+    ));
+    for (const j of jobs) await cancelJob(db, j.id);
+
+    const [who] = await db.select({ name: user.email }).from(user).where(eq(user.id, principal.userId));
+    const step = STEP_OF[dep.status]!;
+    const failure = diagnose({ ...(await loadBaseFacts(db, dep, theApp)), step, cancelled: true, cancelledBy: who?.name ?? null, lastLines: [] });
+    const at = new Date().toISOString();
+    const moved = await db.transaction(async (tx) => {
+      const rows = await tx.update(deployment).set({
+        status: "cancelled", failure, finishedAt: sql`now()`,
+        steps: dep.steps.map((s) => (s.status === "pending" || s.status === "running" ? { ...s, status: "skipped" as const, finishedAt: at } : s)),
+      }).where(and(eq(deployment.id, dep.id), inArray(deployment.status, [...CANCELLABLE]))).returning({ id: deployment.id });
+      if (rows.length === 0) return false;
+      await recordAudit(tx, {
+        by: principal, action: routeAuditAction.deploymentsCancel!, target: { type: "deployment", id: dep.id }, organisationId: dep.organisationId,
+        projectId: theApp.projectId, detail: { app: theApp.slug, from: dep.status }, ip: ctx.ip,
+      });
+      return true;
+    });
+
+    const [now] = await db.select().from(deployment).where(eq(deployment.id, dep.id));
+    // A job that saw the abort first already recorded the cancel: that is the answer we wanted. Anything else ended in between.
+    if (!moved && now?.status !== "cancelled") throw notCancellable(now?.status ?? "gone");
+    if (moved) {
+      // Nothing else is certain to close the log of a deployment that never reached the deploy job.
+      const target = { dataDir: ctx.deps.config.dataDir, deploymentId: dep.id };
+      await appendLog(target, { stream: "system", step, text: "Deployment cancelled. The version that was serving, if any, still is." });
+      await closeLog(target);
+    }
+    return toDeployment(now!);
+  });
+};
