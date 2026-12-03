@@ -20,7 +20,8 @@ const errorResponses = (codes: readonly ErrorCode[]): Responses => {
   );
 };
 
-export function generateOpenApi(version = "0.0.0") {
+// The return type is written out so the declaration build can name it (otherwise TS2883).
+export function generateOpenApi(version = "0.0.0"): ReturnType<OpenApiGeneratorV31["generateDocument"]> {
   const registry = new OpenAPIRegistry();
   registry.registerComponent("securitySchemes", "bearerToken", { type: "http", scheme: "bearer" });
   registry.registerComponent("securitySchemes", "sessionCookie", { type: "apiKey", in: "cookie", name: "session" });
