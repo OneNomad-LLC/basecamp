@@ -8,7 +8,7 @@ import { docker } from "../docker/client.ts";
 import { inspectContainer, removeContainer, runContainer } from "../docker/containers.ts";
 import { removeImage } from "../docker/images.ts";
 import { ensureNetwork, removeNetwork } from "../docker/networks.ts";
-import { ensureBuilderImage, RailpackFailure, runRailpack } from "./railpack.ts";
+import { BUILDER_PIDS_LIMIT, builderHostConfig, ensureBuilderImage, RailpackFailure, runRailpack } from "./railpack.ts";
 import { type BuildPlan, BuildStepError, executePlan, planBuild } from "./plan.ts";
 import { slowIt } from "../../test/slow.ts";
 
@@ -211,6 +211,13 @@ describe("executePlan (real Docker)", () => {
       for (const o of [one, two]) await docker().getVolume(`nomad-buildcache-${o.appId}`).remove().catch(() => undefined);
     }
   }, 240_000);
+
+  it("B14: the builder container has a process limit, no privilege and no host mounts", () => {
+    expect(builderHostConfig(limits, "cache-vol")).toMatchObject({
+      PidsLimit: BUILDER_PIDS_LIMIT, Privileged: false, Memory: limits.memoryBytes, MemorySwap: limits.memoryBytes, Binds: ["cache-vol:/home/user/.local/share/buildkit"],
+    });
+    expect(BUILDER_PIDS_LIMIT).toBeGreaterThan(0);
+  });
 
   slowIt("B11: stops a build whose image is larger than the cap, with nothing left on disk or in Docker", async () => {
     const owner = { appId: `app_${run}`, deploymentId: `dep_${rand()}` };

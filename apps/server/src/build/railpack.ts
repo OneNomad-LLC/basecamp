@@ -71,6 +71,33 @@ buildctl build --frontend gateway.v0 \\
   --output type=docker,name=nomad-build:$OUT_TAG
 `;
 
+/** BuildKit runs every build step as a process in this one container, and compilers start many. */
+export const BUILDER_PIDS_LIMIT = 4096;
+
+/**
+ * The builder container's host settings. Accepted risks, for phase 1 (everyone who can deploy is trusted; see the
+ * security notes in the guide):
+ *  - It is on Docker's default bridge network, because a build must reach package registries and base-image
+ *    registries. From there a build step can also reach the cloud provider's metadata address and the host's own
+ *    listening ports. A dedicated network would need an egress filter to be any better, which is more machinery
+ *    than phase 1 carries.
+ *  - Dockerfile builds (`buildImage` in docker/images.ts) run in the Docker daemon itself, not in this container:
+ *    they get a CPU, memory and time limit, but no process limit and no network separation from the host.
+ */
+export function builderHostConfig(limits: BuildLimits, cacheVolume: string) {
+  return {
+    Memory: limits.memoryBytes,
+    MemorySwap: limits.memoryBytes,
+    NanoCpus: Math.round(limits.cpus * 1e9),
+    PidsLimit: BUILDER_PIDS_LIMIT,
+    // Rootless BuildKit needs these two relaxed to create user namespaces. Not privileged, no socket, no host mounts.
+    SecurityOpt: ["seccomp=unconfined", "apparmor=unconfined"],
+    Privileged: false,
+    // Build cache (layers, pulled base images) survives between builds of the same app.
+    Binds: [`${cacheVolume}:/home/user/.local/share/buildkit`],
+  };
+}
+
 export interface BuildLimits {
   /** CPU cap in cores. */
   cpus: number;
@@ -192,16 +219,7 @@ export async function runRailpack(options: RailpackBuildOptions): Promise<string
         ...(commands.start ? [`RAILPACK_START_CMD=${commands.start}`] : []),
       ],
       Labels: ownerLabels(owner, { "dev.nomad-deploy.role": "builder" }),
-      HostConfig: {
-        Memory: limits.memoryBytes,
-        MemorySwap: limits.memoryBytes,
-        NanoCpus: Math.round(limits.cpus * 1e9),
-        // Rootless BuildKit needs these two relaxed to create user namespaces. Not privileged, no socket, no host mounts.
-        SecurityOpt: ["seccomp=unconfined", "apparmor=unconfined"],
-        Privileged: false,
-        // Build cache (layers, pulled base images) survives between builds of the same app.
-        Binds: [`${cacheVolume}:/home/user/.local/share/buildkit`],
-      },
+      HostConfig: builderHostConfig(limits, cacheVolume),
       AttachStdout: true,
       AttachStderr: true,
     });

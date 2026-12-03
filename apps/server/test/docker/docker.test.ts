@@ -103,6 +103,18 @@ describe("docker module against the real daemon", () => {
   let info: ContainerInfo;
   let id: string;
 
+  it("B14: a process limit stops a fork bomb at the limit", async () => {
+    // 200 background processes in a container that may hold 20: the shell reports that it cannot fork and gives up.
+    const bomb = await start({ image: tag, pidsLimit: 20, command: ["sh", "-c", "i=0; while [ $i -lt 200 ]; do sleep 30 & i=$((i+1)); done; echo all started"] });
+    const out = await until(async () => {
+      const text = (await docker().getContainer(bomb).logs({ stdout: true, stderr: true })).toString("utf8");
+      return text.includes("can't fork") || text.includes("all started") ? text : undefined;
+    });
+    expect(out).toContain("can't fork");
+    expect(out).not.toContain("all started");
+    await removeContainer(bomb, { force: true }); // the image-removal test below needs the image unused
+  });
+
   it("runs a container with limits, labels and a published port, and inspects it", async () => {
     id = await start({ image: tag, port: 8080, publishPort: true, cpus: 0.5, memoryBytes: 64 * 1024 * 1024, env: { FOO: "bar" } });
     info = await until(async () => {
@@ -122,6 +134,7 @@ describe("docker module against the real daemon", () => {
     expect(raw.HostConfig.Binds ?? []).toEqual([]);
     expect(raw.Config.Labels[LABEL_MANAGED]).toBe("true");
     expect(raw.HostConfig.LogConfig).toEqual({ Type: "json-file", Config: { "max-size": "10m", "max-file": "3" } });
+    expect(raw.HostConfig.PidsLimit).toBe(2048); // B14: a default process limit
 
     const res = await fetch(`http://127.0.0.1:${info.publishedAddress?.port}/`);
     expect(await res.text()).toContain("hi");

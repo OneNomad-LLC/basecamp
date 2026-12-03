@@ -12,6 +12,8 @@ export interface RunContainerOptions {
   labels?: Record<string, string>;
   cpus?: number;
   memoryBytes?: number;
+  /** Most processes and threads the container may hold. Default `DEFAULT_PIDS_LIMIT`: a fork bomb stops there instead of taking the host down. */
+  pidsLimit?: number;
   /** An existing user-defined network (see ensureNetwork). "host", "none" and "bridge" are refused. */
   network: string;
   /** Port the app listens on inside the container. */
@@ -25,6 +27,9 @@ export interface RunContainerOptions {
   /** Cap the container's log file (json-file, 10 MB, 3 files) so an app's output cannot fill the disk. Default true. */
   logRotation?: boolean;
 }
+
+/** Generous for a Java or Node app with its worker threads; far below what exhausts a host's process table. */
+export const DEFAULT_PIDS_LIMIT = 2048;
 
 /** Docker's json-file driver, rotated: at most about 30 MB of log per container. */
 export const LOG_ROTATION = { Type: "json-file", Config: { "max-size": "10m", "max-file": "3" } } as const;
@@ -56,6 +61,7 @@ export async function runContainer(options: RunContainerOptions): Promise<string
         Privileged: false,
         ReadonlyRootfs: false,
         SecurityOpt: ["no-new-privileges"],
+        PidsLimit: options.pidsLimit ?? DEFAULT_PIDS_LIMIT,
         ...(options.logRotation === false ? {} : { LogConfig: { Type: LOG_ROTATION.Type, Config: { ...LOG_ROTATION.Config } } }),
         RestartPolicy: {
           Name: options.restart ?? "no",
