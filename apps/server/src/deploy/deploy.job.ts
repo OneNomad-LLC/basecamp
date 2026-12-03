@@ -20,8 +20,8 @@ import { autoAddress } from "../proxy/address.ts";
 import { getRoute, removeRoute, setRoute, type Route } from "../proxy/caddy.ts";
 import { containerName } from "./names.ts";
 import { appOfRoute, reapRoutes, routeBackToLive, type RouteOps } from "./routes.ts";
-import { diagnose, type ContainerFacts, type Diagnosis, type HealthCheckFacts } from "./diagnose.ts";
-import { loadBaseFacts, settingsOf } from "./facts.ts";
+import { diagnose, type ContainerFacts, type Diagnosis, type DiagnoseFacts, type HealthCheckFacts } from "./diagnose.ts";
+import { loadBaseFacts, settingsOf, type BaseFacts } from "./facts.ts";
 import { waitUntilHealthy, type HealthOptions } from "./health.ts";
 import { applyRetention, applyRetentionEverywhere, type RetentionOptions } from "./retention.ts";
 
@@ -321,7 +321,44 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
     }
   };
 
+  /** The facts every diagnosis starts from. If even the database cannot give them, the row must still end: use what is in hand. */
+  const baseFacts = () => loadBaseFacts(db, dep, theApp).catch((): BaseFacts => ({
+    deploymentId, appSlug: theApp.slug, port: settings.port, memoryLimitMb: settings.memoryLimitMb, liveDeploymentId: null,
+  }));
+
   const fail = async (err: unknown): Promise<never> => {
+    const flags = {
+      ...(addressProblem ? { addressProblem } : {}),
+      ...(err instanceof AddressConflict ? { addressConflict: err.hostname } : {}),
+      ...(err instanceof RouteNotRestored ? { routeNotRestored: true } : {}),
+    };
+    const base = await baseFacts();
+    // The row first, with what is known without reading anything: whatever gathering the evidence does next, the
+    // deployment ends and its log is closed.
+    let diagnosis = diagnose({ ...base, step, secrets, ...flags, lastLines: [] });
+    try {
+      let after = steps.map((s) => (s.name === step ? patchStep([s], step, "failed")[0]! : s));
+      after = after.map((s) => (s.status === "pending" ? { ...s, status: "skipped" as const } : s));
+      await db.update(deployment).set({ status: "failed", failure: diagnosis, steps: after, finishedAt: sql`now()` })
+        .where(and(eq(deployment.id, deploymentId), inArray(deployment.status, ACTIVE)));
+      try {
+        diagnosis = await gatherEvidence(err, base, flags);
+        await db.update(deployment).set({ failure: diagnosis }).where(and(eq(deployment.id, deploymentId), eq(deployment.status, "failed")));
+      } catch (e) {
+        ctx.log?.warn({ deploymentId, reason: reasonOf(e) }, "The evidence for a failed deployment could not be gathered; its failure keeps the short form.");
+      }
+      await log(step, "system", diagnosis.reason);
+    } finally {
+      await closeLog(target).catch(() => undefined);
+      // Not when the proxy may still route to it: the next start puts the route back, then removes the container.
+      if (!(err instanceof RouteNotRestored)) await removeContainer(name, { force: true }).catch(() => undefined);
+      await sweep(); // the image of a failed deployment can never be rolled back to
+    }
+    throw new DeployFailedError(diagnosis, err);
+  };
+
+  /** What the container and its output say about the failure. Read BEFORE the container is removed. */
+  const gatherEvidence = async (err: unknown, base: BaseFacts, flags: Partial<DiagnoseFacts>): Promise<Diagnosis> => {
     const info = await inspectContainer(name).catch(() => undefined);
     let check: HealthCheckFacts | null = null;
     if (err instanceof HealthFailed) {
@@ -334,7 +371,6 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
     } else {
       await log(step, "system", messageOf(err));
     }
-    // Read the container's state and output BEFORE removing it: this is the evidence.
     if (info && step !== "switch traffic") {
       for (const r of await readRuntimeLogs(name, { tail: RUNTIME_TAIL }).catch(() => [])) await log("runtime", r.stream === "system" ? "stdout" : r.stream, r.text, new Date(r.timestamp));
     }
@@ -347,35 +383,19 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
       : null;
     const runtime = (await lastLines(target, RUNTIME_TAIL, "runtime")).map((r) => r.text);
     const own = (await lastLines(target, RUNTIME_TAIL, step)).map((r) => r.text);
-    const diagnosis = diagnose({
-      ...(await loadBaseFacts(db, dep, theApp)), step, secrets, container, check, ...(addressProblem ? { addressProblem } : {}), ...(err instanceof AddressConflict ? { addressConflict: err.hostname } : {}), ...(err instanceof RouteNotRestored ? { routeNotRestored: true } : {}),
-      lastLines: step !== "switch traffic" && runtime.length > 0 ? runtime : own,
-    });
-    try {
-      let after = steps.map((s) => (s.name === step ? patchStep([s], step, "failed")[0]! : s));
-      after = after.map((s) => (s.status === "pending" ? { ...s, status: "skipped" as const } : s));
-      await db.update(deployment).set({ status: "failed", failure: diagnosis, steps: after, finishedAt: sql`now()` })
-        .where(and(eq(deployment.id, deploymentId), inArray(deployment.status, ACTIVE)));
-      await log(step, "system", diagnosis.reason);
-      await closeLog(target);
-    } finally {
-      // Not when the proxy may still route to it: the next start puts the route back, then removes the container.
-      if (!(err instanceof RouteNotRestored)) await removeContainer(name, { force: true }).catch(() => undefined);
-      await sweep(); // the image of a failed deployment can never be rolled back to
-    }
-    throw new DeployFailedError(diagnosis, err);
+    return diagnose({ ...base, step, secrets, container, check, ...flags, lastLines: step !== "switch traffic" && runtime.length > 0 ? runtime : own });
   };
 
   const cancel = async (): Promise<void> => {
     try {
-      const diagnosis = diagnose({ ...(await loadBaseFacts(db, dep, theApp)), step, cancelled: true, lastLines: [], secrets });
+      const diagnosis = diagnose({ ...(await baseFacts()), step, cancelled: true, lastLines: [], secrets });
       const after = steps.map((s) => (s.status === "running" || s.status === "pending" ? patchStep([s], s.name, "skipped")[0]! : s));
       // If an endpoint already marked it cancelled this changes nothing, which is fine.
       await db.update(deployment).set({ status: "cancelled", failure: diagnosis, steps: after, finishedAt: sql`now()` })
         .where(and(eq(deployment.id, deploymentId), inArray(deployment.status, ACTIVE)));
       await log(step, "system", "Deployment cancelled. The version that was serving, if any, still is.");
-      await closeLog(target);
     } finally {
+      await closeLog(target).catch(() => undefined);
       await removeContainer(name, { force: true }).catch(() => undefined);
       await sweep();
     }
@@ -393,8 +413,8 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
       await db.update(deployment).set({ status: "superseded", steps: after, finishedAt: sql`now()` })
         .where(and(eq(deployment.id, deploymentId), inArray(deployment.status, ACTIVE)));
       await log("switch traffic", "system", `A newer deployment (${liveId}) was already live, so this one was not switched in and received no traffic. The version that was serving, still is.`);
-      await closeLog(target);
     } finally {
+      await closeLog(target).catch(() => undefined);
       await removeContainer(name, { force: true }).catch(() => undefined);
       await sweep();
     }

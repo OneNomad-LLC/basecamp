@@ -52,6 +52,13 @@ vi.mock("../docker/containers.ts", async (original) => {
   };
 });
 
+// Lets one test make reading the log back (the evidence for a diagnosis) fail.
+const evidence = vi.hoisted(() => ({ failLastLines: false }));
+vi.mock("../logs/store.ts", async (original) => {
+  const m = await original<typeof import("../logs/store.ts")>();
+  return { ...m, lastLines: (...a: Parameters<typeof m.lastLines>) => (evidence.failLastLines ? Promise.reject(new Error("The log cannot be read.")) : m.lastLines(...a)) };
+});
+
 // Lets one test make the proxy fail on demand: after the next successful route change every route call fails.
 const proxy = vi.hoisted(() => ({ breakAfterSet: false, broken: false }));
 vi.mock("../proxy/caddy.ts", async (original) => {
@@ -257,6 +264,7 @@ beforeEach(async () => {
   proxy.broken = false;
   gate.hold = {};
   gate.reached = {};
+  evidence.failLastLines = false;
 });
 
 /** Deploy version A of a fresh app and return it live. */
@@ -685,6 +693,25 @@ describe("a deploy that fails before the switch leaves the old version serving",
     expect(r.steps.map((x) => x.status)).toEqual(["succeeded", "succeeded", "succeeded", "failed"]);
     expectValidEntity(r);
     expect(isClosed(s, bad)).toBe(true);
+    await expectOldStillServing(s, first, host, bad);
+  }, 90_000);
+
+  it("B8: if gathering the evidence throws, the deployment still ends failed, the log is closed and the container is removed", async () => {
+    const { s, first, host } = await liveA();
+    const bad = await seedDeployment(s, images.exits);
+    const warnings: string[] = [];
+    const log = { warn: (_o: Record<string, unknown>, msg: string) => { warnings.push(msg); }, error: () => undefined };
+    evidence.failLastLines = true;
+    await expect(run(s, bad, { log })).rejects.toBeInstanceOf(DeployFailedError);
+    evidence.failLastLines = false;
+    const r = await row(bad);
+    expect(r.status).toBe("failed");
+    expect(r.finishedAt).not.toBeNull();
+    expect(r.failure).not.toBeNull();
+    expect(r.steps.map((x) => x.status)).toEqual(["succeeded", "succeeded", "failed", "skipped"]);
+    expectValidEntity(r);
+    expect(isClosed(s, bad)).toBe(true);
+    expect(warnings.some((m) => /evidence/.test(m))).toBe(true);
     await expectOldStillServing(s, first, host, bad);
   }, 90_000);
 
