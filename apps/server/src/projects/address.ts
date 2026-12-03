@@ -1,23 +1,27 @@
 import { and, desc, eq, inArray } from "drizzle-orm";
 import type { DbOrTx } from "../db/client.ts";
 import { deployment } from "../db/schema.ts";
-import { routeHostname } from "../deploy/deploy.job.ts";
 import type { Deps } from "../http/deps.ts";
+import { AddressNotFoundError, ServerAddressError, routeHostname } from "../proxy/address.ts";
 
 type UrlConfig = Pick<Deps["config"], "publicBaseUrl">;
 
 /**
  * The address a client fetches for an app environment: the scheme the server itself is served on (so plain http
- * until the install has a domain) and the hostname the proxy routes, with no port or trailing slash. Null when the
- * hostname cannot be made, which the deploy job would already have failed on.
+ * until the install has a domain) and the hostname the proxy routes, with no port or trailing slash.
  */
 export const urlFor = (config: UrlConfig, hostname: string): string => `${new URL(config.publicBaseUrl).protocol}//${hostname}`;
 
+/**
+ * The app environment's address, or null when none can be made (the server's address is a domain name, which the deploy
+ * job would already have failed on, or the rows are gone). Any other failure, a database error above all, is thrown.
+ */
 export async function environmentUrl(db: DbOrTx, config: UrlConfig, d: { appId: string; environmentId: string }): Promise<string | null> {
   try {
     return urlFor(config, await routeHostname(db, d));
-  } catch {
-    return null;
+  } catch (e) {
+    if (e instanceof ServerAddressError || e instanceof AddressNotFoundError) return null;
+    throw e;
   }
 }
 

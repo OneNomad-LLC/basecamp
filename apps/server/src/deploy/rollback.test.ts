@@ -21,7 +21,8 @@ import { ensureNetwork, removeNetwork } from "../docker/networks.ts";
 import { readLogs } from "../logs/store.ts";
 import { urlFor } from "../projects/address.ts";
 import { ensureBaseConfig, getRoute } from "../proxy/caddy.ts";
-import { recoverInterruptedWork, routeHostname, runDeploy, type DeployContext } from "./deploy.job.ts";
+import { routeHostname } from "../proxy/address.ts";
+import { recoverInterruptedWork, runDeploy, type DeployContext } from "./deploy.job.ts";
 import { applyRetention } from "./retention.ts";
 import { createRollbackRow, rollbackTuning, rollbacksInFlight } from "./rollback.ts";
 

@@ -8,7 +8,7 @@ import type { DbOrTx } from "../db/client.ts";
 import { app, deployment, environment, job, sourceUpload, user } from "../db/schema.ts";
 import { enqueueBuild, BUILD_JOB_TYPE, DEPLOY_JOB_TYPE } from "../build/build.job.ts";
 import { diagnose } from "../deploy/diagnose.ts";
-import { routeHostname } from "../deploy/deploy.job.ts";
+import { routeHostname } from "../proxy/address.ts";
 import { deploymentUrl, urlFor } from "../projects/address.ts";
 import { loadBaseFacts } from "../deploy/facts.ts";
 import type { Registrar } from "../http/handle.ts";

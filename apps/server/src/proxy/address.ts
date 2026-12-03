@@ -1,6 +1,9 @@
 import { createHash } from "node:crypto";
 import { isIPv4, isIPv6 } from "node:net";
+import { eq } from "drizzle-orm";
 import { apiError, ApiException } from "@nomad-deploy/schema/errors";
+import type { DbOrTx } from "../db/client.ts";
+import { app, environment, project, server } from "../db/schema.ts";
 
 const MAX_LABEL = 63;
 const HASH_LENGTH = 8;
@@ -72,4 +75,21 @@ export function autoAddress(input: {
 }): string {
   const parts = [input.appSlug, input.projectSlug, ...(input.previewBranch ? [input.previewBranch] : [])];
   return `${hostLabel(parts)}.${ipLabel(bareHost(input.serverIp))}.sslip.io`;
+}
+
+/** The app, its project, its server or its environment is gone, so there is no address to make. */
+export class AddressNotFoundError extends Error {
+  constructor() { super("The app, its project or its server no longer exists."); }
+}
+
+/** The hostname an environment is served on. Production of an app: `<app>-<project>.<server ip>.sslip.io`. */
+export async function routeHostname(db: DbOrTx, d: { appId: string; environmentId: string }): Promise<string> {
+  const [row] = await db.select({ appSlug: app.slug, projectSlug: project.slug, serverIp: server.address, kind: environment.kind, branch: environment.branch })
+    .from(app)
+    .innerJoin(project, eq(project.id, app.projectId))
+    .innerJoin(server, eq(server.id, app.serverId))
+    .innerJoin(environment, eq(environment.id, d.environmentId))
+    .where(eq(app.id, d.appId));
+  if (!row) throw new AddressNotFoundError();
+  return autoAddress({ appSlug: row.appSlug, projectSlug: row.projectSlug, serverIp: row.serverIp, ...(row.kind === "preview" && row.branch ? { previewBranch: row.branch } : {}) });
 }

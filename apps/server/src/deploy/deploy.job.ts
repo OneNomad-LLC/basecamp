@@ -7,7 +7,7 @@ import { deploymentStepNames } from "@nomad-deploy/schema/entities/deployment";
 import { ApiException, apiError } from "@nomad-deploy/schema/errors";
 import { BUILD_JOB_TYPE, DEPLOY_JOB_TYPE } from "../build/build.job.ts";
 import type { Db, DbOrTx } from "../db/client.ts";
-import { app, deployment, environment, job, project, server } from "../db/schema.ts";
+import { app, deployment, environment, job } from "../db/schema.ts";
 import { inspectContainer, listContainers, removeContainer, runContainer, setRestartPolicy, stopContainer } from "../docker/containers.ts";
 import { DockerError } from "../docker/errors.ts";
 import { ensureNetwork } from "../docker/networks.ts";
@@ -16,7 +16,7 @@ import { DEFAULT_APPS_NETWORK } from "../http/env.ts";
 import { enqueue, failStaleJobs, registerHandler, type JobInfo } from "../jobs/queue.ts";
 import { appendLog, closeLog, lastLines, readRuntimeLogs, type LogStep, type LogTarget } from "../logs/store.ts";
 import { reasonOf, type Logger } from "../logger.ts";
-import { autoAddress } from "../proxy/address.ts";
+import { routeHostname } from "../proxy/address.ts";
 import { getRoute, removeRoute, setRoute, type Route } from "../proxy/caddy.ts";
 import { diagnose, type ContainerFacts, type Diagnosis, type HealthCheckFacts } from "./diagnose.ts";
 import { loadBaseFacts, settingsOf } from "./facts.ts";
@@ -84,18 +84,6 @@ export function defaultReach(): "internal" | "published" {
 
 /** One container per deployment, found by this name on a second run. */
 export const containerName = (deploymentId: string): string => `nd-${deploymentId}`;
-
-/** The hostname an environment is served on. Production of an app: `<app>-<project>.<server ip>.sslip.io`. */
-export async function routeHostname(db: DbOrTx, d: { appId: string; environmentId: string }): Promise<string> {
-  const [row] = await db.select({ appSlug: app.slug, projectSlug: project.slug, serverIp: server.address, kind: environment.kind, branch: environment.branch })
-    .from(app)
-    .innerJoin(project, eq(project.id, app.projectId))
-    .innerJoin(server, eq(server.id, app.serverId))
-    .innerJoin(environment, eq(environment.id, d.environmentId))
-    .where(eq(app.id, d.appId));
-  if (!row) throw new Error("The app, its project or its server no longer exists.");
-  return autoAddress({ appSlug: row.appSlug, projectSlug: row.projectSlug, serverIp: row.serverIp, ...(row.kind === "preview" && row.branch ? { previewBranch: row.branch } : {}) });
-}
 
 /** `*.job.ts` convention: the default export receives the server deps and registers the handler. It also finishes what a dead process left behind. */
 export default function registerDeployJob(deps: Pick<Deps, "db" | "log"> & { config: Pick<Deps["config"], "dataDir" | "caddyAdminUrl" | "appsNetwork"> }): void {
