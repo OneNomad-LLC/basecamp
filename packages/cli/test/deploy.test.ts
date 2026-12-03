@@ -480,7 +480,7 @@ describe("a deploy that does not end well", () => {
   });
 
   it("a token that cannot read logs: exit 4, and the deployment that was created is named as not cancelled", async () => {
-    const w = await world({ stream: ({ res }) => { res.writeHead(403, { "content-type": "application/json" }); res.end(JSON.stringify(apiError("missing_scope"))); return false; } });
+    const w = await world({ stream: ({ res }) => { res.writeHead(403, { "content-type": "application/json" }); res.end(JSON.stringify(apiError("missing_scope", { scope: "deploy" }))); return false; } });
     const r = await w.cli(["deploy", site()]);
     expect(r.code).toBe(exitCodes.forbidden);
     expect(r.stderr).toMatch(/Deployment dep_\w+ was created and is NOT cancelled, but following it failed/);

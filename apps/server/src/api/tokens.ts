@@ -14,7 +14,7 @@ import { afterCursor, pageOfRows } from "../db/paging.ts";
 const elevated = new Set<string>(elevatedTokenScopes);
 
 const invalid = (field: string, message: string, hint: string) =>
-  new ApiException(apiError("validation_failed", { issues: [{ path: field, message }] }, { message, hint }));
+  new ApiException(apiError("validation_failed", { reason: "invalid_request", issues: [{ path: field, message }] }, { message, hint }));
 
 export default (handle: Registrar) => {
   handle(routes.tokensCreate, async (ctx) => {
@@ -48,13 +48,13 @@ export default (handle: Registrar) => {
     if (wanted.length && !principal.isOwner) {
       const list = wanted.join(", ");
       if (!projectIds) {
-        throw new ApiException(apiError("forbidden", { needs: "owner", scopes: wanted }, {
+        throw new ApiException(apiError("forbidden", { reason: "elevated_scope", needs: "owner", scopes: wanted }, {
           message: `Only the owner can create a token with ${list} that covers every project.`,
           hint: "Limit the token to projects you are an admin of, or ask the owner to create it.",
         }));
       }
       if (projectIds.some((id) => roles.get(id) !== "admin")) {
-        throw new ApiException(apiError("forbidden", { needs: "admin", scopes: wanted }, {
+        throw new ApiException(apiError("forbidden", { reason: "elevated_scope", needs: "admin", scopes: wanted }, {
           message: `The scope ${list} needs the admin role on every project the token covers.`,
           hint: "Remove the projects where you are not an admin, drop the elevated scope, or ask a project admin or the owner to create the token.",
         }));
@@ -88,7 +88,7 @@ export default (handle: Registrar) => {
     // Your own tokens, unless the owner asks for everyone's. Other roles asking get forbidden: nothing leaks by saying so.
     const everyone = ctx.query.everyone === true;
     if (everyone && !principal.isOwner) {
-      throw new ApiException(apiError("forbidden", { needs: "owner" }, {
+      throw new ApiException(apiError("forbidden", { reason: "owner_only", needs: "owner" }, {
         message: "Only the owner can list every token in the organisation.",
         hint: "Leave `everyone` out to list your own tokens, or ask the owner.",
       }));

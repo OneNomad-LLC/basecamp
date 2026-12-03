@@ -153,7 +153,9 @@ export function defineRoute<
     errors.add("session_expired");
   }
   if (spec.access.kind === "scope") errors.add("missing_scope");
-  if (spec.access.kind === "session") errors.add("forbidden");
+  // forbidden can come from a role, from a token that is not allowed here, and (on any request that carries a cookie and changes
+  // something) from the cross-site check: so every route that needs a sign-in or changes state declares it. Sign-in has it too (two-factor).
+  if (spec.access.kind !== "public" || stateChanging) errors.add("forbidden");
   if (spec.params || spec.body || spec.query || spec.upload) errors.add("validation_failed");
   if (spec.params && spec.access.kind !== "public") errors.add("not_found");
   if (spec.access.kind === "public" && stateChanging) errors.add("rate_limited");

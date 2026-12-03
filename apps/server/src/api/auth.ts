@@ -60,7 +60,7 @@ let dummyHash: Promise<string> | undefined;
 const getDummyHash = () => (dummyHash ??= hashPassword("not-a-real-password-for-timing"));
 
 const noLoginWaiting = () =>
-  new ApiException(apiError("not_found", undefined, {
+  new ApiException(apiError("not_found", { reason: "no_login_waiting" }, {
     message: "No login is waiting with that code. It may have expired or been answered already.",
     hint: `Run \`${brand.cliCommand} login\` again and use the new code.`,
   }));
@@ -179,7 +179,7 @@ export default (handle: Registrar) => {
     // the owner may grant the elevated scopes.
     const elevated = scopes.filter((s) => (elevatedTokenScopes as readonly string[]).includes(s));
     if (!deny && elevated.length > 0 && !p.isOwner) {
-      throw new ApiException(apiError("forbidden", { scopes: elevated }, {
+      throw new ApiException(apiError("forbidden", { reason: "elevated_scope", needs: "owner", scopes: elevated }, {
         message: `Only the owner can give a login the ${elevated.join(", ")} scope${elevated.length > 1 ? "s" : ""}.`,
         hint: "Approve with the default scopes, or ask the owner to approve this login.",
       }));

@@ -60,7 +60,7 @@ export async function findDeployment(db: DbOrTx, organisationId: string, id: str
 }
 
 const notCancellable = (status: string) =>
-  new ApiException(apiError("conflict", { status }, {
+  new ApiException(apiError("conflict", { reason: "deployment_ended", status }, {
     message: `This deployment has already ended (${status}), so it cannot be cancelled.`,
     hint: status === "live"
       ? "It is serving traffic. Deploy a new version, or roll back to an earlier one, instead."
@@ -75,7 +75,7 @@ export default (handle: Registrar) => {
     const { uploadId, environment: kind } = ctx.body;
 
     if (kind !== "production") {
-      throw new ApiException(apiError("validation_failed", { field: "environment" }, {
+      throw new ApiException(apiError("validation_failed", { reason: "unsupported_environment", field: "environment" }, {
         message: "Only the production environment can be deployed to in this version.",
         hint: "Leave `environment` out, or set it to production.",
       }));
@@ -83,14 +83,14 @@ export default (handle: Registrar) => {
     const [upload] = await db.select().from(sourceUpload)
       .where(and(eq(sourceUpload.id, uploadId), eq(sourceUpload.appId, theApp.id), eq(sourceUpload.organisationId, theApp.organisationId)));
     if (!upload) {
-      throw new ApiException(apiError("not_found", { uploadId }, {
+      throw new ApiException(apiError("not_found", { reason: "upload_not_found", uploadId }, {
         message: "That upload does not exist for this app.",
         hint: "Upload the source again (`nd deploy` does it for you) and use the id it returns. An upload belongs to one app.",
       }));
     }
     const [env] = await db.select().from(environment).where(and(eq(environment.appId, theApp.id), eq(environment.kind, kind)));
     if (!env) {
-      throw new ApiException(apiError("conflict", { environment: kind }, {
+      throw new ApiException(apiError("conflict", { reason: "no_environment", environment: kind }, {
         message: "This app has no production environment.",
         hint: "This should not happen. Create the app again, or contact the server owner.",
       }));

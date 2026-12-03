@@ -50,7 +50,7 @@ export async function createSetupLink(
 ): Promise<{ token: string; id: string; expiresAt: Date }> {
   return db.transaction(async (tx) => {
     if (await hasOwner(tx, input.organisationId)) {
-      throw new ApiException(apiError("conflict", undefined, {
+      throw new ApiException(apiError("conflict", { reason: "setup_finished" }, {
         message: "Setup is already finished: this server has an owner.",
         hint: "Sign in as the owner. A lost owner password cannot be reset with a setup link.",
       }));

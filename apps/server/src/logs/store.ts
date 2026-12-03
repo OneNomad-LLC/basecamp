@@ -74,7 +74,7 @@ const states = new Map<string, FileState>();
 function paths(target: LogTarget): { dir: string; file: string; marker: string; removed: string } {
   if (!isId(target.deploymentId, idPrefixes.deployment)) {
     throw new ApiException(
-      apiError("validation_failed", { field: "deploymentId" }, { message: "That is not a deployment id.", hint: "Use an id that starts with dep_." }),
+      apiError("validation_failed", { reason: "bad_id", field: "deploymentId" }, { message: "That is not a deployment id.", hint: "Use an id that starts with dep_." }),
     );
   }
   const dir = join(target.dataDir, "logs");

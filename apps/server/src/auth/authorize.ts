@@ -1,5 +1,5 @@
 import { and, eq } from "drizzle-orm";
-import { brand } from "@nomad-deploy/schema/brand";
+import type { ForbiddenReason } from "@nomad-deploy/schema/error-details";
 import { ApiException, apiError, type ApiError } from "@nomad-deploy/schema/errors";
 import type { ProjectRole } from "@nomad-deploy/schema/entities/project-role";
 import type { TokenScope } from "@nomad-deploy/schema/entities/token";
@@ -147,13 +147,10 @@ export function decide(principal: Principal | null, route: RouteAction, target: 
 export const can = (principal: Principal | null, route: RouteAction, target: Target, memberRole: ProjectRole | null): boolean =>
   decide(principal, route, target, memberRole).ok;
 
-const hints = {
-  owner: "Only the owner can do this. Ask the owner to do it.",
-  person: `This needs a person signed in to the dashboard. Tokens cannot do it. To make a token on the server itself, run "${brand.adminCommand} token create --name <name>".`,
-  project: "This token is limited to other projects. Create a token that includes this project.",
-  // No project exists yet when one is being created, so "this project" would point at nothing.
-  unlimited_token: "A token limited to certain projects cannot create new projects. Use a token made without a project limit.",
-} as const;
+/** What the denial means, for clients that branch on it. A project role is the default: `role_too_low`. */
+const forbiddenReasonFor: Partial<Record<string, ForbiddenReason>> = {
+  owner: "owner_only", person: "person_only", project: "token_project_limit", unlimited_token: "token_needs_all_projects",
+};
 
 export function denialToError(d: Denial): ApiError {
   switch (d.code) {
@@ -161,9 +158,7 @@ export function denialToError(d: Denial): ApiError {
     case "not_found": return apiError("not_found");
     case "missing_scope": return apiError("missing_scope", { scope: d.scope });
     case "forbidden": {
-      const hint = d.needs in hints ? hints[d.needs as keyof typeof hints]
-        : `This needs the ${d.needs} role on the project or higher. Ask a project admin or the owner to change your role.`;
-      return apiError("forbidden", { needs: d.needs }, { hint });
+      return apiError("forbidden", { reason: forbiddenReasonFor[d.needs] ?? "role_too_low", needs: d.needs });
     }
   }
 }

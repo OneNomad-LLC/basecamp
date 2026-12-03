@@ -33,6 +33,24 @@ describe("the client surface", () => {
 
 });
 
+describe("typed error details", () => {
+  it("gives the detail of the code you expect in its registered shape, and nothing for another code", async () => {
+    const { client } = await setup((_req, res) => json(res, 429, apiError("rate_limited", { retryAfterSeconds: 12 })));
+    const e = await client.health().catch((x: unknown) => x);
+    expect(isNomadApiError(e)).toBe(true);
+    if (!isNomadApiError(e)) return;
+    expect(e.detailFor("rate_limited")?.retryAfterSeconds).toBe(12);
+    expect(e.detailFor("conflict")).toBeUndefined();
+  });
+
+  it("reads a reason from a newer server as the string it is", async () => {
+    const { client } = await setup((_req, res) => json(res, 409, { ...apiError("conflict", { reason: "slug_taken" }), detail: { reason: "quota_hit", slug: "x" } }));
+    const e = await client.health().catch((x: unknown) => x);
+    if (!isNomadApiError(e)) throw e;
+    expect(e.detailFor("conflict")?.reason).toBe("quota_hit");
+  });
+});
+
 describe("JSON calls", () => {
   it("sends params, query, body, token and user agent, and returns the validated response", async () => {
     const created = project();
@@ -329,7 +347,7 @@ describe("streams", () => {
 
 describe("errors (C15)", () => {
   it("status is the HTTP status, not what the body says", async () => {
-    const { client } = await setup((_req, res) => json(res, 409, { ...apiError("conflict"), status: 200 }));
+    const { client } = await setup((_req, res) => json(res, 409, { ...apiError("conflict", { reason: "slug_taken" }), status: 200 }));
     const e = await client.projectsList().catch((x: unknown) => x);
     expect(isNomadApiError(e)).toBe(true);
     expect((e as NomadApiError).status).toBe(409);

@@ -13,13 +13,13 @@ export const ROLLBACK_TIMEOUT_MS = 120_000;
 
 /** For a target that did not start: what the server found, laid out like a failed deployment. Text mode only; JSON carries `detail`. */
 function didNotStart(ctx: Context, e: unknown): void {
-  if (ctx.json || !isNomadApiError(e) || e.code !== "rollback_target_unusable") return;
-  const d = (e.detail ?? {}) as Record<string, unknown>;
-  if (d["reason"] !== "did_not_start") return;
+  if (ctx.json || !isNomadApiError(e)) return;
+  const d = e.detailFor("rollback_target_unusable");
+  if (d?.reason !== "did_not_start") return;
   const failure = deploymentFailureSchema.safeParse({
-    step: d["step"], kind: d["kind"], reason: d["failureReason"], lastLines: d["lastLines"], nextAction: d["nextAction"], command: d["command"], servingDeploymentId: d["servingDeploymentId"],
+    step: d.step, kind: d.kind, reason: d.failureReason, lastLines: d.lastLines, nextAction: d.nextAction, command: d.command, servingDeploymentId: d.servingDeploymentId,
   });
-  if (failure.success) ctx.out.warn([`Deployment ${String(d["targetDeploymentId"])} did not start, so nothing changed.`, ...describeFailure(failure.data)].join("\n"));
+  if (failure.success) ctx.out.warn([`Deployment ${d.targetDeploymentId ?? "?"} did not start, so nothing changed.`, ...describeFailure(failure.data)].join("\n"));
 }
 
 export default function register(program: Command, ctx: Context): void {

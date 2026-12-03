@@ -237,8 +237,7 @@ export default function register(program: Command, ctx: Context): void {
       } catch (e) {
         if (ctx.signal.aborted) throw e;
         if (isNomadApiError(e) && e.code === "rate_limited") {
-          const said = Number((e.detail as { retryAfterSeconds?: unknown } | undefined)?.retryAfterSeconds);
-          wait = Math.max(interval, Number.isFinite(said) ? said * 1000 : 0);
+          wait = Math.max(interval, (e.detailFor("rate_limited")?.retryAfterSeconds ?? 0) * 1000);
           ctx.out.debug(`The server asked to wait ${wait / 1000} s.`);
           continue;
         }

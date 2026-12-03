@@ -366,7 +366,7 @@ describe("apps and which project", () => {
 
 describe("tokens", () => {
   const created = tokenOf({ name: "agent" });
-  const refusal = apiError("forbidden", { needs: "person" }, {
+  const refusal = apiError("forbidden", { reason: "person_only", needs: "person" }, {
     hint: `This needs a person signed in to the dashboard. Tokens cannot do it. To make a token on the server itself, run "nd-admin token create --name <name>".`,
   });
 

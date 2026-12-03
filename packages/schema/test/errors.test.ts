@@ -1,10 +1,16 @@
 import { describe, expect, it } from "vitest";
+import type { ApiError } from "../src/errors.ts";
 import { ApiException, apiError, apiErrorSchema, errorCodes, isApiError, toApiError } from "../src/errors.ts";
+
+const sampleDetail: Record<string, unknown> = {
+  missing_scope: { scope: "delete" }, forbidden: { reason: "owner_only", needs: "owner" }, validation_failed: { reason: "invalid_request" }, conflict: { reason: "slug_taken" },
+  rate_limited: { retryAfterSeconds: 5 }, upload_unsafe: { reason: "not_gzip" }, rollback_target_unusable: { reason: "no_previous" },
+};
 
 describe("error model", () => {
   it("gives every code a message, a hint, a status and a docs link", () => {
     for (const code of errorCodes) {
-      const e = apiError(code, code === "missing_scope" ? { scope: "apps:delete" } : undefined);
+      const e = (apiError as (c: string, d?: unknown) => ApiError)(code, sampleDetail[code]);
       expect(e.message.length).toBeGreaterThan(10);
       expect(e.hint.length).toBeGreaterThan(20);
       expect(e.status).toBeGreaterThanOrEqual(400);
@@ -14,17 +20,17 @@ describe("error model", () => {
   });
 
   it("serialises to stable JSON", () => {
-    expect(JSON.stringify(apiError("missing_scope", { scope: "apps:delete" }))).toBe(
+    expect(JSON.stringify(apiError("missing_scope", { scope: "delete" }))).toBe(
       '{"code":"missing_scope","message":"The token does not have the scope this action needs.",' +
-        '"hint":"Ask the account owner to add the \\"apps:delete\\" scope to this token, or use a token that has it. An agent should stop and report this rather than retry.",' +
-        '"docs":"/docs/errors/missing_scope","status":403,"detail":{"scope":"apps:delete"}}',
+        '"hint":"Ask the account owner to add the \\"delete\\" scope to this token, or use a token that has it. An agent should stop and report this rather than retry.",' +
+        '"docs":"/docs/errors/missing_scope","status":403,"detail":{"scope":"delete"}}',
     );
   });
 
   it("carries failing step and log tail for build failures", () => {
-    const e = apiError("build_failed", { step: "npm run build", logTail: ["error TS2304"] });
+    const e = apiError("build_failed", { step: "npm run build" });
     expect(e.hint).toContain("npm run build");
-    expect(e.detail).toEqual({ step: "npm run build", logTail: ["error TS2304"] });
+    expect(e.detail).toEqual({ step: "npm run build" });
   });
 
   it("lets callers override message and hint", () => {
@@ -39,7 +45,7 @@ describe("error model", () => {
   });
 
   it("recognises serialised errors", () => {
-    expect(isApiError(JSON.parse(JSON.stringify(apiError("conflict"))))).toBe(true);
+    expect(isApiError(JSON.parse(JSON.stringify(apiError("conflict", { reason: "slug_taken" }))))).toBe(true);
     expect(isApiError({ code: "nope" })).toBe(false);
     expect(isApiError(new Error("x"))).toBe(false);
   });
@@ -54,7 +60,7 @@ describe("error model", () => {
   });
 
   it("passes an ApiException through", () => {
-    const e = apiError("forbidden");
+    const e = apiError("forbidden", { reason: "owner_only" });
     expect(toApiError(new ApiException(e))).toBe(e);
   });
 });

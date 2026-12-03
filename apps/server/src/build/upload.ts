@@ -6,6 +6,7 @@ import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { eq } from "drizzle-orm";
 import { entries } from "tar";
+import type { ErrorDetailInput, UploadUnsafeReason } from "@nomad-deploy/schema/error-details";
 import { ApiException, apiError } from "@nomad-deploy/schema/errors";
 import { idPrefixes, isId, newId, type Id } from "@nomad-deploy/schema/ids";
 import { routeAuditAction, recordAudit } from "../audit.ts";
@@ -32,9 +33,10 @@ export const defaultUnpackLimits: UnpackLimits = {
   maxFileBytes: 256 * 1024 ** 2,
 };
 
-const unsafe = (reason: string, detail: Record<string, unknown> = {}) =>
+/** `reason` is the stable code (clients branch on it); `sentence` says it to a person. */
+const unsafe = (reason: UploadUnsafeReason, sentence: string, detail: Omit<ErrorDetailInput<"upload_unsafe">, "reason"> = {}) =>
   new ApiException(apiError("upload_unsafe", { reason, ...detail }, {
-    hint: `${reason}. Pack the folder again with \`nd deploy\` and leave out anything that is not plain files and folders.`,
+    hint: `${sentence}. Pack the folder again with \`nd deploy\` and leave out anything that is not plain files and folders.`,
   }));
 
 export const uploadPath = (dataDir: string, uploadId: string): string => {
@@ -44,11 +46,11 @@ export const uploadPath = (dataDir: string, uploadId: string): string => {
 
 /** An entry's path as the parts below the destination, or a refusal. `..` is refused even when it would stay inside. */
 function safeParts(raw: string): string[] {
-  if (raw.includes("\0")) throw unsafe("An entry name contains a NUL byte", { path: raw });
-  if (raw.includes("\\")) throw unsafe("An entry path contains a backslash", { path: raw });
-  if (raw.startsWith("/") || /^[a-zA-Z]:/.test(raw)) throw unsafe("An entry path is absolute", { path: raw });
+  if (raw.includes("\0")) throw unsafe("bad_name", "An entry name contains a NUL byte", { path: raw });
+  if (raw.includes("\\")) throw unsafe("backslash", "An entry path contains a backslash", { path: raw });
+  if (raw.startsWith("/") || /^[a-zA-Z]:/.test(raw)) throw unsafe("absolute_path", "An entry path is absolute", { path: raw });
   const parts = raw.split("/").filter((p) => p !== "" && p !== ".");
-  if (parts.includes("..")) throw unsafe("An entry path escapes the folder with '..'", { path: raw });
+  if (parts.includes("..")) throw unsafe("parent_path", "An entry path escapes the folder with '..'", { path: raw });
   return parts;
 }
 
@@ -63,22 +65,22 @@ async function walk(archive: string, destDir: string | null, limits: UnpackLimit
   let count = 0, files = 0, total = 0;
   try {
     for await (const e of entries(createReadStream(archive))) {
-      if (++count > limits.maxEntries) throw unsafe(`The archive has more than ${limits.maxEntries} entries`, { maxEntries: limits.maxEntries });
+      if (++count > limits.maxEntries) throw unsafe("too_many_entries", `The archive has more than ${limits.maxEntries} entries`, { maxEntries: limits.maxEntries });
       // `tar` turns `\` into `/` on Windows hosts, so look at the header's own text too: same verdict on every OS.
-      if (e.header.path?.includes("\\")) throw unsafe("An entry path contains a backslash", { path: e.header.path });
+      if (e.header.path?.includes("\\")) throw unsafe("backslash", "An entry path contains a backslash", { path: e.header.path });
       const parts = safeParts(e.path);
       const where = destDir && resolve(destDir, ...parts);
-      if (where && !(where === resolve(destDir) || where.startsWith(resolve(destDir) + sep))) throw unsafe("An entry path escapes the folder", { path: e.path });
+      if (where && !(where === resolve(destDir) || where.startsWith(resolve(destDir) + sep))) throw unsafe("escapes_folder", "An entry path escapes the folder", { path: e.path });
 
       switch (e.type) {
         case "Directory":
           if (where) await mkdir(where, { recursive: true });
           break;
         case "File": case "OldFile": case "ContiguousFile": {
-          if (!parts.length) throw unsafe("A file has no name", { path: e.path });
-          if (e.size > limits.maxFileBytes) throw unsafe(`A file is larger than ${limits.maxFileBytes} bytes`, { path: e.path, maxFileBytes: limits.maxFileBytes });
+          if (!parts.length) throw unsafe("bad_name", "A file has no name", { path: e.path });
+          if (e.size > limits.maxFileBytes) throw unsafe("file_too_large", `A file is larger than ${limits.maxFileBytes} bytes`, { path: e.path, maxFileBytes: limits.maxFileBytes });
           total += e.size;
-          if (total > limits.maxTotalBytes) throw unsafe(`The archive unpacks to more than ${limits.maxTotalBytes} bytes`, { maxTotalBytes: limits.maxTotalBytes });
+          if (total > limits.maxTotalBytes) throw unsafe("unpacked_too_large", `The archive unpacks to more than ${limits.maxTotalBytes} bytes`, { maxTotalBytes: limits.maxTotalBytes });
           files++;
           if (where) {
             await mkdir(dirname(where), { recursive: true });
@@ -90,9 +92,9 @@ async function walk(archive: string, destDir: string | null, limits: UnpackLimit
         }
         case "SymbolicLink": {
           const target = e.linkpath ?? "";
-          if (!parts.length) throw unsafe("A link has no name", { path: e.path });
+          if (!parts.length) throw unsafe("bad_name", "A link has no name", { path: e.path });
           if (!target || target.includes("\\") || target.includes("\0") || target.startsWith("/") || /^[a-zA-Z]:/.test(target) || target.split("/").includes("..")) {
-            throw unsafe("A symbolic link points outside the folder or upward (only relative links without '..' are allowed)", { path: e.path, target });
+            throw unsafe("link_outside", "A symbolic link points outside the folder or upward (only relative links without '..' are allowed)", { path: e.path, target });
           }
           files++;
           if (where) {
@@ -102,15 +104,15 @@ async function walk(archive: string, destDir: string | null, limits: UnpackLimit
           break;
         }
         case "Link":
-          throw unsafe("The archive contains a hard link (hard links are not allowed)", { path: e.path });
+          throw unsafe("hard_link", "The archive contains a hard link (hard links are not allowed)", { path: e.path });
         default:
-          throw unsafe(`The archive contains a special entry (${e.type}), such as a device file or FIFO`, { path: e.path });
+          throw unsafe("special_entry", `The archive contains a special entry (${e.type}), such as a device file or FIFO`, { path: e.path });
       }
     }
   } catch (err) {
     if (err instanceof ApiException) throw err;
     const code = (err as NodeJS.ErrnoException).code ?? "";
-    if (code === "EEXIST") throw unsafe("The archive lists the same path twice");
+    if (code === "EEXIST") throw unsafe("duplicate_path", "The archive lists the same path twice");
     // An operating-system error (a full disk, no permission, too many open files) is ours, not the archive's: parse and
     // gzip errors carry no such code ("Z_..." and "TAR_..." are the parsers' own).
     if (/^E[A-Z0-9]+$/.test(code)) {
@@ -119,7 +121,7 @@ async function walk(archive: string, destDir: string | null, limits: UnpackLimit
         hint: "Check the server's disk space and the permissions of its data folder, then deploy again. The archive itself was not found to be wrong.",
       }));
     }
-    throw unsafe("The archive is damaged or cut short", { cause: (err as Error).message });
+    throw unsafe("corrupt_archive", "The archive is damaged or cut short", { cause: (err as Error).message });
   }
   return { fileCount: files, totalBytes: total };
 }
@@ -161,14 +163,14 @@ export async function storeUpload(db: Db, input: StoreUploadInput): Promise<Stor
     transform(chunk: Buffer, _enc, cb) {
       if (head.length < 2) {
         head = Buffer.concat([head, chunk.subarray(0, 2 - head.length)]);
-        if (head.length >= 2 && (head[0] !== 0x1f || head[1] !== 0x8b)) return cb(unsafe("The file is not a gzip-compressed tar archive (.tar.gz)"));
+        if (head.length >= 2 && (head[0] !== 0x1f || head[1] !== 0x8b)) return cb(unsafe("not_gzip", "The file is not a gzip-compressed tar archive (.tar.gz)"));
       }
       size += chunk.length;
       hash.update(chunk);
       cb(null, chunk);
     },
     flush(cb) {
-      cb(head.length < 2 ? unsafe(size === 0 ? "The upload is empty" : "The file is not a gzip-compressed tar archive (.tar.gz)") : null);
+      cb(head.length < 2 ? (size === 0 ? unsafe("empty", "The upload is empty") : unsafe("not_gzip", "The file is not a gzip-compressed tar archive (.tar.gz)")) : null);
     },
   });
 

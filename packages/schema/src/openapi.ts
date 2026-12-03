@@ -1,28 +1,44 @@
 import { OpenAPIRegistry, OpenApiGeneratorV31 } from "@asteasolutions/zod-to-openapi";
 import { z } from "zod";
 import { brand } from "./brand.ts";
-import { apiErrorSchema, apiError, type ErrorCode } from "./errors.ts";
+import { apiErrorSchema, errorStatus, type ErrorCode } from "./errors.ts";
+import { errorDetailSchemas } from "./error-details.ts";
 import { routeList } from "./routes/registry.ts";
 
 type Responses = Record<string, { description: string; content?: Record<string, { schema: z.ZodType }> }>;
 
+/** `conflict` to `ConflictDetail`, `rollback_target_unusable` to `RollbackTargetUnusableDetail`: stable names, because they become type names in generated clients. */
+const detailName = (code: string): string => `${code.split("_").map((w) => w[0]!.toUpperCase() + w.slice(1)).join("")}Detail`;
+
 const errorResponses = (codes: readonly ErrorCode[]): Responses => {
   const byStatus = new Map<number, ErrorCode[]>();
   for (const code of codes) {
-    const status = apiError(code).status;
+    const status = errorStatus(code);
     byStatus.set(status, [...(byStatus.get(status) ?? []), code]);
   }
   return Object.fromEntries(
-    [...byStatus].map(([status, list]) => [
+    [...byStatus].map(([status, list]) => {
+      const withDetail = list.filter((c) => c in errorDetailSchemas).map(detailName);
+      const note = withDetail.length ? ` \`detail\` is shaped by the code (see \`x-error-details\`): ${withDetail.join(", ")}.` : "";
+      return [
       String(status),
-      { description: `Error. code is one of: ${list.join(", ")}.`, content: { "application/json": { schema: apiErrorSchema } } },
-    ]),
+      { description: `Error. code is one of: ${list.join(", ")}.${note}`, content: { "application/json": { schema: apiErrorSchema } } },
+    ];
+    }),
   );
 };
 
 // The return type is written out so the declaration build can name it (otherwise TS2883).
 export function generateOpenApi(version = "0.0.0"): ReturnType<OpenApiGeneratorV31["generateDocument"]> {
   const registry = new OpenAPIRegistry();
+  // One component per error code that has a detail, so a client generator can name the shapes.
+  const detailRefs: Record<string, string> = {};
+  for (const [code, schema] of Object.entries(errorDetailSchemas)) {
+    const json: Record<string, unknown> = { ...z.toJSONSchema(schema, { io: "output", unrepresentable: "any" }) };
+    delete json["$schema"];
+    registry.registerComponent("schemas", detailName(code), json as never);
+    detailRefs[code] = `#/components/schemas/${detailName(code)}`;
+  }
   registry.registerComponent("securitySchemes", "bearerToken", { type: "http", scheme: "bearer" });
   registry.registerComponent("securitySchemes", "sessionCookie", { type: "apiKey", in: "cookie", name: "session" });
 
@@ -84,7 +100,7 @@ export function generateOpenApi(version = "0.0.0"): ReturnType<OpenApiGeneratorV
     } as unknown as Parameters<typeof registry.registerPath>[0]);
   }
 
-  return new OpenApiGeneratorV31(registry.definitions).generateDocument({
+  const doc = new OpenApiGeneratorV31(registry.definitions).generateDocument({
     openapi: "3.1.0",
     info: {
       title: `${brand.productName} API`,
@@ -93,4 +109,6 @@ export function generateOpenApi(version = "0.0.0"): ReturnType<OpenApiGeneratorV
     },
     servers: [{ url: "/" }],
   });
+  // Which component shapes an error's `detail`, by code. A code a newer server adds is simply not listed.
+  return Object.assign(doc, { "x-error-details": detailRefs });
 }

@@ -5,6 +5,7 @@ import { PassThrough } from "node:stream";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { brand } from "@nomad-deploy/schema/brand";
 import { deploymentStepNames } from "@nomad-deploy/schema/entities/deployment";
+import type { ErrorDetailInput, RollbackReason } from "@nomad-deploy/schema/error-details";
 import { apiError } from "@nomad-deploy/schema/errors";
 import { idPrefixes, newId } from "@nomad-deploy/schema/ids";
 import { diagnose, type DiagnoseFacts } from "../../../apps/server/src/deploy/diagnose.ts";
@@ -296,7 +297,7 @@ describe("deployments cancel", () => {
 
   it("shows the server's conflict and the state when the deployment has already ended", async () => {
     const id = newId(idPrefixes.deployment);
-    const conflict = apiError("conflict", { status: "live" }, { message: `Deployment ${id} is live: only a queued, building or starting deployment can be cancelled.`, hint: `Roll back instead: \`${nd} rollback\`.` });
+    const conflict = apiError("conflict", { reason: "deployment_ended", status: "live" }, { message: `Deployment ${id} is live: only a queued, building or starting deployment can be cancelled.`, hint: `Roll back instead: \`${nd} rollback\`.` });
     const s = await fake({ [`POST /v1/deployments/${id}/cancel`]: failure(conflict) });
     const text = await s.cli(["deployments", "cancel", id]);
     expect(text.code).toBe(exitCodes.conflict);
@@ -539,7 +540,7 @@ const depId = newId(idPrefixes.deployment);
 describe("rollback", () => {
   const target = newId(idPrefixes.deployment);
   const summary = `Roll back to deployment ${target} (abc1234), which went live 2 hours ago, replacing dep_x.`;
-  const unusable = (reason: string, message: string, hint: string, extra: Record<string, unknown> = {}) =>
+  const unusable = (reason: RollbackReason, message: string, hint: string, extra: Record<string, string> = {}) =>
     failure(apiError("rollback_target_unusable", { reason, ...extra }, { message, hint }));
 
   it("prints the deployment now live with its ref and address, and the API's deployment in JSON", async () => {
@@ -663,7 +664,7 @@ describe("rollback", () => {
   });
 
   it("shows the server's message and hint for every refusal, with the right exit code", async () => {
-    const reasons: Array<[string, Record<string, unknown>]> = [
+    const reasons: Array<[RollbackReason, Record<string, string>]> = [
       ["not_in_this_app", { deploymentId: target }], ["never_live", { deploymentId: target, status: "failed" }], ["image_removed", { deploymentId: target }],
       ["image_missing", { deploymentId: target }], ["no_previous", {}], ["no_environment", {}],
     ];
@@ -686,7 +687,7 @@ describe("rollback", () => {
       reason: "did_not_start", deploymentId: newId(idPrefixes.deployment), targetDeploymentId: target, servingDeploymentId: serving, step: "health check", kind: "health_refused",
       failureReason: "The app started, but nothing answered on port 3000.", nextAction: "Make the app listen on PORT, then run `nd deploy --prod`.", command: null, lastLines: ["boot", "listening on 8080"],
     };
-    const e = apiError("rollback_target_unusable", detail, { message: `Deployment ${target} did not start healthy, so traffic stays where it was (deployment ${serving}).`, hint: detail.nextAction });
+    const e = apiError("rollback_target_unusable", detail as ErrorDetailInput<"rollback_target_unusable">, { message: `Deployment ${target} did not start healthy, so traffic stays where it was (deployment ${serving}).`, hint: detail.nextAction });
     const s = await fake({ [`POST ${appPath}/rollback`]: failure(e) });
     const r = await s.cli(["rollback", "web"]);
     expect(r.code).toBe(exitCodes.operationFailed);
@@ -704,9 +705,9 @@ describe("rollback", () => {
   it("maps the conflicts to exit 11, and a rollback still running tells the reader not to retry and how to check", async () => {
     const running = newId(idPrefixes.deployment);
     const cases: Array<[string, ReturnType<typeof apiError>]> = [
-      ["already live", apiError("conflict", { deploymentId: target, liveDeploymentId: target }, { message: `Deployment ${target} is the one live now.`, hint: `There is nothing to roll back to. Pick another from \`${nd} deployments list\`.` })],
-      ["superseded", apiError("conflict", { deploymentId: running, status: "superseded", targetDeploymentId: target }, { message: "A newer deployment went live while this rollback was starting, so it was not switched in.", hint: `Look at \`${nd} deployments list\` to see what is live now.` })],
-      ["still running", apiError("conflict", { deploymentId: running, status: "checking", targetDeploymentId: target }, { message: `The rollback is still running (deployment ${running} is checking) after 90 seconds.`, hint: `It carries on by itself and ends live or failed. Check it with \`${nd} deployments get ${running}\`. Do not start another rollback meanwhile.` })],
+      ["already live", apiError("conflict", { reason: "already_live", deploymentId: target, liveDeploymentId: target }, { message: `Deployment ${target} is the one live now.`, hint: `There is nothing to roll back to. Pick another from \`${nd} deployments list\`.` })],
+      ["superseded", apiError("conflict", { reason: "rollback_not_switched", deploymentId: running, status: "superseded", targetDeploymentId: target }, { message: "A newer deployment went live while this rollback was starting, so it was not switched in.", hint: `Look at \`${nd} deployments list\` to see what is live now.` })],
+      ["still running", apiError("conflict", { reason: "rollback_running", deploymentId: running, status: "checking", targetDeploymentId: target }, { message: `The rollback is still running (deployment ${running} is checking) after 90 seconds.`, hint: `It carries on by itself and ends live or failed. Check it with \`${nd} deployments get ${running}\`. Do not start another rollback meanwhile.` })],
     ];
     for (const [name, e] of cases) {
       const s = await fake({ [`POST ${appPath}/rollback`]: failure(e) });

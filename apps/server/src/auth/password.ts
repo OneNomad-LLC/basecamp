@@ -16,7 +16,7 @@ const ARGON2_OPTIONS = { memoryCost: 19456, timeCost: 2, parallelism: 1 };
 export function assertPasswordPolicy(plain: string): void {
   const length = [...plain].length;
   if (length >= PASSWORD_MIN_LENGTH && length <= PASSWORD_MAX_LENGTH) return;
-  throw new ApiException(apiError("validation_failed", { field: "password" }, {
+  throw new ApiException(apiError("validation_failed", { reason: "password_policy", field: "password" }, {
     message: `The password must be ${PASSWORD_MIN_LENGTH} to ${PASSWORD_MAX_LENGTH} characters long.`,
     hint: `Choose a password of at least ${PASSWORD_MIN_LENGTH} characters. A few random words joined together works well. No other rules apply.`,
   }));

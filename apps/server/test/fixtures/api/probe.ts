@@ -10,7 +10,7 @@ export default (handle: Registrar) => {
   // Shell-authorised (no path parameters).
   handle(routes.authMe, async ({ principal, request }) => {
     const c = request.headers["x-case"];
-    if (c === "throw-api") throw new ApiException(apiError("conflict", { why: "test" }));
+    if (c === "throw-api") throw new ApiException(apiError("conflict", { reason: "slug_taken", slug: "test" }));
     if (c === "throw-plain") throw new Error("secret detail /srv/data/key.pem");
     return as({ kind: principal?.kind, userId: principal?.userId });
   });

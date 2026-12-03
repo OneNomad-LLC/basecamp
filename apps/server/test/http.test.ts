@@ -55,7 +55,7 @@ describe("errors", () => {
     const owner = await t.signedInOwner();
     const res = await t.app.inject({ method: "GET", url: "/v1/auth/me", headers: { ...owner.headers, "x-case": "throw-api" } });
     expect(res.statusCode).toBe(409);
-    expect(json(res)).toMatchObject({ code: "conflict", detail: { why: "test" } });
+    expect(json(res)).toMatchObject({ code: "conflict", detail: { reason: "slug_taken", slug: "test" } });
   });
 
   it("hides the message and stack of anything else, and logs them with the request id", async () => {

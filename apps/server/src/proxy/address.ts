@@ -50,7 +50,7 @@ export class ServerAddressError extends ApiException {
     super(
       apiError(
         "validation_failed",
-        { serverIp: address },
+        { reason: "server_address", serverIp: address },
         {
           message: `"${address}" is not an IP address, so no automatic address can be made from it.`,
           hint: "Set the server's public IPv4 or IPv6 address, then try again.",

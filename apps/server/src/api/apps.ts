@@ -50,7 +50,7 @@ export default (handle: Registrar) => {
     // One server per organisation in this version.
     const [srv] = await db.select().from(server).where(eq(server.organisationId, proj.organisationId)).limit(1);
     if (!srv) {
-      throw new ApiException(apiError("conflict", undefined, {
+      throw new ApiException(apiError("conflict", { reason: "no_server" }, {
         message: "This organisation has no server to run the app on.",
         hint: "Finish the server setup first, then create the app again.",
       }));
