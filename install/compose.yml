@@ -1,0 +1,105 @@
+# The three containers of a Nomad Deploy server: the server, Postgres and Caddy.
+# install.sh copies this file to the install directory and runs it with the values in the env file next to it.
+# Do not run it by hand without that env file: docker compose --env-file /opt/nomad/.env -p nomad -f /opt/nomad/compose.yml ...
+#
+# Pinned versions. Change them here, in one place each.
+#   postgres 17.6, caddy 2.11.2, the server image from ND_IMAGE (set by install.sh).
+#
+# Networks (none of these is reachable from outside the host except Caddy's ports 80 and 443):
+#   edge   Caddy <-> server, and the way out to the internet for the server.
+#   db     server <-> Postgres. Internal: no route out, nothing else joins it.
+#   admin  server <-> Caddy's admin API, which can change what the whole server serves and has no login.
+#          Internal, never published. Caddy's admin address is this network's own address only, so the apps
+#          network (which Caddy also joins) cannot reach it.
+#   apps   ${ND_NAME}-apps, created by install.sh. Caddy and, later, the app containers the server starts.
+#          Apps cannot reach the server or its database from here.
+name: ${ND_NAME:-nomad}
+
+services:
+  postgres:
+    image: postgres:17.6-alpine
+    container_name: ${ND_NAME:?}-postgres
+    restart: unless-stopped
+    # Small on purpose: the whole platform has to idle well inside 2 GB.
+    command: ["postgres", "-c", "shared_buffers=64MB", "-c", "max_connections=50"]
+    environment:
+      POSTGRES_USER: nomad
+      POSTGRES_DB: nomad
+      POSTGRES_PASSWORD: ${ND_POSTGRES_PASSWORD:?}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks: [db]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nomad -d nomad"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  server:
+    image: ${ND_IMAGE:?}
+    container_name: ${ND_NAME:?}-server
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      ND_DATABASE_URL: postgres://nomad:${ND_POSTGRES_PASSWORD:?}@postgres:5432/nomad
+      ND_DATA_DIR: /var/lib/nomad
+      ND_KEY_FILE: /secrets/secret.key
+      ND_PUBLIC_BASE_URL: ${ND_PUBLIC_BASE_URL:?}
+      ND_HOST: 0.0.0.0
+      ND_PORT: "3000"
+      ND_TRUST_PROXY: "true"
+      ND_CADDY_ADMIN_URL: http://${ND_ADMIN_NET:?}.2:2019
+      ND_APPS_NETWORK: ${ND_NAME:?}-apps
+    volumes:
+      # The only container with the Docker socket: it builds and starts the app containers.
+      - /var/run/docker.sock:/var/run/docker.sock
+      # Uploads and logs.
+      - ${ND_DATA_DIR:?}/data:/var/lib/nomad
+      # The encryption key, on its own so it is never inside the database volume.
+      - ${ND_DATA_DIR:?}/secrets:/secrets
+    networks:
+      edge: {}
+      db: {}
+      admin:
+        ipv4_address: ${ND_ADMIN_NET:?}.3
+
+  caddy:
+    image: caddy:2.11.2-alpine
+    container_name: ${ND_NAME:?}-caddy
+    restart: unless-stopped
+    # First start reads this boot config (admin API on the admin network's address only). After that Caddy
+    # resumes its own saved config, which holds the routes the server adds.
+    environment:
+      ND_CADDY_BOOT: '{"admin":{"listen":"${ND_ADMIN_NET:?}.2:2019","origins":["${ND_ADMIN_NET:?}.2:2019"]}}'
+    entrypoint: ["sh", "-c", 'printf "%s" "$$ND_CADDY_BOOT" > /tmp/boot.json && exec caddy run --config /tmp/boot.json --resume']
+    ports:
+      - "${ND_HTTP_PORT:-80}:80"
+      - "${ND_HTTPS_PORT:-443}:443"
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      edge: {}
+      apps: {}
+      admin:
+        ipv4_address: ${ND_ADMIN_NET:?}.2
+
+networks:
+  edge: {}
+  db:
+    internal: true
+  admin:
+    internal: true
+    ipam:
+      config:
+        - subnet: ${ND_ADMIN_NET:?}.0/29
+  apps:
+    external: true
+    name: ${ND_NAME:?}-apps
+
+volumes:
+  pgdata: {}
+  caddy_data: {}
+  caddy_config: {}

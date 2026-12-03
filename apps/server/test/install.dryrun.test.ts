@@ -1,0 +1,124 @@
+import { spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { beforeAll, describe, expect, it } from "vitest";
+
+// install.sh --dry-run inside plain Linux containers: nothing is installed or started, so this is quick.
+// Needs Docker. The real install is in install.e2e.test.ts (opt in with ND_INSTALL_E2E=1).
+
+const installDir = resolve(dirname(fileURLToPath(import.meta.url)), "../../../install");
+const node = "node:24.23.0-bookworm-slim"; // Debian 12 with a way to open a port
+
+function parse(out: string): Record<string, unknown> {
+  try { return JSON.parse(out.split("\n").at(-1) ?? "") as Record<string, unknown>; } catch { return {}; }
+}
+
+interface Result { code: number; out: string; err: string; json: Record<string, unknown> }
+
+function run(image: string, args: string[], opts: { env?: Record<string, string>; user?: string; shell?: string } = {}): Result {
+  const dockerArgs = ["run", "--rm", "-v", `${installDir}:/install:ro`];
+  if (opts.user) dockerArgs.push("--user", opts.user);
+  for (const [k, v] of Object.entries(opts.env ?? {})) dockerArgs.push("-e", `${k}=${v}`);
+  dockerArgs.push(image, "sh", "-c", opts.shell ?? `sh /install/install.sh ${args.join(" ")}`);
+  const r = spawnSync("docker", dockerArgs, { encoding: "utf8" });
+  const out = r.stdout.trim();
+  return { code: r.status ?? -1, out, err: r.stderr, json: parse(out) };
+}
+
+const common = ["--dry-run", "--json", "--image", `example/${randomBytes(4).toString("hex")}:1`, "--public-url", "http://203.0.113.7"];
+
+beforeAll(() => {
+  for (const image of ["ubuntu:24.04", "ubuntu:22.04", "debian:12", "ubuntu:20.04", "alpine:3.20", node]) {
+    spawnSync("docker", ["pull", "-q", image], { encoding: "utf8" });
+  }
+}, 120_000);
+
+describe("install.sh --dry-run", () => {
+  for (const [image, codename] of [["ubuntu:24.04", "noble"], ["ubuntu:22.04", "jammy"], ["debian:12", "bookworm"]] as const) {
+    it(`passes on ${image} and plans Docker from the ${codename} repository`, () => {
+      const r = run(image, common);
+      expect(r.code).toBe(0);
+      expect(r.json).toMatchObject({ ok: true, dryRun: true, publicUrl: "http://203.0.113.7", setupUrl: null, keyFile: "/var/lib/nomad/secrets/secret.key", dataDir: "/var/lib/nomad" });
+      const plan = (r.json.plan as string[]).join("\n");
+      expect(plan).toContain(`${codename}, stable`);
+      expect(plan).toContain("nomad-apps");
+      expect(r.out.split("\n")).toHaveLength(1); // exactly one JSON object on stdout
+      expect(r.err).not.toMatch(/[0-9a-f]{40}/); // no generated secret is printed
+    });
+  }
+
+  it("changes nothing", () => {
+    const r = run(node, common, { shell: `sh /install/install.sh ${common.join(" ")} >/dev/null 2>&1; ls /opt/nomad /var/lib/nomad 2>&1 | head -2` });
+    expect(r.out).toContain("No such file");
+  });
+
+  it("works under busybox sh, not only dash", () => {
+    // Alpine is an unsupported OS, so the point is that the script parses and fails with the OS code.
+    const r = run("alpine:3.20", common);
+    expect(r.code).toBe(11);
+  });
+
+  it("exits 10 when not root", () => {
+    const r = run("ubuntu:24.04", common, { user: "1000" });
+    expect(r.code).toBe(10);
+    expect(r.json).toMatchObject({ ok: false, error: { code: "not_root" } });
+    expect((r.json.error as { hint: string }).hint).toContain("sudo");
+  });
+
+  it("exits 11 on an unsupported OS", () => {
+    const r = run("ubuntu:20.04", common);
+    expect(r.code).toBe(11);
+    expect(r.json).toMatchObject({ ok: false, error: { code: "unsupported_os" } });
+  });
+
+  it("exits 12 on an unsupported architecture", () => {
+    expect(run("ubuntu:24.04", common, { env: { ND_INSTALL_ARCH: "armv7l" } }).code).toBe(12);
+  });
+
+  it("exits 13 with the minimum when the server is too small", () => {
+    const r = run("ubuntu:24.04", common, { env: { ND_INSTALL_MEM_MB: "1024" } });
+    expect(r.code).toBe(13);
+    expect(r.json).toMatchObject({ error: { code: "too_little_memory" } });
+    expect((r.json.error as { message: string }).message).toContain("2 GB");
+    expect(r.err).toContain("Nothing was changed");
+  });
+
+  it("exits 14 when there is too little disk", () => {
+    expect(run("ubuntu:24.04", common, { env: { ND_INSTALL_DISK_MB: "500" } }).code).toBe(14);
+  });
+
+  it("exits 15 when port 80 is in use", () => {
+    const r = run(node, common, { shell: `node -e 'require("net").createServer().listen(80)' & sleep 2; sh /install/install.sh ${common.join(" ")}` });
+    expect(r.code).toBe(15);
+    expect(r.json).toMatchObject({ error: { code: "ports_in_use" } });
+  });
+
+  it("exits 18 with no image source, and 2 when both are given", () => {
+    const noImage = run("ubuntu:24.04", ["--dry-run", "--json", "--public-url", "http://203.0.113.7"]);
+    expect(noImage.code).toBe(18);
+    expect((noImage.json.error as { hint: string }).hint).toContain("--build-from");
+    expect(run("ubuntu:24.04", ["--json", "--image", "a", "--build-from", "/x"]).code).toBe(2);
+  });
+
+  it("reports every failing check in a dry run, with the first as the error", () => {
+    const r = run("ubuntu:24.04", common, { env: { ND_INSTALL_MEM_MB: "1024", ND_INSTALL_DISK_MB: "500" } });
+    expect(r.code).toBe(13);
+    expect((r.json.otherFailures as { code: string }[]).map((f) => f.code)).toContain("too_little_disk");
+  });
+
+  it("exits 2 on an unknown flag, and --help lists every exit code", () => {
+    expect(run("ubuntu:24.04", ["--nope"]).code).toBe(2);
+    const help = run("ubuntu:24.04", ["--help"]);
+    expect(help.code).toBe(0);
+    for (const code of [0, 1, 2, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]) expect(help.out).toMatch(new RegExp(`^\\s+${code}  `, "m"));
+    for (const flag of ["--dry-run", "--json", "--public-url", "--image", "--build-from", "--data-dir"]) expect(help.out).toContain(flag);
+  });
+
+  it("finds a default address without calling out, or says to pass --public-url", () => {
+    const r = run("ubuntu:24.04", ["--dry-run", "--json", "--image", "example/x:1"]);
+    // In a container the default route is a private bridge address: accepted, with a warning.
+    expect([0, 19]).toContain(r.code);
+    if (r.code === 0) expect(r.err).toContain("private");
+  });
+});
