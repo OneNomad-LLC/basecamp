@@ -1,8 +1,8 @@
 import { and, desc, eq, inArray } from "drizzle-orm";
 import type { DbOrTx } from "../db/client.ts";
-import { deployment } from "../db/schema.ts";
+import { app, deployment, environment, project, server } from "../db/schema.ts";
 import type { Deps } from "../http/deps.ts";
-import { AddressNotFoundError, ServerAddressError, routeHostname } from "../proxy/address.ts";
+import { AddressNotFoundError, ServerAddressError, hostnameColumns, hostnameOf, routeHostname } from "../proxy/address.ts";
 
 type UrlConfig = Pick<Deps["config"], "appsDomain">;
 
@@ -29,18 +29,23 @@ export async function environmentUrl(db: DbOrTx, config: UrlConfig, d: { appId: 
 export const deploymentUrl = (db: DbOrTx, config: UrlConfig, d: { appId: string; environmentId: string; status: string }): Promise<string | null> =>
   d.status === "live" ? environmentUrl(db, config, d) : Promise.resolve(null);
 
-/** The current live address of each app that has one, by app id. One query for the live deployments, one per live app for its host. */
+/** The current live address of each app that has one, by app id. One query, whatever the number of apps. */
 export async function appUrls(db: DbOrTx, config: UrlConfig, appIds: string[]): Promise<Map<string, string>> {
   const found = new Map<string, string>();
   if (appIds.length === 0) return found;
-  const live = await db.select({ appId: deployment.appId, environmentId: deployment.environmentId }).from(deployment)
+  const live = await db.select({ appId: deployment.appId, ...hostnameColumns }).from(deployment)
+    .innerJoin(app, eq(app.id, deployment.appId))
+    .innerJoin(project, eq(project.id, app.projectId))
+    .innerJoin(server, eq(server.id, app.serverId))
+    .innerJoin(environment, eq(environment.id, deployment.environmentId))
     .where(and(inArray(deployment.appId, appIds), eq(deployment.status, "live"))).orderBy(desc(deployment.createdAt));
-  const seen = new Set<string>();
   for (const d of live) {
-    if (seen.has(d.appId)) continue;
-    seen.add(d.appId);
-    const url = await environmentUrl(db, config, d);
-    if (url) found.set(d.appId, url);
+    if (found.has(d.appId)) continue; // the newest live deployment wins
+    try {
+      found.set(d.appId, urlFor(config, hostnameOf(d)));
+    } catch (e) {
+      if (!(e instanceof ServerAddressError)) throw e; // a server whose address is a name has no automatic address
+    }
   }
   return found;
 }

@@ -816,7 +816,7 @@ describe("the commands the server prints", () => {
       const argv = concrete(command).split(" ").slice(1); // drop `nd`
       const id = /dep_[0-9a-z]{26}/.exec(argv.join(" "))?.[0] ?? anId();
       const s = await fake({
-        "GET /v1/projects": page([prj]),
+        "GET /v1/projects": page([{ ...prj, apps: [] }]),
         [`GET /v1/projects/${prj.id}/apps`]: page([only]),
         [`GET /v1/projects/${prj.id}/apps/${slug}`]: [200, only],
         [`GET /v1/projects/${prj.id}/apps/${slug}/deployments`]: page([dep({ id, appId: only.id })]),

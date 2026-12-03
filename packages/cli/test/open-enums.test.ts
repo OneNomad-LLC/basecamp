@@ -16,7 +16,7 @@ afterEach(async () => { await Promise.all(closers.splice(0).map((c) => c())); })
 const TOKEN = `${brand.tokenPrefix}openenumtesttokenxxxxxxxxxx1`;
 const org = newId(idPrefixes.organisation);
 const stamp = "2026-01-01T00:00:00.000Z";
-const project = { id: newId(idPrefixes.project), organisationId: org, name: "Site", slug: "site", createdAt: stamp };
+const project = { id: newId(idPrefixes.project), organisationId: org, name: "Site", slug: "site", createdAt: stamp, apps: [] };
 const app = {
   id: newId(idPrefixes.app), organisationId: org, projectId: project.id, serverId: newId(idPrefixes.server), name: "Web", slug: "web",
   source: { type: "upload" }, buildSettings: { builder: "auto", rootDirectory: ".", installCommand: null, buildCommand: null, startCommand: null },

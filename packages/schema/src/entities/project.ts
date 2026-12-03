@@ -1,6 +1,9 @@
 import { z } from "zod";
 import { idPrefixes } from "../ids.ts";
+import { openEnum } from "../open-enum.ts";
+import { appSchema } from "./app.ts";
 import { idSchema, slug, timestamp } from "./common.ts";
+import { deploymentStatuses } from "./deployment.ts";
 
 export const projectSchema = z.object({
   id: idSchema(idPrefixes.project),
@@ -10,6 +13,18 @@ export const projectSchema = z.object({
   createdAt: timestamp,
 }).meta({ id: "Project" });
 export type Project = z.infer<typeof projectSchema>;
+
+// What a projects overview needs of each app, so it takes one request instead of one per project and one per app.
+export const projectAppSchema = z.object({
+  id: appSchema.shape.id,
+  slug: appSchema.shape.slug,
+  name: appSchema.shape.name,
+  url: appSchema.shape.url,
+  latestDeploymentStatus: openEnum(deploymentStatuses).nullable().describe("The status of the app's newest deployment: `live` while it serves, `building` or `failed` when a newer one is in progress or went wrong (`url` is still set while an older one serves). Null when the app was never deployed."),
+}).meta({ id: "ProjectApp" });
+export type ProjectApp = z.infer<typeof projectAppSchema>;
+export const projectListItemSchema = projectSchema.extend({ apps: z.array(projectAppSchema).describe("The project's apps, oldest first.") }).meta({ id: "ProjectListItem" });
+export type ProjectListItem = z.infer<typeof projectListItemSchema>;
 
 export const createProjectInputSchema = z.object({
   name: projectSchema.shape.name,

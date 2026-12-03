@@ -29,7 +29,7 @@ const stamp = "2026-01-01T00:00:00.000Z";
 const at = (n: number) => new Date(Date.parse(stamp) + n * 1000).toISOString();
 const URL_OF = "https://web.example.test";
 
-const project = { id: newId(idPrefixes.project), organisationId: org, name: "My site", slug: "my-site", createdAt: stamp };
+const project = { id: newId(idPrefixes.project), organisationId: org, name: "My site", slug: "my-site", createdAt: stamp, apps: [] };
 const appOf = (name: string, over: Record<string, unknown> = {}) => ({
   id: newId(idPrefixes.app), organisationId: org, projectId: project.id, serverId: newId(idPrefixes.server), name, slug: name.toLowerCase().replaceAll(" ", "-"),
   source: { type: "upload" }, buildSettings: { builder: "auto", rootDirectory: ".", installCommand: null, buildCommand: null, startCommand: null },
