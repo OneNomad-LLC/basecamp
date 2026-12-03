@@ -1,14 +1,14 @@
 # Used because the Dockerfile is built from the repository root with -f apps/server/Dockerfile.
 # Keeps out host node_modules (they may be for another OS), version-control data, and everything the
-# server does not run.
+# server does not run. design/ and packages/sdk are here for the dashboard build stage only; the final image copies
+# neither. The dashboard's own dist/ is built in the image, never taken from the host.
 **/node_modules
 .git
 .*
 docs
-design
 e2e
 install
 packages/cli
-packages/sdk
 **/*.test.ts
 **/test
+apps/dashboard/dist

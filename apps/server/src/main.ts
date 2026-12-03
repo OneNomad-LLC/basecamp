@@ -42,7 +42,7 @@ async function main() {
       dataDir: s.dataDir, publicBaseUrl: s.publicBaseUrl, caddyAdminUrl: s.caddyAdminUrl, caddyHttpUrl: s.caddyHttpUrl, appsNetwork: s.appsNetwork,
       appsDomain: s.appsDomain, serverIp: s.serverIp, caddyHttpsUrl: s.caddyHttpsUrl, tlsIssuer: s.tlsIssuer,
       cookie: cookieSettings(s.publicBaseUrl), maxUploadBytes: s.maxUploadBytes, trustProxy: s.trustProxy,
-      sseHeartbeatMs: SSE_HEARTBEAT_MS,
+      sseHeartbeatMs: SSE_HEARTBEAT_MS, dashboardDir: s.dashboardDir,
       version: (JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string }).version,
     },
     healthChecks: {

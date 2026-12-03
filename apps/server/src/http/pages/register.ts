@@ -4,9 +4,11 @@ import type { FastifyInstance, FastifyReply } from "fastify";
 import { getSetupStatus } from "../../auth/setup.ts";
 import type { Deps } from "../deps.ts";
 import { resolvePrincipal } from "../principal.ts";
+import { registerDashboard } from "./dashboard.ts";
 import { ASSET_PREFIX, cliLoginPage, homePage, loginPage, setupDonePage, setupNeededPage, setupPage } from "./html.ts";
 
-// The plain setup, sign-in and approval pages (task 1.35). Phase 4's dashboard replaces them.
+// The plain setup, sign-in and approval pages (task 1.35). When the built dashboard is there (dashboard.ts), it answers / and
+// /login instead; /setup and /cli-login stay plain.
 // Routes: GET /, /setup, /login, /cli-login, and the scripts and stylesheet under /_plain/. None is under /v1.
 // The scripts and stylesheet are real files in ./static, read once at start-up (a missing file stops the
 // server starting). The HTML is built from strings in html.ts, because it needs the product name from brand.
@@ -51,11 +53,13 @@ export function registerPages(app: FastifyInstance, deps: Deps): void {
     return send(reply, needed ? setupPage() : setupDonePage());
   });
 
-  app.get("/login", (_request, reply) => send(reply, loginPage()));
-
   // Only a browser session counts here. A bearer header on a page request is ignored.
   const hasSession = async (request: Parameters<typeof resolvePrincipal>[0]) =>
     (await resolvePrincipal(request, deps))?.kind === "session";
+
+  const dashboard = registerDashboard(app, deps.config.dashboardDir, { pageCsp, hasSession, headers: securityHeaders });
+
+  app.get("/login", (_request, reply) => (dashboard ? dashboard.send(reply) : send(reply, loginPage())));
 
   app.get("/cli-login", async (request, reply) => {
     if (await hasSession(request)) return send(reply, cliLoginPage());
@@ -65,7 +69,7 @@ export function registerPages(app: FastifyInstance, deps: Deps): void {
   });
 
   app.get("/", async (request, reply) => {
-    if (await hasSession(request)) return send(reply, homePage());
+    if (await hasSession(request)) return dashboard ? dashboard.send(reply) : send(reply, homePage());
     const { needed } = await getSetupStatus(deps.db);
     return needed ? send(reply, setupNeededPage()) : redirect(reply, "/login");
   });
