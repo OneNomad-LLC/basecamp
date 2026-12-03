@@ -3,16 +3,16 @@ import type { Deployment } from "@nomad-deploy/schema/entities/deployment";
 import { api, problemOf, useLoad, type Problem } from "../api.ts";
 import { ago, duration, failureTitle, inProgress } from "../format.ts";
 import { Link } from "../router.tsx";
+import { useSession } from "../session.tsx";
 import { appPath, Shell } from "../shell.tsx";
-import { Actor, Cmd, Icon, ProblemNote, Prose, Skeleton, Status, toast, useActorName } from "../ui.tsx";
-import { afterRollback, deploymentPath, LogView, RollbackDialog, Source, Steps, useAppScope, useDeploymentLog } from "./parts.tsx";
+import { Actor, actorName, Avatar, Cmd, Icon, ProblemNote, Prose, Skeleton, Status, toast } from "../ui.tsx";
+import { canRedeploy, deploymentPath, LogView, RedeployDialog, RollbackDialog, Source, Steps, useAppScope, useDeploymentStream } from "./parts.tsx";
 
 // S7, the defining screen: status, steps, the live log and, for a failure, the diagnosis first: why, whether production is
-// safe, and the command that fixes it. Everything here is the deployment as deploymentsGet returns it.
+// safe, and the command that fixes it. The deployment comes from deploymentsGet once; after that the log stream's `step` and
+// `status` events keep it current, and it is read again only when the stream ends (for the failure, the address).
 
-const POLL_MS = 2000; // step changes are not on the log stream, so an unfinished deployment is re-read
-
-/** nextAction often ends with the command itself (": `nd ...`."); when it does, the label drops it, since the command sits beside it. */
+/** A failure stored before task 1.53 repeats the command at the end of nextAction; drop it there, since it sits beside it. */
 function fixLabel(nextAction: string, command: string | null): string {
   if (!command) return nextAction;
   const tail = `: \`${command}\`.`;
@@ -20,28 +20,46 @@ function fixLabel(nextAction: string, command: string | null): string {
 }
 
 function TriggeredBy({ d }: { d: Deployment }) {
-  const a = useActorName(d.createdBy);
+  const { user } = useSession();
+  const a = actorName(d.createdBy);
   if (d.createdBy.type === "token") {
-    return <>Token <span className="mono">{a.name}</span>, acting for<Actor actor={{ type: "user", userId: a.userId as `usr_${string}` | null }} /></>;
+    // The token's label is its name; the person it acts for is named only when that is you.
+    return <>Token <span className="mono">{a.name}</span>{a.userId === user.id && <>, acting for<span className="actor"><Avatar id={user.id} /><span className="truncate">{user.email}</span></span></>}</>;
   }
   if (d.createdBy.type === "user") return <>Signed in as<Actor actor={d.createdBy} /></>;
-  return <span className="mono">{d.createdBy.type}</span>;
+  return <span className="mono">{a.name}</span>;
 }
 
 export function DeploymentDetail({ projectRef, appRef, deploymentId, tab }: { projectRef: string; appRef: string; deploymentId: string; tab: "deployment" | "logs" }) {
   const scope = useAppScope(projectRef, appRef);
   const dep = useLoad((signal) => api.deploymentsGet({ params: { deployment: deploymentId as `dep_${string}` }, signal }), [deploymentId]);
-  const d = dep.data;
-  const running = !!d && inProgress.has(d.status);
-  const log = useDeploymentLog(d && (running || tab === "logs") ? d.id : null, dep.reload);
-  const [rollback, setRollback] = useState<{ target?: Deployment } | null>(null);
+  const stream = useDeploymentStream(deploymentId, dep.reload);
+  const [dialog, setDialog] = useState<{ kind: "rollback"; target?: Deployment } | { kind: "redeploy" } | null>(null);
   const [problem, setProblem] = useState<Problem>();
 
+  // The deployment as last read, with what the stream has said since.
+  const d: Deployment | undefined = dep.data && {
+    ...dep.data,
+    status: stream.status?.status ?? dep.data.status,
+    finishedAt: stream.status ? stream.status.finishedAt : dep.data.finishedAt,
+    steps: [...dep.data.steps.map((s) => stream.steps[s.name] ?? s), ...Object.values(stream.steps).filter((s) => !dep.data!.steps.some((k) => k.name === s.name))],
+  };
+  const running = !!d && inProgress.has(d.status);
+
+  // Without the stream (a token that may not read logs) an unfinished deployment is re-read instead.
+  useEffect(() => {
+    if (!running || stream.log.state !== "unavailable") return;
+    const t = setInterval(dep.reload, 3000);
+    return () => clearInterval(t);
+  }, [running, stream.log.state, dep.reload]);
+  const log = stream.log;
+  // "so far" durations move on their own, also while the stream is quiet (a health check that waits).
+  const [, tick] = useState(0);
   useEffect(() => {
     if (!running) return;
-    const t = setInterval(dep.reload, POLL_MS);
+    const t = setInterval(() => tick((n) => n + 1), 1000);
     return () => clearInterval(t);
-  }, [running, dep.reload]);
+  }, [running]);
 
   const { project, app } = scope.data ?? {};
   const base = project && app ? deploymentPath(project, app, deploymentId) : "";
@@ -52,10 +70,11 @@ export function DeploymentDetail({ projectRef, appRef, deploymentId, tab }: { pr
   let actions: ReactNode = null;
   if (d && project && app) {
     const logsBtn = tab === "deployment" && <Link className="btn" to={`${base}/logs`}><Icon name="scroll-text" />Logs</Link>;
+    const redeploy = canRedeploy(d) && <button className={`btn${d.status === "failed" || d.status === "cancelled" ? " btn-primary" : ""}`} type="button" onClick={() => setDialog({ kind: "redeploy" })}><Icon name="refresh-cw" />Redeploy</button>;
     if (running) actions = <>{logsBtn}<button className="btn btn-danger" type="button" onClick={cancel}>Cancel</button></>;
-    else if (d.status === "live") actions = <>{logsBtn}<button className="btn" type="button" onClick={() => setRollback({})}><Icon name="rotate-ccw" />Roll Back</button>{d.url && <a className="btn btn-primary" href={d.url} target="_blank" rel="noreferrer">Visit<Icon name="arrow-up-right" className="icon-sm" /></a>}</>;
-    else if (d.status === "superseded") actions = <>{logsBtn}<button className="btn" type="button" onClick={() => setRollback({ target: d })}><Icon name="rotate-ccw" />Roll Back to This</button></>;
-    else actions = logsBtn;
+    else if (d.status === "live") actions = <>{logsBtn}{redeploy}<button className="btn" type="button" onClick={() => setDialog({ kind: "rollback" })}><Icon name="rotate-ccw" />Roll Back</button>{d.url && <a className="btn btn-primary" href={d.url} target="_blank" rel="noreferrer">Visit<Icon name="arrow-up-right" className="icon-sm" /></a>}</>;
+    else if (d.status === "superseded") actions = <>{logsBtn}{redeploy}<button className="btn" type="button" onClick={() => setDialog({ kind: "rollback", target: d })}><Icon name="rotate-ccw" />Roll Back to This</button></>;
+    else actions = <>{logsBtn}{redeploy}</>;
   }
 
   const f = d?.failure;
@@ -67,7 +86,8 @@ export function DeploymentDetail({ projectRef, appRef, deploymentId, tab }: { pr
     <Shell nav="Deployments" project={project} app={app}
       crumbs={[{ label: "Deployments", to: project && app ? `${appPath(project, app)}/deployments` : undefined }, { label: deploymentId, mono: true }]}
       subtabs={project && app ? [{ label: "Deployment", to: base }, { label: "Logs", to: `${base}/logs` }] : undefined}>
-      {rollback && project && app && <RollbackDialog project={project} app={app} target={rollback.target} onClose={() => setRollback(null)} onDone={(nd, note) => afterRollback(project, app, nd, note)} />}
+      {dialog?.kind === "rollback" && project && app && <RollbackDialog project={project} app={app} target={dialog.target} onClose={() => setDialog(null)} />}
+      {dialog?.kind === "redeploy" && project && app && d && <RedeployDialog project={project} app={app} from={d} onClose={() => setDialog(null)} />}
       {(scope.error ?? dep.error ?? problem) && <ProblemNote problem={(scope.error ?? dep.error ?? problem)!} className="mb-4" />}
       {!d || !project || !app ? (dep.loading || scope.loading) && <Skeleton rows={5} /> : tab === "logs" ? (
         <section className="card" aria-label="Build and deploy log"><div className="card-head card-head-sm"><h1 className="card-title">Build and Deploy Log</h1><Status status={d.status} /></div><LogView {...log} label="Build and deploy log" /></section>
@@ -129,7 +149,7 @@ export function DeploymentDetail({ projectRef, appRef, deploymentId, tab }: { pr
             </div>
           )}
 
-          <Steps d={d} log={<LogView {...log} label="Build output" />} />
+          <Steps d={d} log={log} />
         </div>
       )}
     </Shell>

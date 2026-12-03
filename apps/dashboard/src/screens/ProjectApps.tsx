@@ -20,7 +20,7 @@ export function ProjectApps({ projectRef }: { projectRef: string }) {
   const newApp = <button className="btn btn-ghost" type="button" onClick={() => setCreating(true)} disabled={!project}><Icon name="plus" /><span>New App</span></button>;
 
   return (
-    <Shell nav="Projects" project={project} title={project?.name ?? "Project"} action={newApp}>
+    <Shell nav="Apps" project={project} title={project?.name ?? "Project"} action={newApp}>
       {creating && project && <NewAppDialog project={project} onClose={() => setCreating(false)} />}
       {data.error && <ProblemNote problem={data.error} className="mb-4" />}
       {!data.data ? data.loading && <Skeleton rows={3} /> : (

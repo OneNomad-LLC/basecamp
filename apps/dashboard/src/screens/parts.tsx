@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { brand } from "@nomad-deploy/schema/brand";
 import type { App } from "@nomad-deploy/schema/entities/app";
-import type { Deployment } from "@nomad-deploy/schema/entities/deployment";
+import type { Deployment, DeploymentStep } from "@nomad-deploy/schema/entities/deployment";
 import type { Project } from "@nomad-deploy/schema/entities/project";
 import type { DryRunPlan } from "@nomad-deploy/schema/routes/define";
 import type { LogLine } from "@nomad-deploy/schema/routes/logs";
@@ -31,10 +31,11 @@ export function Source({ d }: { d: Deployment }) {
   return <span className="gitref"><Icon name="git-commit-horizontal" className="icon-sm" /><span className="mono truncate">{d.ref.slice(0, 7)}</span></span>;
 }
 
-export function DepRow({ d, project, app, onRollback, onCancel }: {
-  d: Deployment; project: Project; app: App; onRollback?: (d: Deployment) => void; onCancel?: (d: Deployment) => void;
+export function DepRow({ d, project, app, onRollback, onCancel, onRedeploy }: {
+  d: Deployment; project: Project; app: App; onRollback?: (d: Deployment) => void; onCancel?: (d: Deployment) => void; onRedeploy?: (d: Deployment) => void;
 }) {
   const items: MenuItem[] = [{ label: "Copy ID", icon: "copy", onSelect: () => void navigator.clipboard.writeText(d.id).catch(() => {}) }];
+  if (canRedeploy(d) && onRedeploy) items.push({ label: "Redeploy", icon: "refresh-cw", onSelect: () => onRedeploy(d) });
   if (d.status === "superseded" && onRollback) items.push({ label: "Roll back to this", icon: "rotate-ccw", onSelect: () => onRollback(d) });
   if (inProgress.has(d.status) && onCancel) items.push({ label: "Cancel", icon: "x", onSelect: () => onCancel(d), danger: true });
   return (
@@ -54,11 +55,14 @@ export function DepRow({ d, project, app, onRollback, onCancel }: {
   );
 }
 
+/** A finished deployment that has a source of its own (a rollback reuses another's image and has none). The server decides. */
+export const canRedeploy = (d: Deployment) => !inProgress.has(d.status) && !d.rolledBackFrom;
+
 const stepTone = (s: string) => ({ succeeded: "ok", failed: "failed", running: "running", skipped: "skipped" })[s] ?? "waiting";
 const stepIcon = (tone: string) => ({ ok: "check", failed: "x", running: "loader-circle", skipped: "minus" })[tone] ?? "circle-dashed";
 
-/** The four steps. The API's log lines do not say which step wrote them, so the whole log opens under the running step, and a failed step shows the failure's own tail. */
-export function Steps({ d, log }: { d: Deployment; log?: ReactNode }) {
+/** The steps, each opening onto its own log lines (`LogLine.step`). The running step is open, else the failed one. */
+export function Steps({ d, log }: { d: Deployment; log: LogState }) {
   const live = inProgress.has(d.status);
   const [open, setOpen] = useState<string | null>(null);
   const defaultOpen = d.steps.find((s) => s.status === "running")?.name ?? d.steps.find((s) => s.status === "failed")?.name ?? null;
@@ -68,7 +72,11 @@ export function Steps({ d, log }: { d: Deployment; log?: ReactNode }) {
       {d.steps.map((s) => {
         const tone = stepTone(s.status);
         const time = tone === "waiting" ? "Waiting" : tone === "skipped" ? "Skipped" : `${duration(s.startedAt, s.finishedAt) ?? ""}${s.finishedAt ? "" : " so far"}`;
-        const panel = tone === "running" ? log : tone === "failed" && d.failure?.step === s.name ? <FailureTail d={d} /> : null;
+        const own = log.lines.filter((l) => l.step === s.name);
+        // A failure from before steps were recorded on lines, or with its log removed, still has the failure's own tail.
+        const panel = own.length || tone === "running"
+          ? <LogView {...log} lines={own} label={`${stepLabel(s.name)} output`} />
+          : tone === "failed" && d.failure?.step === s.name ? <FailureTail d={d} /> : null;
         return (
           <div className="step" data-s={tone} data-open={isOpen(s.name) && panel ? "" : undefined} key={s.name}>
             <button className="step-head" type="button" aria-expanded={!!panel && isOpen(s.name)} disabled={!panel} onClick={() => setOpen(isOpen(s.name) ? "" : s.name)}>
@@ -95,55 +103,83 @@ function FailureTail({ d }: { d: Deployment }) {
   );
 }
 
+export interface LogState {
+  lines: LogLine[];
+  state: "connecting" | "following" | "ended" | "reconnecting" | "unavailable";
+  problem?: Problem;
+}
+
+type StreamEventOf = { event: string; data: unknown };
+
 /**
- * A deployment's log over the SDK's typed stream. The stream sends the whole log, then follows it, then ends with `end`; for a
- * finished deployment it sends everything and ends at once. A dropped connection is resumed from the last line's timestamp,
- * which is inclusive, so the repeated lines are dropped.
+ * Lines (and, for a deployment, its steps and status) from one of the API's log streams, through the SDK's typed stream. The
+ * stream replays what there is, follows, and ends with `end`. A dropped connection is resumed from the last line's timestamp,
+ * which is inclusive, so the repeated lines are dropped. A refusal (no logs, nothing running, no access) is final.
  */
-export function useDeploymentLog(deploymentId: string | null, onEnd: () => void) {
+function useLogStream(key: string | null, open: (since: string | undefined, signal: AbortSignal) => AsyncIterable<StreamEventOf>, onEvent?: (e: StreamEventOf) => void, onEnd?: () => void): LogState {
   const [lines, setLines] = useState<LogLine[]>([]);
-  const [state, setState] = useState<"following" | "ended" | "reconnecting" | "removed">("following");
+  const [state, setState] = useState<LogState["state"]>("connecting");
   const [problem, setProblem] = useState<Problem>();
-  const endRef = useRef(onEnd);
-  endRef.current = onEnd;
+  const fns = useRef({ open, onEvent, onEnd });
+  fns.current = { open, onEvent, onEnd };
   useEffect(() => {
-    if (!deploymentId) return;
+    if (!key) return;
     const ac = new AbortController();
     const all: LogLine[] = [];
     let pending = false;
     const flush = () => { pending = false; setLines(all.slice()); };
+    setLines([]); setState("connecting"); setProblem(undefined);
     (async () => {
       for (let attempt = 0; !ac.signal.aborted; attempt++) {
         const since = all.at(-1)?.timestamp;
         const seen = new Set(all.filter((l) => l.timestamp === since).map((l) => `${l.stream}|${l.line}`));
         try {
-          for await (const e of api.deploymentsLogsStream({ params: { deployment: deploymentId as `dep_${string}` }, query: since ? { since } : {}, signal: ac.signal })) {
+          for await (const e of fns.current.open(since, ac.signal)) {
+            setState("following");
             if (e.event === "log") {
-              if (e.data.timestamp === since && seen.delete(`${e.data.stream}|${e.data.line}`)) continue;
-              all.push(e.data);
+              const l = e.data as LogLine;
+              if (l.timestamp === since && seen.delete(`${l.stream}|${l.line}`)) continue;
+              all.push(l);
               if (!pending) { pending = true; requestAnimationFrame(flush); }
             } else if (e.event === "end") {
-              flush(); setState("ended"); endRef.current(); return;
-            }
+              flush(); setState("ended"); fns.current.onEnd?.(); return;
+            } else fns.current.onEvent?.(e);
           }
           return; // aborted
         } catch (err) {
           if (ac.signal.aborted) return;
-          if (isNomadApiError(err) && (err.code === "log_removed" || err.status === 404 || err.status === 403)) {
-            setState(err.code === "log_removed" ? "removed" : "ended"); setProblem(problemOf(err)); return;
-          }
+          if (isNomadApiError(err) && err.status >= 400 && err.status < 500) { setState("unavailable"); setProblem(problemOf(err)); return; }
           setState("reconnecting");
           await new Promise((r) => setTimeout(r, Math.min(1000 * 2 ** attempt, 10_000)));
-          setState("following");
         }
       }
     })();
     return () => ac.abort();
-  }, [deploymentId]);
+  }, [key]);
   return { lines, state, problem };
 }
 
-export function LogView({ lines, state, problem, label }: ReturnType<typeof useDeploymentLog> & { label: string }) {
+/** A deployment's log, plus its steps and status as the stream reports them (one of each on connect, then each change). */
+export function useDeploymentStream(deploymentId: string, onEnd: () => void) {
+  const [steps, setSteps] = useState<Record<string, DeploymentStep>>({});
+  const [status, setStatus] = useState<{ status: string; finishedAt: string | null } | null>(null);
+  useEffect(() => { setSteps({}); setStatus(null); }, [deploymentId]);
+  const log = useLogStream(deploymentId,
+    (since, signal) => api.deploymentsLogsStream({ params: { deployment: deploymentId as `dep_${string}` }, query: since ? { since } : {}, signal }),
+    (e) => {
+      if (e.event === "step") { const s = e.data as DeploymentStep; setSteps((cur) => ({ ...cur, [s.name]: s })); }
+      else if (e.event === "status") setStatus(e.data as { status: string; finishedAt: string | null });
+    },
+    onEnd);
+  return { log, steps, status };
+}
+
+/** The running app's own output (appsLogsStream): the last lines, then what it prints. */
+export function useRuntimeLog(project: string, app: string, attempt: number) {
+  return useLogStream(`${project}/${app}/${attempt}`, (since, signal) => api.appsLogsStream({ params: { project, app }, query: since ? { since } : {}, signal }));
+}
+
+export function LogView({ lines, state, problem, label }: LogState & { label: string }) {
   const [find, setFind] = useState("");
   const pre = useRef<HTMLPreElement>(null);
   const stick = useRef(true);
@@ -151,7 +187,7 @@ export function LogView({ lines, state, problem, label }: ReturnType<typeof useD
   useEffect(() => { if (stick.current && pre.current) pre.current.scrollTop = pre.current.scrollHeight; }, [shown]);
   const onScroll = () => { const el = pre.current; if (el) stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24; };
   const copy = () => void navigator.clipboard.writeText(shown.map((l) => l.line).join("\n")).catch(() => {});
-  const status = state === "following" ? "following" : state === "reconnecting" ? "connection lost, reconnecting" : null;
+  const status = state === "following" ? "following" : state === "reconnecting" ? "connection lost, reconnecting" : state === "connecting" ? "connecting" : null;
   return (
     <>
       <div className="log-bar">
@@ -164,7 +200,7 @@ export function LogView({ lines, state, problem, label }: ReturnType<typeof useD
       </div>
       {problem && <div className="log-bar">{problem.message}</div>}
       <pre className="log log-scroll" ref={pre} onScroll={onScroll} tabIndex={0} aria-label={label}>
-        {shown.length === 0 ? <span className="t">{state === "following" ? "Waiting for output…" : "No output."}</span> : shown.map((l, i) => (
+        {shown.length === 0 ? <span className="t">{state === "following" || state === "connecting" ? "Waiting for output…" : "No output."}</span> : shown.map((l, i) => (
           <span key={i} className={l.stream === "stderr" ? "err" : l.stream === "system" ? "sys" : undefined}><span className="t">{clock(l.timestamp)}  </span>{l.line}{"\n"}</span>
         ))}
       </pre>
@@ -173,38 +209,42 @@ export function LogView({ lines, state, problem, label }: ReturnType<typeof useD
 }
 
 /**
- * Rollback, with the API's dry run as the confirmation: what it would do and any warnings, then the real call. The real call
- * waits for the old version to pass its health check (normally under a second, at most 90 seconds).
+ * A change confirmed by the API's own dry run: its summary, what it would do and its warnings, then the real call. A refusal
+ * at the dry run (a rollback with no usable target, a redeploy whose source is gone) shows as the API words it. With
+ * `confirmName` the person types that name first, for changes that cannot be undone.
  */
-export function RollbackDialog({ project, app, target, onClose, onDone }: {
-  project: Project; app: App; target?: Deployment; onClose: () => void; onDone: (d: Deployment, note: string | null) => void;
+export function PlanDialog({ title, lede, plan, run, submitLabel, busyLabel, danger = false, confirmName, onClose }: {
+  title: string; lede: ReactNode; plan: (signal: AbortSignal) => Promise<DryRunPlan>; run: () => Promise<void>;
+  submitLabel: string; busyLabel: string; danger?: boolean; confirmName?: string; onClose: () => void;
 }) {
-  const params = { project: project.id, app: app.id };
-  const body = target ? { deploymentId: target.id } : {};
-  const plan = useLoad<DryRunPlan>((signal) => api.appsRollback({ params, body, dryRun: true, signal }), [project.id, app.id, target?.id]);
+  const loaded = useLoad(plan, []);
   const [busy, setBusy] = useState(false);
+  const [typed, setTyped] = useState("");
   const [problem, setProblem] = useState<Problem>();
   const go = async () => {
     setBusy(true);
     setProblem(undefined);
-    try {
-      const d = await api.appsRollback({ params, body, timeoutMs: 120_000 });
-      onDone(d, d.note);
-    } catch (e) { setProblem(problemOf(e)); setBusy(false); }
+    try { await run(); } catch (e) { setProblem(problemOf(e)); setBusy(false); }
   };
-  const blocked = plan.error ?? problem;
+  const blocked = loaded.error ?? problem;
+  const ready = !!loaded.data && !busy && (!confirmName || typed === confirmName);
   return (
-    <Dialog title="Roll Back" lede={target ? <>Make <span className="mono">{target.id}</span> live again, without rebuilding.</> : "Make the version that was live before this one live again, without rebuilding."}
-      onClose={onClose} onSubmit={go} wide
-      foot={<><button className="btn" type="button" onClick={onClose}>Cancel</button><button className="btn btn-primary" type="submit" disabled={busy || !plan.data}>{busy ? "Rolling back…" : "Roll Back"}</button></>}>
-      {plan.loading && !plan.data && !plan.error && <div className="fg-2">Checking what a rollback would do…</div>}
-      {plan.data && (
+    <Dialog title={title} lede={lede} onClose={onClose} onSubmit={() => { if (ready) void go(); }} wide
+      foot={<><button className="btn" type="button" onClick={onClose}>Cancel</button><button className={`btn ${danger ? "btn-danger-solid" : "btn-primary"}`} type="submit" disabled={!ready}>{busy ? busyLabel : submitLabel}</button></>}>
+      {loaded.loading && !loaded.data && !loaded.error && <div className="fg-2">Checking what this would do…</div>}
+      {loaded.data && (
         <div className="plan">
-          <div className="medium">{plan.data.summary}</div>
-          {plan.data.wouldDo.length > 0 && (
-            <ol className="plan-steps">{plan.data.wouldDo.map((w, i) => <li key={i}><span className="plan-n num">{i + 1}</span><span>{w.action.charAt(0).toUpperCase() + w.action.slice(1)} <span className="mono">{w.target}</span></span></li>)}</ol>
+          <div className="medium">{loaded.data.summary}</div>
+          {loaded.data.wouldDo.length > 0 && (
+            <ol className="plan-steps">{loaded.data.wouldDo.map((w, i) => <li key={i}><span className="plan-n num">{i + 1}</span><span>{w.action.charAt(0).toUpperCase() + w.action.slice(1)} <span className="mono">{w.target}</span></span></li>)}</ol>
           )}
-          {plan.data.warnings.map((w, i) => <div className="well-note well-note-solo" key={i}><Icon name="triangle-alert" className="icon-sm" />{w}</div>)}
+          {loaded.data.warnings.map((w, i) => <div className="well-note well-note-solo" key={i}><Icon name="triangle-alert" className="icon-sm" />{w}</div>)}
+        </div>
+      )}
+      {confirmName && loaded.data && (
+        <div className="field">
+          <label className="label" htmlFor="confirm-name">Type <span className="mono">{confirmName}</span> to confirm</label>
+          <input className="input mono" id="confirm-name" autoComplete="off" value={typed} onChange={(e) => setTyped(e.target.value)} />
         </div>
       )}
       {blocked && <ProblemNote problem={blocked} />}
@@ -212,8 +252,33 @@ export function RollbackDialog({ project, app, target, onClose, onDone }: {
   );
 }
 
-/** The new live deployment after a rollback, with the API's note when the app's saved settings differ from that version's. */
-export function afterRollback(project: Project, app: App, d: Deployment, note: string | null) {
-  toast(note ? `Rolled back to ${d.rolledBackFrom ?? d.id}. ${note}` : `Rolled back. ${d.rolledBackFrom ?? d.id} is live again.`);
-  navigate(deploymentPath(project, app, d.id));
+/** Rollback: the real call waits for the old version to pass its health check (normally under a second, at most 90 seconds). */
+export function RollbackDialog({ project, app, target, onClose }: { project: Project; app: App; target?: Deployment; onClose: () => void }) {
+  const params = { project: project.id, app: app.id };
+  const body = target ? { deploymentId: target.id } : {};
+  return (
+    <PlanDialog title="Roll Back" submitLabel="Roll Back" busyLabel="Rolling back…" onClose={onClose}
+      lede={target ? <>Make <span className="mono">{target.id}</span> live again, without rebuilding.</> : "Make the version that was live before this one live again, without rebuilding."}
+      plan={(signal) => api.appsRollback({ params, body, dryRun: true, signal })}
+      run={async () => {
+        const d = await api.appsRollback({ params, body, timeoutMs: 120_000 });
+        toast(d.note ? `Rolled back to ${d.rolledBackFrom ?? d.id}. ${d.note}` : `Rolled back. ${d.rolledBackFrom ?? d.id} is live again.`);
+        navigate(deploymentPath(project, app, d.id));
+      }} />
+  );
+}
+
+/** Redeploy: the kept source of an earlier deployment, built again with the app's settings as they are now. */
+export function RedeployDialog({ project, app, from, onClose }: { project: Project; app: App; from: Deployment; onClose: () => void }) {
+  const params = { project: project.id, app: app.id };
+  const body = { fromDeploymentId: from.id };
+  return (
+    <PlanDialog title="Redeploy" submitLabel="Redeploy" busyLabel="Starting…" onClose={onClose}
+      lede={<>Build the source of <span className="mono">{from.id}</span> again with the app's current settings. Traffic stays on the live version until the new one passes its health check.</>}
+      plan={(signal) => api.deploymentsCreate({ params, body, dryRun: true, signal })}
+      run={async () => {
+        const d = await api.deploymentsCreate({ params, body });
+        navigate(deploymentPath(project, app, d.id));
+      }} />
+  );
 }

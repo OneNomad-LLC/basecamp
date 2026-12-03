@@ -103,6 +103,7 @@ export const scopeLabels: Record<string, string> = {
   delete: "Delete apps and data",
   domains: "Change domains",
   "secrets:read": "Read secret values",
+  "tokens:manage": "Manage tokens",
 };
 export const scopeLabel = (scope: string) => scopeLabels[scope] ?? scope;
 

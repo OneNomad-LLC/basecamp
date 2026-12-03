@@ -5,7 +5,7 @@ import { statusLabel } from "../format.ts";
 import { navigate, useLocation } from "../router.tsx";
 import { Shell } from "../shell.tsx";
 import { ProblemNote, Skeleton, toast } from "../ui.tsx";
-import { afterRollback, DepRow, RollbackDialog, useAppScope } from "./parts.tsx";
+import { DepRow, RedeployDialog, RollbackDialog, useAppScope } from "./parts.tsx";
 
 // The app's deployments, newest first, 20 at a time, with the API's status filter (kept in the address so it survives a reload).
 
@@ -18,6 +18,7 @@ export function Deployments({ projectRef, appRef }: { projectRef: string; appRef
   const [problem, setProblem] = useState<Problem>();
   const [busy, setBusy] = useState(false);
   const [rollback, setRollback] = useState<Deployment | null>(null);
+  const [redeploy, setRedeploy] = useState<Deployment | null>(null);
   const [tick, setTick] = useState(0);
 
   const page = async (after: string | null, signal?: AbortSignal) => {
@@ -44,7 +45,8 @@ export function Deployments({ projectRef, appRef }: { projectRef: string; appRef
 
   return (
     <Shell nav="Deployments" project={project} app={app} title="Deployments">
-      {rollback && project && app && <RollbackDialog project={project} app={app} target={rollback} onClose={() => setRollback(null)} onDone={(d, note) => afterRollback(project, app, d, note)} />}
+      {rollback && project && app && <RollbackDialog project={project} app={app} target={rollback} onClose={() => setRollback(null)} />}
+      {redeploy && project && app && <RedeployDialog project={project} app={app} from={redeploy} onClose={() => setRedeploy(null)} />}
       <div className="page-head"><h1 className="h1">Deployments</h1></div>
       <div className="toolbar">
         <div className="select">
@@ -59,11 +61,11 @@ export function Deployments({ projectRef, appRef }: { projectRef: string; appRef
         <div className="empty">{status ? `No ${statusLabel(status).toLowerCase()} deployments.` : "No deployments yet. Deploy the app's folder and it appears here at once."}</div>
       ) : (
         <>
-          <div className="list">{items.map((d) => <DepRow key={d.id} d={d} project={project} app={app} onRollback={setRollback} onCancel={cancel} />)}</div>
+          <div className="list">{items.map((d) => <DepRow key={d.id} d={d} project={project} app={app} onRollback={setRollback} onCancel={cancel} onRedeploy={setRedeploy} />)}</div>
           {cursor && <button className="btn load-more" type="button" onClick={more} disabled={busy}>{busy ? "Loading…" : "Load More"}</button>}
         </>
       )}
-      <p className="foot-note"><span>The ten most recent versions that were live are kept ready for rollback. Older images are removed to save disk space.</span></p>
+      {app && <p className="foot-note"><span>The {app.rollbackVersionsKept} most recent versions that were live are kept ready for rollback. Older images are removed to save disk space.</span></p>}
     </Shell>
   );
 }

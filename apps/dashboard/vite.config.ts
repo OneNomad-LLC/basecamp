@@ -11,7 +11,20 @@ export default defineConfig({
     // @nomad-deploy/schema/ids imports randomBytes for newId, which the dashboard never calls.
     alias: { "node:crypto": fileURLToPath(new URL("./src/node-crypto.ts", import.meta.url)) },
   },
-  build: { outDir: "dist", emptyOutDir: true, assetsInlineLimit: 0 },
+  build: {
+    outDir: "dist", emptyOutDir: true, assetsInlineLimit: 0,
+    // Screens load on demand (main.tsx); React and the API layer (the SDK, the contract's zod schemas) are chunks of their own,
+    // so a change to a screen does not make the browser fetch them again.
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          // Module ids always use forward slashes, on Windows too.
+          if (/\/node_modules\/(react|react-dom|scheduler)\//.test(id)) return "react";
+          if (/\/node_modules\/zod\/|\/packages\/(schema|sdk)\//.test(id)) return "api";
+        },
+      },
+    },
+  },
   server: {
     proxy: { "/v1": { target: api, headers: { origin: new URL(api).origin } } },
   },

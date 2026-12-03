@@ -4,7 +4,6 @@ import type { Problem } from "./api.ts";
 import { hue, statusLabel, statusTone } from "./format.ts";
 import { icons } from "./icons.ts";
 import { Link } from "./router.tsx";
-import { useSession } from "./session.tsx";
 
 export function Icon({ name, className = "" }: { name: string; className?: string }) {
   return <svg className={`icon ${className}`} viewBox="0 0 24 24" aria-hidden="true" dangerouslySetInnerHTML={{ __html: icons[name] ?? "" }} />;
@@ -14,32 +13,25 @@ export function Status({ status }: { status: string }) {
   return <span className="status" data-s={statusTone(status)}><span className="dot" />{statusLabel(status)}</span>;
 }
 
-const shortId = (id: string) => `${id.slice(0, 8)}…`;
-
-/** Who an actor is, in words: a person's email, a token's name, or a short id when the name is not known to us. */
-export function useActorName(actor: ActorValue): { name: string; agent: boolean; userId: string | null } {
-  const { tokenNames, userEmails } = useSession();
-  if (actor.type === "token" && "tokenId" in actor) {
-    const id = actor.tokenId as string | null;
-    return { name: id ? tokenNames.get(id) ?? shortId(id) : "deleted token", agent: true, userId: (actor.userId as string | null) ?? null };
-  }
-  if (actor.type === "user" && "userId" in actor) {
-    const id = actor.userId as string | null;
-    return { name: id ? userEmails.get(id) ?? shortId(id) : "deleted user", agent: false, userId: id };
-  }
-  return { name: actor.type, agent: true, userId: null };
+/** Who an actor is, in words: the API's label (a person's email, a token's name), or what is left once it was deleted. */
+export function actorName(actor: ActorValue): { name: string; agent: boolean; userId: string | null } {
+  const label = "label" in actor && typeof actor.label === "string" ? actor.label : null;
+  const userId = "userId" in actor && typeof actor.userId === "string" ? actor.userId : null;
+  if (actor.type === "token") return { name: label ?? "deleted token", agent: true, userId };
+  if (actor.type === "user") return { name: label ?? "deleted user", agent: false, userId };
+  return { name: label ?? actor.type, agent: true, userId }; // a kind of actor this version does not know: shown as its type
 }
 
 /** People are round, agents (tokens) are square. */
 export function ActorMark({ actor }: { actor: ActorValue }) {
-  const a = useActorName(actor);
+  const a = actorName(actor);
   return a.agent
     ? <span className="agent" role="img" aria-label={`Token ${a.name}`}><Icon name="sparkle" className="icon-xs" /></span>
     : <span className="avatar" style={{ "--h": hue(a.userId ?? a.name) } as CSSProperties} role="img" aria-label={a.name} />;
 }
 
 export function Actor({ actor }: { actor: ActorValue }) {
-  const a = useActorName(actor);
+  const a = actorName(actor);
   return <span className="actor"><ActorMark actor={actor} /><span className={a.agent ? "mono truncate" : "truncate"}>{a.name}</span></span>;
 }
 
@@ -92,18 +84,32 @@ export function Skeleton({ rows = 3 }: { rows?: number }) {
   return <div className="list" aria-busy="true" aria-label="Loading">{Array.from({ length: rows }, (_, i) => <div className="list-row skel-row" key={i}><span className="skel" /></div>)}</div>;
 }
 
+const FOCUSABLE = "a[href], button:not([disabled]), input:not([disabled]):not([type=hidden]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex=\"-1\"])";
+
 export function Dialog({ title, lede, children, foot, onClose, onSubmit, wide = false }: {
   title: string; lede?: ReactNode; children: ReactNode; foot: ReactNode; onClose: () => void; onSubmit?: () => void; wide?: boolean;
 }) {
   const ref = useRef<HTMLFormElement>(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  // Once, on open: focus goes in, Tab and Shift+Tab stay inside, Escape closes, and focus goes back where it was.
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null;
-    const first = ref.current?.querySelector<HTMLElement>("input:not([type=hidden]), select, textarea, button");
-    first?.focus();
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    const focusable = () => [...(ref.current?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])];
+    (focusable().find((el) => el.matches("input, select, textarea")) ?? focusable()[0])?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") { closeRef.current(); return; }
+      if (e.key !== "Tab") return;
+      const all = focusable();
+      const first = all[0], last = all.at(-1);
+      if (!first || !last) return;
+      const inside = ref.current?.contains(document.activeElement);
+      if (e.shiftKey && (!inside || document.activeElement === first)) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && (!inside || document.activeElement === last)) { e.preventDefault(); first.focus(); }
+    };
     document.addEventListener("keydown", onKey);
     return () => { document.removeEventListener("keydown", onKey); before?.focus(); };
-  }, [onClose]);
+  }, []);
   const submit = (e: FormEvent) => { e.preventDefault(); onSubmit?.(); };
   return (
     <div className="scrim" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
