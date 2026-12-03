@@ -4,17 +4,20 @@
 # The server runs straight from its TypeScript sources on Node's type stripping, which Node refuses for
 # files under node_modules. So the workspace packages stay pnpm workspace links (real path packages/schema,
 # outside node_modules), exactly as in the repository, and nothing is copied into node_modules.
-FROM node:24.23.0-bookworm-slim
+# Pinned by tag and by digest: the tag says which version, the digest makes the build get exactly these bytes. To move to a
+# newer Node, change both (docker pull the new tag, then docker image inspect it for its digest).
+FROM node:24.23.0-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
 
-RUN npm install --global --no-fund --no-audit pnpm@10.34.6
+RUN npm install --global --no-fund --no-audit pnpm@10.34.6 && npm cache clean --force
 
 WORKDIR /app
 # Manifests first, so the install layer is cached until a dependency changes.
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY packages/schema/package.json packages/schema/package.json
 COPY apps/server/package.json apps/server/package.json
-RUN pnpm install --frozen-lockfile --prod --filter "@nomad-deploy/server..." \
- && pnpm store prune
+# The package store lives outside the image's data and is removed in the same step, so no copy of every package stays in a layer.
+RUN pnpm install --frozen-lockfile --prod --filter "@nomad-deploy/server..." --store-dir /tmp/pnpm-store \
+ && rm -rf /tmp/pnpm-store
 
 COPY packages/schema/src packages/schema/src
 COPY apps/server/src apps/server/src

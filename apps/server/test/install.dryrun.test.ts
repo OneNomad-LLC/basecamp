@@ -398,6 +398,38 @@ describe("install.sh, one run at a time (D4)", () => {
   });
 });
 
+describe("install.sh, values that go into the env file", () => {
+  it("refuses a data directory or an image name that the env file could not hold, with exit 2", () => {
+    const dir = run("ubuntu:24.04", ["--dry-run", "--json", "--image", "example/x:1", "--public-url", "http://203.0.113.7", "--data-dir", "'/srv/my data'"]);
+    expect(dir.code).toBe(2);
+    expect(dir.json).toMatchObject({ ok: false, error: { code: "usage" } });
+    expect(dir.err).toContain("has a space");
+    const image = run("ubuntu:24.04", ["--dry-run", "--json", "--image", "'ex ample:1'", "--public-url", "http://203.0.113.7"]);
+    expect(image.code).toBe(2);
+    expect((image.json.error as { message: string }).message).toContain("image name");
+  });
+});
+
+describe("the server image's build files", () => {
+  const repo = resolve(installDir, "..");
+  const patterns = (file: string) => readFileSync(join(repo, file), "utf8").split("\n").filter((l) => l.trim() && !l.startsWith("#"));
+
+  it("has the same ignore patterns for BuildKit (per-Dockerfile file) and for the classic builder (root file)", () => {
+    expect(patterns(".dockerignore")).toEqual(patterns("apps/server/Dockerfile.dockerignore"));
+  });
+
+  it("pins the base image by digest as well as by tag, and leaves no package store or npm cache in a layer", () => {
+    const dockerfile = readFileSync(join(repo, "apps/server/Dockerfile"), "utf8");
+    expect(dockerfile).toMatch(/^FROM node:[\d.]+-bookworm-slim@sha256:[0-9a-f]{64}$/m);
+    expect(dockerfile).toContain("npm cache clean --force");
+    expect(dockerfile).toContain("rm -rf /tmp/pnpm-store");
+  });
+
+  it("gives Postgres time to shut down", () => {
+    expect(composeConfig().services.postgres!.stop_grace_period).toBe("1m0s");
+  });
+});
+
 describe("install.sh, rules for the real server that a container cannot show", () => {
   const source = readFileSync(join(installDir, "install.sh"), "utf8");
 

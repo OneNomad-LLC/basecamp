@@ -138,7 +138,11 @@ What it does, in order: checks the machine; installs Docker from Docker's offici
 missing; creates the private networks and volumes; writes /opt/nomad/.env (readable by root only) and
 compose.yml; starts Postgres, the server and Caddy; waits for the server's health route; prepares the
 automatic builder image; installs nd-admin into /usr/local/bin; prints the setup link. The only network
-traffic is Docker's apt repository, image pulls, and the builder image. Nothing is reported anywhere.
+traffic is Docker's apt repository, image pulls, and the builder image. Nothing is reported anywhere. (App
+addresses resolve through the public sslip.io DNS service: a lookup of a name, nothing about this server is sent.)
+
+The server expects Docker to itself: when it starts it removes unused image layers on this Docker, which would
+also touch layers other software sharing this Docker keeps. Do not install it on a shared Docker.
 
 Running it again keeps the database password and the encryption key, never recreates a volume, restarts only
 what changed, and prints a new setup link only if setup is not complete.
@@ -228,6 +232,8 @@ on_exit() {
 # Small helpers
 # ----------------------------------------------------------------------------------------------------------
 have() { command -v "$1" >/dev/null 2>&1; }
+# A value that goes into the env file: docker compose reads it back, and a space, a quote, a backslash or a $ would change it.
+plain_value() { case "$1" in *[[:space:]]*|*\"*|*\'*|*\\*|*\$*) return 1 ;; esac; }
 run() { "$@" </dev/null >&2; }   # a child command: stdout to stderr, never reads stdin
 
 env_get() { # key  (from the existing env file)
@@ -502,6 +508,9 @@ resolve_sources() {
   if [ -z "$IMAGE" ]; then
     check_fail no_image $EX_NO_IMAGE "No server image to use: nothing is published yet and no flag was given." \
       "Pass --image <reference> to use a published image, or --build-from <path to a checkout> to build it here."
+  elif ! plain_value "$IMAGE"; then
+    check_fail usage $EX_USAGE "The image name \"$IMAGE\" has a space, a quote, a backslash or a dollar sign, which the env file cannot hold." \
+      "Give the image as one plain reference, for example --image ghcr.io/example/nomad-server:0.1.0."
   else ok "server image: ${IMAGE} (${IMAGE_MODE})"; fi
 }
 
@@ -565,6 +574,8 @@ resolve_data_dir() {
     *) fail_now usage $EX_USAGE "--data-dir must be an absolute path, but it is \"$DATA_DIR\"." "Example: --data-dir /srv/nomad" ;;
   esac
   DATA_DIR="${DATA_DIR%/}"
+  plain_value "$DATA_DIR" || fail_now usage $EX_USAGE "--data-dir \"$DATA_DIR\" has a space, a quote, a backslash or a dollar sign, which the env file cannot hold." \
+    "Use a plain path, for example --data-dir /srv/nomad."
   if [ -n "$existing" ] && [ "$existing" != "$DATA_DIR" ]; then
     fail_now usage $EX_USAGE "This server is already installed with data in $existing, not $DATA_DIR." \
       "Run it without --data-dir. To move the data, stop the containers, move the directory, edit ND_DATA_DIR in $ENV_FILE, and run this again."

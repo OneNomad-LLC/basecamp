@@ -32,6 +32,8 @@ services:
     container_name: ${ND_NAME:?}-postgres
     restart: unless-stopped
     logging: *logging
+    # Docker's default is 10 seconds, then it kills the database. A reboot or an update should let it finish its shutdown checkpoint.
+    stop_grace_period: 60s
     # Small on purpose: the whole platform has to idle well inside 2 GB.
     command: ["postgres", "-c", "shared_buffers=64MB", "-c", "max_connections=50"]
     environment:

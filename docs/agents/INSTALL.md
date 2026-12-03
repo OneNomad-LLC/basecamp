@@ -394,7 +394,7 @@ Always pass `--public-url`. The installer can guess the address from the server'
 What is supported today:
 
 - `http://` followed by the server's public IPv4 address. No port. No domain name. Example: `http://203.0.113.9`. This works, end to end. The installer's guess takes this form too.
-- Apps get addresses like `http://sample-app-sample.203-0-113-9.sslip.io`, which a public service (sslip.io) resolves to the server's IP address. The machine that fetches an app needs to resolve `*.sslip.io`.
+- Apps get addresses like `http://sample-app-sample.203-0-113-9.sslip.io`, which a public service (sslip.io) resolves to the server's IP address. (Looking up such a name is a DNS question to that public service: it learns the name, and nothing about the server is reported to it.) The machine that fetches an app needs to resolve `*.sslip.io`.
 
 What does not work yet, and what happens:
 
@@ -402,6 +402,21 @@ What does not work yet, and what happens:
 - `https://`. Nothing answers on port 443 yet, and the session cookie would be marked secure. Phase 2 adds HTTPS.
 
 If the dry run's `publicUrl` has a private address (`10.x.x.x`, `172.16.x.x` to `172.31.x.x`, `192.168.x.x`, `100.64.x.x` to `100.127.x.x`, `127.x.x.x`, `169.254.x.x`), the installer printed `warning: the address found, ... is a private one` on stderr. Do not install with it. Get the real public address from the person and pass it.
+
+Finding the public address from the server. Ask the person first; these only let you check what they said. On a DigitalOcean droplet the provider's metadata service (an address only the server can reach) tells it, and any server can ask a public service what address its requests come from:
+
+```sh
+# on the server
+curl -fsS --max-time 10 http://169.254.169.254/metadata/v1/interfaces/public/0/ipv4/address
+curl -4 -fsS --max-time 10 https://api.ipify.org
+```
+
+```text
+203.0.113.9
+203.0.113.9
+```
+
+UNVERIFIED: neither was run on a real server. The first works on DigitalOcean only and prints nothing useful elsewhere. The second sends the server's own address back to a third party's web service (api.ipify.org): it is a way to check, not part of the install, and the installer never does it. Use an address only when the person confirms it.
 
 The address can be changed later by running the installer again with a different IPv4 `--public-url`. It recreates the server container, and the setup link, if setup is not complete, changes with it. Do not change it after the person has set up unless the address was wrong.
 
@@ -913,7 +928,7 @@ Run the command, read the exit code, find the row. Where a row says "stop", chan
 | 13 | `too_little_memory`, `memory_unknown` | under 2 GB | stop: tell the person, as in section 1.5 |
 | 14 | `too_little_disk`, `disk_unknown` | not enough free space | stop: tell the person which path and how many MB |
 | 15 | `ports_in_use` | something else listens on 80 or 443 | find it: `sudo ss -ltnp 'sport = :80'`. If it is another web server (nginx, Apache), stop and ask the person: do not stop it yourself |
-| 16 | `docker_install`, `docker_not_running` | Docker could not be installed or will not start | apt busy: wait (section 1.2) and run again. Network: check `curl -fsS -o /dev/null -w '%{http_code}\n' https://download.docker.com/linux/ubuntu/gpg` prints `200`. Daemon down: `sudo systemctl status docker`. Then run again: it is safe to repeat |
+| 16 | `docker_install`, `docker_not_running` | Docker could not be installed or will not start | apt busy even after the installer's 10-minute wait: see section 1.2, then run again. Network: check `curl -fsS -o /dev/null -w '%{http_code}\n' "https://download.docker.com/linux/$(. /etc/os-release; echo "$ID")/gpg"` prints `200` (the path says `ubuntu` or `debian`, whichever this server is). Daemon down: `sudo systemctl status docker`. Then run again: it is safe to repeat |
 | 17 | `docker_too_old`, `compose_missing` | Docker older than 24, or no compose plugin | `docker version --format '{{.Server.Version}}'`. If Docker came from the distribution (`docker.io`) and `docker ps -a` lists no containers, ask the person, then `sudo apt-get remove -y docker.io` and run the installer again, which installs Docker from Docker's repository. If containers exist, stop. A Docker from snap is refused with its own code (27) |
 | 18 | `no_image` | no server image to use | add `--build-from "$CHECKOUT"` |
 | 19 | `no_address` | cannot work out the server's address | pass `--public-url` (section 3) |
@@ -1078,5 +1093,6 @@ Run for this guide, on Windows with Docker Desktop, in Linux containers:
 - Section 6.1 exactly as written, in a fresh `ubuntu:24.04` container as root, and again as an ordinary user (download and checksum of Node, copy, `pnpm install`, the wrapper, `nd login --token-stdin`, `whoami`, a dry-run deploy from an app folder, and `whoami` from another folder), against a stand-in server that answers only the health and sign-in-check routes.
 - The command line in a Linux container (Node 24.23.0, pnpm 10.34.6): `pnpm install --frozen-lockfile --filter @nomad-deploy/cli...`, `nd login --token-stdin`, `whoami`, `version`, `projects create`, `deploy --create` (dry run and real), a second deploy, a failed deploy, the suggested fix, `rollback` (dry run and real), `deployments list` and `get`, `logs`, `apps list`, `apps get`, `apps set`, `tokens create` (refused), and project creation with a token limited to another project (refused).
 - The sample app, with plain `node`, and through the platform.
+- The installer's waits and locks, in `ubuntu:24.04` containers: Docker's apt packages installed by the installer while another apt process held both of apt's locks (it waited, then installed them; the daemon could not start there, no systemd); the background start and the polling in section 2 (the run survived the shell that started it, a second start was refused with exit 26, the lock was released); a clashing admin range followed by a retry (exit 22, then a good install); the update path with a different server image (database saved, five dumps kept) and the unhealthy server container with its database stopped; the backup command in section 11, with its dump restored into a scratch database.
 
-Not run, marked UNVERIFIED above: a real server with systemd; the apt install of Docker; the apt lock; `ufw`; a cloud firewall; `scp` and `ssh` steps; Node's download on a real droplet's network; an install on a 2 GB server; the `nd login` browser path with elevated scopes; swap; fetching an app from a machine that cannot resolve `sslip.io`; and any install time on a real network. The first real server will be the 8 GB droplet in task 1.44.
+Not run, marked UNVERIFIED above: a real server with systemd (so the Docker daemon starting after its apt install, and the first-boot lock of cloud-init and unattended upgrades); `ufw` and iptables; a snap Docker (only a stand-in program was used); a cloud firewall; `scp` and `ssh` steps; Node's download on a real droplet's network; an install on a 2 GB server; the `nd login` browser path with elevated scopes; swap; fetching an app from a machine that cannot resolve `sslip.io`; and any install time on a real network. The first real server will be the 8 GB droplet in task 1.44.
