@@ -144,6 +144,25 @@ describe("the install guide: placeholders and secrets", () => {
   });
 });
 
+describe("the install guide: running the CLI on a fresh server", () => {
+  const nodeInDockerfile = /^FROM node:([\d.]+)-/m.exec(readFileSync(join(root, "apps/server/Dockerfile"), "utf8"))![1]!;
+
+  it("installs the Node version the server image uses, checked against a SHA-256 for each CPU", () => {
+    expect(guide).toContain(`NODE_VERSION=${nodeInDockerfile}`);
+    const hashes = [...guide.matchAll(/NODE_SHA256=([0-9a-f]+)/g)].map((m) => m[1]!);
+    expect(hashes).toHaveLength(2);
+    for (const h of hashes) expect(h).toMatch(/^[0-9a-f]{64}$/);
+    expect(guide).toContain("sha256sum -c -"); // checked before it is unpacked
+  });
+
+  it("pipes nothing from the network into a shell, and never points the saved login at another folder", () => {
+    for (const line of shLines) {
+      expect(line, line).not.toMatch(/curl[^|]*\|\s*(sudo\s+)?(sh|bash)\b/);
+      expect(line, line).not.toMatch(/ND_CONFIG_DIR/); // the default folder is outside every app folder; see section 6.1
+    }
+  });
+});
+
 describe("the install guide: tokens", () => {
   it("never runs a command that creates a token without capturing the secret", () => {
     const creating = shLines.filter((l) => /token create/.test(l));

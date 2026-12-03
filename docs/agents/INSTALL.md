@@ -64,7 +64,7 @@ These names are stand-ins today and will change with the final name (Q-1). Use t
 Nothing is published. There is no server image to pull and no package on npm. So this file uses the path that works today:
 
 - You put a copy of the repository on the server and the installer builds the server image there (`--build-from`).
-- You run the command line from a copy of the repository too (Node 24 and pnpm).
+- You run the command line from a copy of the repository too. Section 6.1 installs Node 24 and pnpm for it under your home folder, from a pinned download.
 
 The path that will work once publishing is decided is in the section "Published install (not available yet)". It is one `curl | sh` line and one `npm install -g`.
 
@@ -80,7 +80,7 @@ These commands only read. Run all of them. Stop at the first one that fails and 
 # on the server
 id -u
 sudo -n true && echo sudo-ok
-command -v git tar curl sed awk
+command -v git tar curl sed awk sha256sum
 ```
 
 ```text
@@ -91,10 +91,11 @@ sudo-ok
 /usr/bin/curl
 /usr/bin/sed
 /usr/bin/awk
+/usr/bin/sha256sum
 ```
 
 - `id -u` prints `0` when you are root. If it does, leave `sudo` off every command in this file. If it prints anything else, `sudo-ok` must follow. If it does not, stop and tell the person you need root or passwordless sudo.
-- If `git` is missing and you want to clone, run `sudo apt-get install -y git`. If `tar`, `sed`, `awk` or `curl` is missing, install it the same way.
+- If `git` is missing and you want to clone, run `sudo apt-get install -y git`. If `tar`, `sed`, `awk`, `curl` or `sha256sum` (package `coreutils`) is missing, install it the same way.
 - On a fresh server the first lines print before `sudo-ok`: `sudo -n true` asks for nothing when it is allowed. (The output above is shown as it looks on a normal server. UNVERIFIED on a real server: this container had no sudo, so only `id -u` and the `command -v` line were run there.)
 
 ### 1.2 The apt lock
@@ -492,45 +493,70 @@ You need the `nd` command, then a token that is yours.
 
 ### 6.1 The command line
 
-`nd` needs Node 24 or newer and pnpm 10. It runs from the checkout. On the CLI machine (the server, if that is where you work), with the repository at `$CHECKOUT`:
+`nd` needs Node 24 or newer and pnpm 10. A fresh server has neither, and this guide does not assume them. It installs both under your own home folder (no root needed, nothing outside `$HOME`), then runs the command line from a copy of the repository. There is one way to do it, in three steps. Run them on the CLI machine (the server, if that is where you work). The steps use only these downloads, and nothing is piped from the network into a shell:
+
+| What | From | How it is checked |
+|---|---|---|
+| Node 24.23.0, the same version the server image uses | `https://nodejs.org/dist/v24.23.0/`, the official release archive | its SHA-256, written in the block below, must match before anything is unpacked |
+| pnpm 10.34.6 (through `corepack`, which ships with Node 24) and about 150 packages for the command line | `registry.npmjs.org` | the repository's `pnpm-lock.yaml` pins every version and hash, and `--frozen-lockfile` refuses anything else |
+
+Step 1, Node. If `node -v` already prints `v24` or higher, skip to step 2. The SHA-256 values are those of the two Linux archives on nodejs.org for this version (the x86-64 and arm64 ones), the same values as in that release's `SHASUMS256.txt`:
 
 ```sh
 # on the CLI machine
+NODE_VERSION=24.23.0
+case "$(uname -m)" in
+  x86_64) NODE_ARCH=x64; NODE_SHA256=87245483164e626bcc267117435d5642609c53df37a26cc51d9545cc9956b49a ;;
+  aarch64|arm64) NODE_ARCH=arm64; NODE_SHA256=bf65da170e4379961830989f2ae8e56cc537797ff836568da955ea66a267a7fd ;;
+  *) echo "unsupported CPU: $(uname -m)"; exit 1 ;;
+esac
+NODE_DIR="$HOME/.local/opt/node-v$NODE_VERSION-linux-$NODE_ARCH"
+mkdir -p "$HOME/.local/opt" "$HOME/.local/bin"
+NODE_TMP="$(mktemp -d)"
+curl -fsSL --connect-timeout 20 --max-time 600 --retry 3 -o "$NODE_TMP/node.tar.gz" "https://nodejs.org/dist/v$NODE_VERSION/node-v$NODE_VERSION-linux-$NODE_ARCH.tar.gz"
+echo "$NODE_SHA256  $NODE_TMP/node.tar.gz" | sha256sum -c -
+tar -xzf "$NODE_TMP/node.tar.gz" -C "$HOME/.local/opt"
+rm -rf "$NODE_TMP"
+export PATH="$NODE_DIR/bin:$PATH"
 node -v
-cd "$CHECKOUT" && corepack enable && pnpm install --frozen-lockfile --filter @nomad-deploy/cli...
 ```
 
 ```text
+/tmp/tmp.XXXXXXXXXX/node.tar.gz: OK
 v24.23.0
-Done in 2.2s using pnpm v10.34.6
 ```
 
-`node -v` must print `v24` or higher. The pnpm run prints a warning box about ignored build scripts (`esbuild`); that is normal. The first run downloads about 150 packages, so it needs the network.
+If the checksum line does not say `OK`, stop: `sha256sum` exits non-zero, nothing was unpacked, and the download is not what this guide expects. Do not unpack it. On a CPU that is neither x86-64 nor arm64 the block prints `unsupported CPU` and exits (the installer refuses such a server too, exit 12).
 
-If Node 24 is not installed and you do not want to install it, UNVERIFIED: run the command line in a container instead. Docker is on the server after section 2:
-
-```sh
-# on the server
-docker run --rm -v "$CHECKOUT":/work -w /work node:24.23.0-bookworm-slim sh -c 'corepack enable && pnpm install --frozen-lockfile --filter @nomad-deploy/cli...'
-```
-
-and in step 6.3 use this as your `nd`, in place of the wrapper script below. The image name is the one the repository's own tests use. This was run inside a container of that image, with a copy of the repository, and it printed the `Done` line above:
-
-```sh
-# on the server
-nd() { docker run --rm -i --network host -v "$CHECKOUT":/work -v "$PWD":/app -w /app -e ND_SERVER -e ND_TOKEN -e ND_CONFIG_DIR=/app/.nd-config node:24.23.0-bookworm-slim node /work/packages/cli/bin/nd.js "$@"; }
-```
-
-Make `nd` a program, so it survives between your commands:
+Step 2, a copy of the repository for the command line, and its packages. On the server the copy comes from the checkout. On another machine, put the source there the way section 1.4 does, at `$CLI_SRC`:
 
 ```sh
 # on the CLI machine
-mkdir -p "$HOME/.local/bin"
-printf '#!/bin/sh\nexec node "%s/packages/cli/bin/nd.js" "$@"\n' "$CHECKOUT" > "$HOME/.local/bin/nd"
+CLI_SRC="$HOME/nomad-deploy"
+mkdir -p "$CLI_SRC" && cp -a "$CHECKOUT/." "$CLI_SRC/"
+export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+cd "$CLI_SRC" && corepack enable && pnpm install --frozen-lockfile --filter @nomad-deploy/cli...
+```
+
+```text
+Done in 2.2s using pnpm v10.34.6
+```
+
+The pnpm run prints a warning box about ignored build scripts (`esbuild`); that is normal. The first run downloads about 150 packages, so it needs the network; it took 2 to 4 seconds here with a warm cache, expect up to a minute on a new server. A non-root user can do all of this: the copy is yours, so the root-owned checkout is only read.
+
+Step 3, make `nd` a program, so it survives between your commands and runs from any folder (it names Node and the copy by absolute path):
+
+```sh
+# on the CLI machine
+printf '#!/bin/sh\nexec "%s/bin/node" "%s/packages/cli/bin/nd.js" "$@"\n' "$NODE_DIR" "$CLI_SRC" > "$HOME/.local/bin/nd"
 chmod +x "$HOME/.local/bin/nd"
 export PATH="$HOME/.local/bin:$PATH"
 nd version --json
 ```
+
+If a later command says `nd: command not found`, your shell forgot the `PATH`: run `export PATH="$HOME/.local/bin:$PATH"` again.
+
+Where the login is saved: `nd login` writes `$HOME/.config/nd/config.json` (the folder is mode 700, the file mode 600). That is outside the checkout and outside every app folder, and it must stay that way. Do not set `ND_CONFIG_DIR` to a folder inside an app you deploy: `nd deploy` leaves out only a folder named `.nd`, so a login saved in, say, `./.nd-config` would be listed among the files to send (this was checked: `nd deploy --dry-run` listed `.nd-config/config.json`, which holds the token).
 
 ```text
 {
@@ -960,7 +986,7 @@ On a server installed as in this guide the objects are:
 - Images: `nomad-server:local`, `nomad-builder:*`, `moby/buildkit:*`, `postgres:17.6-alpine`, `caddy:2.11.2-alpine`, and `nomad/<app id>:<deployment id>` for each kept app version.
 - Files: `/opt/nomad` (compose file and `.env`, which holds the database password), `/var/lib/nomad` (uploads, logs and the key), `/usr/local/bin/nd-admin`.
 - If the installer installed Docker: the packages `docker-ce`, `docker-ce-cli`, `containerd.io`, `docker-buildx-plugin` and `docker-compose-plugin`, `/etc/apt/sources.list.d/docker.list` and `/etc/apt/keyrings/docker.asc`.
-- The source copy you made at `/usr/local/src/nomad-deploy`, and the `nd` wrapper in `$HOME/.local/bin`.
+- The source copy you made at `/usr/local/src/nomad-deploy`, and, under your home folder, the copy the command line runs from (`$HOME/nomad-deploy`), Node (`$HOME/.local/opt/node-v24.23.0-linux-*`), the `nd` wrapper (`$HOME/.local/bin/nd`), pnpm's download cache, and the saved login (`$HOME/.config/nd`, which holds the token's secret: remove it with `nd logout`, or delete the folder).
 
 Removing the volumes or the key file is permanent.
 
@@ -990,7 +1016,8 @@ Run for this guide, on Windows with Docker Desktop, in Linux containers:
 - A real install (`--build-from`, `--public-url with an IP address`) against Docker Desktop's daemon, from an `ubuntu:24.04` container; then a second install with a different `--public-url`, a third with nothing to change, and a fourth with `--json`.
 - `nd-admin status`, `setup-link` and `token create`, in text and `--json`, before and after setup, and with a bad flag.
 - The owner's setup was done by a script that stood in for the person (a `POST` to the setup API).
+- Section 6.1 exactly as written, in a fresh `ubuntu:24.04` container as root, and again as an ordinary user (download and checksum of Node, copy, `pnpm install`, the wrapper, `nd login --token-stdin`, `whoami`, a dry-run deploy from an app folder, and `whoami` from another folder), against a stand-in server that answers only the health and sign-in-check routes.
 - The command line in a Linux container (Node 24.23.0, pnpm 10.34.6): `pnpm install --frozen-lockfile --filter @nomad-deploy/cli...`, `nd login --token-stdin`, `whoami`, `version`, `projects create`, `deploy --create` (dry run and real), a second deploy, a failed deploy, the suggested fix, `rollback` (dry run and real), `deployments list` and `get`, `logs`, `apps list`, `apps get`, `apps set`, `tokens create` (refused), and project creation with a token limited to another project (refused).
 - The sample app, with plain `node`, and through the platform.
 
-Not run, marked UNVERIFIED above: a real server with systemd; the apt install of Docker; the apt lock; `ufw`; a cloud firewall; `scp` and `ssh` steps; the Node-in-a-container way to run `nd`; an install on a 2 GB server; the `nd login` browser path with elevated scopes; swap; fetching an app from a machine that cannot resolve `sslip.io`; and any install time on a real network. The first real server will be the 8 GB droplet in task 1.44.
+Not run, marked UNVERIFIED above: a real server with systemd; the apt install of Docker; the apt lock; `ufw`; a cloud firewall; `scp` and `ssh` steps; Node's download on a real droplet's network; an install on a 2 GB server; the `nd login` browser path with elevated scopes; swap; fetching an app from a machine that cannot resolve `sslip.io`; and any install time on a real network. The first real server will be the 8 GB droplet in task 1.44.
