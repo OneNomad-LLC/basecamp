@@ -227,7 +227,7 @@ export const job = pgTable("job", {
   concurrencyGroup: text("concurrency_group"), // jobs in one group share a limit, for example "build"
   attempts: integer("attempts").notNull().default(0),
   maxAttempts: integer("max_attempts").notNull().default(1),
-  runAfter: tstz("run_after").notNull().defaultNow(), // for retry backoff
+  runAfter: tstz("run_after").notNull().defaultNow(), // not before this time: a job enqueued for later (a retry requeues at once)
   claimedBy: text("claimed_by"), // worker id
   claimedAt: tstz("claimed_at"),
   lastError: text("last_error"),

@@ -118,7 +118,7 @@ export default (handle: Registrar) => {
       });
     }
     return db.transaction(async (tx) => {
-      const revoked = await revokeToken(tx, { tokenId: row.id, userId: row.userId, organisationId: row.organisationId });
+      const revoked = await revokeToken(tx, { tokenId: row.id, userId: row.userId, organisationId: row.organisationId, now: ctx.deps.clock() });
       if (!row.revokedAt) {
         await recordAudit(tx, {
           by: principal, action: routeAuditAction.tokensRevoke, target: { type: "token", id: row.id }, organisationId: row.organisationId,

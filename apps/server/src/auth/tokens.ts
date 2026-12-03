@@ -104,10 +104,10 @@ export async function listTokens(db: DbOrTx, input: { organisationId: string; us
 
 /** Revoking again keeps the first revoked-at. Throws not_found when the token is not this user's. */
 export async function revokeToken(
-  db: DbOrTx, input: { tokenId: string; userId: string; organisationId: string },
+  db: DbOrTx, input: { tokenId: string; userId: string; organisationId: string; /** The app clock's now. */ now?: Date },
 ): Promise<Token> {
   const scope = and(eq(token.id, input.tokenId), eq(token.userId, input.userId), eq(token.organisationId, input.organisationId));
-  await db.update(token).set({ revokedAt: sql`coalesce(${token.revokedAt}, now())` }).where(scope);
+  await db.update(token).set({ revokedAt: sql`coalesce(${token.revokedAt}, ${input.now ?? new Date()})` }).where(scope);
   const [row] = await db.select().from(token).where(scope);
   if (!row) throw new ApiException(apiError("not_found"));
   return toTokenEntity(row);

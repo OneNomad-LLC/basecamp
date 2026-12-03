@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -71,6 +71,13 @@ describe("loadOrCreateKey", () => {
     expect(first).toHaveLength(32);
     expect(loadOrCreateKey(path).equals(first)).toBe(true);
     if (process.platform !== "win32") expect(statSync(path).mode & 0o777).toBe(0o600);
+  });
+
+  it("leaves only the key file behind: it is written aside and moved into place, never created empty", () => {
+    const path = join(dir, "secret.key");
+    loadOrCreateKey(path);
+    loadOrCreateKey(path);
+    expect(readdirSync(dir)).toEqual(["secret.key"]);
   });
 
   it("never overwrites an existing key", () => {

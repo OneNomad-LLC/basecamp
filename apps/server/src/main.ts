@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { fileURLToPath } from "node:url";
+import { BUILD_GROUP } from "./build/build.job.ts";
 import { pruneAuthRows } from "./auth/prune.ts";
 import { closeDb, createDb, migrateDb } from "./db/client.ts";
 import { loadOrCreateKey } from "./crypto.ts";
@@ -14,6 +15,11 @@ import type { Deps } from "./http/deps.ts";
 import { readSettings, SettingsError } from "./http/env.ts";
 import { loadJobFiles } from "./http/load.ts";
 import { createServer } from "./http/server.ts";
+
+const SSE_HEARTBEAT_MS = 15_000; // under every proxy's idle timeout, and the interval at which an open stream is re-authorised
+const JOB_POLL_INTERVAL_MS = 1_000;
+const MAX_JOBS_AT_ONCE = 4;
+const MAX_BUILDS_AT_ONCE = 2; // a build is the heavy kind of job: memory and CPU (see docs/measurements.md)
 
 async function main() {
   const s = readSettings(process.env);
@@ -31,7 +37,7 @@ async function main() {
     config: {
       dataDir: s.dataDir, publicBaseUrl: s.publicBaseUrl, caddyAdminUrl: s.caddyAdminUrl, appsNetwork: s.appsNetwork,
       cookie: cookieSettings(s.publicBaseUrl), maxUploadBytes: s.maxUploadBytes, trustProxy: s.trustProxy,
-      sseHeartbeatMs: 15_000,
+      sseHeartbeatMs: SSE_HEARTBEAT_MS,
       version: (JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string }).version,
     },
     healthChecks: {
@@ -56,7 +62,7 @@ async function main() {
 
   const stopWorker = new AbortController();
   const worker = runWorker({
-    db, workerId: `${hostname()}-${process.pid}`, pollIntervalMs: 1000, concurrency: 4, groupLimits: { build: 2 }, signal: stopWorker.signal, log: app.log,
+    db, workerId: `${hostname()}-${process.pid}`, pollIntervalMs: JOB_POLL_INTERVAL_MS, concurrency: MAX_JOBS_AT_ONCE, groupLimits: { [BUILD_GROUP]: MAX_BUILDS_AT_ONCE }, signal: stopWorker.signal, log: app.log,
     housekeeping: async () => { await pruneAuthRows(db, deps.clock()); },
   });
 
