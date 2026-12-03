@@ -160,7 +160,7 @@ A throwaway driver (not committed) installed the stack with the installer, waite
 
 The first real install: task 1.44, 2026-12-03, on a DigitalOcean droplet (`nomad-deploy-1`, NYC3, Basic 4 vCPU / 8 GB / 160 GB, Ubuntu 24.04.5, kernel 6.8.0-149), commit 85ff286, following `docs/agents/INSTALL.md`. **An 8 GB droplet says nothing about a 2 GB server by itself**: what transfers is the memory of each container and of the host.
 
-Status: the install and the idle figures are measured. Everything after the owner's setup (deploys, a build, a rollback, dropped connections, a reboot) is still to do: it waits for the owner to open the setup link.
+Status: install, idle memory, the move to a domain with HTTPS, owner setup in a real browser, and the core loop (deploy, a broken deploy, rollback) are done on the real server. Still to do: dropped connections measured from outside, a Next.js build's memory, a reboot.
 
 ### The install
 
@@ -205,6 +205,22 @@ What this says about a 2 GB server, so far: the idle platform is smaller on a re
 
 Also noticed: every `nd-admin` call starts a Node process of about 290 MiB for a moment. Polling `nd-admin status` every ten seconds, as the guide tells an agent to do while it waits for the owner, is cheap on 8 GB and noticeable on 2 GB.
 
+### The move to a domain with HTTPS (task 1.49)
+
+The same server, re-run with `--public-url https://basecamp.onenomad.dev --server-ip 104.131.175.55` after two DNS-only A records were added (`basecamp` and `*.basecamp`): dry run exit 0 with the DNS check passed; the real run took **22 seconds**, saved the database before replacing the server, and got a Let's Encrypt certificate for the dashboard's name within the run (issuer Let's Encrypt YE2, valid to 2027-03-03). `http://` answers 308 to `https://`. The owner then opened the setup link in a browser and created the owner account over HTTPS: the first time the setup page ran in a real browser.
+
+### The core loop on the real server, driven by the agent's token through the CLI
+
+| Step | Result |
+|---|---|
+| Agent token from `nd-admin token create`, `nd login --token-stdin` | signed in as the owner with the three default scopes |
+| `nd projects create sample`, then `nd deploy . --project sample --app sample-app --create` (first deploy: automatic build, first certificate for the app's name) | live in **128 seconds** at `https://sample-app-sample-b9f7a281.basecamp.onenomad.dev`, answering `hello from sample-app v1` |
+| Second version, `nd deploy --prod` | live in **25 seconds**, answering v2 |
+| A broken version (listens on a fixed port 4000 instead of `PORT`) | `nd deploy` exited 7 after 83 seconds with `failure.kind` `wrong_port`, the command `nd apps set sample-app --port 4000 && nd deploy --prod`, and `servingDeploymentId` naming v2; the address kept answering v2 throughout |
+| `nd rollback sample-app` | **2.4 seconds** from the command to the answer; the address answers v1; the deployment list shows "rollback to" v1's deployment |
+
+Memory after use (two app containers, one retiring): server 108.6 MiB (median), Postgres 29.3, Caddy 16.2, platform 154.3 MiB; each tiny app about 27 MiB. The whole machine: 864 MiB in use.
+
 ### Still to measure on the droplet
 
-After the owner's setup: the first deploy's time; memory after use and during an automatic build (and a Next.js build under default limits); the proxy's closed connections during a switch, measured from another machine; rollback time; behaviour across `docker restart nomad-caddy` and a full reboot; the setup and approval pages in a real browser; platform container log sizes after some hours.
+Memory during an automatic build (and a Next.js build under default limits); the proxy's closed connections during a switch, measured from another machine; behaviour across `docker restart nomad-caddy` and a full reboot; the CLI approval page in a real browser; platform container log sizes after some hours.
