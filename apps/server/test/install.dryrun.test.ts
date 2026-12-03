@@ -216,8 +216,16 @@ describe("install.sh --public-url", () => {
 describe("install.sh, settings it saves in the env file", () => {
   // A previous install, as the script wrote it: only the env file is needed for a dry run.
   const saved = "ND_NAME=nomad\\nND_IMAGE=example/x:1\\nND_POSTGRES_PASSWORD=pw\\nND_PUBLIC_BASE_URL=http://203.0.113.7\\nND_DATA_DIR=/var/lib/nomad\\nND_HTTP_PORT=8080\\nND_HTTPS_PORT=8443\\nND_ADMIN_NET=10.9.9\\n";
-  const rerun = (env: Record<string, string> = {}) =>
-    run("ubuntu:24.04", [], { env, shell: `mkdir -p /opt/nomad && printf '${saved}' > /opt/nomad/.env && sh /install/install.sh --dry-run --json` });
+  // `started`: the earlier run got as far as the server answering (the installer leaves .started then). Before that, its settings may still be changed.
+  const rerun = (env: Record<string, string> = {}, started = true) =>
+    run("ubuntu:24.04", [], { env, shell: `mkdir -p /opt/nomad && printf '${saved}' > /opt/nomad/.env${started ? " && touch /opt/nomad/.started" : ""} && sh /install/install.sh --dry-run --json` });
+
+  it("lets a retry change the range when the earlier run never started the server (D5)", () => {
+    const r = rerun({ ND_INSTALL_ADMIN_NET: "10.8.8" }, false);
+    expect(r.code).toBe(0);
+    expect((r.json.plan as string[]).join("\n")).toContain("the private admin network 10.8.8.0/29");
+    expect(r.err).toContain("never started the server, so 10.8.8 replaces it");
+  });
 
   it("keeps the saved range, ports and name when nothing is given", () => {
     const r = rerun();

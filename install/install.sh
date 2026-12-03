@@ -228,11 +228,18 @@ env_get() { # key  (from the existing env file)
 # A setting that tests override through ND_INSTALL_* and that is saved in the env file. Nothing given: the saved value
 # wins, then the default, so a re-run does not quietly put the default back. A different value given for an existing
 # install is refused: applying it would recreate containers on another range, port or name while the old ones run.
+# "Installed" means the server has started at least once (the marker is written when it first answers) or its container
+# exists. A run that stopped before that, for example on a range that clashes with another Docker network, saved its
+# settings but never ran anything on them, so a retry may change them: that is the documented way out of exit 22.
+install_started() { [ -f "$INSTALL_DIR/.started" ] || { have docker && docker inspect "$(env_get ND_NAME)-server" </dev/null >/dev/null 2>&1; }; }
 settle() { # label variable given default env-key  (sets SETTLED)
   saved="$(env_get "$5")"
   if [ -n "$3" ] && [ -n "$saved" ] && [ "$3" != "$saved" ]; then
-    fail_now usage $EX_USAGE "This server is already installed with $1 $saved, not $3." \
-      "Run it without setting $2. To change it: stop the containers (docker compose -p $(env_get ND_NAME) --env-file $ENV_FILE down; the data volumes are kept), edit $5 in $ENV_FILE, and run this again."
+    if install_started; then
+      fail_now usage $EX_USAGE "This server is already installed with $1 $saved, not $3." \
+        "Run it without setting $2. To change it: stop the containers (docker compose -p $(env_get ND_NAME) --env-file $ENV_FILE down; the data volumes are kept), edit $5 in $ENV_FILE, and run this again."
+    fi
+    say "note: an earlier run saved $1 $saved but never started the server, so $3 replaces it."
   fi
   SETTLED="${3:-${saved:-$4}}"
 }
@@ -779,6 +786,7 @@ main() {
     "Read the server's log above (docker logs ${SERVER}). A common cause is a bad ND_ setting or an unreachable database. Run this again after fixing it."
   set_control_route || fail_now not_ready $EX_NOT_READY "Caddy did not accept the route to the server." "Check 'docker logs ${CADDY}' and 'docker logs ${SERVER}', then run this again."
   docker exec "$SERVER" test -f /secrets/secret.key </dev/null || fail_now not_ready $EX_NOT_READY "The server started but has not created its encryption key." "Check 'docker logs ${SERVER}'."
+  : > "$INSTALL_DIR/.started" # from here on the saved name, ports and range are the install's (see settle)
   ok "server healthy, address routed, encryption key present"
 
   step "Preparing the automatic builder image (first install only; this downloads BuildKit and Railpack)"

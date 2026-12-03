@@ -40,15 +40,16 @@ const postgres = `${id}-postgres`;
 const caddy = `${id}-caddy`;
 const apps = `${id}-apps`;
 const client = `${id}-client`; // stands in for an app container: on the apps network and nothing else
+const clash = `${id}-clash`; // a network that takes the range the first install attempt asks for
 const tmp = mkdtempSync(join(tmpdir(), "nd-e2e-"));
 
 const docker = (args: string[], input?: string) => spawnSync("docker", args, { encoding: "utf8", input });
 
-function install(extra: string[]) {
+function install(extra: string[], net = adminNet) {
   const r = docker([
     "run", "--rm", "-v", "/var/run/docker.sock:/var/run/docker.sock", "-v", `${root}:/src:ro`, "-v", `${hostDir}:${hostDir}`,
     "-e", `ND_INSTALL_NAME=${id}`, "-e", `ND_INSTALL_DIR=${hostDir}/opt`, "-e", `ND_INSTALL_HTTP_PORT=${httpPort}`,
-    "-e", `ND_INSTALL_HTTPS_PORT=${Number(httpPort) + 1}`, "-e", `ND_INSTALL_ADMIN_NET=${adminNet}`,
+    "-e", `ND_INSTALL_HTTPS_PORT=${Number(httpPort) + 1}`, "-e", `ND_INSTALL_ADMIN_NET=${net}`,
     testImage, "sh", "/src/install/install.sh", "--json", "--build-from", "/src", "--data-dir", `${hostDir}/data`, ...extra,
   ]);
   return { code: r.status, err: r.stderr, json: JSON.parse(r.stdout.trim().split("\n").at(-1) ?? "{}") as Record<string, unknown> };
@@ -196,18 +197,29 @@ slowDescribe("install.sh, a real install", () => {
       if (images.length) docker(["rmi", "--no-prune", "-f", ...images]);
       docker(["volume", "rm", `nomad-buildcache-${appId}`]);
     }
-    for (const n of [apps, `${id}_db`, `${id}_edge`, `${id}_admin`]) docker(["network", "rm", n]);
+    for (const n of [apps, `${id}_db`, `${id}_edge`, `${id}_admin`, clash]) docker(["network", "rm", n]);
     for (const v of [`${id}_pgdata`, `${id}_caddy_data`, `${id}_caddy_config`]) docker(["volume", "rm", v]);
     docker(["run", "--rm", "-v", "/tmp:/t", "alpine", "rm", "-rf", `/t/${id}`]);
     rmSync(tmp, { recursive: true, force: true });
   }, 120_000);
 
   it("installs, answers, hands out a setup link, and a second run changes nothing", () => {
+    // D5: the way out of a clashing admin range (exit 22) is to run again with another range. Occupy a range, install
+    // into it, then retry with the free one: that retry used to be refused as "conflicts with the existing install".
+    const clashNet = `10.199.${Math.floor(Math.random() * 250)}`;
+    expect(docker(["network", "create", "--subnet", `${clashNet}.0/24`, clash]).status).toBe(0);
+    const clashed = install(["--public-url", origin], clashNet);
+    expect(clashed.code, clashed.err.slice(-1500)).toBe(22);
+    expect(clashed.json).toMatchObject({ ok: false, error: { code: "start" } });
+    docker(["network", "rm", clash]);
+
     const first = install(["--public-url", origin]);
-    expect(first.code).toBe(0);
+    expect(first.code, first.err.slice(-1500)).toBe(0);
+    expect(first.err).toContain("never started the server");
     expect(first.json).toMatchObject({ ok: true, publicUrl: origin, setupComplete: false, dataDir: `${hostDir}/data` });
     expect(first.json.setupUrl).toMatch(/^http:\/\/203\.0\.113\.9\/setup#token=/);
-    expect(first.json.changed).toEqual(["postgres", "server", "caddy"]);
+    // Postgres is already there: the attempt that hit the clash started it before it failed on the admin network.
+    expect(first.json.changed).toEqual(["server", "caddy"]);
 
     // The server answers through Caddy, by host name, and Postgres is not published.
     const viaCaddyHealth = docker(["exec", caddy, "wget", "-qO-", `--header=Host: ${publicHost}`, "http://127.0.0.1/v1/health"]);
@@ -229,6 +241,10 @@ slowDescribe("install.sh, a real install", () => {
     expect(second.json).toMatchObject({ ok: true, publicUrl: origin, changed: [] });
     expect(second.json.setupUrl).not.toBe(first.json.setupUrl);
     setupUrl = second.json.setupUrl as string;
+
+    // D4: no lock is left behind, and D5: the install is marked as started.
+    const left = docker(["run", "--rm", "-v", "/tmp:/t", "alpine", "sh", "-c", `test -e /t/${id}/opt.lock && echo lock-left || echo lock-gone; test -e /t/${id}/opt/.started && echo started`]).stdout;
+    expect(left).toBe("lock-gone\nstarted\n");
   }, 900_000);
 
   it("believes forwarded addresses from Caddy only, and an app container reaches the server's API but not Postgres or Caddy's admin API", () => {
