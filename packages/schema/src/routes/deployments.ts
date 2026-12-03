@@ -31,8 +31,8 @@ export const list = defineRoute({
   summary: "List an app's deployments, newest first. Failures carry no log lines for a caller who may not read logs (see deploymentsGet).",
   access: access.authenticated,
   params: appParams,
-  query: z.object({ ...pageQueryShape, status: deploymentStatusSchema.optional() }),
-  response: pageOf(deploymentSchema),
+  query: z.object({ ...pageQueryShape, status: deploymentStatusSchema.optional().describe("Only deployments in this status.") }),
+  response: pageOf(deploymentSchema, "DeploymentPage"),
 });
 
 export const get = defineRoute({

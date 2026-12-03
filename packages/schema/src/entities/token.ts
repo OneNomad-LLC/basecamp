@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { idPrefixes } from "../ids.ts";
 import { openEnum } from "../open-enum.ts";
-import { idSchema, timestamp } from "./common.ts";
+import { idSchema, timestamp, timestampInput } from "./common.ts";
 
 export const defaultTokenScopes = ["deploy", "logs:read", "rollback"] as const;
 export const elevatedTokenScopes = ["delete", "domains", "secrets:read"] as const;
@@ -24,13 +24,13 @@ export const tokenSchema = z.object({
   lastUsedAt: timestamp.nullable(),
   expiresAt: timestamp.nullable(),
   revokedAt: timestamp.nullable(),
-});
+}).meta({ id: "Token" });
 export type Token = z.infer<typeof tokenSchema>;
 
 // A token in a list: with the person it acts for, so the owner's view of everyone's tokens says whose each is.
 export const tokenListItemSchema = tokenSchema.extend({
   owner: z.object({ id: idSchema(idPrefixes.user), email: z.string() }),
-});
+}).meta({ id: "TokenListItem" });
 export type TokenListItem = z.infer<typeof tokenListItemSchema>;
 
 export const createTokenInputSchema = z.object({
@@ -38,9 +38,9 @@ export const createTokenInputSchema = z.object({
   // A request: strict. A client may only ask for a scope this server version lists.
   scopes: z.array(tokenScopeSchema).min(1).default([...defaultTokenScopes]),
   projectIds: tokenSchema.shape.projectIds.default(null),
-  expiresAt: timestamp.nullable().default(null),
-});
+  expiresAt: timestampInput.nullable().default(null),
+}).meta({ id: "CreateTokenInput" });
 export type CreateTokenInput = z.infer<typeof createTokenInputSchema>;
 
-export const tokenCreatedSchema = tokenSchema.extend({ secret: z.string().min(1) });
+export const tokenCreatedSchema = tokenSchema.extend({ secret: z.string().min(1).describe("The token itself, shown once. Send it as `Authorization: Bearer <secret>`.") }).meta({ id: "TokenCreated" });
 export type TokenCreated = z.infer<typeof tokenCreatedSchema>;

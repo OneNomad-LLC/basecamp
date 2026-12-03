@@ -10,5 +10,5 @@ export const userSchema = z.object({
   isOwner: z.boolean(),
   twoFactorEnabled: z.boolean(),
   createdAt: timestamp,
-});
+}).meta({ id: "User" });
 export type User = z.infer<typeof userSchema>;

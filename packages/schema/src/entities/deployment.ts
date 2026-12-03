@@ -31,7 +31,7 @@ export const deploymentStepSchema = z.object({
   status: openEnum(deploymentStepStatuses),
   startedAt: timestamp.nullable(),
   finishedAt: timestamp.nullable(),
-});
+}).meta({ id: "DeploymentStep" });
 export type DeploymentStep = z.infer<typeof deploymentStepSchema>;
 
 // A stable name for why a deployment failed, for programs to branch on. The words in `reason` can change; these do not.
@@ -89,7 +89,7 @@ export const deploymentFailureSchema = z.object({
    * left out. False means `lastLines` is the whole tail: an empty one then means there were no lines.
    */
   logsHidden: z.boolean().default(false),
-});
+}).meta({ id: "DeploymentFailure" });
 export type DeploymentFailure = z.infer<typeof deploymentFailureSchema>;
 
 /** What the server itself writes and stores: every enumerated field is one of the known values (clients must not assume that of what they read). */
@@ -121,7 +121,7 @@ export const deploymentSchema = z.object({
   createdAt: timestamp,
   startedAt: timestamp.nullable(),
   finishedAt: timestamp.nullable(),
-});
+}).meta({ id: "Deployment" });
 export type Deployment = z.infer<typeof deploymentSchema>;
 
 // What a rollback answers: the deployment now live, and a sentence for the one thing that surprises (the same pattern
@@ -129,5 +129,5 @@ export type Deployment = z.infer<typeof deploymentSchema>;
 export const rolledBackDeploymentSchema = deploymentSchema.extend({
   /** Set when the app's saved settings differ from the ones the rolled-back version runs with; null otherwise. */
   note: z.string().nullable(),
-});
+}).meta({ id: "RolledBackDeployment" });
 export type RolledBackDeployment = z.infer<typeof rolledBackDeploymentSchema>;

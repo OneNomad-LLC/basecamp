@@ -47,25 +47,28 @@ export const dryRunActionSchema = z.object({
   action: z.string().describe("What would be done, for example `create app` or `start container`."),
   target: z.string().describe("What it would be done to: a name, id or path."),
   detail: z.record(z.string(), z.json()).meta({ type: "object", additionalProperties: true }).optional(),
-});
+}).meta({ id: "DryRunAction" });
 export const dryRunPlanSchema = z.object({
   dryRun: z.literal(true),
   summary: z.string(),
   wouldDo: z.array(dryRunActionSchema),
   warnings: z.array(z.string()),
-});
+}).meta({ id: "DryRunPlan", description: "What a request with `?dryRun=true` answers with, status 200, instead of doing anything. `dryRun` is always true: no normal answer has it." });
 export type DryRunPlan = z.infer<typeof dryRunPlanSchema>;
 
 // Lists share one paging shape. Pass nextCursor back as `cursor` to get the next page; null means the end.
 export const pageQueryShape = {
-  limit: z.coerce.number().int().min(1).max(100).default(50),
-  cursor: z.string().min(1).optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(50).describe("How many items to return, 1 to 100."),
+  cursor: z.string().min(1).optional().describe("Opaque. Pass the previous page's `nextCursor` to get the next page; leave it out for the first."),
 };
-export const pageOf = <T extends z.ZodType>(item: T) =>
-  z.object({ items: z.array(item), nextCursor: z.string().nullable() });
+/** A page of items, newest first. `name` is the component's name in the OpenAPI document (for example `ProjectPage`). */
+export const pageOf = <T extends z.ZodType>(item: T, name?: string) => {
+  const page = z.object({ items: z.array(item), nextCursor: z.string().nullable().describe("Pass it as `cursor` to get the next page; null means this was the last.") });
+  return name ? page.meta({ id: name }) : page;
+};
 
 /** What a delete answers: the id of what was deleted, typed by its prefix. */
-export const deleted = <P extends IdPrefix>(prefix: P) => z.object({ id: idSchema(prefix), deleted: z.literal(true) });
+export const deleted = <P extends IdPrefix>(prefix: P, name: string) => z.object({ id: idSchema(prefix), deleted: z.literal(true) }).meta({ id: name });
 
 export const methodsThatChangeState = ["POST", "PATCH", "DELETE"] as const;
 

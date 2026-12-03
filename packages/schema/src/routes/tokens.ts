@@ -29,7 +29,7 @@ export const list = defineRoute({
     ...pageQueryShape,
     everyone: queryBoolean("Every token in the organisation, not only yours. Owner only; anyone else gets forbidden.").optional(),
   }),
-  response: pageOf(tokenListItemSchema),
+  response: pageOf(tokenListItemSchema, "TokenListItemPage"),
 });
 
 export const revoke = defineRoute({

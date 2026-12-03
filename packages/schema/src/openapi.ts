@@ -1,6 +1,6 @@
 import { OpenAPIRegistry, OpenApiGeneratorV31 } from "@asteasolutions/zod-to-openapi";
 import { z } from "zod";
-import { brand } from "./brand.ts";
+import { brand, sessionCookieName } from "./brand.ts";
 import { apiErrorSchema, errorStatus, type ErrorCode } from "./errors.ts";
 import { errorDetailSchemas } from "./error-details.ts";
 import { routeList } from "./routes/registry.ts";
@@ -40,7 +40,7 @@ export function generateOpenApi(version = "0.0.0"): ReturnType<OpenApiGeneratorV
     detailRefs[code] = `#/components/schemas/${detailName(code)}`;
   }
   registry.registerComponent("securitySchemes", "bearerToken", { type: "http", scheme: "bearer" });
-  registry.registerComponent("securitySchemes", "sessionCookie", { type: "apiKey", in: "cookie", name: "session" });
+  registry.registerComponent("securitySchemes", "sessionCookie", { type: "apiKey", in: "cookie", name: sessionCookieName });
 
   for (const r of routeList) {
     const security =
@@ -58,7 +58,10 @@ export function generateOpenApi(version = "0.0.0"): ReturnType<OpenApiGeneratorV
           : r.access.kind === "scope"
             ? `Needs a session, or a token with the \`${r.access.scope}\` scope.`
             : "Needs a session or any valid token.";
-    const dryRun = r.stateChanging ? " Add `?dryRun=true` to see what would happen without changing anything." : "";
+    // One query parameter changes the answer's shape, which OpenAPI cannot say. So: a plan is always status 200 and always a DryRunPlan (its `dryRun` is the literal true,
+    // which no normal answer has). Where the normal answer has another status (201, 202) the 200 is the plan alone; where it is also 200 the body is either, listed as
+    // anyOf [the answer, DryRunPlan]. `x-dry-run` marks the operation for generators that want to model it.
+    const dryRun = r.stateChanging ? " Add `?dryRun=true` to see what would happen without changing anything: the answer is then status 200 with a `DryRunPlan` (its `dryRun` is true)." : "";
     const ok = (description: string, schema: z.ZodType) => ({ description, content: { "application/json": { schema } } });
     // A dry run answers 200 with a plan. Where success is also 200, the body is one of the two.
     const success: Responses = r.stream
@@ -85,6 +88,7 @@ export function generateOpenApi(version = "0.0.0"): ReturnType<OpenApiGeneratorV
       "x-required-scope": r.access.kind === "scope" ? r.access.scope : null,
       "x-access": r.access.kind,
       "x-state-changing": r.stateChanging,
+      ...(r.stateChanging && { "x-dry-run": { query: "dryRun", status: 200, schema: "#/components/schemas/DryRunPlan" } }),
       request: {
         params: r.params,
         query: r.query,

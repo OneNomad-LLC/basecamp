@@ -9,7 +9,7 @@ export const appSourceSchema = z.discriminatedUnion("type", [
     repo: z.string().regex(/^[^/\s]+\/[^/\s]+$/, "Use owner/name"),
     branch: z.string().min(1).default("main"),
   }),
-]);
+]).meta({ id: "AppSource" });
 export type AppSource = z.infer<typeof appSourceSchema>;
 
 // Unset commands mean "use what the builder detected".
@@ -33,7 +33,7 @@ export const buildSettingsSchema = z.object({
   startCommand: command.default(null),
   buildMemoryLimitMb: buildMemoryLimitMb.default(null),
   buildTimeoutMinutes: buildTimeoutMinutes.default(null),
-});
+}).meta({ id: "BuildSettings" });
 export type BuildSettings = z.infer<typeof buildSettingsSchema>;
 /** What the database may hold: rows saved before the two build limits existed lack them. */
 export type StoredBuildSettings = Omit<BuildSettings, "buildMemoryLimitMb" | "buildTimeoutMinutes"> &
@@ -48,7 +48,7 @@ export const updateBuildSettingsSchema = z.object({
   startCommand: command.optional(),
   buildMemoryLimitMb: buildMemoryLimitMb.optional(),
   buildTimeoutMinutes: buildTimeoutMinutes.optional(),
-});
+}).meta({ id: "UpdateBuildSettings" });
 
 const port = z.number().int().min(1).max(65535);
 const healthCheckPath = z.string().startsWith("/");
@@ -76,14 +76,14 @@ export const appSchema = z.object({
   // Where the app answers now: a full URL, null when no deployment is live. Fetch it as it is.
   url: z.url().nullable(),
   createdAt: timestamp,
-});
+}).meta({ id: "App" });
 export type App = z.infer<typeof appSchema>;
 
 export const createAppInputSchema = z.object({
   name: appSchema.shape.name,
   source: appSourceSchema.default({ type: "upload" }),
   ...appConfigShape,
-});
+}).meta({ id: "CreateAppInput" });
 export type CreateAppInput = z.infer<typeof createAppInputSchema>;
 
 // No defaults here: an update must not reset fields the caller left out.
@@ -94,7 +94,7 @@ export const updateAppInputSchema = z.object({
   healthCheckPath: healthCheckPath.optional(),
   cpuLimit: cpuLimit.optional(),
   memoryLimitMb: memoryLimitMb.optional(),
-});
+}).meta({ id: "UpdateAppInput" });
 export type UpdateAppInput = z.infer<typeof updateAppInputSchema>;
 
 // What an update answers: the app as it is now, and whether the change reaches the running app. Only a new
@@ -103,5 +103,5 @@ export type UpdateAppInput = z.infer<typeof updateAppInputSchema>;
 export const appUpdatedSchema = appSchema.extend({
   appliesOnNextDeploy: z.boolean(),
   note: z.string().nullable(),
-});
+}).meta({ id: "AppUpdated" });
 export type AppUpdated = z.infer<typeof appUpdatedSchema>;

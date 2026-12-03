@@ -25,7 +25,7 @@ export const list = defineRoute({
   summary: "List the projects you can reach.",
   access: access.authenticated,
   query: z.object(pageQueryShape),
-  response: pageOf(projectSchema),
+  response: pageOf(projectSchema, "ProjectPage"),
 });
 
 export const get = defineRoute({
@@ -57,5 +57,5 @@ export const remove = defineRoute({
   summary: "Delete a project and everything in it.",
   access: access.scope("delete"),
   params: projectParams,
-  response: deleted(idPrefixes.project),
+  response: deleted(idPrefixes.project, "DeletedProject"),
 });

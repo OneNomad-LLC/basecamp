@@ -119,8 +119,8 @@ export const apiErrorSchema = z.object({
   hint: z.string(),
   status: z.number().int(),
   // z.json() is recursive, which OpenAPI generation cannot expand: say "any JSON object" explicitly.
-  detail: z.record(z.string(), z.json()).meta({ type: "object", additionalProperties: true }).optional(),
-});
+  detail: z.record(z.string(), z.json()).meta({ type: "object", additionalProperties: true, description: "Shaped by `code`: see the Detail components and `x-error-details` in the OpenAPI document." }).optional(),
+}).meta({ id: "ApiError" });
 export type ApiError = z.infer<typeof apiErrorSchema>;
 
 type Overrides = { message?: string; hint?: string };

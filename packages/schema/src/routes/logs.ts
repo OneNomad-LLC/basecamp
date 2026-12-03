@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { timestamp } from "../entities/common.ts";
+import { timestamp, timestampInput } from "../entities/common.ts";
 import { openEnum } from "../open-enum.ts";
 import { access, defineRoute } from "./define.ts";
 import { appParams } from "./apps.ts";
@@ -9,17 +9,17 @@ export const logLineSchema = z.object({
   timestamp,
   stream: openEnum(["stdout", "stderr", "system"]),
   line: z.string(),
-});
+}).meta({ id: "LogLine" });
 export type LogLine = z.infer<typeof logLineSchema>;
 
 export const recentLogsQuery = z.object({
   tail: z.coerce.number().int().min(1).max(1000).default(200).describe("How many of the most recent lines."),
-  since: timestamp.optional(),
+  since: timestampInput.optional().describe("Only lines from this moment on (UTC, ISO 8601), inclusive: the line at exactly that moment is sent again, so a client that resumes from its last line's timestamp drops the repeat."),
 });
 // Stream routes take no `tail`: they send recent lines first, then new ones as they arrive.
-export const streamLogsQuery = z.object({ since: timestamp.optional() });
+export const streamLogsQuery = z.object({ since: recentLogsQuery.shape.since });
 
-export const recentLogsSchema = z.object({ lines: z.array(logLineSchema) });
+export const recentLogsSchema = z.object({ lines: z.array(logLineSchema) }).meta({ id: "RecentLogs" });
 
 // A stream route answers `text/event-stream`. Each `event: log` carries a logLineSchema as JSON `data`; the
 // stream ends with one `event: end` and then closes. What `end.reason` means is stated per stream below.

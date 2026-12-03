@@ -28,7 +28,7 @@ export const list = defineRoute({
   access: access.authenticated,
   params: projectParams,
   query: z.object(pageQueryShape),
-  response: pageOf(appSchema),
+  response: pageOf(appSchema, "AppPage"),
 });
 
 export const get = defineRoute({
@@ -59,5 +59,5 @@ export const remove = defineRoute({
   summary: "Delete an app, stopping it and removing its deployments.",
   access: access.scope("delete"),
   params: appParams,
-  response: deleted(idPrefixes.app),
+  response: deleted(idPrefixes.app, "DeletedApp"),
 });

@@ -11,7 +11,7 @@ export const sourceUploadSchema = z.object({
   sizeBytes: z.number().int().nonnegative(),
   fileCount: z.number().int().nonnegative(),
   createdAt: timestamp,
-});
+}).meta({ id: "SourceUpload" });
 export type SourceUpload = z.infer<typeof sourceUploadSchema>;
 
 export const create = defineRoute({

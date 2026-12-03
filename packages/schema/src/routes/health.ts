@@ -12,5 +12,5 @@ export const health = defineRoute({
     status: openEnum(["ok", "degraded"]),
     version: z.string(),
     checks: z.record(z.string(), openEnum(["ok", "fail"])).describe("For example database, docker, proxy."),
-  }),
+  }).meta({ id: "Health" }),
 });
