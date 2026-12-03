@@ -6,13 +6,15 @@
 #   postgres 17.6, caddy 2.11.2, the server image from ND_IMAGE (set by install.sh).
 #
 # Networks (none of these is reachable from outside the host except Caddy's ports 80 and 443):
-#   edge   Caddy <-> server, and the way out to the internet for the server.
 #   db     server <-> Postgres. Internal: no route out, nothing else joins it.
-#   admin  server <-> Caddy's admin API, which can change what the whole server serves and has no login.
-#          Internal, never published. Caddy's admin address is this network's own address only, so the apps
-#          network (which Caddy also joins) cannot reach it.
-#   apps   ${ND_NAME}-apps, created by install.sh. Caddy and, later, the app containers the server starts.
-#          Apps cannot reach the server or its database from here.
+#   admin  Caddy <-> server, at fixed addresses (Caddy .2, server .3). Internal, never published. Two jobs:
+#          Caddy's admin API (it can change what the whole server serves and has no login) listens on .2 only,
+#          so the apps network cannot reach it; and Caddy sends visitors to the server at .3:3000, so every
+#          request that comes through Caddy reaches the server from the one known address .2, which is the only
+#          address the server believes forwarded headers from (ND_TRUST_PROXY).
+#   apps   ${ND_NAME}-apps, created by install.sh. Caddy, the server and the app containers the server starts.
+#          The server must be here: its deploy job health-checks a new container at its address on this network.
+#          Apps cannot reach Postgres (db) or Caddy's admin API (admin); they can reach the server's API port.
 name: ${ND_NAME:-nomad}
 
 services:
@@ -49,7 +51,9 @@ services:
       ND_PUBLIC_BASE_URL: ${ND_PUBLIC_BASE_URL:?}
       ND_HOST: 0.0.0.0
       ND_PORT: "3000"
-      ND_TRUST_PROXY: "true"
+      # Only Caddy's address on the admin network. Never "true" here: app containers can reach this port directly
+      # and would forge the caller's address in rate limits and the audit log.
+      ND_TRUST_PROXY: ${ND_ADMIN_NET:?}.2
       ND_CADDY_ADMIN_URL: http://${ND_ADMIN_NET:?}.2:2019
       ND_APPS_NETWORK: ${ND_NAME:?}-apps
     volumes:
@@ -60,10 +64,15 @@ services:
       # The encryption key, on its own so it is never inside the database volume.
       - ${ND_DATA_DIR:?}/secrets:/secrets
     networks:
-      edge: {}
       db: {}
       admin:
         ipv4_address: ${ND_ADMIN_NET:?}.3
+      # What an app container can now reach that it could not before: this server's API port (3000), by the name
+      # "server" or its address. It is the same API the public address serves, and every route that matters still
+      # needs a session or a token, so reaching it is not a hole. What stays out of reach: Postgres (db network,
+      # no app is on it) and Caddy's admin API (admin network, same). This network is also the server's way out
+      # to the internet (image pulls, builder downloads).
+      apps: {}
 
   caddy:
     image: caddy:2.11.2-alpine
@@ -81,13 +90,11 @@ services:
       - caddy_data:/data
       - caddy_config:/config
     networks:
-      edge: {}
       apps: {}
       admin:
         ipv4_address: ${ND_ADMIN_NET:?}.2
 
 networks:
-  edge: {}
   db:
     internal: true
   admin:
