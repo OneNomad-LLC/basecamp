@@ -28,12 +28,51 @@ export const deploymentStepSchema = z.object({
 });
 export type DeploymentStep = z.infer<typeof deploymentStepSchema>;
 
-// What an agent needs to diagnose a failed deploy (F13).
+// A stable name for why a deployment failed, for programs to branch on. The words in `reason` can change; these do not.
+// The list lives here so the server's diagnosis and every client read the same one.
+export const diagnosisKinds = [
+  "cancelled",
+  "server_restarted",
+  "proxy_unavailable",
+  "image_missing",
+  "out_of_memory",
+  "no_build_method",
+  "lockfile_missing",
+  "lockfile_out_of_step",
+  "install_network",
+  "install_package_missing",
+  "build_script_missing",
+  "start_command_missing",
+  "compile_error",
+  "dockerfile_step_failed",
+  "port_in_use",
+  "missing_env_var",
+  "missing_module",
+  "start_command_not_found",
+  "exited_early",
+  "wrong_port",
+  "localhost_only",
+  "health_path_not_found",
+  "health_status_error",
+  "health_timeout",
+  "health_refused",
+  "unrecognised",
+] as const;
+export const diagnosisKindSchema = z.enum(diagnosisKinds);
+export type DiagnosisKind = z.infer<typeof diagnosisKindSchema>;
+
+// What an agent needs to diagnose a failed deploy (F13). `kind`, `command` and `servingDeploymentId` default when
+// absent, because failures stored before they existed (a server upgraded in place) lack them.
 export const deploymentFailureSchema = z.object({
   step: deploymentStepNameSchema,
+  kind: diagnosisKindSchema.default("unrecognised"),
   reason: z.string(),
   lastLines: z.array(z.string()),
   nextAction: z.string(),
+  /** One command that fixes it, when a single command would; null otherwise. */
+  command: z.string().min(1).nullable().default(null),
+  /** The deployment still serving traffic that this failure left untouched; null if none (or not recorded). */
+  servingDeploymentId: idSchema(idPrefixes.deployment).nullable().default(null),
 });
 export type DeploymentFailure = z.infer<typeof deploymentFailureSchema>;
 
@@ -45,6 +84,8 @@ export const deploymentSchema = z.object({
   ref: z.string().min(1), // commit SHA or upload reference
   image: z.string().nullable(), // set once the build produces one
   status: deploymentStatusSchema,
+  // Where the app answers: a full URL, set while this deployment is live and null otherwise. Fetch it as it is.
+  url: z.url().nullable(),
   steps: z.array(deploymentStepSchema),
   failure: deploymentFailureSchema.nullable(),
   createdBy: actorSchema,

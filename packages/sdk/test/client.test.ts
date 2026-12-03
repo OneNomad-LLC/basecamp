@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { apiError } from "@nomad-deploy/schema/errors";
 import { idPrefixes, newId } from "@nomad-deploy/schema/ids";
 import { routeList } from "@nomad-deploy/schema/routes/registry";
-import { createClient, streamOperationIds } from "../src/client.ts";
+import { createClient } from "../src/client.ts";
 import {
   isNomadApiError, isNomadContractError, isNomadNetworkError, isNomadUnexpectedResponseError, NomadApiError,
 } from "../src/errors.ts";
@@ -30,10 +30,6 @@ describe("the client surface", () => {
     expect(Object.keys(client).sort()).toEqual(routeList.map((r) => r.operationId).sort());
   });
 
-  it("lists exactly the contract's stream routes", () => {
-    const fromContract = routeList.filter((r) => r.stream === "sse").map((r) => r.operationId);
-    expect([...streamOperationIds].sort()).toEqual(fromContract.sort());
-  });
 });
 
 describe("JSON calls", () => {

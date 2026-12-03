@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { appSchema, createAppInputSchema, updateAppInputSchema } from "../entities/app.ts";
+import { appSchema, appUpdatedSchema, createAppInputSchema, updateAppInputSchema } from "../entities/app.ts";
 import { access, defineRoute, deletedSchema, pageOf, pageQueryShape } from "./define.ts";
 import { projectParams } from "./projects.ts";
 
@@ -44,11 +44,11 @@ export const update = defineRoute({
   operationId: "appsUpdate",
   method: "PATCH",
   path: "/v1/projects/{project}/apps/{app}",
-  summary: "Change an app's name or settings. Fields left out are kept.",
+  summary: "Change an app's name or settings. Fields left out are kept. Settings take effect on the next deploy (see appliesOnNextDeploy); the running version is not touched.",
   access: access.scope("deploy"),
   params: appParams,
   body: updateAppInputSchema,
-  response: appSchema,
+  response: appUpdatedSchema,
 });
 
 export const remove = defineRoute({

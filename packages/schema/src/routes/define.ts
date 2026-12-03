@@ -57,6 +57,15 @@ export const deletedSchema = z.object({ id: z.string(), deleted: z.literal(true)
 
 export const methodsThatChangeState = ["POST", "PATCH", "DELETE"] as const;
 
+/**
+ * A stream route's events. Each key is an SSE `event:` name and each value the schema of its JSON `data`.
+ * `end` is always last: the server closes after it and a client stops reading at it. Every stream route also
+ * has `log`. A stream route has no `response`.
+ */
+export type StreamSpec = { events: { log: z.ZodType; end: z.ZodType } & Record<string, z.ZodType> };
+/** An upload route's one file: the multipart field the file travels in. Its other fields are not part of the contract. */
+export type UploadSpec = { field: string };
+
 export type Route<
   Id extends string = string,
   M extends HttpMethod = HttpMethod,
@@ -64,6 +73,8 @@ export type Route<
   Query extends z.ZodObject = z.ZodObject,
   Body extends z.ZodType | undefined = z.ZodType | undefined,
   Res extends z.ZodType = z.ZodType,
+  Stream extends StreamSpec | null = StreamSpec | null,
+  Upload extends UploadSpec | null = UploadSpec | null,
 > = {
   /** Stable. The SDK method name and the CLI/MCP command are derived from it. */
   operationId: Id;
@@ -78,12 +89,14 @@ export type Route<
   /** Includes `dryRun` when the route changes state. */
   query: Query;
   body: Body;
-  bodyEncoding: "json" | "multipart";
+  /** An upload route has no `body`: it takes one file in this multipart field. */
+  upload: Upload;
+  bodyEncoding: Upload extends null ? "json" : "multipart";
   /** Success status and body. */
   successStatus: 200 | 201 | 202;
   response: Res;
-  /** For a stream route, `response` is the shape of one event's data. */
-  stream: "sse" | null;
+  /** Set for a server-sent-events route, which answers `text/event-stream` with these events. */
+  stream: Stream;
   /** Answer to ?dryRun=true; null on routes that change nothing. */
   dryRunResponse: M extends "GET" ? null : typeof dryRunPlanSchema;
   /** Error codes this route can return (all with apiErrorSchema bodies). */
@@ -97,6 +110,8 @@ type Spec<
   Query extends z.ZodObject,
   Body extends z.ZodType | undefined,
   Res extends z.ZodType,
+  Stream extends StreamSpec | null,
+  Upload extends UploadSpec | null,
 > = {
   operationId: Id;
   method: M;
@@ -106,10 +121,11 @@ type Spec<
   params?: Params;
   query?: Query;
   body?: Body;
-  bodyEncoding?: "json" | "multipart";
+  upload?: Upload;
   successStatus?: 200 | 201 | 202;
-  response: Res;
-  stream?: "sse";
+  /** Not for stream routes. */
+  response?: Res;
+  stream?: Stream;
   /** Codes beyond the ones every route of this shape gets automatically. */
   errors?: readonly ErrorCode[];
 };
@@ -124,8 +140,10 @@ export function defineRoute<
   Params extends z.ZodObject = EmptyObject,
   Query extends z.ZodObject = EmptyObject,
   Body extends z.ZodType | undefined = undefined,
-  Res extends z.ZodType = z.ZodType,
->(spec: Spec<Id, M, Params, Query, Body, Res>): Route<Id, M, Params, WithDryRun<M, Query>, Body, Res> {
+  Res extends z.ZodType = z.ZodNever,
+  const Stream extends StreamSpec | null = null,
+  const Upload extends UploadSpec | null = null,
+>(spec: Spec<Id, M, Params, Query, Body, Res, Stream, Upload>): Route<Id, M, Params, WithDryRun<M, Query>, Body, Res, Stream, Upload> {
   const stateChanging = spec.method !== "GET";
   const query = (spec.query ?? emptyObject) as z.ZodObject;
   const errors = new Set<ErrorCode>(["internal", ...(spec.errors ?? [])]);
@@ -136,7 +154,7 @@ export function defineRoute<
   }
   if (spec.access.kind === "scope") errors.add("missing_scope");
   if (spec.access.kind === "session") errors.add("forbidden");
-  if (spec.params || spec.body || spec.query) errors.add("validation_failed");
+  if (spec.params || spec.body || spec.query || spec.upload) errors.add("validation_failed");
   if (spec.params && spec.access.kind !== "public") errors.add("not_found");
   if (spec.access.kind === "public" && stateChanging) errors.add("rate_limited");
   const route = {
@@ -149,14 +167,15 @@ export function defineRoute<
     params: spec.params ?? emptyObject,
     query: stateChanging ? query.extend(dryRunQueryShape) : query,
     body: spec.body,
-    bodyEncoding: spec.bodyEncoding ?? "json",
+    upload: spec.upload ?? null,
+    bodyEncoding: spec.upload ? "multipart" : "json",
     successStatus: spec.successStatus ?? 200,
-    response: spec.response,
+    response: spec.response ?? z.never(),
     stream: spec.stream ?? null,
     dryRunResponse: stateChanging ? dryRunPlanSchema : null,
     errors: errorCodes.filter((c) => errors.has(c)),
   };
-  return route as unknown as Route<Id, M, Params, WithDryRun<M, Query>, Body, Res>;
+  return route as unknown as Route<Id, M, Params, WithDryRun<M, Query>, Body, Res, Stream, Upload>;
 }
 
 /** `/v1/projects/{project}` to `/v1/projects/:project`, for registering with fastify. */
@@ -176,3 +195,10 @@ export type RouteParams<R extends { params: z.ZodObject }> = z.input<R["params"]
 export type RouteQuery<R extends { query: z.ZodObject }> = z.input<R["query"]>;
 export type RouteBody<R extends { body: z.ZodType | undefined }> = R["body"] extends z.ZodType ? z.input<R["body"]> : never;
 export type RouteResponse<R extends { response: z.ZodType }> = z.output<R["response"]>;
+
+/** A stream route's events as `{ name: schema }`; `never` for a route that is not a stream. */
+export type StreamEvents<R extends { stream: StreamSpec | null }> = R["stream"] extends StreamSpec ? R["stream"]["events"] : never;
+/** What a stream route sends, as `{ event: "log"; data: LogLine } | { event: "end"; data: ... }`. */
+export type StreamEvent<R extends { stream: StreamSpec | null }> = {
+  [K in keyof StreamEvents<R> & string]: { event: K; data: z.output<StreamEvents<R>[K]> };
+}[keyof StreamEvents<R> & string];

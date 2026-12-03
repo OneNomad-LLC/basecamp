@@ -19,6 +19,7 @@ import { listContainers, removeContainer } from "../docker/containers.ts";
 import { buildImage, ensureImagePulled, removeImage } from "../docker/images.ts";
 import { ensureNetwork, removeNetwork } from "../docker/networks.ts";
 import { readLogs } from "../logs/store.ts";
+import { urlFor } from "../projects/address.ts";
 import { ensureBaseConfig, getRoute } from "../proxy/caddy.ts";
 import { recoverInterruptedWork, routeHostname, runDeploy, type DeployContext } from "./deploy.job.ts";
 import { applyRetention } from "./retention.ts";
@@ -286,6 +287,7 @@ describe("rolling back", () => {
     // A new row that reuses v1's image, ref and configuration; v1's row is untouched.
     expect(body.id).not.toBe(v1);
     expect(body).toMatchObject({ status: "live", ref: before.ref, image: before.image, appId: s.appId, environmentId: s.envId, createdBy: { type: "user", userId: s.userId } });
+    expect(body.url).toBe(urlFor(t.deps.config, host)); // the live address, as every deployment response carries it
     expect(body.steps.map((x) => [x.name, x.status])).toEqual([["build", "skipped"], ["start container", "succeeded"], ["health check", "succeeded"], ["switch traffic", "succeeded"]]);
     expect(body.failure).toBeNull();
     expect(await liveIds(s.envId)).toEqual([body.id]);

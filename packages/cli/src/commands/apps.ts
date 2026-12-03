@@ -15,6 +15,7 @@ const columns = [
   { header: "SLUG", value: (a: App) => a.slug },
   { header: "ID", value: (a: App) => a.id },
   { header: "PORT", value: (a: App) => String(a.port) },
+  { header: "URL", value: (a: App) => a.url ?? "-" },
 ];
 
 interface SettingFlags {
@@ -83,6 +84,7 @@ const describe = (a: App): string =>
     `${a.name}`,
     `  slug:         ${a.slug}`,
     `  id:           ${a.id}`,
+    `  url:          ${a.url ?? "(not live)"}`,
     `  port:         ${a.port}`,
     `  health check: ${a.healthCheckPath}`,
     `  cpu:          ${a.cpuLimit} core${a.cpuLimit === 1 ? "" : "s"}`,
@@ -158,9 +160,10 @@ export default function register(program: Command, ctx: Context): void {
     const { project, app } = await resolveApp(ctx, appRef);
     const res = await ctx.client().appsUpdate({ params: { project, app }, body, dryRun: ctx.dryRun, signal: ctx.signal });
     if ("dryRun" in res) return ctx.out.plan(res);
+    // The API says whether (and why) the change waits for a deploy; the command to run is the CLI's.
     ctx.out.result(
-      { ...res, changed: body, takesEffect: "on the next deploy", next: deployCommand },
-      [`Updated app ${res.slug}. The new settings take effect on the next deploy: \`${deployCommand}\`.`, "", describe(res)].join("\n"),
+      { ...res, changed: body, ...(res.appliesOnNextDeploy && { next: deployCommand }) },
+      [`Updated app ${res.slug}.`, ...(res.note ? [res.note, `Next: \`${deployCommand}\`.`] : []), "", describe(res)].join("\n"),
     );
   });
   ctx.supportsDryRun(set);

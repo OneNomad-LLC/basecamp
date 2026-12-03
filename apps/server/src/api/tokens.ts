@@ -1,10 +1,10 @@
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { ApiException, apiError } from "@nomad-deploy/schema/errors";
-import { elevatedTokenScopes, type Token } from "@nomad-deploy/schema/entities/token";
+import { elevatedTokenScopes, type Token, type TokenListItem } from "@nomad-deploy/schema/entities/token";
 import { routes } from "@nomad-deploy/schema/routes/registry";
 import { recordAudit, routeAuditAction } from "../audit.ts";
 import { createToken, revokeToken } from "../auth/tokens.ts";
-import { project, projectMember, token } from "../db/schema.ts";
+import { project, projectMember, token, user } from "../db/schema.ts";
 import type { Registrar } from "../http/handle.ts";
 import { afterCursor, pageOfRows } from "../projects/lookup.ts";
 
@@ -90,11 +90,20 @@ export default (handle: Registrar) => {
   handle(routes.tokensList, async (ctx) => {
     const { db } = ctx.deps;
     const principal = ctx.principal!;
-    // The contract has no way to ask for another person's tokens, so this is always the caller's own.
-    const rows = await db.select().from(token)
-      .where(and(eq(token.organisationId, principal.organisationId), eq(token.userId, principal.userId), afterCursor(token.createdAt, token.id, ctx.query.cursor)))
+    // Your own tokens, unless the owner asks for everyone's. Other roles asking get forbidden: nothing leaks by saying so.
+    const everyone = ctx.query.everyone === true;
+    if (everyone && !principal.isOwner) {
+      throw new ApiException(apiError("forbidden", { needs: "owner" }, {
+        message: "Only the owner can list every token in the organisation.",
+        hint: "Leave `everyone` out to list your own tokens, or ask the owner.",
+      }));
+    }
+    const rows = await db.select({ token, ownerEmail: user.email }).from(token).innerJoin(user, eq(user.id, token.userId))
+      .where(and(eq(token.organisationId, principal.organisationId), everyone ? undefined : eq(token.userId, principal.userId), afterCursor(token.createdAt, token.id, ctx.query.cursor)))
       .orderBy(desc(token.createdAt), desc(token.id)).limit(ctx.query.limit + 1);
-    return pageOfRows(rows, ctx.query.limit, toToken);
+    // pageOfRows pages on createdAt and id, which sit on the token.
+    return pageOfRows(rows.map((r) => ({ ...r.token, ownerEmail: r.ownerEmail })), ctx.query.limit,
+      (r): TokenListItem => ({ ...toToken(r), owner: { id: r.userId as TokenListItem["owner"]["id"], email: r.ownerEmail } }));
   });
 
   handle(routes.tokensRevoke, async (ctx) => {

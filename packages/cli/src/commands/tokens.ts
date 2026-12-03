@@ -1,4 +1,4 @@
-import { tokenScopes, tokenScopeSchema, type Token, type TokenScope } from "@nomad-deploy/schema/entities/token";
+import { tokenScopes, tokenScopeSchema, type TokenListItem, type TokenScope } from "@nomad-deploy/schema/entities/token";
 import { idPrefixes, isId, type Id } from "@nomad-deploy/schema/ids";
 import type { Command } from "commander";
 import { envNames } from "../config.ts";
@@ -33,13 +33,13 @@ const scopeList = (raw: readonly string[]): TokenScope[] =>
 const collect = (value: string, previous: string[] = []): string[] => [...previous, value];
 
 const columns = [
-  { header: "NAME", value: (t: Token) => t.name },
-  { header: "ID", value: (t: Token) => t.id },
-  { header: "SCOPES", value: (t: Token) => t.scopes.join(",") },
-  { header: "PROJECTS", value: (t: Token) => (t.projectIds ? t.projectIds.join(",") : "all") },
-  { header: "LAST USED", value: (t: Token) => t.lastUsedAt ?? "never" },
-  { header: "EXPIRES", value: (t: Token) => t.expiresAt ?? "never" },
-  { header: "STATE", value: (t: Token) => (t.revokedAt ? "revoked" : t.expiresAt && Date.parse(t.expiresAt) <= Date.now() ? "expired" : "active") },
+  { header: "NAME", value: (t: TokenListItem) => t.name },
+  { header: "ID", value: (t: TokenListItem) => t.id },
+  { header: "SCOPES", value: (t: TokenListItem) => t.scopes.join(",") },
+  { header: "PROJECTS", value: (t: TokenListItem) => (t.projectIds ? t.projectIds.join(",") : "all") },
+  { header: "LAST USED", value: (t: TokenListItem) => t.lastUsedAt ?? "never" },
+  { header: "EXPIRES", value: (t: TokenListItem) => t.expiresAt ?? "never" },
+  { header: "STATE", value: (t: TokenListItem) => (t.revokedAt ? "revoked" : t.expiresAt && Date.parse(t.expiresAt) <= Date.now() ? "expired" : "active") },
 ];
 
 export default function register(program: Command, ctx: Context): void {
@@ -95,12 +95,18 @@ export default function register(program: Command, ctx: Context): void {
     `${sessionOnly}\nThe secret is in the output once (in --json, the \`secret\` field of the one document). Nothing else ever prints it.`,
   );
 
-  const list = addPageFlags(tokens.command("list").description("List your tokens, without their secrets")).action(async (opts: PageFlags) => {
+  const list = addPageFlags(
+    tokens.command("list").description("List your tokens, without their secrets")
+      .option("--everyone", "owner only: every token in the organisation, with whose it is (--all means every page, not every person)"),
+  ).action(async (opts: PageFlags & { everyone?: boolean }) => {
     const client = ctx.client();
-    const page = await loadPages(opts, (query) => client.tokensList({ query, signal: ctx.signal }));
-    showPage(ctx, page, columns, { empty: `You have no tokens. Create one: ${nd} tokens create --name <name>`, command: "tokens list" });
+    const page = await loadPages(opts, (query) => client.tokensList({ query: { ...query, ...(opts.everyone && { everyone: "true" }) }, signal: ctx.signal }));
+    showPage(ctx, page, opts.everyone ? [columns[0]!, { header: "OWNER", value: (t: TokenListItem) => t.owner.email }, ...columns.slice(1)] : columns, {
+      empty: `You have no tokens. Create one: ${nd} tokens create --name <name>`,
+      command: `tokens list${opts.everyone ? " --everyone" : ""}`,
+    });
   });
-  helpAfter(list, [`${nd} tokens list`, `${nd} tokens list --all --json`], [exitCodes.forbidden], sessionOnly);
+  helpAfter(list, [`${nd} tokens list`, `${nd} tokens list --all --json`, `${nd} tokens list --everyone`], [exitCodes.forbidden], sessionOnly);
 
   const revoke = tokens
     .command("revoke")

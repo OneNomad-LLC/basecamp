@@ -7,7 +7,7 @@ import { idPrefixes, newId } from "@nomad-deploy/schema/ids";
 import { dryRunPlanSchema } from "@nomad-deploy/schema/routes/define";
 import { routes } from "@nomad-deploy/schema/routes/registry";
 import { diagnose } from "../src/deploy/diagnose.ts";
-import { auditEvent, deployment, job, projectMember } from "../src/db/schema.ts";
+import { auditEvent, deployment, job, projectMember, token, user as userTable } from "../src/db/schema.ts";
 import { appendLog } from "../src/logs/store.ts";
 import { withTestApp, type Credentials } from "./app.ts";
 import { seedDeployable, seedDeployment, seedUploadRow, type Deployable } from "./deploy-seed.ts";
@@ -194,7 +194,18 @@ describe("get", () => {
     expect(failure.nextAction).toBeTruthy();
     expect(failure).toMatchObject({ kind: "wrong_port", servingDeploymentId: null });
     expect(failure.command).toContain("web");
-    console.log("FAILED DEPLOYMENT RESPONSE", JSON.stringify(res.json(), null, 2));
+  });
+
+  it("still returns a failure stored before kind, command and servingDeploymentId existed, with their defaults", async () => {
+    const { owner, s } = await setup();
+    const row = await seedDeployment(t.db, s, owner.userId, { status: "failed", finishedAt: new Date() });
+    const old: Record<string, unknown> = { ...sameDiagnosis(row.id) };
+    for (const key of ["kind", "command", "servingDeploymentId"]) delete old[key];
+    await t.db.update(deployment).set({ failure: old as never }).where(eq(deployment.id, row.id));
+    const res = await get(owner, row.id);
+    expect(res.statusCode).toBe(200);
+    valid(res.json());
+    expect(res.json().failure).toMatchObject({ step: "health check", kind: "unrecognised", command: null, servingDeploymentId: null });
   });
 
   it("is not found for another organisation, and for a non-member; forbidden shapes follow the role", async () => {
@@ -323,5 +334,61 @@ describe("cancel", () => {
     const limited = await t.tokenFor(owner, { projectIds: [elsewhere.project.id] });
     expect((await cancel(limited, row.id)).statusCode).toBe(403);
     expect((await t.db.select().from(deployment))[0]!.status).toBe("building");
+  });
+});
+
+describe("a creator who no longer exists", () => {
+  it("still returns the deployment, with null ids on createdBy", async () => {
+    const { owner, s } = await setup();
+    const gone = await t.signedIn({ organisationId: owner.organisationId, isOwner: false });
+    const byUser = await seedDeployment(t.db, s, gone.userId, { status: "live", index: 0 });
+    const byToken = await t.tokenFor(gone);
+    const [tok] = await t.db.select().from(token).where(eq(token.userId, gone.userId));
+    const viaToken = await seedDeployment(t.db, s, gone.userId, { status: "superseded", index: 1, actorType: "token", actorTokenId: tok!.id });
+    expect(byToken).toBeTruthy();
+    expect((await get(owner, byUser.id)).json().createdBy).toEqual({ type: "user", userId: gone.userId });
+
+    await t.db.delete(userTable).where(eq(userTable.id, gone.userId));
+    for (const [row, createdBy] of [[byUser, { type: "user", userId: null }], [viaToken, { type: "token", tokenId: null, userId: null }]] as const) {
+      const res = await get(owner, row.id);
+      expect(res.statusCode).toBe(200);
+      valid(res.json());
+      expect(res.json().createdBy).toEqual(createdBy);
+    }
+    expect((await list(owner, s)).statusCode).toBe(200);
+  });
+});
+
+describe("live address", () => {
+  // Server 203.0.113.10, project "proj", app "web", and the test server is served over plain http.
+  const address = "http://web-proj.203-0-113-10.sslip.io";
+
+  it("is set on a live deployment, with the scheme the server is served on, and null on every other state", async () => {
+    const { owner, s } = await setup();
+    const old = await seedDeployment(t.db, s, owner.userId, { status: "superseded", index: 0 });
+    const live = await seedDeployment(t.db, s, owner.userId, { status: "live", index: 1 });
+    const failed = await seedDeployment(t.db, s, owner.userId, { status: "failed", index: 2 });
+    expect((await get(owner, live.id)).json().url).toBe(address);
+    expect((await get(owner, old.id)).json().url).toBeNull();
+    expect((await get(owner, failed.id)).json().url).toBeNull();
+    const page = (await list(owner, s)).json().items as { id: string; url: string | null }[];
+    expect(page.map((d) => [d.id, d.url])).toEqual([[failed.id, null], [live.id, address], [old.id, null]]);
+  });
+
+  it("is on the app while a deployment is live, and null when nothing is", async () => {
+    const { owner, s } = await setup();
+    const params = { project: s.project.slug, app: s.app.slug };
+    expect((await t.call(routes.appsGet, { as: owner, params })).json().url).toBeNull();
+    await seedDeployment(t.db, s, owner.userId, { status: "live" });
+    expect((await t.call(routes.appsGet, { as: owner, params })).json().url).toBe(address);
+    const apps = (await t.call(routes.appsList, { as: owner, params: { project: s.project.slug } })).json().items as { url: string | null }[];
+    expect(apps.map((a) => a.url)).toEqual([address]);
+  });
+
+  it("a dry-run deploy names the same address", async () => {
+    const { owner, s } = await setup();
+    const up = await seedUploadRow(t.db, s);
+    const plan = (await create(owner, s, { uploadId: up.id }, { dryRun: "true" })).json();
+    expect(plan.summary).toContain(`serve it at ${address}.`);
   });
 });

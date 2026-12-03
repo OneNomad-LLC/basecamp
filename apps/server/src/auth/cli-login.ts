@@ -76,6 +76,14 @@ export function createCliLoginStore() {
       return { deviceCode, userCode: formatUserCode(userCode), expiresAt: new Date(entry.expiresAt) };
     },
 
+    /** What a pending request says about itself, or null when no pending request has this code. Changes nothing. */
+    peek(text: string, now: Date): { clientName: string; expiresAt: Date } | null {
+      sweep(now.getTime());
+      const code = normaliseUserCode(text);
+      const e = code ? byUserCode.get(code) : undefined;
+      return e && e.state.kind === "pending" ? { clientName: e.clientName, expiresAt: new Date(e.expiresAt) } : null;
+    },
+
     /** Null when no pending request has this code (unknown, expired, or already decided). */
     decide(
       text: string, now: Date,

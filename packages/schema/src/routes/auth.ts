@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { tokenCreatedSchema, tokenScopeSchema, defaultTokenScopes } from "../entities/token.ts";
 import { userSchema } from "../entities/user.ts";
+import { timestamp } from "../entities/common.ts";
 import { access, defineRoute } from "./define.ts";
 
 const password = z.string().min(12).max(200);
@@ -74,6 +75,21 @@ export const cliLoginStart = defineRoute({
   }),
 });
 
+export const cliLoginLookup = defineRoute({
+  operationId: "cliLoginLookup",
+  method: "GET",
+  path: "/v1/auth/cli-login/pending",
+  summary: "What a pending CLI login says about itself, so the person approving can check it. clientName is whatever the program sent when it started: show it as that, not as verified.",
+  access: access.session,
+  query: z.object({ code: z.string().min(1).describe("The code the CLI printed, for example BCDF-GHJK.") }),
+  response: z.object({
+    clientName: z.string().describe("What the program calls itself. Unverified."),
+    expiresAt: timestamp,
+  }),
+  // A code that is unknown, already answered or expired is not_found. Guessing is rate limited like cliLoginApprove.
+  errors: ["not_found", "rate_limited"],
+});
+
 export const cliLoginApprove = defineRoute({
   operationId: "cliLoginApprove",
   method: "POST",
@@ -86,7 +102,7 @@ export const cliLoginApprove = defineRoute({
     deny: z.boolean().default(false),
   }),
   response: z.object({ status: z.enum(["approved", "denied"]) }),
-  errors: ["not_found"],
+  errors: ["not_found", "rate_limited"],
 });
 
 export const cliLoginPoll = defineRoute({

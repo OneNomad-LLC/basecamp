@@ -1,5 +1,5 @@
 import { brand } from "@nomad-deploy/schema/brand";
-import type { DeploymentFailure, DeploymentStepName } from "@nomad-deploy/schema/entities/deployment";
+import type { DeploymentFailure, DeploymentStepName, DiagnosisKind } from "@nomad-deploy/schema/entities/deployment";
 import { redact } from "../logs/store.ts";
 
 /**
@@ -57,44 +57,10 @@ export interface DiagnoseFacts {
   secrets?: readonly string[];
 }
 
-export const diagnosisKinds = [
-  "cancelled",
-  "server_restarted",
-  "proxy_unavailable",
-  "image_missing",
-  "out_of_memory",
-  "no_build_method",
-  "lockfile_missing",
-  "lockfile_out_of_step",
-  "install_network",
-  "install_package_missing",
-  "build_script_missing",
-  "start_command_missing",
-  "compile_error",
-  "dockerfile_step_failed",
-  "port_in_use",
-  "missing_env_var",
-  "missing_module",
-  "start_command_not_found",
-  "exited_early",
-  "wrong_port",
-  "localhost_only",
-  "health_path_not_found",
-  "health_status_error",
-  "health_timeout",
-  "health_refused",
-  "unrecognised",
-] as const;
-export type DiagnosisKind = (typeof diagnosisKinds)[number];
-
-/** The public failure shape, plus a stable `kind` for programs and a `command` an agent can run. */
-export interface Diagnosis extends DeploymentFailure {
-  kind: DiagnosisKind;
-  /** One command that fixes it, when a single command would. Null otherwise. */
-  command: string | null;
-  /** The deployment serving traffic that this failure left untouched, or null. */
-  servingDeploymentId: string | null;
-}
+export { diagnosisKinds } from "@nomad-deploy/schema/entities/deployment";
+export type { DiagnosisKind } from "@nomad-deploy/schema/entities/deployment";
+/** What `diagnose` returns, and what is stored in `deployment.failure`: the public failure shape. */
+export type Diagnosis = DeploymentFailure;
 
 interface Finding {
   reason: string;
@@ -641,6 +607,6 @@ export function diagnose(facts: DiagnoseFacts): Diagnosis {
     nextAction: found.nextAction,
     kind,
     command: found.command ?? null,
-    servingDeploymentId: prod.serving,
+    servingDeploymentId: prod.serving as Diagnosis["servingDeploymentId"], // an id the deploy job read from the database
   };
 }

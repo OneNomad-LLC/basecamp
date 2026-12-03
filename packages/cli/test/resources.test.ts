@@ -18,13 +18,15 @@ const nd = brand.cliCommand;
 const TOKEN = `${brand.tokenPrefix}logintokenforthecli00000001`;
 const SECRET = `${brand.tokenPrefix}thesecretshownonlyoncexxxx02`;
 const org = newId(idPrefixes.organisation);
+// What the API answers to an update that waits for a deploy.
+const later = { appliesOnNextDeploy: true, note: "A change to the settings takes effect on the next deploy. The running version is not touched." };
 const stamp = "2026-01-01T00:00:00.000Z";
 
 const project = (name: string, slug: string) => ({ id: newId(idPrefixes.project), organisationId: org, name, slug, createdAt: stamp });
 const appOf = (projectId: string, over: Record<string, unknown> = {}) => ({
   id: newId(idPrefixes.app), organisationId: org, projectId, serverId: newId(idPrefixes.server), name: "Web", slug: "web",
   source: { type: "upload" }, buildSettings: { builder: "auto", rootDirectory: ".", installCommand: null, buildCommand: null, startCommand: null },
-  port: 3000, healthCheckPath: "/", cpuLimit: 1, memoryLimitMb: 512, createdAt: stamp, ...over,
+  port: 3000, healthCheckPath: "/", cpuLimit: 1, memoryLimitMb: 512, url: null, createdAt: stamp, ...over,
 });
 const tokenOf = (over: Record<string, unknown> = {}) => ({
   id: newId(idPrefixes.token), organisationId: org, userId: newId(idPrefixes.user), name: "ci", scopes: ["deploy", "logs:read", "rollback"],
@@ -196,7 +198,7 @@ describe("apps and which project", () => {
     "GET /v1/projects/my-site/apps": () => page([web]),
     "GET /v1/projects/my-site/apps/web": () => [200, web],
     "POST /v1/projects/my-site/apps": (c) => c.query.get("dryRun") ? [200, plan("Would create the app.")] : [201, appOf(site.id, { name: (c.body as { name: string }).name, slug: "api", port: (c.body as { port?: number }).port ?? 3000 })],
-    "PATCH /v1/projects/my-site/apps/web": (c) => [200, c.query.get("dryRun") ? plan("Would change web.") : { ...web, ...(c.body as object) }],
+    "PATCH /v1/projects/my-site/apps/web": (c) => [200, c.query.get("dryRun") ? plan("Would change web.") : { ...web, ...(c.body as object), ...later }],
     "DELETE /v1/projects/my-site/apps/web": (c) => [200, c.query.get("dryRun") ? plan("Would stop web and remove 3 deployments.") : { id: web.id, deleted: true }],
   });
 
@@ -234,11 +236,12 @@ describe("apps and which project", () => {
 
   it("lists with name, slug, id and port, and follows pages with --all", async () => {
     const s = await fake({
-      "GET /v1/projects/my-site/apps": ({ query }) => (query.get("cursor") ? page([appOf(site.id, { slug: "two", name: "Two", port: 8080 })]) : page([web], "c1")),
+      "GET /v1/projects/my-site/apps": ({ query }) => (query.get("cursor") ? page([appOf(site.id, { slug: "two", name: "Two", port: 8080, url: "http://two.example.test" })]) : page([web], "c1")),
     });
     const r = await s.cli(["apps", "list", "--project", "my-site", "--all"]);
-    expect(r.stdout.split("\n")[0]).toMatch(/^NAME\s+SLUG\s+ID\s+PORT$/);
-    expect(r.stdout).toMatch(/Two\s+two\s+app_\S+\s+8080/);
+    expect(r.stdout.split("\n")[0]).toMatch(/^NAME\s+SLUG\s+ID\s+PORT\s+URL$/);
+    expect(r.stdout).toMatch(/Two\s+two\s+app_\S+\s+8080\s+http:\/\/two\.example\.test/);
+    expect(r.stdout).toMatch(/Web\s+web\s+app_\S+\s+3000\s+-$/m);
     expect(s.calls).toHaveLength(2);
   });
 
@@ -264,7 +267,9 @@ describe("apps and which project", () => {
 
   it("gets one app by slug or id, as text and as JSON", async () => {
     const s = await fake({ ...base(), [`GET /v1/projects/my-site/apps/${web.id}`]: () => [200, web] });
-    expect((await s.cli(["apps", "get", "web", "--project", "my-site"])).stdout).toContain("health check: /");
+    const text = (await s.cli(["apps", "get", "web", "--project", "my-site"])).stdout;
+    expect(text).toContain("health check: /");
+    expect(text).toContain("url:          (not live)");
     expect((await s.cli(["apps", "get", web.id, "--project", "my-site", "--json"])).json()).toEqual(web);
   });
 
@@ -280,10 +285,10 @@ describe("apps and which project", () => {
         port: 8080, healthCheckPath: "/health", cpuLimit: 0.5, memoryLimitMb: 256,
         buildSettings: { builder: "auto", rootDirectory: "app", installCommand: "npm ci", buildCommand: "npm run build", startCommand: "node server.js" },
       });
-      expect(r.stdout).toContain(`take effect on the next deploy: \`${nd} deploy --prod\``);
+      expect(r.stdout).toContain(`${later.note}\nNext: \`${nd} deploy --prod\`.`);
       const json = await s.cli(["apps", "set", "web", "--project", "my-site", "--port", "9000", "--json"]);
       expect(s.calls[1]!.body).toEqual({ port: 9000 });
-      expect(json.json<{ takesEffect: string; changed: unknown; next: string }>()).toMatchObject({ takesEffect: "on the next deploy", changed: { port: 9000 }, next: `${nd} deploy --prod` });
+      expect(json.json<{ appliesOnNextDeploy: boolean; changed: unknown; next: string }>()).toMatchObject({ appliesOnNextDeploy: true, changed: { port: 9000 }, next: `${nd} deploy --prod` });
     });
 
     it("an empty command goes back to the detected one, and --name renames", async () => {
@@ -411,14 +416,21 @@ describe("tokens", () => {
   it("list shows no secret and revoke prints none; the secret never appears outside create", async () => {
     const live = tokenOf({ name: "ci", lastUsedAt: stamp });
     const dead = tokenOf({ name: "old", revokedAt: stamp });
+    const owner = (t: typeof live, email: string) => ({ ...t, owner: { id: t.userId, email } });
     const s = await fake({
-      "GET /v1/tokens": () => page([live, dead]),
+      "GET /v1/tokens": (c) => page([owner(live, "ann@example.com"), owner(dead, c.query.get("everyone") ? "bob@example.com" : "ann@example.com")]),
       [`DELETE /v1/tokens/${live.id}`]: (c) => [200, c.query.get("dryRun") ? plan("Would revoke ci.") : { ...live, revokedAt: stamp }],
     });
     const list = await s.cli(["tokens", "list"]);
     expect(list.stdout.split("\n")[0]).toMatch(/^NAME\s+ID\s+SCOPES\s+PROJECTS\s+LAST USED\s+EXPIRES\s+STATE$/);
     expect(list.stdout).toMatch(/old .* revoked/);
     expect((await s.cli(["tokens", "list", "--json"])).json<{ items: unknown[] }>().items).toHaveLength(2);
+    expect(s.calls.at(-1)!.query.get("everyone")).toBeNull();
+    // --everyone asks for everyone's tokens and shows whose each is; --all stays "every page"
+    const everyone = await s.cli(["tokens", "list", "--everyone"]);
+    expect(s.calls.at(-1)!.query.get("everyone")).toBe("true");
+    expect(everyone.stdout.split("\n")[0]).toMatch(/^NAME\s+OWNER\s+ID\s+SCOPES/);
+    expect(everyone.stdout).toMatch(/old\s+bob@example.com/);
     const revoke = await s.cli(["tokens", "revoke", live.id]);
     expect(revoke.stdout).toContain(`Revoked token ci (${live.id})`);
     const dry = await s.cli(["tokens", "revoke", live.id, "--dry-run"]);
@@ -429,7 +441,8 @@ describe("tokens", () => {
   });
 
   it("paging works on the list", async () => {
-    const s = await fake({ "GET /v1/tokens": ({ query }) => (query.get("cursor") ? page([tokenOf({ name: "b" })]) : page([tokenOf({ name: "a" })], "n")) });
+    const withOwner = (n: string) => { const t = tokenOf({ name: n }); return { ...t, owner: { id: t.userId, email: "ann@example.com" } }; };
+    const s = await fake({ "GET /v1/tokens": ({ query }) => (query.get("cursor") ? page([withOwner("b")]) : page([withOwner("a")], "n")) });
     const r = await s.cli(["tokens", "list", "--all", "--json"]);
     expect(r.json<{ items: unknown[]; nextCursor: null }>().items).toHaveLength(2);
   });
@@ -484,7 +497,7 @@ describe("the commands the failure diagnosis prints", () => {
 
   it("accepts each printed command (a <placeholder> filled in) and sends the right body", async () => {
     const site = project("My site", "my-site");
-    const s = await fake({ "GET /v1/projects": () => page([site]), [`GET /v1/projects/${site.id}/apps`]: () => page([]), [`PATCH /v1/projects/${site.id}/apps/web`]: (c) => [200, appOf(site.id, c.body as Record<string, unknown>)] });
+    const s = await fake({ "GET /v1/projects": () => page([site]), [`GET /v1/projects/${site.id}/apps`]: () => page([]), [`PATCH /v1/projects/${site.id}/apps/web`]: (c) => [200, { ...appOf(site.id, c.body as Record<string, unknown>), ...later }] });
     const expected: Record<string, unknown> = { "--port": { port: 8080 }, "--memory": { memoryLimitMb: 1024 }, "--health-path": { healthCheckPath: "/" } };
     const commands = printed();
     expect(commands.length).toBeGreaterThanOrEqual(4);

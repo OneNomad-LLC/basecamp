@@ -118,6 +118,10 @@ export const cliLoginPage = () => doc({
 <p class="notice">This page needs a code in the address.</p>
 <p>Run <code>${brand.cliCommand} login</code> in your terminal again and open the link it prints.</p>
 </section>
+<section id="gone" tabindex="-1" hidden>
+<p class="notice">No sign-in is waiting with this code. It may have expired, or already been answered.</p>
+<p>Run <code>${brand.cliCommand} login</code> in your terminal again and open the link it prints.</p>
+</section>
 <section id="approved" tabindex="-1" hidden>
 <p class="notice ok">Approved. You can close this tab and return to your terminal.</p>
 </section>
@@ -126,9 +130,14 @@ export const cliLoginPage = () => doc({
 </section>
 <section id="ask">
 <p class="lede">A program is asking to act as you on this server. Approve it only if you just started it yourself.</p>
-<p>The name the program gave is not shown here, because only the program itself supplies it. Check that this code is the same as the one in your terminal:</p>
+<p>Check that this code is the same as the one in your terminal:</p>
 <p class="code" id="code" aria-label="Code to match"></p>
-<dl><dt>Signed in as</dt><dd id="who">...</dd></dl>
+<dl>
+<dt>Signed in as</dt><dd id="who">...</dd>
+<dt>The program says it is</dt><dd id="client">...</dd>
+<dt>The code works until</dt><dd id="expires">...</dd>
+</dl>
+<p class="hint">The name above is whatever the program told the server. Nothing checks it, so rely on the code, not the name.</p>
 <form id="approve-form" novalidate>
 <h2>It will be able to</h2>
 <ul class="plain">

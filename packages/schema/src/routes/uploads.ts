@@ -21,9 +21,8 @@ export const create = defineRoute({
   summary: "Upload a source archive (.tar.gz) as multipart form data, field `file`. Deploy it with deploymentsCreate.",
   access: access.scope("deploy"),
   params: appParams,
-  // The archive itself is not JSON. The server's multipart parser reads the `file` field.
-  body: z.object({ file: z.string().meta({ type: "string", format: "binary" }) }),
-  bodyEncoding: "multipart",
+  // The archive is not JSON: it travels in this multipart field, and the server reads it from there.
+  upload: { field: "file" },
   successStatus: 201,
   response: sourceUploadSchema,
   errors: ["upload_too_large", "upload_unsafe"],

@@ -10,6 +10,7 @@ import type { Registrar } from "../http/handle.ts";
 import { afterCursor, findApp, findProject, pageOfRows, toApp, type AppRow } from "../projects/lookup.ts";
 import { freeSlug, isUniqueViolation, slugConflict, slugify } from "../projects/slug.ts";
 import { removeAppOutsideDatabase } from "../projects/teardown.ts";
+import { appUrls } from "../projects/address.ts";
 
 const NEXT_DEPLOY = "A change to the settings takes effect on the next deploy. The running version is not touched.";
 
@@ -17,7 +18,7 @@ const takenAppSlugs = async (db: Db, projectId: string, base: string): Promise<S
   new Set((await db.select({ slug: app.slug }).from(app).where(and(eq(app.projectId, projectId), like(app.slug, `${base}%`)))).map((r) => r.slug));
 
 /** The settings an update would change, as `{ field: { from, to } }`. Fields left out, or set to what they already are, are not listed. */
-function changesOf(row: AppRow, input: UpdateAppInput, sentBuildKeys: readonly string[]): { set: Partial<typeof app.$inferInsert>; changes: Record<string, { from: unknown; to: unknown }> } {
+function changesOf(row: AppRow, input: UpdateAppInput): { set: Partial<typeof app.$inferInsert>; changes: Record<string, { from: unknown; to: unknown }> } {
   const set: Record<string, unknown> = {};
   const changes: Record<string, { from: unknown; to: unknown }> = {};
   const note = (key: string, from: unknown, to: unknown, column = key) => {
@@ -31,9 +32,8 @@ function changesOf(row: AppRow, input: UpdateAppInput, sentBuildKeys: readonly s
   if (input.cpuLimit !== undefined) note("cpuLimit", row.cpuLimit, input.cpuLimit);
   if (input.memoryLimitMb !== undefined) note("memoryLimitMb", row.memoryLimitMb, input.memoryLimitMb);
   if (input.buildSettings !== undefined) {
-    // The contract's `buildSettings.partial()` still applies each field's default, so the parsed object
-    // looks like every field was sent. Only the keys in the raw body count, or an update would reset the rest.
-    const sent = Object.fromEntries(Object.entries(input.buildSettings).filter(([k]) => sentBuildKeys.includes(k)));
+    // The contract's build settings input has no defaults: only the fields sent are here.
+    const sent = Object.fromEntries(Object.entries(input.buildSettings).filter(([, v]) => v !== undefined));
     note("buildSettings", row.buildSettings, { ...row.buildSettings, ...sent });
   }
   return { set, changes };
@@ -94,7 +94,8 @@ export default (handle: Registrar) => {
     const rows = await db.select().from(app)
       .where(and(eq(app.projectId, proj.id), afterCursor(app.createdAt, app.id, ctx.query.cursor)))
       .orderBy(desc(app.createdAt), desc(app.id)).limit(ctx.query.limit + 1);
-    return pageOfRows(rows, ctx.query.limit, toApp);
+    const urls = await appUrls(db, ctx.deps.config, rows.map((r) => r.id));
+    return pageOfRows(rows, ctx.query.limit, (r) => toApp(r, urls.get(r.id) ?? null));
   });
 
   handle(routes.appsGet, async (ctx) => {
@@ -102,7 +103,7 @@ export default (handle: Registrar) => {
     const proj = await findProject(db, ctx.principal!.organisationId, ctx.params.project);
     const row = await findApp(db, proj, ctx.params.app);
     await ctx.authorize({ organisationId: row.organisationId, projectId: proj.id });
-    return toApp(row);
+    return toApp(row, (await appUrls(db, ctx.deps.config, [row.id])).get(row.id) ?? null);
   });
 
   handle(routes.appsUpdate, async (ctx) => {
@@ -110,24 +111,27 @@ export default (handle: Registrar) => {
     const proj = await findProject(db, ctx.principal!.organisationId, ctx.params.project);
     const row = await findApp(db, proj, ctx.params.app);
     const principal = await ctx.authorize({ organisationId: row.organisationId, projectId: proj.id });
-    const rawBuild = (ctx.request.body as { buildSettings?: Record<string, unknown> } | undefined)?.buildSettings;
-    const { set, changes } = changesOf(row, ctx.body, Object.keys(rawBuild ?? {}));
+    const { set, changes } = changesOf(row, ctx.body);
     const changed = Object.keys(changes);
+    // Only a new deployment picks up settings; a rename is immediate.
+    const later = changed.some((k) => k !== "name");
+    const answer = (r: AppRow, url: string | null) => ({ ...toApp(r, url), appliesOnNextDeploy: later, note: later ? NEXT_DEPLOY : null });
 
     if (ctx.dryRun) {
       return ctx.plan({
         summary: changed.length ? `Would change ${changed.join(", ")} on ${proj.slug}/${row.slug}.` : "Nothing would change.",
         wouldDo: changed.length ? [{ action: "update app", target: `${proj.slug}/${row.slug}`, detail: JSON.parse(JSON.stringify(changes)) }] : [],
-        warnings: changed.length ? [NEXT_DEPLOY] : [],
+        warnings: later ? [NEXT_DEPLOY] : [],
       });
     }
-    if (!changed.length) return toApp(row);
+    const url = (await appUrls(db, ctx.deps.config, [row.id])).get(row.id) ?? null;
+    if (!changed.length) return answer(row, url);
     // The slug is never in `set`: it does not change.
-    return toApp(await db.transaction(async (tx) => {
+    return answer(await db.transaction(async (tx) => {
       const [updated] = await tx.update(app).set(set).where(eq(app.id, row.id)).returning();
       await recordAudit(tx, { by: principal, action: routeAuditAction.appsUpdate!, target: { type: "app", id: row.id }, organisationId: row.organisationId, projectId: proj.id, detail: { changes: JSON.parse(JSON.stringify(changes)) as Record<string, unknown> }, ip: ctx.ip });
       return updated!;
-    }));
+    }), url);
   });
 
   handle(routes.appsDelete, async (ctx) => {

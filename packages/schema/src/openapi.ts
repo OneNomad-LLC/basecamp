@@ -47,8 +47,8 @@ export function generateOpenApi(version = "0.0.0") {
     const success: Responses = r.stream
       ? {
           "200": {
-            description: "A stream of server-sent events. `event: log` with the JSON below as `data`.",
-            content: { "text/event-stream": { schema: r.response } },
+            description: "A stream of server-sent events (`event:` name, then the JSON below as `data:`). The last event is `end`; then the server closes.",
+            content: { "text/event-stream": { schema: z.union(Object.entries(r.stream.events).map(([event, data]) => z.object({ event: z.literal(event), data })) as unknown as [z.ZodType, z.ZodType]) } },
           },
         }
       : r.dryRunResponse && r.successStatus === 200
@@ -71,12 +71,10 @@ export function generateOpenApi(version = "0.0.0") {
       request: {
         params: r.params,
         query: r.query,
-        ...(r.body && {
-          body: {
-            required: true,
-            content: { [r.bodyEncoding === "multipart" ? "multipart/form-data" : "application/json"]: { schema: r.body } },
-          },
+        ...(r.upload && {
+          body: { required: true, content: { "multipart/form-data": { schema: z.object({ [r.upload.field]: z.string().meta({ type: "string", format: "binary" }) }) } } },
         }),
+        ...(r.body && { body: { required: true, content: { "application/json": { schema: r.body } } } }),
       },
       responses: {
         ...success,

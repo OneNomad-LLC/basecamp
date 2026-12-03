@@ -1,5 +1,5 @@
 import { apiErrorSchema } from "@nomad-deploy/schema/errors";
-import { dryRunPlanSchema, fillPath, type DryRunPlan, type RouteBody, type RouteParams, type RouteQuery, type RouteResponse } from "@nomad-deploy/schema/routes/define";
+import { dryRunPlanSchema, fillPath, type DryRunPlan, type RouteBody, type RouteParams, type RouteQuery, type RouteResponse, type StreamEvent } from "@nomad-deploy/schema/routes/define";
 import { routeList, type AnyRoute } from "@nomad-deploy/schema/routes/registry";
 import type { z } from "zod";
 import { NomadApiError, NomadContractError, NomadNetworkError, NomadUnexpectedResponseError } from "./errors.ts";
@@ -24,10 +24,11 @@ export interface ClientOptions {
 type Empty = Record<never, never>;
 type Part<K extends string, T> = Empty extends T ? { [P in K]?: T } : { [P in K]: T };
 
-/** A multipart route's body: the file and its name (the contract only says "binary"). */
+/** An upload route's body: the file and its name. The route's `upload.field` says which multipart field carries it. */
 export type UploadBody = UploadFile;
-type BodyOf<R extends AnyRoute> = RouteBody<R> extends { file: string } ? UploadBody : RouteBody<R>;
-type BodyPart<R extends AnyRoute> = [RouteBody<R>] extends [never] ? unknown : Part<"body", BodyOf<R>>;
+type BodyPart<R extends AnyRoute> = R["upload"] extends null
+  ? [RouteBody<R>] extends [never] ? unknown : Part<"body", RouteBody<R>>
+  : Part<"body", UploadBody>;
 
 type BaseOptions<R extends AnyRoute> = {
   /** Abort the request, or end a stream. */
@@ -36,15 +37,7 @@ type BaseOptions<R extends AnyRoute> = {
   validate?: boolean;
 } & Part<"params", RouteParams<R>> & Part<"query", Omit<RouteQuery<R>, "dryRun">> & BodyPart<R>;
 
-export type StreamEnd = { reason: "finished" | "failed" | "cancelled" };
-export type StreamEvent<R extends AnyRoute> =
-  | { event: "log"; data: RouteResponse<R> }
-  | { event: "end"; data: StreamEnd };
-
-// shortcut: the contract types `stream` as "sse" | null, not per route, so stream routes are listed here.
-// A test fails if this list and the contract disagree. Upgrade when defineRoute keeps `stream` literal.
-export const streamOperationIds = ["deploymentLogStream", "runtimeLogStream"] as const;
-type StreamId = (typeof streamOperationIds)[number];
+export type { StreamEvent };
 
 type Args<O> = Empty extends O ? [options?: O] : [options: O];
 
@@ -57,9 +50,9 @@ type Write<R extends AnyRoute> = {
   (options: BaseOptions<R> & { dryRun: boolean }): Promise<DryRunPlan | RouteResponse<R>>;
 };
 /** A stream route: iterate for events; ends on the `end` event or when `signal` aborts. */
-type Stream<R extends AnyRoute> = (...args: Args<BaseOptions<R>>) => AsyncIterable<StreamEvent<R>>;
+type StreamMethod<R extends AnyRoute> = (...args: Args<BaseOptions<R>>) => AsyncIterable<StreamEvent<R>>;
 
-export type Method<R extends AnyRoute> = R["operationId"] extends StreamId ? Stream<R> : R["stateChanging"] extends true ? Write<R> : Read<R>;
+export type Method<R extends AnyRoute> = R["stream"] extends null ? (R["stateChanging"] extends true ? Write<R> : Read<R>) : StreamMethod<R>;
 
 export type CallOptions<R extends AnyRoute> = BaseOptions<R> & { dryRun?: boolean };
 
@@ -84,9 +77,9 @@ export function createClient(options: ClientOptions): Client {
     const headers: Record<string, string> = { accept, "user-agent": options.userAgent ?? "nomad-deploy-sdk" };
     if (options.token) headers.authorization = `Bearer ${options.token}`;
     const init: RequestInit & { duplex?: "half" } = { method: route.method, headers, signal: opts.signal };
-    if (route.body && opts.body !== undefined) {
-      if (route.bodyEncoding === "multipart") {
-        const encoded = encodeUpload(opts.body as UploadFile);
+    if ((route.upload || route.body) && opts.body !== undefined) {
+      if (route.upload) {
+        const encoded = encodeUpload(opts.body as UploadFile, route.upload.field);
         init.body = encoded.body;
         Object.assign(headers, encoded.headers);
         if (encoded.streaming) init.duplex = "half";
@@ -138,16 +131,14 @@ export function createClient(options: ClientOptions): Client {
     if (!res.body) throw new NomadUnexpectedResponseError("The server answered a stream route with no body", res.status, "", requestId);
     try {
       for await (const msg of parseSse(res.body)) {
+        const schema = (route.stream?.events as Record<string, z.ZodType> | undefined)?.[msg.event];
+        if (!schema) continue; // an event this contract does not name: ignore it, as the SSE spec says to
         let data: unknown;
         try { data = JSON.parse(msg.data); } catch {
           throw new NomadUnexpectedResponseError(`The server sent a "${msg.event}" event that is not JSON`, res.status, excerpt(msg.data), requestId);
         }
-        if (msg.event === "log") {
-          yield { event: "log", data: check(route, route.response, data, requestId, validate) };
-        } else if (msg.event === "end") {
-          yield { event: "end", data: data as StreamEnd };
-          return;
-        }
+        yield { event: msg.event, data: check(route, schema, data, requestId, validate) };
+        if (msg.event === "end") return;
       }
     } catch (e) {
       if (opts.signal?.aborted) return; // the caller asked to stop
@@ -158,7 +149,7 @@ export function createClient(options: ClientOptions): Client {
   return Object.fromEntries(
     routeList.map((route) => [
       route.operationId,
-      (opts: Opts = {}) => (route.stream === "sse" ? stream(route, opts) : call(route, opts)),
+      (opts: Opts = {}) => (route.stream ? stream(route, opts) : call(route, opts)),
     ]),
   ) as unknown as Client;
 }

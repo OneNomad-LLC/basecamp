@@ -20,8 +20,18 @@ export const streamLogsQuery = z.object({ since: timestamp.optional() });
 
 export const recentLogsSchema = z.object({ lines: z.array(logLineSchema) });
 
-// A stream route answers `text/event-stream`. Each event is `event: log` with a logLineSchema as JSON `data`.
-// Deployment streams end with `event: end` carrying `{ "reason": "finished" | "failed" | "cancelled" }`, then close.
+// A stream route answers `text/event-stream`. Each `event: log` carries a logLineSchema as JSON `data`; the
+// stream ends with one `event: end` and then closes. What `end.reason` means is stated per stream below.
+
+/**
+ * Ends a deployment's stream. Judge the outcome with `deploymentsGet`, not by this.
+ *  finished   the deployment did not fail and was not cancelled: it went live, or went live and has since been superseded
+ *  failed     the build, start, health check or traffic switch failed
+ *  cancelled  it was cancelled before it went live
+ */
+export const deploymentStreamEndSchema = z.object({ reason: z.enum(["finished", "failed", "cancelled"]) });
+/** Ends the running app's stream: `finished` when the container exits or the app is replaced. Read the app's deployments for why. */
+export const runtimeStreamEndSchema = z.object({ reason: z.literal("finished") });
 export const deploymentLogs = defineRoute({
   operationId: "deploymentLogs",
   method: "GET",
@@ -41,29 +51,29 @@ export const deploymentLogStream = defineRoute({
   access: access.scope("logs:read"),
   params: deploymentParams,
   query: streamLogsQuery,
-  response: logLineSchema,
-  stream: "sse",
+  stream: { events: { log: logLineSchema, end: deploymentStreamEndSchema } },
 });
 
 export const runtimeLogs = defineRoute({
   operationId: "runtimeLogs",
   method: "GET",
   path: "/v1/projects/{project}/apps/{app}/logs",
-  summary: "Recent log lines from the running app.",
+  summary: "Recent log lines from the running app. Answers 409 (conflict) when nothing is running.",
   access: access.scope("logs:read"),
   params: appParams,
   query: recentLogsQuery,
   response: recentLogsSchema,
+  errors: ["conflict"],
 });
 
 export const runtimeLogStream = defineRoute({
   operationId: "runtimeLogStream",
   method: "GET",
   path: "/v1/projects/{project}/apps/{app}/logs/stream",
-  summary: "Follow the running app's log live (server-sent events).",
+  summary: "Follow the running app's log live (server-sent events). Answers 409 (conflict) when nothing is running.",
   access: access.scope("logs:read"),
   params: appParams,
   query: streamLogsQuery,
-  response: logLineSchema,
-  stream: "sse",
+  stream: { events: { log: logLineSchema, end: runtimeStreamEndSchema } },
+  errors: ["conflict"],
 });

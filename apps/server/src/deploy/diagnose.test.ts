@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { brand } from "@nomad-deploy/schema/brand";
 import { deploymentFailureSchema } from "@nomad-deploy/schema/entities/deployment";
+import { newId } from "@nomad-deploy/schema/ids";
 import { diagnose, diagnosisKinds, matchers, printedAddress, type DiagnoseFacts } from "./diagnose.ts";
 
 const nd = brand.cliCommand;
@@ -24,7 +25,8 @@ const build = (buildStep: string, lastLines: string[], over: Partial<DiagnoseFac
 describe("result shape", () => {
   it("fills the public failure shape and adds kind, command and the serving deployment", () => {
     const d = diagnose(deploy({ container: running, check: refused, lastLines: ["Example app listening on port 8080"] }));
-    expect(deploymentFailureSchema.safeParse(d).success).toBe(true);
+    // The fixture ids are not real ids, so check the shape with a real one in the serving slot.
+    expect(deploymentFailureSchema.safeParse({ ...d, servingDeploymentId: newId("dep") }).success).toBe(true);
     expect(d.kind).toBe("wrong_port");
     expect(d.servingDeploymentId).toBe("dep_old");
     expect(d.reason).toContain("Production is unaffected: dep_old is still serving traffic.");

@@ -167,9 +167,12 @@ describe("appsUpdate", () => {
     });
     const [a] = await t.db.select().from(auditEvent).where(eq(auditEvent.action, "app.update"));
     expect(a).toMatchObject({ projectId: shop.id, detail: { changes: { name: { from: "Web", to: "Website" }, port: { from: 3000, to: 8080 } } } });
+    // a setting waits for the next deploy and the answer says so; a rename alone does not
+    expect(res.json()).toMatchObject({ appliesOnNextDeploy: true, note: expect.stringContaining("next deploy") });
+    expect((await update(owner, { name: "Site" })).json()).toMatchObject({ name: "Site", appliesOnNextDeploy: false, note: null });
     // sending what is already set changes nothing and writes no audit row
-    expect((await update(owner, { port: 8080 })).statusCode).toBe(200);
-    expect(await t.db.select().from(auditEvent).where(eq(auditEvent.action, "app.update"))).toHaveLength(1);
+    expect((await update(owner, { port: 8080 })).json()).toMatchObject({ appliesOnNextDeploy: false, note: null });
+    expect(await t.db.select().from(auditEvent).where(eq(auditEvent.action, "app.update"))).toHaveLength(2);
   });
 
   it("a dry run lists the changes, says they apply on the next deploy, and changes nothing", async () => {

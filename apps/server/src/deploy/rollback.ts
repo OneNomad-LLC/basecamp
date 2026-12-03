@@ -1,6 +1,5 @@
 import { and, desc, eq } from "drizzle-orm";
 import { brand } from "@nomad-deploy/schema/brand";
-import { deploymentSchema, type Deployment } from "@nomad-deploy/schema/entities/deployment";
 import { deploymentStepNames } from "@nomad-deploy/schema/entities/deployment";
 import { ApiException, apiError } from "@nomad-deploy/schema/errors";
 import { idPrefixes, newId } from "@nomad-deploy/schema/ids";
@@ -57,15 +56,6 @@ export const rollbackTuning: Partial<RollbackContext> = {};
 
 /** Runs that were started and have not finished (the grace period and clean-up are part of the run). Tests await it. */
 export const rollbacksInFlight = new Set<Promise<void>>();
-
-export function toDeployment(r: DeploymentRow): Deployment {
-  return deploymentSchema.parse({
-    id: r.id, organisationId: r.organisationId, appId: r.appId, environmentId: r.environmentId, ref: r.ref, image: r.image,
-    status: r.status, steps: r.steps, failure: r.failure,
-    createdBy: r.actorType === "token" && r.actorTokenId ? { type: "token", tokenId: r.actorTokenId, userId: r.actorUserId! } : { type: "user", userId: r.actorUserId! },
-    createdAt: r.createdAt.toISOString(), startedAt: r.startedAt?.toISOString() ?? null, finishedAt: r.finishedAt?.toISOString() ?? null,
-  });
-}
 
 // ---- choosing the target -----------------------------------------------------------------------------------------
 
@@ -209,8 +199,8 @@ export async function waitForEnd(db: DbOrTx, id: string, waitMs: number): Promis
   }
 }
 
-/** The whole operation: create the row, run it, wait, and answer with the deployment now live or the right error. */
-export async function rollBack(ctx: RollbackContext, req: RollbackRequest): Promise<Deployment> {
+/** The whole operation: create the row, run it, wait, and return the row now live or throw the right error. */
+export async function rollBack(ctx: RollbackContext, req: RollbackRequest): Promise<DeploymentRow> {
   const { row, choice } = await createRollbackRow(ctx.db, req);
   const target: LogTarget = { dataDir: ctx.dataDir, deploymentId: row.id };
   const line = (step: "build" | "start container", text: string) => appendLog(target, { stream: "system", step, text }).catch(() => undefined);
@@ -223,12 +213,12 @@ export async function rollBack(ctx: RollbackContext, req: RollbackRequest): Prom
 
   const { row: end, ended } = await waitForEnd(ctx.db, row.id, ctx.waitMs ?? ROLLBACK_WAIT_MS);
   const serving = choice.current?.id ?? null;
-  if (end.status === "live") return toDeployment(end);
+  if (end.status === "live") return end;
   if (end.status === "failed" && end.failure) {
-    const f = end.failure as typeof end.failure & { kind?: string; command?: string | null };
+    const f = end.failure; // written by this version's diagnose, so kind and command are present
     throw new ApiException(apiError("rollback_target_unusable", {
       reason: "did_not_start", deploymentId: end.id, targetDeploymentId: choice.target.id, servingDeploymentId: serving,
-      step: f.step, failureReason: f.reason, nextAction: f.nextAction, kind: f.kind ?? null, command: f.command ?? null, lastLines: f.lastLines,
+      step: f.step, failureReason: f.reason, nextAction: f.nextAction, kind: f.kind, command: f.command, lastLines: f.lastLines,
     }, {
       message: `Deployment ${choice.target.id} did not start healthy, so traffic stays where it was${serving ? ` (deployment ${serving})` : ""}. ${f.reason}`,
       hint: f.nextAction,

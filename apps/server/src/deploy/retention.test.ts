@@ -7,6 +7,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { deploymentSchema, deploymentStepNames, type DeploymentStep } from "@nomad-deploy/schema/entities/deployment";
 import { idPrefixes, newId } from "@nomad-deploy/schema/ids";
 import { seedOrganisation, seedProject, seedServer, seedUser, withTestDb } from "../../test/db.ts";
+import { toDeployment } from "../api/deployments.ts";
 import { app, deployment, environment, project } from "../db/schema.ts";
 import { docker } from "../docker/client.ts";
 import { listContainers, removeContainer, runContainer } from "../docker/containers.ts";
@@ -124,13 +125,8 @@ describe("what is kept", () => {
     expect(r.clearedDeployments.sort()).toEqual([oldest.id, failed.id, cancelled.id, neverLive.id].sort());
     expect(r.failures).toEqual([]);
 
-    // Marked rows still satisfy the public entity.
-    const cleared = await row(oldest.id);
-    expect(deploymentSchema.safeParse({
-      id: cleared.id, organisationId: cleared.organisationId, appId: cleared.appId, environmentId: cleared.environmentId, ref: cleared.ref, image: cleared.image,
-      status: cleared.status, steps: cleared.steps, failure: cleared.failure, createdBy: { type: "user", userId: cleared.actorUserId },
-      createdAt: cleared.createdAt.toISOString(), startedAt: cleared.startedAt?.toISOString() ?? null, finishedAt: cleared.finishedAt?.toISOString() ?? null,
-    }).success).toBe(true);
+    // Marked rows still satisfy the public entity, as the API maps them.
+    expect(deploymentSchema.safeParse(toDeployment(await row(oldest.id))).success).toBe(true);
 
     // Running it again changes nothing.
     const again = await applyRetention(t.db, { environmentId: s.envId }, { warn });

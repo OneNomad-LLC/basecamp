@@ -3,7 +3,9 @@ import { defaultReach } from "../deploy/deploy.job.ts";
 import { planRollback, rollBack, rollbackTuning, type RollbackContext } from "../deploy/rollback.ts";
 import { DEFAULT_APPS_NETWORK } from "../http/env.ts";
 import type { Registrar } from "../http/handle.ts";
+import { deploymentUrl } from "../projects/address.ts";
 import { findProjectAndApp } from "../projects/lookup.ts";
+import { toDeployment } from "./deployments.ts";
 
 export default (handle: Registrar) => {
   handle(routes.rollback, async (ctx) => {
@@ -34,6 +36,7 @@ export default (handle: Registrar) => {
       db, dataDir: config.dataDir, caddyAdminUrl: config.caddyAdminUrl, appsNetwork: config.appsNetwork ?? DEFAULT_APPS_NETWORK,
       reach: defaultReach(), ...rollbackTuning,
     };
-    return rollBack(rollbackCtx, { principal, project: found.project, app: found.app, deploymentId: ctx.body.deploymentId, ip: ctx.ip, now: clock() });
+    const row = await rollBack(rollbackCtx, { principal, project: found.project, app: found.app, deploymentId: ctx.body.deploymentId, ip: ctx.ip, now: clock() });
+    return toDeployment(row, await deploymentUrl(db, config, row));
   });
 };

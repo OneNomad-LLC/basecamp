@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { brand } from "@nomad-deploy/schema/brand";
 import { idPrefixes, newId } from "@nomad-deploy/schema/ids";
 import type { ProjectRole } from "@nomad-deploy/schema/entities/project-role";
-import { tokenCreatedSchema, tokenSchema } from "@nomad-deploy/schema/entities/token";
+import { tokenCreatedSchema, tokenListItemSchema, tokenSchema } from "@nomad-deploy/schema/entities/token";
 import { dryRunPlanSchema, pageOf } from "@nomad-deploy/schema/routes/define";
 import { routes } from "@nomad-deploy/schema/routes/registry";
 import { adminCommand } from "../src/admin/cli.ts";
@@ -12,7 +12,7 @@ import { seedProject } from "./db.ts";
 import { withTestApp, type Credentials, type SignedIn } from "./app.ts";
 
 const t = withTestApp();
-const page = pageOf(tokenSchema);
+const page = pageOf(tokenListItemSchema);
 const future = () => new Date(Date.now() + 86_400_000).toISOString();
 const seen: string[] = []; // every response body this file produces, checked for hashes and secrets at the end
 
@@ -157,6 +157,27 @@ describe("tokensList", () => {
     expect(second.nextCursor).toBeNull();
     const mine = page.parse((await call(routes.tokensList, { as: other })).json());
     expect(mine.items.map((i) => i.name)).toEqual(["theirs"]);
+    expect(mine.items[0]!.owner).toEqual({ id: other.userId, email: expect.any(String) });
+  });
+
+  it("lets the owner list every token in the organisation with its owner; anyone else is forbidden, with a hint", async () => {
+    const owner = await t.signedInOwner();
+    const other = await person(owner);
+    await create(owner, { name: "mine" });
+    await create(other, { name: "theirs" });
+    const elsewhere = await t.signedInOwner(); // another organisation: never in the list
+    await create(elsewhere, { name: "foreign" });
+
+    const all = page.parse((await call(routes.tokensList, { as: owner, query: { everyone: "true" } as never })).json());
+    expect(all.items.map((i) => [i.name, i.owner.id])).toEqual([["theirs", other.userId], ["mine", owner.userId]]);
+    expect(all.items.every((i) => /@/.test(i.owner.email))).toBe(true);
+    // the owner's plain list is still only their own
+    expect(page.parse((await call(routes.tokensList, { as: owner })).json()).items.map((i) => i.name)).toEqual(["mine"]);
+    expect(page.parse((await call(routes.tokensList, { as: owner, query: { everyone: "false" } as never })).json()).items).toHaveLength(1);
+
+    const refused = await call(routes.tokensList, { as: other, query: { everyone: "true" } as never });
+    expect(refused.statusCode).toBe(403);
+    expect(refused.json()).toMatchObject({ code: "forbidden", detail: { needs: "owner" }, hint: expect.stringContaining("everyone") });
   });
 });
 

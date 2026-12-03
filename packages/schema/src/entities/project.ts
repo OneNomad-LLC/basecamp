@@ -17,5 +17,7 @@ export const createProjectInputSchema = z.object({
 });
 export type CreateProjectInput = z.infer<typeof createProjectInputSchema>;
 
-export const updateProjectInputSchema = createProjectInputSchema.partial();
+// Only the name. A slug is stable (addresses, commands and saved links use it), so it is not an input here and
+// sending one is a validation error, not silently ignored.
+export const updateProjectInputSchema = z.strictObject({ name: projectSchema.shape.name.optional() });
 export type UpdateProjectInput = z.infer<typeof updateProjectInputSchema>;

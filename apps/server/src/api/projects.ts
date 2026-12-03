@@ -1,5 +1,4 @@
 import { and, count, desc, eq, inArray, like } from "drizzle-orm";
-import { ApiException, apiError } from "@nomad-deploy/schema/errors";
 import { idPrefixes, newId } from "@nomad-deploy/schema/ids";
 import { routes } from "@nomad-deploy/schema/routes/registry";
 import { routeAuditAction, recordAudit } from "../audit.ts";
@@ -74,14 +73,6 @@ export default (handle: Registrar) => {
     const { db } = ctx.deps;
     const row = await findProject(db, ctx.principal!.organisationId, ctx.params.project);
     const principal = await ctx.authorize({ organisationId: row.organisationId, projectId: row.id });
-    // Decision: a slug never changes. App addresses, CLI commands and saved links use it. Sending the
-    // current slug is fine; sending another is refused, so a script cannot rename by accident.
-    if (ctx.body.slug !== undefined && ctx.body.slug !== row.slug) {
-      throw new ApiException(apiError("validation_failed", { field: "slug" }, {
-        message: "A project's slug cannot be changed.",
-        hint: `Leave \`slug\` out. Addresses and commands use "${row.slug}". To get a different slug, create a new project.`,
-      }));
-    }
     const rename = ctx.body.name !== undefined && ctx.body.name !== row.name;
 
     if (ctx.dryRun) {

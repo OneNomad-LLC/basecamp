@@ -66,7 +66,7 @@ describe("route registry", () => {
       [
         "appsCreate", "appsDelete", "appsGet", "appsList", "appsUpdate",
         "authMe", "authSetup", "authSignIn", "authSignOut",
-        "cliLoginApprove", "cliLoginPoll", "cliLoginStart",
+        "cliLoginApprove", "cliLoginLookup", "cliLoginPoll", "cliLoginStart",
         "deploymentLogStream", "deploymentLogs",
         "deploymentsCancel", "deploymentsCreate", "deploymentsGet", "deploymentsList",
         "health",
@@ -93,7 +93,7 @@ describe("route registry", () => {
   });
 
   it("marks the log streams as server-sent events and nothing else", () => {
-    expect(routeList.filter((r) => r.stream === "sse").map((r) => r.operationId).sort()).toEqual(["deploymentLogStream", "runtimeLogStream"]);
+    expect(routeList.filter((r) => r.stream).map((r) => r.operationId).sort()).toEqual(["deploymentLogStream", "runtimeLogStream"]);
   });
 });
 
@@ -103,6 +103,9 @@ describe("route shapes", () => {
     expect(routes.authSetup.body.safeParse({ setupToken: "x", email: "a@b.co", password: "short" }).success).toBe(false);
     expect(routes.deploymentsCreate.body.parse({ uploadId: newId("upl") }).environment).toBe("production");
     expect(routes.deploymentsCreate.body.safeParse({ uploadId: newId("dep") }).success).toBe(false);
+    // an update applies no defaults: what is not sent stays not sent
+    expect(routes.appsUpdate.body.parse({ buildSettings: { startCommand: "node x.js" } })).toEqual({ buildSettings: { startCommand: "node x.js" } });
+    expect(routes.projectsUpdate.body.safeParse({ slug: "x" }).success).toBe(false);
   });
 
   it("parses paging and log queries from strings", () => {
@@ -114,13 +117,16 @@ describe("route shapes", () => {
   it("carries the failure diagnosis on a deployment response", () => {
     const dep = {
       id: newId("dep"), organisationId: newId("org"), appId: newId("app"), environmentId: newId("env"),
-      ref: "upl", image: null, status: "failed",
+      ref: "upl", image: null, status: "failed", url: null,
       steps: [{ name: "build", status: "failed", startedAt: null, finishedAt: null }],
       failure: { step: "build", reason: "npm ci failed", lastLines: ["error"], nextAction: "Fix package-lock.json" },
       createdBy: { type: "user", userId: newId("usr") },
       createdAt: "2026-12-03T10:00:00.000Z", startedAt: null, finishedAt: null,
     };
-    expect(routes.deploymentsGet.response.parse(dep).failure?.nextAction).toBe("Fix package-lock.json");
+    // A failure stored before kind, command and servingDeploymentId existed reads with their defaults.
+    const failure = routes.deploymentsGet.response.parse(dep).failure;
+    expect(failure?.nextAction).toBe("Fix package-lock.json");
+    expect(failure).toMatchObject({ kind: "unrecognised", command: null, servingDeploymentId: null });
   });
 
   it("fills and converts paths", () => {
@@ -157,6 +163,15 @@ describe("generateOpenApi", () => {
       expect(names.includes("dryRun"), r.operationId).toBe(r.stateChanging);
       expect((op.responses as Record<string, unknown>)["500"], r.operationId).toBeDefined();
     }
+  });
+
+  it("documents streams as text/event-stream with their events, and uploads as multipart with the file field", () => {
+    const paths = doc.paths as Record<string, Record<string, { responses: Record<string, { content?: Record<string, unknown> }>; requestBody?: { content: Record<string, { schema: { properties: Record<string, { format: string }> } }> } }>>;
+    const stream = paths["/v1/deployments/{deploymentId}/logs/stream"]!.get!;
+    expect(Object.keys(stream.responses["200"]!.content!)).toEqual(["text/event-stream"]);
+    expect(JSON.stringify(stream.responses["200"])).toContain("cancelled");
+    const upload = paths["/v1/projects/{project}/apps/{app}/uploads"]!.post!;
+    expect(upload.requestBody!.content["multipart/form-data"]!.schema.properties.file!.format).toBe("binary");
   });
 
   it("renders ids as strings with their pattern", () => {

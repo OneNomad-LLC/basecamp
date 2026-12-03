@@ -130,7 +130,7 @@ const hostOf = async (s: Seeded, id: string) => routeHostname(t.db, await row(id
 function expectValidEntity(r: Awaited<ReturnType<typeof row>>) {
   const parsed = deploymentSchema.safeParse({
     id: r.id, organisationId: r.organisationId, appId: r.appId, environmentId: r.environmentId, ref: r.ref, image: r.image,
-    status: r.status, steps: r.steps, failure: r.failure, createdBy: { type: "user", userId: r.actorUserId },
+    status: r.status, url: null, steps: r.steps, failure: r.failure, createdBy: { type: "user", userId: r.actorUserId },
     createdAt: r.createdAt.toISOString(), startedAt: r.startedAt?.toISOString() ?? null, finishedAt: r.finishedAt?.toISOString() ?? null,
   });
   expect(parsed.error?.issues).toBeUndefined();
