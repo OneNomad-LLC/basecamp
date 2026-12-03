@@ -1,0 +1,37 @@
+import { brand } from "@nomad-deploy/schema/brand";
+import { usageError } from "./errors.ts";
+import type { Context } from "./main.ts";
+import { resolveApp, resolveProject } from "./resolve.ts";
+
+// Which app a command acts on when the person may leave it out (`nd logs`, `nd rollback`, `nd deployments list`).
+// Not in `commands/`: the loader treats every file there as a command.
+
+const nd = brand.cliCommand;
+
+/**
+ * The project and app to act on. An app given on the command line (a slug or an id) always wins.
+ * Without one: the folder's saved link, then the only app in the project, else a usage error that lists the apps.
+ */
+export async function resolveAppOrOnly(ctx: Context, appRef: string | undefined): Promise<{ project: string; app: string }> {
+  if (appRef !== undefined) return resolveApp(ctx, appRef);
+
+  // LINK LOOKUP (the one call site): when the folder link written by `nd deploy` (task 1.32) exists, read it here and
+  // return its project and app before falling through. Nothing reads it yet, because the link file is not merged.
+
+  const project = await resolveProject(ctx);
+  const page = await ctx.client().appsList({ params: { project }, query: { limit: 20 }, signal: ctx.signal });
+  const [only] = page.items;
+  if (only && page.items.length === 1 && !page.nextCursor) {
+    ctx.out.info(`Using app ${only.slug}, the only one in this project. Name one to choose: \`${nd} <command> <app>\`.`);
+    return { project, app: only.id };
+  }
+  if (!only) {
+    throw usageError("This project has no apps yet.", `Create one with \`${nd} apps create <name>\`, deploy it with \`${nd} deploy --prod\`, then run this again.`);
+  }
+  const slugs = page.items.map((a) => a.slug);
+  throw usageError(
+    `No app was named, and this project has more than one (${slugs.join(", ")}${page.nextCursor ? ", and more" : ""}).`,
+    `Name the app: \`${nd} <command> ${slugs[0]}\`. \`${nd} apps list\` shows them all.`,
+    { apps: slugs },
+  );
+}
