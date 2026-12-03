@@ -1,0 +1,434 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { brand } from "@nomad-deploy/schema/brand";
+import { deploymentFailureSchema } from "@nomad-deploy/schema/entities/deployment";
+import { diagnose, diagnosisKinds, matchers, printedAddress, type DiagnoseFacts } from "./diagnose.ts";
+
+const nd = brand.cliCommand;
+const base: DiagnoseFacts = {
+  step: "health check",
+  deploymentId: "dep_new",
+  appSlug: "web",
+  port: 3000,
+  memoryLimitMb: 512,
+  lastLines: [],
+  liveDeploymentId: "dep_old",
+};
+const deploy = (over: Partial<DiagnoseFacts>): DiagnoseFacts => ({ ...base, ...over });
+const running = { exited: false, exitCode: null, oomKilled: false };
+const exited = (exitCode: number, oomKilled = false) => ({ exited: true, exitCode, oomKilled });
+const refused = { port: 3000, path: "/", saw: "refused" as const, waitedSeconds: 60 };
+const build = (buildStep: string, lastLines: string[], over: Partial<DiagnoseFacts> = {}): DiagnoseFacts =>
+  deploy({ step: "build", buildStep, lastLines, ...over });
+
+describe("result shape", () => {
+  it("fills the public failure shape and adds kind, command and the serving deployment", () => {
+    const d = diagnose(deploy({ container: running, check: refused, lastLines: ["Example app listening on port 8080"] }));
+    expect(deploymentFailureSchema.safeParse(d).success).toBe(true);
+    expect(d.kind).toBe("wrong_port");
+    expect(d.servingDeploymentId).toBe("dep_old");
+    expect(d.reason).toContain("Production is unaffected: dep_old is still serving traffic.");
+  });
+
+  it("says plainly when nothing was live before", () => {
+    const d = diagnose(deploy({ liveDeploymentId: null, container: exited(1), lastLines: ["boom"] }));
+    expect(d.reason).toContain("nothing is serving traffic");
+    expect(d.servingDeploymentId).toBeNull();
+  });
+
+  it("keeps only the last 30 lines", () => {
+    const d = diagnose(deploy({ lastLines: Array.from({ length: 100 }, (_, i) => `line ${i}`) }));
+    expect(d.lastLines).toHaveLength(30);
+    expect(d.lastLines.at(-1)).toBe("line 99");
+  });
+
+  it("every kind has a matcher except the fallback, and no matcher is listed twice", () => {
+    const kinds = matchers.map((m) => m.kind);
+    expect(new Set(kinds).size).toBe(kinds.length);
+    expect([...kinds, "unrecognised"].sort()).toEqual([...diagnosisKinds].sort());
+  });
+});
+
+describe("printedAddress", () => {
+  it.each([
+    ["Example app listening on port 8080", 8080, false],
+    ["   - Local:        http://localhost:8080", 8080, true],
+    ["  ▲ Next.js 14.2.3\n".trim() + " started server on 0.0.0.0:8080, url: http://localhost:8080", 8080, false],
+    [" * Running on http://127.0.0.1:5000", 5000, true],
+    ['{"level":30,"msg":"Server listening at http://127.0.0.1:8080"}', 8080, true],
+    ["INFO:     Uvicorn running on http://0.0.0.0:8000 (Press CTRL+C to quit)", 8000, false],
+    ["[2024-05-01] Listening at: http://0.0.0.0:8000 (7)", 8000, false],
+  ])("reads %j", (line, port, loopback) => {
+    expect(printedAddress([line])).toEqual({ port, loopback });
+  });
+
+  it("ignores lines that are not an announcement, and address-in-use errors", () => {
+    expect(printedAddress(["connect ECONNREFUSED 127.0.0.1:5432"])).toBeNull();
+    expect(printedAddress(["Error: listen EADDRINUSE: address already in use :::3000"])).toBeNull();
+  });
+
+  it("takes the last announcement", () => {
+    expect(printedAddress(["Listening on port 1111", "Listening on port 2222"])?.port).toBe(2222);
+  });
+});
+
+describe("deploy failures", () => {
+  it("wrong_port: names both ports and the command that sets it (the approved design's case)", () => {
+    const d = diagnose(deploy({
+      container: running,
+      check: refused,
+      lastLines: ["> web@1.0.0 start", "> node server.js", "Example app listening on port 8080"],
+    }));
+    expect(d.kind).toBe("wrong_port");
+    expect(d.reason).toContain("nothing answered on port 3000");
+    expect(d.reason).toContain("listening on port 8080");
+    expect(d.command).toBe(`${nd} apps set web --port 8080 && ${nd} deploy --prod`);
+    expect(d.nextAction).toContain(d.command!);
+  });
+
+  it("wrong_port: Next.js standalone output", () => {
+    const d = diagnose(deploy({
+      container: running,
+      check: { ...refused, port: 3000 },
+      lastLines: ["   ▲ Next.js 14.2.3", "   - Local:        http://localhost:8080", "   - Network:      http://0.0.0.0:8080", " ✓ Ready in 412ms"],
+    }));
+    expect(d.kind).toBe("wrong_port");
+    expect(d.command).toContain("--port 8080");
+    // It also says the app listens on loopback only.
+    expect(d.reason).toContain("127.0.0.1");
+  });
+
+  it("localhost_only: the right port but only on 127.0.0.1", () => {
+    const d = diagnose(deploy({
+      container: running,
+      check: refused,
+      lastLines: ["{\"level\":30,\"msg\":\"Server listening at http://127.0.0.1:3000\"}"],
+    }));
+    expect(d.kind).toBe("localhost_only");
+    expect(d.reason).toContain("127.0.0.1");
+    expect(d.nextAction).toContain("0.0.0.0");
+  });
+
+  it("localhost_only: Flask development server", () => {
+    const d = diagnose(deploy({
+      port: 5000,
+      container: running,
+      check: { ...refused, port: 5000 },
+      lastLines: [" * Serving Flask app 'app'", " * Running on http://127.0.0.1:5000", "Press CTRL+C to quit"],
+    }));
+    expect(d.kind).toBe("localhost_only");
+  });
+
+  it("health_refused: nothing answered and no port is visible", () => {
+    const d = diagnose(deploy({ container: running, check: refused, lastLines: ["booting...", "loaded config"] }));
+    expect(d.kind).toBe("health_refused");
+    expect(d.reason).toContain("nothing answered on port 3000");
+    expect(d.nextAction).toContain("PORT environment variable");
+  });
+
+  it("exited_early: reports the code and the last error line", () => {
+    const d = diagnose(deploy({
+      container: exited(1),
+      check: refused,
+      lastLines: [
+        "/app/server.js:14",
+        "    throw new Error('config is invalid');",
+        "Error: config is invalid",
+        "    at Object.<anonymous> (/app/server.js:14:11)",
+        "Node.js v20.11.1",
+      ],
+    }));
+    expect(d.kind).toBe("exited_early");
+    expect(d.reason).toContain("exited with code 1");
+    expect(d.reason).toContain("Error: config is invalid");
+    expect(d.nextAction).toContain(`${nd} logs web --deployment dep_new`);
+  });
+
+  it("exited_early: exit code 0 says the app finished instead of staying up", () => {
+    const d = diagnose(deploy({ container: exited(0), lastLines: ["done"] }));
+    expect(d.kind).toBe("exited_early");
+    expect(d.reason).toContain("code 0");
+    expect(d.reason).toContain("keep running");
+  });
+
+  it("missing_env_var: names the variable", () => {
+    const d = diagnose(deploy({
+      container: exited(1),
+      lastLines: ["Error: Environment variable not found: DATABASE_URL.", "  -->  schema.prisma:3"],
+    }));
+    expect(d.kind).toBe("missing_env_var");
+    expect(d.reason).toContain("DATABASE_URL");
+  });
+
+  it("missing_env_var: a Python KeyError on os.environ", () => {
+    const d = diagnose(deploy({
+      container: exited(1),
+      lastLines: ["Traceback (most recent call last):", '  File "/app/main.py", line 4, in <module>', "    key = os.environ['SECRET_KEY']", "KeyError: 'SECRET_KEY'"],
+    }));
+    expect(d.kind).toBe("missing_env_var");
+    expect(d.reason).toContain("SECRET_KEY");
+  });
+
+  it("missing_module: a crashed Node process", () => {
+    const d = diagnose(deploy({
+      container: exited(1),
+      lastLines: [
+        "node:internal/modules/cjs/loader:1080",
+        "  throw err;",
+        "  ^",
+        "Error: Cannot find module 'express'",
+        "Require stack:",
+        "- /app/server.js",
+        "  code: 'MODULE_NOT_FOUND',",
+      ],
+    }));
+    expect(d.kind).toBe("missing_module");
+    expect(d.reason).toContain("express");
+    expect(d.nextAction).toContain("dependencies");
+  });
+
+  it("missing_module: a missing local file is said as a file", () => {
+    const d = diagnose(deploy({ container: exited(1), lastLines: ["Error: Cannot find module './dist/server.js'"] }));
+    expect(d.kind).toBe("missing_module");
+    expect(d.reason).toContain("file ./dist/server.js");
+  });
+
+  it("missing_module: Python", () => {
+    const d = diagnose(deploy({ container: exited(1), lastLines: ["ModuleNotFoundError: No module named 'flask'"] }));
+    expect(d.kind).toBe("missing_module");
+    expect(d.reason).toContain("flask");
+  });
+
+  it("start_command_not_found: exit 127", () => {
+    const d = diagnose(deploy({ container: exited(127), lastLines: ["/bin/sh: 1: gunicorn: not found"] }));
+    expect(d.kind).toBe("start_command_not_found");
+  });
+
+  it("port_in_use", () => {
+    const d = diagnose(deploy({ container: exited(1), lastLines: ["Error: listen EADDRINUSE: address already in use :::3000"] }));
+    expect(d.kind).toBe("port_in_use");
+  });
+
+  it("out_of_memory at run time: states the limit and the command to raise it", () => {
+    const d = diagnose(deploy({ container: exited(137, true), lastLines: ["<--- Last few GCs --->"], memoryLimitMb: 256 }));
+    expect(d.kind).toBe("out_of_memory");
+    expect(d.reason).toContain("256 MB");
+    expect(d.command).toBe(`${nd} apps set web --memory 512 && ${nd} deploy --prod`);
+  });
+
+  it("health_path_not_found: 404", () => {
+    const d = diagnose(deploy({ container: running, check: { port: 3000, path: "/healthz", saw: { status: 404 } }, lastLines: ["GET /healthz 404"] }));
+    expect(d.kind).toBe("health_path_not_found");
+    expect(d.reason).toContain("/healthz");
+    expect(d.reason).toContain("404");
+    expect(d.nextAction).toContain("--health-path");
+  });
+
+  it("health_status_error: 5xx means the app is failing", () => {
+    const d = diagnose(deploy({ container: running, check: { port: 3000, path: "/", saw: { status: 500 } }, lastLines: ["TypeError: Cannot read properties of undefined (reading 'rows')"] }));
+    expect(d.kind).toBe("health_status_error");
+    expect(d.reason).toContain("the app itself is failing");
+  });
+
+  it("health_status_error: 401 says the path asks for a sign-in", () => {
+    const d = diagnose(deploy({ container: running, check: { port: 3000, path: "/", saw: { status: 401 } } }));
+    expect(d.kind).toBe("health_status_error");
+    expect(d.reason).toContain("sign-in");
+  });
+
+  it("health_timeout: running but no answer in time", () => {
+    const d = diagnose(deploy({ container: running, check: { port: 3000, path: "/", saw: "timeout", waitedSeconds: 60 }, lastLines: ["Compiling..."] }));
+    expect(d.kind).toBe("health_timeout");
+    expect(d.reason).toContain("within 60 seconds");
+    expect(d.nextAction).toContain("lighter route");
+  });
+
+  it("wrong_port also covers a timeout when the port is visible", () => {
+    const d = diagnose(deploy({ container: running, check: { port: 3000, path: "/", saw: "timeout" }, lastLines: ["Listening on port 4000"] }));
+    expect(d.kind).toBe("wrong_port");
+  });
+
+  it("does not call a port wrong when the app answered on the configured port", () => {
+    const d = diagnose(deploy({ container: running, check: { port: 3000, path: "/", saw: { status: 500 } }, lastLines: ["Listening on port 4000"] }));
+    expect(d.kind).toBe("health_status_error");
+  });
+});
+
+describe("build failures", () => {
+  it("no_build_method: an unrecognisable folder", () => {
+    const d = diagnose(build("detect", []));
+    expect(d.kind).toBe("no_build_method");
+    expect(d.nextAction).toContain("Dockerfile");
+  });
+
+  it("lockfile_missing: npm ci without a lockfile", () => {
+    const d = diagnose(build("Step 4/7 : RUN npm ci", [
+      "npm ERR! The `npm ci` command can only install with an existing package-lock.json or",
+      "npm ERR! npm-shrinkwrap.json with lockfileVersion >= 1.",
+    ]));
+    expect(d.kind).toBe("lockfile_missing");
+    expect(d.command).toBe(`npm install && ${nd} deploy --prod`);
+  });
+
+  it("lockfile_out_of_step: pnpm", () => {
+    const d = diagnose(build("build: pnpm install --frozen-lockfile", [
+      " ERR_PNPM_OUTDATED_LOCKFILE  Cannot install with \"frozen-lockfile\" because pnpm-lock.yaml is not up to date with package.json",
+    ]));
+    expect(d.kind).toBe("lockfile_out_of_step");
+    expect(d.command).toContain("pnpm install");
+  });
+
+  it("lockfile_out_of_step: npm ci", () => {
+    const d = diagnose(build("Step 4/7 : RUN npm ci", [
+      "npm ERR! `npm ci` can only install packages when your package.json and package-lock.json or npm-shrinkwrap.json are in sync.",
+      "npm ERR! Missing: left-pad@1.3.0 from lock file",
+    ]));
+    expect(d.kind).toBe("lockfile_out_of_step");
+  });
+
+  it("install_network", () => {
+    const d = diagnose(build("Step 4/7 : RUN npm ci", [
+      "npm ERR! code ETIMEDOUT",
+      "npm ERR! syscall connect",
+      "npm ERR! errno ETIMEDOUT",
+      "npm ERR! network request to https://registry.npmjs.org/express failed, reason: connect ETIMEDOUT 104.16.0.35:443",
+    ]));
+    expect(d.kind).toBe("install_network");
+    expect(d.reason).toContain("ETIMEDOUT");
+  });
+
+  it("install_package_missing: names the package", () => {
+    const d = diagnose(build("Step 4/7 : RUN npm install", [
+      "npm ERR! code E404",
+      "npm ERR! 404 Not Found - GET https://registry.npmjs.org/expresss - Not found",
+      "npm ERR! 404  'expresss@^4.18.0' is not in this registry.",
+    ]));
+    expect(d.kind).toBe("install_package_missing");
+    expect(d.reason).toContain("expresss@^4.18.0");
+  });
+
+  it("compile_error: TypeScript quotes the first error line", () => {
+    const first = "src/server.ts(12,7): error TS2322: Type 'string' is not assignable to type 'number'.";
+    const d = diagnose(build("build: npm run build", ["> web@1.0.0 build", "> tsc", first, "src/db.ts(3,1): error TS2307: Cannot find module 'pg'."]));
+    expect(d.kind).toBe("compile_error");
+    expect(d.reason).toContain(first);
+    expect(d.reason).not.toContain("error TS2307");
+  });
+
+  it("compile_error: Next.js type error beats its banner", () => {
+    const d = diagnose(build("build: npm run build", [
+      "Failed to compile.",
+      "",
+      "./src/app/page.tsx:8:19",
+      "Type error: Property 'name' does not exist on type '{}'.",
+    ]));
+    expect(d.kind).toBe("compile_error");
+    expect(d.reason).toContain("Type error: Property 'name' does not exist");
+  });
+
+  it("build_script_missing", () => {
+    const d = diagnose(build("build: npm run build", ['npm ERR! Missing script: "build"', "npm ERR!", "npm ERR! To see a list of scripts, run:"]));
+    expect(d.kind).toBe("build_script_missing");
+  });
+
+  it("start_command_missing", () => {
+    const d = diagnose(build("start", ["No start command was found for this app."]));
+    expect(d.kind).toBe("start_command_missing");
+  });
+
+  it("dockerfile_step_failed: quotes the step", () => {
+    const d = diagnose(build("Step 6/9 : RUN make assets", ["make: *** [assets] Error 2", "The command '/bin/sh -c make assets' returned a non-zero code: 2"]));
+    expect(d.kind).toBe("dockerfile_step_failed");
+    expect(d.reason).toContain("Step 6/9 : RUN make assets");
+    expect(d.command).toBe(`${nd} logs web --deployment dep_new`);
+  });
+
+  it("dockerfile_step_failed: BuildKit step names", () => {
+    const d = diagnose(build("[builder 4/6] RUN go build ./...", ["main.go:9:2: undefined: foo"]));
+    expect(d.kind).toBe("dockerfile_step_failed");
+  });
+
+  it("out_of_memory in the build", () => {
+    const d = diagnose(build("out of memory", ["Killed"], { memoryLimitMb: 512 }));
+    expect(d.kind).toBe("out_of_memory");
+    expect(d.reason).toContain("build ran out of memory");
+    expect(d.reason).toContain("512 MB");
+    expect(d.nextAction).toContain("1024 MB");
+  });
+
+  it("cancelled: not an error, and says by whom", () => {
+    const d = diagnose(build("cancelled", [], { cancelled: true, cancelledBy: "Sam Rivera" }));
+    expect(d.kind).toBe("cancelled");
+    expect(d.reason).toContain("cancelled by Sam Rivera");
+    expect(d.reason).toContain("Nothing is wrong");
+  });
+
+  it("cancelled without a name", () => {
+    const d = diagnose(deploy({ cancelled: true }));
+    expect(d.reason).toContain("was cancelled.");
+  });
+});
+
+describe("unrecognised", () => {
+  it("says so, points at the log, and does not guess", () => {
+    const d = diagnose(build("build: npm run build", ["something odd happened", "exit status 3"]));
+    expect(d.kind).toBe("unrecognised");
+    expect(d.reason).toContain("cause was not recognised");
+    expect(d.nextAction).toContain(`${nd} logs web --deployment dep_new`);
+    expect(d.command).toBe(`${nd} logs web --deployment dep_new`);
+    expect(d.lastLines).toEqual(["something odd happened", "exit status 3"]);
+  });
+
+  it("a deploy failure with no facts about the container is unrecognised", () => {
+    expect(diagnose(deploy({ step: "switch traffic", lastLines: ["route update failed"] })).kind).toBe("unrecognised");
+  });
+});
+
+describe("precedence", () => {
+  it("out-of-memory beats a generic exit", () => {
+    const d = diagnose(deploy({ container: exited(137, true), lastLines: ["Error: something"] }));
+    expect(d.kind).toBe("out_of_memory");
+  });
+
+  it("out-of-memory beats a missing module in the same output", () => {
+    expect(diagnose(deploy({ container: exited(137, true), lastLines: ["Error: Cannot find module 'x'"] })).kind).toBe("out_of_memory");
+  });
+
+  it("a visible wrong port beats a generic refused connection", () => {
+    const lines = ["Listening on port 8080"];
+    expect(diagnose(deploy({ container: running, check: refused, lastLines: lines })).kind).toBe("wrong_port");
+    expect(diagnose(deploy({ container: running, check: refused, lastLines: [] })).kind).toBe("health_refused");
+  });
+
+  it("a missing variable beats a generic exit", () => {
+    expect(diagnose(deploy({ container: exited(1), lastLines: ["Error: Missing required environment variable: API_KEY"] })).kind).toBe("missing_env_var");
+  });
+
+  it("a specific build cause beats the Dockerfile step it happened in", () => {
+    const d = diagnose(build("Step 4/7 : RUN npm ci", ["npm ERR! code E404", "npm ERR! 404 Not Found - GET https://registry.npmjs.org/nope - Not found"]));
+    expect(d.kind).toBe("install_package_missing");
+  });
+
+  it("cancelled beats everything", () => {
+    expect(diagnose(deploy({ cancelled: true, container: exited(137, true) })).kind).toBe("cancelled");
+  });
+});
+
+describe("safety and wording", () => {
+  it("masks a secret in anything it echoes", () => {
+    const d = diagnose(deploy({
+      container: exited(1),
+      secrets: ["hunter2-token"],
+      lastLines: ["Error: auth failed for hunter2-token"],
+    }));
+    expect(JSON.stringify(d)).not.toContain("hunter2-token");
+    expect(d.reason).toContain("***");
+  });
+
+  it("never types the CLI name: it comes only from brand", () => {
+    const src = readFileSync(new URL("./diagnose.ts", import.meta.url), "utf8");
+    const code = src.split("\n").filter((l) => !l.trim().startsWith("*") && !l.trim().startsWith("//")).join("\n");
+    expect(code).not.toMatch(new RegExp(`["'\`\\s]${brand.cliCommand}\\s+(?:deploy|apps|logs)`));
+    expect(code).toContain("brand.cliCommand");
+  });
+});
