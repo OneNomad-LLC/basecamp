@@ -11,6 +11,7 @@ import { buildImage, inspectImage } from "../docker/images.ts";
 import { type Owner, ownerLabels } from "../docker/labels.ts";
 import { removeContainer } from "../docker/containers.ts";
 import { buildCacheVolume } from "../docker/volumes.ts";
+import { dockerignore } from "./dockerignore.ts";
 
 // The automatic builder is Railpack, run as a pinned binary inside a pinned rootless BuildKit image.
 // The whole build (BuildKit and every build step it starts) lives in one container, so that container's
@@ -113,24 +114,6 @@ export async function ensureBuilderImage(onOutput?: (line: string) => void): Pro
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
-}
-
-/** Minimal .dockerignore: `*`, `**`, `?`, `!` negation, last match wins, a match on a directory covers what is under it. */
-function dockerignore(text: string): (rel: string) => boolean {
-  const rules = text
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter((l) => l && !l.startsWith("#"))
-    .map((l) => {
-      const negate = l.startsWith("!");
-      const glob = (negate ? l.slice(1) : l).replace(/^\/+|\/+$/g, "");
-      const re = glob
-        .split("**/")
-        .map((part) => part.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*\*/g, ".*").replace(/\*/g, "[^/]*").replace(/\?/g, "[^/]"))
-        .join("(?:.*/)?");
-      return { negate, re: new RegExp(`^${re}(?:/.*)?$`) };
-    });
-  return (rel) => rules.reduce((ignored, r) => (r.re.test(rel) ? !r.negate : ignored), false);
 }
 
 /** Pack the build directory for the builder at /src, leaving out .git and what .dockerignore excludes. */
