@@ -146,7 +146,8 @@ export async function ensureBaseConfig(opts: CaddyOptions = {}, tls: TlsMode | n
   } else {
     await setKey(what, `${SERVER_PATH}/automatic_https`, { disable: true }, opts);
     await setKey(what, `${SERVER_PATH}/listen`, [":80"], opts);
-    await call(what, "DELETE", "/config/apps/tls", opts, undefined, [400, 404]);
+    // Only when there is one: an IP install that never had it must not depend on how Caddy answers a delete of nothing.
+    if ((await call(what, "GET", "/config/apps/tls", opts, undefined, [400, 404])).json !== null) await call(what, "DELETE", "/config/apps/tls", opts);
   }
 }
 

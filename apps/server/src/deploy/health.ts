@@ -87,7 +87,8 @@ async function tryOnce(url: string, timeoutMs: number, signal: AbortSignal | und
     if (signal?.aborted) return "refused"; // the caller sees `aborted`; this value is not used
     const { name, code } = e as { name?: string; code?: string };
     // No certificate for the name yet (Caddy ends the handshake with an alert), or one that is not acceptable.
-    if (code && /^ERR_(SSL|TLS|CERTIFICATE)/.test(code)) return "no_certificate";
+    // A handshake that is cut off (Caddy closing it for a name it has no certificate for) shows as a reset, and an alert as EPROTO (Caddy sends "internal error" for a name it has no certificate for).
+    if (code && (/^ERR_(SSL|TLS|CERTIFICATE)/.test(code) || (tls && (code === "ECONNRESET" || code === "EPROTO")))) return "no_certificate";
     // A reset or an unreachable address means nothing is listening where we looked; only a silent wait is a timeout.
     return name === "TimeoutError" || name === "AbortError" ? "timeout" : "refused";
   }

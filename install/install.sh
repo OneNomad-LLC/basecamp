@@ -608,8 +608,14 @@ resolve_public_url() {
   case "$PUBLIC_HOST" in
     \[*) bad="is an IPv6 address, which the installer does not support yet" ;;
     *:*) bad="has a port, and the addresses this version reports carry no port" ;;
+    *[!0-9.]*) ;;
+    *) ipv4_ok "$PUBLIC_HOST" || bad="is not an IPv4 address" ;;
+  esac
+  case "$PUBLIC_HOST" in
+    \[*|*:*) ;;
     *)
-      if ipv4_ok "$PUBLIC_HOST"; then
+      if [ -n "$bad" ]; then :
+      elif ipv4_ok "$PUBLIC_HOST"; then
         [ "$SCHEME" = http ] || bad="is an https:// address of an IP address, and a certificate is issued for a name, not an address. Use http://$PUBLIC_HOST, or give a domain name"
       else
         MODE=domain

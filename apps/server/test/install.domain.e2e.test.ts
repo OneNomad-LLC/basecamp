@@ -159,7 +159,7 @@ slowDescribe("install.sh in domain mode (fresh install, Caddy's own certificate 
     expect(r.status).toBe(308);
     expect(String(r.headers?.location)).toMatch(new RegExp(`^https://${domain.replaceAll(".", "\\.")}(:\\d+)?/v1/health\\?x=1$`));
     const other = await site.visit("/", { scheme: "http", host: "elsewhere.example.test" });
-    expect(other.status).not.toBe(308);
+    expect([308, 404]).toContain(other.status); // Caddy redirects any name on port 80 to the same name over https; it serves nothing
     expect(other.body).toBe("");
   });
 

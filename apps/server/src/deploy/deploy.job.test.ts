@@ -1149,7 +1149,7 @@ describe("a deploy in domain mode", () => {
     expect(Date.now() - began).toBeLessThan(40_000); // it gave up at its limit and did not hang
     const r = await row(id);
     expect(r.status).toBe("failed");
-    expect(r.failure).toMatchObject({ step: "switch_traffic", kind: "certificate_not_issued" });
+    expect(r.failure, JSON.stringify(r.failure)).toMatchObject({ step: "switch_traffic", kind: "certificate_not_issued" });
     expect(r.failure!.reason).toContain(host);
     expect(r.failure!.nextAction).toMatch(/wildcard.*not proxied/);
     expect(r.failure!.nextAction).toContain("rate limit");

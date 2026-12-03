@@ -155,7 +155,7 @@ describe("install.sh, what it says at the end", () => {
   // The script runs main on load, so the function is cut out of the script and run on its own.
   const finishWith = (args: string, jsonFlag = 0) =>
     run("ubuntu:24.04", [], {
-      shell: `sed -n '/^json_str()/p;/^json_or_null()/p;/^finish()/,/^}/p' /install/install.sh > /tmp/f.sh; PUBLIC_URL=http://203.0.113.7 KEY_FILE=/k/secret.key DATA_DIR=/d NAME=nomad JSON=${jsonFlag}; . /tmp/f.sh; finish ${args}`,
+      shell: `sed -n '/^json_str()/p;/^json_or_null()/p;/^mode_json()/,/^}/p;/^finish()/,/^}/p' /install/install.sh > /tmp/f.sh; PUBLIC_URL=http://203.0.113.7 MODE=ip APPS_ADDRESS=x SERVER_IP= TLS_ISSUER=acme DNS_CHECK= KEY_FILE=/k/secret.key DATA_DIR=/d NAME=nomad JSON=${jsonFlag}; . /tmp/f.sh; finish ${args}`,
     });
 
   it("when setup is not complete: the setup link, and the next step is to open it", () => {
