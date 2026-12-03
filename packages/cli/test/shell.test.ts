@@ -195,6 +195,11 @@ describe("errors and exit codes", () => {
     const noToken = await runCli(["probe", "--json"], { commandsDir: commands, env: { ND_SERVER: "http://x.test" } });
     expect(noToken.code).toBe(exitCodes.notSignedIn);
     expect(noToken.json<{ error: { code: string; hint: string } }>().error).toMatchObject({ code: "not_signed_in", hint: expect.stringContaining(`${brand.cliCommand} login --server http://x.test`) });
+    // An agent cannot make its first token with `tokens create` (the server refuses token management to tokens): the hint names what works.
+    const hint = noToken.json<{ error: { hint: string } }>().error.hint;
+    expect(hint).toContain(`${brand.adminCommand} token create --name <name>`);
+    expect(hint).toContain("--token-stdin");
+    expect(hint).not.toContain("tokens create");
     const noServer = await runCli(["probe", "--json"], { commandsDir: commands });
     expect(noServer.code).toBe(exitCodes.notSignedIn);
     expect(noServer.json<{ error: { code: string } }>().error.code).toBe("no_server");

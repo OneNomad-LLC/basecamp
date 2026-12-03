@@ -96,7 +96,7 @@ export class CliError extends Error {
 
 const nd = brand.cliCommand;
 const loginHint = (server?: string) =>
-  `Run \`${nd} login${server ? ` --server ${server}` : ""}\`, or set ${brand.envPrefix}TOKEN to a token. An agent can use a token created with \`${nd} tokens create\`.`;
+  `Run \`${nd} login${server ? ` --server ${server}` : ""}\`, or set ${brand.envPrefix}TOKEN to a token. An agent needs a token made on the server: run \`${brand.adminCommand} token create --name <name>\` there, then give it to the CLI with \`printf '%s' "$TOKEN" | ${nd} login <server-url> --token-stdin\`.`;
 
 export const usageError = (message: string, hint = `Run \`${nd} --help\` to see the commands and flags.`, detail?: Record<string, unknown>) =>
   new CliError({ code: "usage_error", message, hint, exitCode: exitCodes.usage, detail });
