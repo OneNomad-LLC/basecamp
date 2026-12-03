@@ -56,10 +56,14 @@ vi.mock("../docker/containers.ts", async (original) => {
 });
 
 // Lets one test make reading the log back (the evidence for a diagnosis) fail.
-const evidence = vi.hoisted(() => ({ failLastLines: false }));
+const evidence = vi.hoisted(() => ({ failLastLines: false, hangLastLines: false }));
 vi.mock("../logs/store.ts", async (original) => {
   const m = await original<typeof import("../logs/store.ts")>();
-  return { ...m, lastLines: (...a: Parameters<typeof m.lastLines>) => (evidence.failLastLines ? Promise.reject(new Error("The log cannot be read.")) : m.lastLines(...a)) };
+  return {
+    ...m,
+    lastLines: (...a: Parameters<typeof m.lastLines>) =>
+      evidence.failLastLines ? Promise.reject(new Error("The log cannot be read.")) : evidence.hangLastLines ? new Promise<never>(() => undefined) : m.lastLines(...a),
+  };
 });
 
 // Lets one test make the proxy fail on demand: after the next successful route change every route call fails.
@@ -271,6 +275,7 @@ beforeEach(async () => {
   gate.hold = {};
   gate.reached = {};
   evidence.failLastLines = false;
+  evidence.hangLastLines = false;
   listing.delayMs = 0;
 });
 
@@ -700,6 +705,17 @@ describe("a deploy that fails before the switch leaves the old version serving",
     expect(r.failure).toMatchObject({ step: "switch traffic", kind: "proxy_unavailable", servingDeploymentId: first });
     expect(r.steps.map((x) => x.status)).toEqual(["succeeded", "succeeded", "succeeded", "failed"]);
     expectValidEntity(r);
+    expect(isClosed(s, bad)).toBe(true);
+    await expectOldStillServing(s, first, host, bad);
+  }, 90_000);
+
+  it("B8: if reading the evidence hangs, the deployment still ends failed after the time limit", async () => {
+    const { s, first, host } = await liveA();
+    const bad = await seedDeployment(s, images.exits);
+    evidence.hangLastLines = true;
+    await expect(run(s, bad, { evidenceTimeoutMs: 500 })).rejects.toBeInstanceOf(DeployFailedError);
+    evidence.hangLastLines = false;
+    expect((await row(bad)).status).toBe("failed");
     expect(isClosed(s, bad)).toBe(true);
     await expectOldStillServing(s, first, host, bad);
   }, 90_000);

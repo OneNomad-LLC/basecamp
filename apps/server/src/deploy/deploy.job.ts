@@ -58,6 +58,15 @@ export const DEFAULT_GRACE_MS = 30_000;
 /** `docker stop` waits this long for the app to exit on SIGTERM before it is killed. */
 export const DEFAULT_STOP_TIMEOUT_SECONDS = 10;
 const RUNTIME_TAIL = 20;
+/** Reading what a failed container and its log say may take this long before the deployment is failed without it. */
+const EVIDENCE_TIMEOUT_MS = 20_000;
+
+/** The promise's value, or a rejection when it has not settled in `ms`: what a hung Docker call must not be allowed to hold up. */
+function withinTime<T>(ms: number, p: Promise<T>): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`took longer than ${ms} ms`)), ms); });
+  return Promise.race([p, late]).finally(() => clearTimeout(timer));
+}
 
 export interface DeployContext {
   db: Db;
@@ -82,6 +91,8 @@ export interface DeployContext {
    * (Docker Desktop on Windows or macOS, where container addresses are not reachable from the host).
    */
   reach?: "internal" | "published";
+  /** How long reading a failed container's state and output may take before the deployment is failed without it. Default 20 s; tests shorten it. */
+  evidenceTimeoutMs?: number;
   /** The server's logger, for clean-up that cannot fail a deployment. Without one those errors are dropped. */
   log?: Logger;
   /** Image retention after a deployment ends. `false` turns it off (tests that share images between deployments). */
@@ -106,7 +117,7 @@ export async function routeHostname(db: DbOrTx, d: { appId: string; environmentI
 }
 
 /** What a test may change about a deploy or rollback: timings. A server never sets it. */
-export type DeployTuning = Partial<Pick<DeployContext, "graceMs" | "stopTimeoutSeconds" | "health" | "probe" | "retention">> & {
+export type DeployTuning = Partial<Pick<DeployContext, "graceMs" | "stopTimeoutSeconds" | "health" | "probe" | "retention" | "evidenceTimeoutMs">> & {
   /** Longest a rollback request waits for the outcome. */
   waitMs?: number;
 };
@@ -371,20 +382,20 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
       ...(err instanceof RouteNotServing ? { routeProbe: err.saw } : {}),
     };
     const base = await baseFacts();
-    // The row first, with what is known without reading anything: whatever gathering the evidence does next, the
-    // deployment ends and its log is closed.
+    // What is known without reading anything. Reading the container and its output can throw or hang; neither may stop
+    // the deployment from ending, so the evidence has a time limit and a failure to gather it keeps this short form.
+    // (The row is written once, with the final diagnosis: a client that polls the status must not see a half-made one.)
     let diagnosis = diagnose({ ...base, step, secrets, ...flags, lastLines: [] });
+    try {
+      diagnosis = await withinTime(ctx.evidenceTimeoutMs ?? EVIDENCE_TIMEOUT_MS, gatherEvidence(err, base, flags));
+    } catch (e) {
+      ctx.log?.warn({ deploymentId, reason: reasonOf(e) }, "The evidence for a failed deployment could not be gathered; its failure keeps the short form.");
+    }
     try {
       let after = steps.map((s) => (s.name === step ? patchStep([s], step, "failed")[0]! : s));
       after = after.map((s) => (s.status === "pending" ? { ...s, status: "skipped" as const } : s));
       await db.update(deployment).set({ status: "failed", failure: diagnosis, steps: after, finishedAt: sql`now()` })
         .where(and(eq(deployment.id, deploymentId), inArray(deployment.status, ACTIVE)));
-      try {
-        diagnosis = await gatherEvidence(err, base, flags);
-        await db.update(deployment).set({ failure: diagnosis }).where(and(eq(deployment.id, deploymentId), eq(deployment.status, "failed")));
-      } catch (e) {
-        ctx.log?.warn({ deploymentId, reason: reasonOf(e) }, "The evidence for a failed deployment could not be gathered; its failure keeps the short form.");
-      }
       await log(step, "system", diagnosis.reason);
     } finally {
       await closeLog(target).catch(() => undefined);
