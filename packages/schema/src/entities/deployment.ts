@@ -77,18 +77,28 @@ export const deploymentFailureSchema = z.object({
   step: openEnum(deploymentStepNames),
   kind: openEnum(diagnosisKinds).default("unrecognised"),
   reason: z.string(),
-  lastLines: z.array(z.string()),
+  lastLines: z.array(z.string()).describe("The last lines of the failing step's log. Log content: empty (and `logsHidden` true) unless the caller may read logs: a member of the project, or a token with `logs:read`."),
   nextAction: z.string(),
   /** One command that fixes it, when a single command would; null otherwise. */
   command: z.string().min(1).nullable().default(null),
   /** The deployment still serving traffic that this failure left untouched; null if none (or not recorded). */
   servingDeploymentId: idSchema(idPrefixes.deployment).nullable().default(null),
+  /**
+   * True when the caller may not read this deployment's logs (a token without `logs:read`), so `lastLines` is empty and `reason` has the quoted log line
+   * left out. False means `lastLines` is the whole tail: an empty one then means there were no lines.
+   */
+  logsHidden: z.boolean().default(false),
 });
 export type DeploymentFailure = z.infer<typeof deploymentFailureSchema>;
 
 /** What the server itself writes and stores: every enumerated field is one of the known values (clients must not assume that of what they read). */
 export type StoredStep = Omit<DeploymentStep, "name" | "status"> & { name: DeploymentStepName; status: DeploymentStepStatus };
-export type StoredFailure = Omit<DeploymentFailure, "step" | "kind"> & { step: DeploymentStepName; kind: DiagnosisKind };
+export type StoredFailure = Omit<DeploymentFailure, "step" | "kind" | "logsHidden"> & {
+  step: DeploymentStepName;
+  kind: DiagnosisKind;
+  /** `reason` with every quoted log line left out, for a caller who may not read logs. Stored beside it; never sent as a field. */
+  reasonWithoutLog?: string;
+};
 
 export const deploymentSchema = z.object({
   id: idSchema(idPrefixes.deployment),

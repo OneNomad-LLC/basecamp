@@ -1,5 +1,5 @@
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
-import type { Deployment, StoredStep } from "@nomad-deploy/schema/entities/deployment";
+import type { Deployment, StoredFailure, StoredStep } from "@nomad-deploy/schema/entities/deployment";
 import { ApiException, apiError } from "@nomad-deploy/schema/errors";
 import { idPrefixes, newId, type Id } from "@nomad-deploy/schema/ids";
 import { routes } from "@nomad-deploy/schema/routes/registry";
@@ -7,7 +7,9 @@ import { routeAuditAction, recordAudit } from "../audit.ts";
 import type { DbOrTx } from "../db/client.ts";
 import { app, deployment, environment, job, sourceUpload, user } from "../db/schema.ts";
 import { enqueueBuild, BUILD_JOB_TYPE, DEPLOY_JOB_TYPE } from "../build/build.job.ts";
+import { canReadLogs } from "../auth/authorize.ts";
 import { diagnose } from "../deploy/diagnose.ts";
+import { failureView } from "../deploy/failure-view.ts";
 import { routeHostname } from "../proxy/address.ts";
 import { deploymentUrl, urlFor } from "../projects/address.ts";
 import { loadBaseFacts } from "../deploy/facts.ts";
@@ -24,8 +26,13 @@ const stepNames = ["build", "start container", "health check", "switch traffic"]
 /** The states a cancel can still stop. */
 const STEP_OF: Record<string, (typeof stepNames)[number]> = { queued: "build", building: "build", starting: "start container", checking: "health check" };
 
-/** What a stored failure that lacks these fields reads as (the schema defaults them the same way). */
-const failureDefaults = { kind: "unrecognised", command: null, servingDeploymentId: null } as const;
+/** A stored failure as the API sends it: the fields that depend on who asks come from `failureView`; the rest are as stored, with defaults for fields older rows lack. */
+function toFailure(f: StoredFailure, logs: boolean): Deployment["failure"] & object {
+  return {
+    step: f.step, kind: f.kind ?? "unrecognised", nextAction: f.nextAction, command: f.command ?? null,
+    servingDeploymentId: f.servingDeploymentId ?? null, ...failureView(f, logs),
+  };
+}
 
 const notFound = () => new ApiException(apiError("not_found"));
 
@@ -35,8 +42,12 @@ function rolledBackFromOf(r: DeploymentRow): Deployment["rolledBackFrom"] {
   return typeof id === "string" ? (id as Id<typeof idPrefixes.deployment>) : null;
 }
 
-/** The deployment row in the API's shape. A `failure` stored before `kind`, `command` and `servingDeploymentId` existed gets their defaults. */
-export function toDeployment(r: DeploymentRow, url: string | null = null): Deployment {
+/**
+ * The deployment row in the API's shape. A `failure` stored before `kind`, `command` and `servingDeploymentId` existed gets their defaults (the
+ * schema defaults them the same way). `logs` is whether the caller may read this deployment's logs: without it the failure's log tail is empty and its
+ * reason does not quote the log (see failure-view.ts). The caller decides with `canReadLogs`; there is no default, so no route can forget.
+ */
+export function toDeployment(r: DeploymentRow, url: string | null, logs: boolean): Deployment {
   // The ids are null once the user or token was deleted (the database sets them null); the row is still returned.
   const userId = r.actorUserId as Id<typeof idPrefixes.user> | null;
   const createdBy: Deployment["createdBy"] = r.actorType === "token"
@@ -45,7 +56,7 @@ export function toDeployment(r: DeploymentRow, url: string | null = null): Deplo
   return {
     id: r.id as Deployment["id"], organisationId: r.organisationId as Deployment["organisationId"],
     appId: r.appId as Deployment["appId"], environmentId: r.environmentId as Deployment["environmentId"],
-    ref: r.ref, image: r.image, status: r.status, url, rolledBackFrom: rolledBackFromOf(r), steps: r.steps, failure: r.failure && { ...failureDefaults, ...r.failure }, createdBy,
+    ref: r.ref, image: r.image, status: r.status, url, rolledBackFrom: rolledBackFromOf(r), steps: r.steps, failure: r.failure && toFailure(r.failure, logs), createdBy,
     createdAt: r.createdAt.toISOString(), startedAt: r.startedAt?.toISOString() ?? null, finishedAt: r.finishedAt?.toISOString() ?? null,
   };
 }
@@ -127,26 +138,28 @@ export default (handle: Registrar) => {
       await enqueueBuild(tx, { id, organisationId: theApp.organisationId });
       return created!;
     });
-    return toDeployment(row);
+    return toDeployment(row, null, false); // just queued: no failure yet, so nothing of the log to show
   });
 
   handle(routes.deploymentsList, async (ctx) => {
     const { db } = ctx.deps;
     const { project: proj, app: theApp } = await findProjectAndApp(db, ctx.principal!.organisationId, ctx.params.project, ctx.params.app);
-    await ctx.authorize({ organisationId: theApp.organisationId, projectId: proj.id });
+    const principal = await ctx.authorize({ organisationId: theApp.organisationId, projectId: proj.id });
+    const logs = await canReadLogs(db, principal, { organisationId: theApp.organisationId, projectId: proj.id });
     const { status, cursor, limit } = ctx.query;
     const rows = await db.select().from(deployment)
       .where(and(eq(deployment.appId, theApp.id), status ? eq(deployment.status, status) : undefined, afterCursor(deployment.createdAt, deployment.id, cursor)))
       .orderBy(desc(deployment.createdAt), desc(deployment.id)).limit(limit + 1);
     const urls = new Map(await Promise.all(rows.filter((r) => r.status === "live").map(async (r) => [r.id, await deploymentUrl(db, ctx.deps.config, r)] as const)));
-    return pageOfRows(rows, limit, (r) => toDeployment(r, urls.get(r.id) ?? null));
+    return pageOfRows(rows, limit, (r) => toDeployment(r, urls.get(r.id) ?? null, logs));
   });
 
   handle(routes.deploymentsGet, async (ctx) => {
     const { db } = ctx.deps;
     const { dep, app: theApp } = await findDeployment(db, ctx.principal!.organisationId, ctx.params.deploymentId);
-    await ctx.authorize({ organisationId: dep.organisationId, projectId: theApp.projectId });
-    return toDeployment(dep, await deploymentUrl(db, ctx.deps.config, dep));
+    const principal = await ctx.authorize({ organisationId: dep.organisationId, projectId: theApp.projectId });
+    const logs = await canReadLogs(db, principal, { organisationId: dep.organisationId, projectId: theApp.projectId });
+    return toDeployment(dep, await deploymentUrl(db, ctx.deps.config, dep), logs);
   });
 
   handle(routes.deploymentsCancel, async (ctx) => {
@@ -195,6 +208,7 @@ export default (handle: Registrar) => {
       await appendLog(target, { stream: "system", step, text: "Deployment cancelled. The version that was serving, if any, still is." });
       await closeLog(target);
     }
-    return toDeployment(now!, await deploymentUrl(db, ctx.deps.config, now!));
+    const logs = await canReadLogs(db, principal, { organisationId: dep.organisationId, projectId: theApp.projectId });
+    return toDeployment(now!, await deploymentUrl(db, ctx.deps.config, now!), logs);
   });
 };

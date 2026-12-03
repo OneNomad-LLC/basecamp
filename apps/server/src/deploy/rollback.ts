@@ -15,6 +15,7 @@ import { inspectImage } from "../docker/images.ts";
 import { appendLog, type LogTarget } from "../logs/store.ts";
 import type { AppRow, ProjectRow } from "../projects/lookup.ts";
 import { runDeploy, type DeployContext } from "./deploy.job.ts";
+import { failureView } from "./failure-view.ts";
 import { byWentLive, wasLive } from "./retention.ts";
 import { isInProgress } from "./statuses.ts";
 
@@ -148,10 +149,12 @@ export interface RollbackRequest {
   deploymentId?: string;
   ip: string;
   now: Date;
+  /** Whether the caller may read logs: if not, the failure that is reported has no log tail and no quoted log line (failure-view.ts). */
+  showLogs: boolean;
 }
 
 /** Creates the rollback row (`starting`, image and snapshot of the target, build skipped) and its audit event. Does not start it. */
-export async function createRollbackRow(db: Db, req: RollbackRequest): Promise<{ row: DeploymentRow; choice: RollbackChoice }> {
+export async function createRollbackRow(db: Db, req: Omit<RollbackRequest, "showLogs">): Promise<{ row: DeploymentRow; choice: RollbackChoice }> {
   const { principal, app: theApp, project: proj } = req;
   return await db.transaction(async (tx) => {
     // The same lock the traffic switch and image retention take: what is checked here is still true when the row exists.
@@ -216,11 +219,12 @@ export async function rollBack(ctx: RollbackContext, req: RollbackRequest): Prom
   if (end.status === "live") return end;
   if (end.status === "failed" && end.failure) {
     const f = end.failure; // written by this version's diagnose, so kind and command are present
+    const view = failureView(f, req.showLogs);
     throw new ApiException(apiError("rollback_target_unusable", {
       reason: "did_not_start", deploymentId: end.id, targetDeploymentId: choice.target.id, servingDeploymentId: serving,
-      step: f.step, failureReason: f.reason, nextAction: f.nextAction, kind: f.kind, command: f.command, lastLines: f.lastLines,
+      step: f.step, failureReason: view.reason, nextAction: f.nextAction, kind: f.kind, command: f.command, lastLines: view.lastLines, logsHidden: view.logsHidden,
     }, {
-      message: `Deployment ${choice.target.id} did not start healthy, so traffic stays where it was${serving ? ` (deployment ${serving})` : ""}. ${f.reason}`,
+      message: `Deployment ${choice.target.id} did not start healthy, so traffic stays where it was${serving ? ` (deployment ${serving})` : ""}. ${view.reason}`,
       hint: f.nextAction,
     }));
   }

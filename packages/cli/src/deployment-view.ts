@@ -43,6 +43,9 @@ export function actorLabel(actor: Actor): string {
 /** A rollback names the deployment whose image it reuses; a built deployment has none. */
 export const kindLabel = (d: Deployment): string => (d.rolledBackFrom ? `rollback to ${d.rolledBackFrom}` : "build");
 
+/** An empty tail with this flag is not an empty log: the caller is not allowed to read it. */
+export const LOGS_HIDDEN_NOTE = "  last lines: hidden. This login cannot read logs: a token needs the logs:read scope.";
+
 const lines = (indent: string, items: readonly string[]) => items.map((l) => `${indent}${l}`);
 
 /** The failure laid out for a person: what failed, the output, what to do, the command, and what is still serving. */
@@ -50,7 +53,7 @@ export function describeFailure(f: DeploymentFailure): string[] {
   return [
     `Failed at the "${f.step}" step (${f.kind}).`,
     `  reason:  ${f.reason}`,
-    ...(f.lastLines.length ? ["  last lines:", ...lines("    | ", f.lastLines)] : ["  last lines: none"]),
+    ...(f.logsHidden ? [LOGS_HIDDEN_NOTE] : f.lastLines.length ? ["  last lines:", ...lines("    | ", f.lastLines)] : ["  last lines: none"]),
     `  next:    ${f.nextAction}`,
     ...(f.command ? [`  run:     ${f.command}`] : []),
     `  serving: ${f.servingDeploymentId ? `${f.servingDeploymentId} is still serving traffic` : "no deployment is recorded as serving traffic"}`,

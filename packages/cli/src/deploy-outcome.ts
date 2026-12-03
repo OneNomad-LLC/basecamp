@@ -106,7 +106,7 @@ export async function followToOutcome(ctx: Context, input: OutcomeInput): Promis
         throw operationFailed(
           [
             f ? `Deployment ${final.id} failed at the "${f.step}" step: ${f.reason}` : final.status === "failed" ? `Deployment ${final.id} failed, and the server recorded no reason.` : `Deployment ${final.id} ended with the status "${final.status}", which this version of ${nd} does not know. It is not live, so the deploy is treated as failed.`,
-            ...(last.length ? ["Last log lines:", ...last.map((l) => `  ${l}`)] : []),
+            ...(f?.logsHidden ? ["The last log lines are hidden: a token needs the logs:read scope to read logs."] : last.length ? ["Last log lines:", ...last.map((l) => `  ${l}`)] : []),
             servingText(serving),
           ].join("\n"),
           f ? `${f.nextAction}${f.command && !f.nextAction.includes(f.command) ? ` Command: \`${f.command}\`` : ""}` : `Look at the log with \`${showState(final.id)}\`.`,

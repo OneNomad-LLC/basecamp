@@ -59,7 +59,7 @@ const failedDep = () => {
     status: "failed", steps: stepsOf(["succeeded", "succeeded", "failed", "pending"]),
     failure: {
       step: "health check", kind: "health_refused", reason: "The app started, but nothing answered on port 3000.", lastLines: ["Server listening on 8080", "GET / 200"],
-      nextAction: "Make the app listen on the PORT environment variable, then run `nd deploy --prod`.", command: `${nd} logs web --deployment ${newId(idPrefixes.deployment)}`, servingDeploymentId: old,
+      nextAction: "Make the app listen on the PORT environment variable, then run `nd deploy --prod`.", command: `${nd} logs web --deployment ${newId(idPrefixes.deployment)}`, servingDeploymentId: old, logsHidden: false,
     },
   });
 };
@@ -235,7 +235,7 @@ describe("deployments get", () => {
   it("shows a cancelled deployment and a failure with no command and nothing serving", async () => {
     const d = dep({
       status: "cancelled", steps: stepsOf(["running", "pending", "pending", "pending"]), finishedAt: minutesAgo(9),
-      failure: { step: "build", kind: "cancelled", reason: "Cancelled by Ann.", lastLines: [], nextAction: "Nothing to fix.", command: null, servingDeploymentId: null },
+      failure: { step: "build", kind: "cancelled", reason: "Cancelled by Ann.", lastLines: [], nextAction: "Nothing to fix.", command: null, servingDeploymentId: null, logsHidden: false },
     });
     const s = await fake({ [`GET /v1/deployments/${d.id}`]: [200, d] });
     const r = await s.cli(["deployments", "get", d.id]);
@@ -275,7 +275,7 @@ describe("deployments cancel", () => {
     const serving = newId(idPrefixes.deployment);
     const d = dep({
       status: "cancelled", steps: stepsOf(["running", "pending", "pending", "pending"]),
-      failure: { step: "build", kind: "cancelled", reason: "Cancelled.", lastLines: [], nextAction: "Nothing to fix.", command: null, servingDeploymentId: serving },
+      failure: { step: "build", kind: "cancelled", reason: "Cancelled.", lastLines: [], nextAction: "Nothing to fix.", command: null, servingDeploymentId: serving, logsHidden: false },
     });
     const s = await fake({ [`POST /v1/deployments/${d.id}/cancel`]: [200, d] });
     const r = await s.cli(["deployments", "cancel", d.id]);

@@ -327,7 +327,7 @@ describe("a deploy that does not end well", () => {
   const failure = (over: Record<string, unknown> = {}) => ({
     step: "health check", kind: "wrong_port", reason: "The app did not answer on port 3000 within 60 seconds.", lastLines: ["Example app listening on port 8080", "second line"],
     nextAction: "The app listens on 8080 but is set to 3000. Run `nd apps set web --port 8080 && nd deploy --prod`.", command: "nd apps set web --port 8080 && nd deploy --prod",
-    servingDeploymentId: SERVING, ...over,
+    servingDeploymentId: SERVING, logsHidden: false, ...over,
   });
   const failing = (f: Record<string, unknown>, status = "failed") => ({
     stream: ({ send }: { send: (e: string, d: unknown) => void }) => {

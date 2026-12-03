@@ -3,7 +3,7 @@ import type { ForbiddenReason } from "@nomad-deploy/schema/error-details";
 import { ApiException, apiError, type ApiError } from "@nomad-deploy/schema/errors";
 import type { ProjectRole } from "@nomad-deploy/schema/entities/project-role";
 import type { TokenScope } from "@nomad-deploy/schema/entities/token";
-import type { AnyRoute, OperationId } from "@nomad-deploy/schema/routes/registry";
+import { routes, type AnyRoute, type OperationId } from "@nomad-deploy/schema/routes/registry";
 import type { DbOrTx } from "../db/client.ts";
 import { projectMember } from "../db/schema.ts";
 import type { SessionWithUser } from "./sessions.ts";
@@ -160,6 +160,20 @@ export function denialToError(d: Denial): ApiError {
     case "forbidden": {
       return apiError("forbidden", { reason: forbiddenReasonFor[d.needs] ?? "role_too_low", needs: d.needs });
     }
+  }
+}
+
+/**
+ * Whether this caller may read the logs of what `target` names: the same decision as the log routes make (a member of the project, any role, or a
+ * token with `logs:read`). Anything that carries log content in another route's answer (a failure's log tail) asks this before including it.
+ */
+export async function canReadLogs(db: DbOrTx, principal: Principal, target: Target): Promise<boolean> {
+  try {
+    await authorize(db, principal, routes.deploymentLogs, target);
+    return true;
+  } catch (e) {
+    if (e instanceof ApiException) return false;
+    throw e;
   }
 }
 

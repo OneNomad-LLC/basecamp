@@ -83,6 +83,8 @@ interface Finding {
 
 interface Ctx {
   facts: DiagnoseFacts;
+  /** Render for a reader who may not read logs: every quoted log line becomes a note. */
+  hideLog?: boolean;
   lines: readonly string[];
   text: string;
   buildStep: string;
@@ -98,7 +100,11 @@ export interface Matcher {
 const MAX_LINES = 30;
 const MAX_QUOTE = 300;
 
+/** What stands where a log line was quoted, in the form for a caller without log access. */
+export const LOG_HIDDEN = "(a log line: hidden, because reading logs needs the logs:read scope)";
+
 const quote = (c: Ctx, s: string): string => {
+  if (c.hideLog) return LOG_HIDDEN;
   const one = redact(s.trim(), c.facts.secrets ?? []);
   return one.length > MAX_QUOTE ? `${one.slice(0, MAX_QUOTE)}...` : one;
 };
@@ -702,18 +708,25 @@ export function diagnose(facts: DiagnoseFacts): Diagnosis {
   };
   let kind: DiagnosisKind = "unrecognised";
   let found: Finding | null = null;
+  let matcher: Matcher = unrecognised;
   for (const m of matchers) {
     found = m.match(ctx);
     if (found) {
       kind = m.kind;
+      matcher = m;
       break;
     }
   }
   found ??= unrecognised.match(ctx)!;
   const prod = productionNote(facts);
+  const sentence = (f: Finding) => [f.reason, prod.sentence].filter(Boolean).map(endSentence).join(" ");
+  // The same matcher again, told not to quote the log: the form for a caller who may not read it. The simpler of the two ways to
+  // keep both (the other is to store the facts and render per request): the matcher is pure, so this is exact.
+  const without = matcher.match({ ...ctx, hideLog: true }) ?? found;
   return {
     step: facts.step,
-    reason: [found.reason, prod.sentence].filter(Boolean).map(endSentence).join(" "),
+    reason: sentence(found),
+    reasonWithoutLog: sentence(without),
     lastLines,
     nextAction: found.nextAction,
     kind,
