@@ -474,11 +474,12 @@ slowDescribe("core loop: install, set up, deploy, fail safely, roll back, restar
   }, 120_000);
 
   step("9. a token without the needed scope is refused with exit 4 and a hint (guide 6.2, 9)", async () => {
-    // Guide 6.2: the token cannot make tokens ("`camp tokens create` with this token answers `forbidden` with exit code 4"),
-    // and cannot delete an app (scope `delete`, which is elevated).
+    // Guide 6.2: the token cannot make tokens ("`camp tokens create|list|revoke` with it answers `missing_scope` with exit code 4",
+    // naming `tokens:manage`, since task 1.51), and cannot delete an app (scope `delete`, which is elevated).
     const tokens = await nd(["tokens", "create", "--name", "x", "--json"]);
     expect(tokens.code, why(tokens)).toBe(4);
-    expect(tokens.stdout + tokens.stderr).toMatch(/forbidden/);
+    expect(tokens.stdout + tokens.stderr).toMatch(/missing_scope/);
+    expect(tokens.stdout + tokens.stderr).toMatch(/tokens:manage/);
     const del = await nd(["apps", "delete", "sample-app", ...projectArgs, "--yes", "--json"]);
     expect(del.code, why(del)).toBe(4);
     expect(del.stdout + del.stderr).toMatch(/delete/); // names the scope

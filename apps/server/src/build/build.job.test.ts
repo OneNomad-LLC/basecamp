@@ -77,7 +77,7 @@ const run = (s: Seeded, id: string, signal = new AbortController().signal) =>
 function expectValidEntity(r: Awaited<ReturnType<typeof row>>) {
   const parsed = deploymentSchema.safeParse({
     id: r.id, organisationId: r.organisationId, appId: r.appId, environmentId: r.environmentId, environmentKind: "production", ref: r.ref, image: r.image,
-    status: r.status, url: null, rolledBackFrom: null, steps: r.steps, failure: r.failure, createdBy: { type: "user", userId: r.actorUserId },
+    status: r.status, url: null, rolledBackFrom: null, steps: r.steps, failure: r.failure, createdBy: { type: "user", userId: r.actorUserId, label: null },
     createdAt: r.createdAt.toISOString(), startedAt: r.startedAt?.toISOString() ?? null, finishedAt: r.finishedAt?.toISOString() ?? null,
   });
   expect(parsed.error?.issues).toBeUndefined();
