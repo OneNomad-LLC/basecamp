@@ -40,6 +40,7 @@ export const routeAuditAction = {
   tokensCreate: "token.create",
   tokensList: null,
   tokensRevoke: "token.revoke",
+  tokensRevokeCurrent: "token.revoke",
   projectsCreate: "project.create",
   projectsList: null,
   projectsGet: null,

@@ -48,14 +48,18 @@ export function generateOpenApi(version = "0.0.0"): ReturnType<OpenApiGeneratorV
         ? []
         : r.access.kind === "session"
           ? [{ sessionCookie: [] }]
-          : // A browser session passes any scope check; a token needs the scope.
+          : r.access.kind === "token"
+            ? [{ bearerToken: [] }]
+            : // A browser session passes any scope check; a token needs the scope.
             [{ sessionCookie: [] }, { bearerToken: r.access.kind === "scope" ? [r.access.scope] : [] }];
     const accessNote =
       r.access.kind === "public"
         ? "No sign-in needed."
         : r.access.kind === "session"
           ? "Signed-in person only; tokens are refused."
-          : r.access.kind === "scope"
+          : r.access.kind === "token"
+            ? "A token only (any token, whatever its scopes); a browser session is refused."
+            : r.access.kind === "scope"
             ? `Needs a session, or a token with the \`${r.access.scope}\` scope.`
             : "Needs a session or any valid token.";
     // One query parameter changes the answer's shape, which OpenAPI cannot say. So: a plan is always status 200 and always a DryRunPlan (its `dryRun` is the literal true,

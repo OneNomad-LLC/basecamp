@@ -23,6 +23,7 @@ export const routeList = [
   tokens.create,
   tokens.list,
   tokens.revoke,
+  tokens.revokeCurrent,
   projects.create,
   projects.list,
   projects.get,

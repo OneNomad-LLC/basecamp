@@ -20,13 +20,14 @@ export const forbiddenReasons = [
   "role_too_low", // the person's role on the project is below what the action needs (`needs` is the role)
   "owner_only", // only the owner may do it
   "person_only", // a token was used on a route for signed-in people (`needs` is "person")
+  "token_only", // a browser session was used on a route that ends the calling token (`needs` is "token")
   "token_project_limit", // the token is limited to other projects
   "token_needs_all_projects", // a project-limited token cannot do an organisation-wide action
   "elevated_scope", // the scopes asked for are above what the person may hand out (`scopes`; `needs` is who may)
 ] as const;
 export type ForbiddenReason = (typeof forbiddenReasons)[number];
 /** Who or what the action needed: a project role, `owner`, `person` (a signed-in human), or the token limits above. */
-export const forbiddenNeeds = [...projectRoles, "owner", "person", "project", "unlimited_token"] as const;
+export const forbiddenNeeds = [...projectRoles, "owner", "person", "token", "project", "unlimited_token"] as const;
 
 export const conflictReasons = [
   "slug_taken", // a project or app with that slug exists (`slug`)

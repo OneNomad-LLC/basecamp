@@ -65,6 +65,7 @@ export const routeRoles: Record<OperationId, NeededRole | null> = {
   tokensCreate: null, // own tokens only; the endpoint filters by user. The token itself is capped by its user.
   tokensList: null,
   tokensRevoke: null,
+  tokensRevokeCurrent: null,
   projectsCreate: "owner", // a project has no admin before it exists
   projectsList: null, // the endpoint filters with filterVisibleProjectIds
   projectsGet: "viewer",
@@ -94,7 +95,7 @@ const scopeRoleFloor: Partial<Record<TokenScope, NeededRole>> = { delete: "admin
 export type Denial =
   | { code: "auth_required" }
   | { code: "not_found" }
-  | { code: "forbidden"; needs: NeededRole | "person" | "project" | "unlimited_token" }
+  | { code: "forbidden"; needs: NeededRole | "person" | "token" | "project" | "unlimited_token" }
   | { code: "missing_scope"; scope: TokenScope };
 export type Decision = { ok: true } | { ok: false; denial: Denial };
 
@@ -118,6 +119,8 @@ export function decide(principal: Principal | null, route: RouteAction, target: 
   if (!principal) return deny({ code: "auth_required" });
   if (target.organisationId !== principal.organisationId) return deny({ code: "not_found" });
   if (access.kind === "session") return principal.kind === "session" ? ok : deny({ code: "forbidden", needs: "person" });
+  // A route that acts on the calling token itself: any token may call it (it can only end its own access), a session may not.
+  if (access.kind === "token") return principal.kind === "token" ? ok : deny({ code: "forbidden", needs: "token" });
 
   // The person behind the principal must be allowed first.
   let needed = routeRoles[route.operationId];
@@ -149,7 +152,7 @@ export const can = (principal: Principal | null, route: RouteAction, target: Tar
 
 /** What the denial means, for clients that branch on it. A project role is the default: `role_too_low`. */
 const forbiddenReasonFor: Partial<Record<string, ForbiddenReason>> = {
-  owner: "owner_only", person: "person_only", project: "token_project_limit", unlimited_token: "token_needs_all_projects",
+  owner: "owner_only", person: "person_only", token: "token_only", project: "token_project_limit", unlimited_token: "token_needs_all_projects",
 };
 
 export function denialToError(d: Denial): ApiError {

@@ -35,7 +35,7 @@ describe("route registry", () => {
       if (r.access.kind === "public") continue;
       if (r.access.kind === "scope") expect(tokenScopes).toContain(r.access.scope);
       else if (r.access.kind === "authenticated") expect(r.method, r.operationId).toBe("GET");
-      else expect(r.access.kind).toBe("session");
+      else expect(["session", "token"]).toContain(r.access.kind);
     }
   });
 
@@ -71,7 +71,7 @@ describe("route registry", () => {
         "healthGet",
         "projectsCreate", "projectsDelete", "projectsGet", "projectsList", "projectsUpdate",
         "appsRollback", "appsLogs", "appsLogsStream",
-        "tokensCreate", "tokensList", "tokensRevoke",
+        "tokensCreate", "tokensList", "tokensRevoke", "tokensRevokeCurrent",
         "uploadsCreate",
       ].sort(),
     );

@@ -26,7 +26,7 @@ const token = (scopes: readonly TokenScope[], projectIds: readonly string[] | nu
 const sow: Record<string, ProjectRole | "owner" | "none"> = {
   healthGet: "none", authSetup: "none", authSignIn: "none", authSignOut: "none", authMe: "none",
   cliLoginStart: "none", cliLoginLookup: "none", cliLoginApprove: "none", cliLoginPoll: "none",
-  tokensCreate: "none", tokensList: "none", tokensRevoke: "none",
+  tokensCreate: "none", tokensList: "none", tokensRevoke: "none", tokensRevokeCurrent: "none",
   projectsCreate: "owner", projectsList: "none", projectsGet: "viewer", projectsUpdate: "admin", projectsDelete: "admin",
   appsCreate: "admin", appsList: "viewer", appsGet: "viewer", appsUpdate: "developer", appsDelete: "admin",
   uploadsCreate: "developer", deploymentsCreate: "developer", deploymentsList: "viewer", deploymentsGet: "viewer",
@@ -56,7 +56,7 @@ describe("public and signed-out", () => {
 });
 
 describe("the person (session)", () => {
-  for (const route of routeList.filter((r) => r.access.kind !== "public")) {
+  for (const route of routeList.filter((r) => r.access.kind !== "public" && r.access.kind !== "token")) {
     const need = sow[route.operationId]!;
     const projectRoute = need !== "none" && need !== "owner";
     const t = projectRoute ? target : orgWide;
@@ -122,6 +122,16 @@ describe("tokens", () => {
     for (const r of routeList.filter((r) => r.access.kind === "session")) {
       expect(decide(token(tokenScopes, null, true), r, orgWide, null), r.operationId).toEqual({ ok: false, denial: { code: "forbidden", needs: "person" } });
     }
+  });
+
+  it("a token-only route (a token ending itself) is open to any token, whatever its scopes, projects or owner flag, and refuses a session", () => {
+    const self = route("tokensRevokeCurrent");
+    for (const scopes of [[], ["logs:read"], tokenScopes] as const) for (const projectIds of [null, [], [P1]]) for (const isOwner of [false, true]) {
+      expect(can(token(scopes, projectIds, isOwner), self, orgWide, null), `${scopes} ${projectIds} ${isOwner}`).toBe(true);
+    }
+    for (const isOwner of [false, true]) expect(decide(person(isOwner), self, orgWide, null)).toEqual({ ok: false, denial: { code: "forbidden", needs: "token" } });
+    expect(decide(null, self, orgWide, null)).toEqual({ ok: false, denial: { code: "auth_required" } });
+    expect(decide(token(tokenScopes, null, true), self, { organisationId: OTHER_ORG, projectId: null }, null)).toEqual({ ok: false, denial: { code: "not_found" } });
   });
 
   it("a missing scope is missing_scope with detail.scope, and the hint names it", () => {
@@ -198,7 +208,8 @@ describe("tokens", () => {
     const scopeSets: TokenScope[][] = [];
     for (let mask = 0; mask < 1 << tokenScopes.length; mask++) scopeSets.push(tokenScopes.filter((_, i) => mask & (1 << i)));
     const roles: (ProjectRole | null)[] = [null, ...projectRoles];
-    for (const route of routeList) {
+    // The one deliberate exception is a route that acts on the calling token itself (access "token"): a token may end its own access and a session may not (tested below).
+    for (const route of routeList.filter((r) => r.access.kind !== "token")) {
       for (const isOwner of [false, true]) for (const role of roles) {
         for (const t of [target, orgWide]) {
           const byPerson = can(person(isOwner), route, t, role);

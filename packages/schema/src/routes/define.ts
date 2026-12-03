@@ -12,17 +12,20 @@ export type HttpMethod = "GET" | "POST" | "PATCH" | "DELETE";
 // Who may call a route.
 //  public         nobody needs to be signed in
 //  session        a signed-in person only; tokens are refused (missing_scope is not the right error: use forbidden)
+//  token          a token only, any token, whatever its scopes or projects: a route that acts on the calling token itself; a browser session is refused
 //  scope          a session, or a token carrying this scope
 //  authenticated  a session or any valid token; reads only, row-level access still applies
 export type RouteAccess =
   | { kind: "public" }
   | { kind: "session" }
+  | { kind: "token" }
   | { kind: "scope"; scope: TokenScope }
   | { kind: "authenticated" };
 
 export const access = {
   public: { kind: "public" } as RouteAccess,
   session: { kind: "session" } as RouteAccess,
+  token: { kind: "token" } as RouteAccess,
   authenticated: { kind: "authenticated" } as RouteAccess,
   scope: (scope: TokenScope): RouteAccess => ({ kind: "scope", scope }),
 };

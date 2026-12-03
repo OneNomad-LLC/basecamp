@@ -32,6 +32,15 @@ export const list = defineRoute({
   response: pageOf(tokenListItemSchema, "TokenListItemPage"),
 });
 
+export const revokeCurrent = defineRoute({
+  operationId: "tokensRevokeCurrent",
+  method: "DELETE",
+  path: "/v1/tokens/current",
+  summary: "End the access of the token that makes this request: it is revoked and stops working at once. It needs no scope, and it can only ever end itself. A browser session is refused: use authSignOut. Returns the token with revokedAt set.",
+  access: access.token,
+  response: tokenSchema,
+});
+
 export const revoke = defineRoute({
   operationId: "tokensRevoke",
   method: "DELETE",
