@@ -1,6 +1,11 @@
 #!/usr/bin/env node
-/* global process, AbortController */
-import { run } from "../src/main.ts";
+/* global process, AbortController, URL */
+import { existsSync } from "node:fs";
+
+// In a checkout `src/` exists and runs directly (Node strips the types). The published package ships no `src/`,
+// only the compiled `dist/`, because Node will not strip types under node_modules. One check, no fallback.
+const built = !existsSync(new URL("../src/main.ts", import.meta.url));
+const { run } = await import(built ? "../dist/main.js" : "../src/main.ts");
 
 // The only place that touches the process: Ctrl-C aborts running work, and the exit code is set (not forced)
 // so output still flushes when it is piped.

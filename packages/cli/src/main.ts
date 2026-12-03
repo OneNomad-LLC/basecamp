@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { homedir as osHomedir } from "node:os";
-import { join } from "node:path";
+import { extname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { brand } from "@nomad-deploy/schema/brand";
 import { createClient, type Client, type ClientOptions } from "@nomad-deploy/sdk/client";
@@ -114,11 +114,14 @@ const readVersion = (): string => {
   }
 };
 
-/** Command files: every `.ts` in the folder except tests and type declarations, in name order. */
+// Run from sources this file is `main.ts`; run from a built package it is `main.js`. Command files match it.
+const sourceExt = extname(fileURLToPath(import.meta.url));
+
+/** Command files: every file with this module's own extension (`.ts` from sources, `.js` from dist) except tests and type declarations, in name order. */
 export function commandFiles(dir: string): string[] {
   try {
     return readdirSync(dir)
-      .filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts") && !f.endsWith(".d.ts"))
+      .filter((f) => f.endsWith(sourceExt) && !f.endsWith(`.test${sourceExt}`) && !f.endsWith(".d.ts"))
       .sort()
       .map((f) => join(dir, f));
   } catch {
