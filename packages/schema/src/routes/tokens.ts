@@ -16,6 +16,7 @@ export const create = defineRoute({
   body: createTokenInputSchema,
   successStatus: 201,
   response: tokenCreatedSchema,
+  errors: ["not_found"], // a project in projectIds that you cannot see
 });
 
 export const list = defineRoute({

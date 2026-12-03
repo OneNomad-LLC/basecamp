@@ -58,20 +58,22 @@ export const runtimeLogs = defineRoute({
   operationId: "runtimeLogs",
   method: "GET",
   path: "/v1/projects/{project}/apps/{app}/logs",
-  summary: "Recent log lines from the running app.",
+  summary: "Recent log lines from the running app. Answers 409 (conflict) when nothing is running.",
   access: access.scope("logs:read"),
   params: appParams,
   query: recentLogsQuery,
   response: recentLogsSchema,
+  errors: ["conflict"],
 });
 
 export const runtimeLogStream = defineRoute({
   operationId: "runtimeLogStream",
   method: "GET",
   path: "/v1/projects/{project}/apps/{app}/logs/stream",
-  summary: "Follow the running app's log live (server-sent events).",
+  summary: "Follow the running app's log live (server-sent events). Answers 409 (conflict) when nothing is running.",
   access: access.scope("logs:read"),
   params: appParams,
   query: streamLogsQuery,
   stream: { events: { log: logLineSchema, end: runtimeStreamEndSchema } },
+  errors: ["conflict"],
 });

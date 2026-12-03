@@ -102,7 +102,7 @@ export const cliLoginApprove = defineRoute({
     deny: z.boolean().default(false),
   }),
   response: z.object({ status: z.enum(["approved", "denied"]) }),
-  errors: ["not_found"],
+  errors: ["not_found", "rate_limited"],
 });
 
 export const cliLoginPoll = defineRoute({
