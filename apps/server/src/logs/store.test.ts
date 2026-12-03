@@ -27,6 +27,14 @@ let target: LogTarget;
 const build = (text: string, stream: "stdout" | "stderr" | "system" = "stdout") => ({ stream, step: "build" as const, text });
 const texts = (r: LogRecord[]) => r.map((x) => x.text);
 const tick = () => new Promise((r) => setTimeout(r, 25));
+/** Waits for a state, not for a time: a follower on a loaded machine may take far longer than a tick to deliver. */
+async function until(ok: () => boolean, ms = 30_000) {
+  const end = Date.now() + ms;
+  while (!ok()) {
+    if (Date.now() > end) throw new Error("timed out waiting");
+    await new Promise((r) => setTimeout(r, 10));
+  }
+}
 
 beforeEach(async () => {
   dataDir = await mkdtemp(join(tmpdir(), "nd-logs-"));
@@ -118,11 +126,11 @@ describe("follow", () => {
     await appendLog(target, build("old"));
     const got: string[] = [];
     const done = followLogs(target, (r) => void got.push(r.text));
-    await tick();
+    await until(() => got.length >= 1);
     expect(got).toEqual(["old"]);
     await appendLog(target, build("new1"));
     await appendLog(target, build("new2"));
-    await tick();
+    await until(() => got.length >= 3);
     expect(got).toEqual(["old", "new1", "new2"]);
     await appendLog(target, build("last"));
     await closeLog(target);
@@ -135,7 +143,7 @@ describe("follow", () => {
     const got: string[] = [];
     const done = followLogs(target, (r) => void got.push(r.text), { signal: ac.signal });
     await appendLog(target, build("a"));
-    await tick();
+    await until(() => got.length >= 1);
     ac.abort();
     await done;
     expect(got).toEqual(["a"]);

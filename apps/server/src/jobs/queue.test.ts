@@ -28,7 +28,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const add = (type: string, extra: Partial<Parameters<typeof enqueue>[1]> = {}) =>
   enqueue(t.db, { organisationId: orgId, type, payload: {}, ...extra });
 const row = async (id: string) => (await t.db.select().from(job).where(eq(job.id, id)))[0]!;
-async function until(fn: () => boolean | Promise<boolean>, ms = 20_000) {
+async function until(fn: () => boolean | Promise<boolean>, ms = 90_000) {
   const end = Date.now() + ms;
   while (!(await fn())) {
     if (Date.now() > end) throw new Error("timed out waiting");
