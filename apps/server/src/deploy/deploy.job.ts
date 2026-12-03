@@ -343,6 +343,7 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
           const path = settings.healthCheckPath.startsWith("/") ? settings.healthCheckPath : `/${settings.healthCheckPath}`;
           const probe = await waitUntilHealthy({ url: `${ctx.caddyHttpUrl.replace(/\/+$/, "")}${path}`, host: hostname, signal, intervalMs: 500, requestTimeoutMs: 3000, startupMs: 10_000, ...ctx.probe });
           if (probe.result === "aborted") throw new Cancelled();
+          if (probe.result === "healthy") await log("switch traffic", "system", "A request through the proxy reached this version.");
           if (probe.result !== "healthy") throw new RouteNotServing(probe.saw === null ? "nothing was tried" : typeof probe.saw === "string" ? `the request ${probe.saw === "timeout" ? "timed out" : "was refused"}` : `the proxy answered HTTP ${probe.saw.status}`);
         }
         const old = await tx.update(deployment).set({ status: "superseded" })
