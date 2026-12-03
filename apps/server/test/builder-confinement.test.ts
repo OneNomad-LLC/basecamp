@@ -27,11 +27,13 @@ const ALPINE = "alpine:3.20";
 const sh = (args: string[], input?: string) => spawnSync("docker", args, { encoding: "utf8", input });
 
 /** The firewall script exactly as install.sh writes it, for this bridge. */
-function installerFirewallScript(): string {
+function installerFirewallScript(subnet: string): string {
   const text = readFileSync(resolve(root, "install/install.sh"), "utf8");
   const body = /cat > "\$fw\.new" <<EOF\n([\s\S]*?)\nEOF\n/.exec(text)?.[1];
   if (!body) throw new Error("the firewall script was not found in install.sh");
-  return body.replaceAll("${BUILD_BR}", bridge).replaceAll("${NAME}", id).replaceAll("\\$", "$");
+  // The container that runs it has no docker: the subnet the script reads from `docker network inspect` is handed in.
+  return body.replaceAll("${BUILD_BR}", bridge).replaceAll("${NAME}", id).replaceAll("${BUILD_NET}", net).replaceAll("\\$", "$")
+    .replace(/docker network inspect \S+ -f '[^']*'/, `echo ${subnet}`);
 }
 
 /** Run a shell snippet in a container on the host's own network namespace with the right to change its firewall. */
@@ -57,6 +59,7 @@ const containerIp = (name: string, network: string) =>
 describe.skipIf(!hasDocker)("the builder's network", () => {
   const created: string[] = [];
   let gateway = "";
+  let subnet = "";
   let serverIp = "";
   const fixture = resolve(root, "e2e/fixtures/static-site");
   const owner = { appId: `app_${id}`, deploymentId: `dep_${id}` };
@@ -66,8 +69,9 @@ describe.skipIf(!hasDocker)("the builder's network", () => {
     sh(["pull", "-q", ALPINE]);
     await ensureNetwork(net, { bridgeName: bridge });
     await ensureNetwork(appsNet);
-    const info = JSON.parse(sh(["network", "inspect", net]).stdout) as Array<{ IPAM: { Config: Array<{ Gateway: string }> } }>;
+    const info = JSON.parse(sh(["network", "inspect", net]).stdout) as Array<{ IPAM: { Config: Array<{ Gateway: string; Subnet: string }> } }>;
     gateway = info[0]!.IPAM.Config[0]!.Gateway;
+    subnet = info[0]!.IPAM.Config[0]!.Subnet;
     // The server's API port, as the platform has it: a listener on 3000 on a network the builder is not on.
     expect(sh(["run", "-d", "--name", `${id}-server`, "--network", appsNet, ALPINE, "sh", "-c", "while true; do echo hi | nc -l -p 3000; done"]).status).toBe(0);
     created.push(`${id}-server`);
@@ -79,7 +83,7 @@ describe.skipIf(!hasDocker)("the builder's network", () => {
   }, 120_000);
 
   afterAll(async () => {
-    onHost(`iptables -w -D DOCKER-USER -i ${bridge} -d 169.254.0.0/16 -j DROP; iptables -w -D INPUT -i ${bridge} -j DROP; true`);
+    onHost(`for c in DOCKER-USER INPUT; do iptables -w -S $c | grep -- "-i ${bridge} " | sed 's/^-A/-D/' | while read -r r; do iptables -w $r; done; done; true`);
     for (const c of created) sh(["rm", "-f", c]);
     await removeNetwork(net).catch(() => undefined);
     await removeNetwork(appsNet).catch(() => undefined);
@@ -103,18 +107,27 @@ describe.skipIf(!hasDocker)("the builder's network", () => {
 
   it("blocks the host's own ports and the cloud metadata address once the installer's rules are in, and the registry still works", () => {
     expect(reach(net, gateway, hostPort)).toBe(true); // before: the host's listener answers on the bridge's gateway address
-    const script = installerFirewallScript();
+    const script = installerFirewallScript(subnet);
     for (let run = 0; run < 2; run++) { // twice: it must be safe to repeat
       const added = onHost("cat >/tmp/f.sh && sh /tmp/f.sh", script);
       expect(added.status, added.stderr).toBe(0);
     }
     const rules = onHost("iptables -w -S DOCKER-USER; iptables -w -S INPUT").stdout;
-    expect(rules.match(new RegExp(`-i ${bridge} .*-j DROP`, "g"))).toHaveLength(2); // one rule each, not four
+    expect(rules.match(new RegExp(`-i ${bridge} .*-j DROP`, "g"))).toHaveLength(5); // metadata, three private ranges, INPUT: one each, not twice
+    const forwarded = rules.split("\n").filter((l) => l.startsWith("-A DOCKER-USER") && l.includes(`-i ${bridge} `));
+    expect(forwarded).toHaveLength(5);
+    expect(forwarded[0]).toContain(`-d ${subnet}`); // the build network's own subnet comes before the drops
+    expect(forwarded[0]).toContain("-j RETURN");
+    for (const range of ["169.254.0.0/16", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]) expect(forwarded.some((l) => l.includes(`-d ${range} `) && l.includes("-j DROP"))).toBe(true);
     expect(reach(net, gateway, hostPort)).toBe(false);
     expect(reach(net, "169.254.169.254", 80)).toBe(false);
     expect(dropped("INPUT")).toBeGreaterThan(0);
     expect(dropped("DOCKER-USER")).toBeGreaterThan(0); // the metadata attempt was dropped by the rule, not just unanswered
     expect(reach(net, "registry.npmjs.org", 443)).toBe(true);
+    // Its own subnet stays reachable though it sits inside a dropped private range (a second container on the build network).
+    expect(sh(["run", "-d", "--name", `${id}-peer`, "--network", net, ALPINE, "sh", "-c", "while true; do echo hi | nc -l -p 4000; done"]).status).toBe(0);
+    created.push(`${id}-peer`);
+    expect(reach(net, containerIp(`${id}-peer`, net), 4000)).toBe(true);
   }, 120_000);
 
   // Runs after the rules above are in. The build step runs in the builder container's own network namespace, so what it can
