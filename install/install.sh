@@ -487,12 +487,12 @@ wait_healthy() { # container
   return 1
 }
 
-# Caddy has no route to the server itself, only to apps, so the server's own address is routed here once
+# Caddy has no route to the server itself, only to apps, so the server's own address is routed here once, to the server's fixed address on the admin network (so Caddy is seen at one known address, which ND_TRUST_PROXY names)
 # (by host name). shortcut: written by the installer and not by the server; move it into the server's
 # start-up when it learns the public address matters for more than this.
 set_control_route() {
-  docker exec -e ND_CTRL_HOST="$PUBLIC_HOST" "$SERVER" node -e '
-const base = process.env.ND_CADDY_ADMIN_URL, host = process.env.ND_CTRL_HOST, dial = "server:3000";
+  docker exec -e ND_CTRL_HOST="$PUBLIC_HOST" -e ND_CTRL_DIAL="${ADMIN_NET}.3:3000" "$SERVER" node -e '
+const base = process.env.ND_CADDY_ADMIN_URL, host = process.env.ND_CTRL_HOST, dial = process.env.ND_CTRL_DIAL;
 const h = { origin: new URL(base).origin, connection: "close" };
 const req = async (m, p, b) => { const r = await fetch(base + p, { method: m, headers: b ? { ...h, "content-type": "application/json" } : h, body: b && JSON.stringify(b) }); return { s: r.status, t: await r.text() }; };
 const route = { "@id": "nd-control", match: [{ host: [host] }], handle: [{ handler: "reverse_proxy", upstreams: [{ dial }] }], terminal: true };
@@ -596,7 +596,7 @@ main() {
       plan "create the directories $DATA_DIR/data and $DATA_DIR/secrets (mode 700) and $INSTALL_DIR"
       plan "write $ENV_FILE (mode 600, with a new random database password that is never printed) and $INSTALL_DIR/compose.yml"
     fi
-    plan "create the Docker network ${APPS_NET} for app containers (private networks and volumes are created by compose)"
+    plan "create the Docker network ${APPS_NET} (Caddy, the server and the app containers join it; private networks and volumes are created by compose)"
     case "$IMAGE_MODE" in
       build) plan "build the server image $IMAGE from $BUILD_FROM/apps/server/Dockerfile" ;;
       pull) plan "pull the server image $IMAGE" ;;
@@ -604,7 +604,7 @@ main() {
     esac
     plan "start ${POSTGRES} (postgres:17.6-alpine, not published), ${SERVER} (migrations run on start), ${CADDY} (caddy:2.11.2-alpine, ports ${HTTP_PORT} and ${HTTPS_PORT})"
     plan "wait up to ${READY_WAIT_SECONDS}s for the server's health route (/v1/health)"
-    plan "route ${PUBLIC_HOST} to the server through Caddy"
+    plan "route ${PUBLIC_HOST} to the server through Caddy (over the private admin network, which is the only address the server trusts forwarded headers from)"
     plan "prepare the automatic builder image (downloads BuildKit and Railpack, once)"
     plan "install nd-admin to $BIN_DIR/nd-admin"
     plan "print the setup link (or say setup is complete)"

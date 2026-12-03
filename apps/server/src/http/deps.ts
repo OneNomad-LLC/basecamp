@@ -13,8 +13,8 @@ export interface Config {
   cookie: { name: string; secure: boolean };
   /** Largest single uploaded file. Enforced by the multipart parser. */
   maxUploadBytes: number;
-  /** Trust X-Forwarded-For (true when Caddy is in front). Decides what `ctx.ip` is. */
-  trustProxy: boolean;
+  /** Whose X-Forwarded-For is believed (Fastify's trustProxy): false, true (anyone), or addresses and CIDR ranges (just Caddy). Decides what `ctx.ip` is. */
+  trustProxy: boolean | string[];
   /** Milliseconds between SSE heartbeat comments. */
   sseHeartbeatMs: number;
   version: string;
