@@ -8,6 +8,7 @@ import { hashSecret } from "./hash.ts";
 import type { Db, DbOrTx } from "../db/client.ts";
 import { organisation, server, setupLink, user } from "../db/schema.ts";
 import { assertPasswordPolicy, hashPassword } from "./password.ts";
+import { bareHost } from "../proxy/address.ts";
 import { createSession } from "./sessions.ts";
 
 // An owner may not open the link for a while after an install (a script run, then a coffee, then
@@ -83,13 +84,27 @@ export async function getSetupStatus(db: DbOrTx): Promise<{ needed: boolean; has
 }
 
 /**
+ * What the server's own record holds, from how it is installed. IP mode: the address is the public URL's host and there is no
+ * domain. Domain mode: the address is this machine's IPv4 address when the installer gave it (else the domain) and
+ * `wildcardDomain` is the domain, which every app address sits one label below. App addresses are made from this record only.
+ */
+export function serverRecordFor(config: { publicBaseUrl: string; serverIp?: string | null; appsDomain?: string | null }): { address: string; wildcardDomain: string | null } {
+  return { address: config.serverIp ?? bareHost(new URL(config.publicBaseUrl).hostname), wildcardDomain: config.appsDomain ?? null };
+}
+
+/** At every start: a re-run of the installer with another public URL changes the record of a server that is already set up. */
+export async function syncServerRecord(db: DbOrTx, record: ReturnType<typeof serverRecordFor>): Promise<void> {
+  await db.update(server).set(record);
+}
+
+/**
  * One transaction: spend the link, create the owner and this machine's server record, sign the
  * owner in. Any failure rolls back, including the spending of the link. A bad, used or expired
  * link gives the same setup_link_invalid so the response does not say which.
  */
 export async function completeSetup(
   db: Db,
-  input: { rawToken: string; email: string; password: string; serverAddress: string; organisationName?: string | undefined; ip?: string },
+  input: { rawToken: string; email: string; password: string; serverAddress: string; wildcardDomain?: string | null; organisationName?: string | undefined; ip?: string },
 ) {
   return db.transaction(async (tx) => {
     assertPasswordPolicy(input.password);
@@ -115,6 +130,7 @@ export async function completeSetup(
     if (!existingServer) {
       await tx.insert(server).values({
         id: newId(idPrefixes.server), organisationId: link.organisationId, address: input.serverAddress,
+        wildcardDomain: input.wildcardDomain ?? null,
       });
     }
     const { token: sessionToken, expiresAt } = await createSession(tx, { userId: owner!.id, organisationId: link.organisationId });

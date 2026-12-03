@@ -39,6 +39,12 @@ export async function createServer(deps: Deps, options: ServerOptions = {}): Pro
   const handled = new Set<string>();
   app.decorate("handledOperations", handled);
 
+  // The dashboard's host only (apps are their owners' own). Thirty days and nothing more: no includeSubDomains, no preload,
+  // because the operator's domain, and what else lives under it, is not ours to commit for them.
+  if (new URL(deps.config.publicBaseUrl).protocol === "https:") {
+    app.addHook("onRequest", async (_request, reply) => { reply.header("strict-transport-security", "max-age=2592000"); });
+  }
+
   app.setErrorHandler((error, request, reply) => sendError(request, reply, error));
   app.setNotFoundHandler((request, reply) => reply.code(404).send({
     ...apiError("not_found", undefined, {

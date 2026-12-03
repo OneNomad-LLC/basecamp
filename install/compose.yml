@@ -73,6 +73,12 @@ services:
       ND_CADDY_ADMIN_URL: http://${ND_ADMIN_NET:?}.2:2019
       ND_APPS_NETWORK: ${ND_NAME:?}-apps
       ND_PRUNE_IMAGE_LAYERS: ${ND_PRUNE_IMAGE_LAYERS:-true}
+      # Domain mode (an https ND_PUBLIC_BASE_URL): the server's IPv4 address, where certificates come from (acme is Let's
+      # Encrypt, acme-staging its rehearsal directory, internal Caddy's own test authority) and a contact address for the
+      # authority. Empty in IP mode, where the server ignores them. See install.sh.
+      ND_SERVER_IP: ${ND_SERVER_IP:-}
+      ND_TLS_ISSUER: ${ND_TLS_ISSUER:-acme}
+      ND_ACME_EMAIL: ${ND_ACME_EMAIL:-}
     volumes:
       # The only container with the Docker socket: it builds and starts the app containers.
       - /var/run/docker.sock:/var/run/docker.sock
@@ -97,7 +103,9 @@ services:
     restart: unless-stopped
     logging: *logging
     # First start reads this boot config (admin API on the admin network's address only). After that Caddy
-    # resumes its own saved config, which holds the routes the server adds.
+    # resumes its own saved config, which holds the routes the server adds. In domain mode that config lists the
+    # certificates' issuer, and the certificates themselves, the ACME account and Caddy's own test authority are in
+    # the caddy_data volume: removing that volume loses them (Caddy asks again; mind the authority's rate limits).
     environment:
       ND_CADDY_BOOT: '{"admin":{"listen":"${ND_ADMIN_NET:?}.2:2019","origins":["${ND_ADMIN_NET:?}.2:2019"]}}'
     entrypoint: ["sh", "-c", 'printf "%s" "$$ND_CADDY_BOOT" > /tmp/boot.json && exec caddy run --config /tmp/boot.json --resume']

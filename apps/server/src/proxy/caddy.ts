@@ -80,11 +80,48 @@ async function call(
   return { status: res.status, json: res.ok && text ? JSON.parse(text) : null };
 }
 
-// Puts Caddy into the known starting state: one HTTP server on port 80 with automatic HTTPS off.
-// Routes that already exist are left alone.
-export async function ensureBaseConfig(opts: CaddyOptions = {}): Promise<void> {
+/** Domain mode: the server is reached at `domain` over HTTPS and so is each app (one label below it), each with its own certificate. */
+export interface TlsMode {
+  domain: string;
+  /** `acme` is Let's Encrypt; `acme-staging` its rehearsal directory; `internal` Caddy's own authority (tests, trials without DNS). */
+  issuer: "acme" | "acme-staging" | "internal";
+  email?: string | null;
+}
+
+const LETS_ENCRYPT = "https://acme-v02.api.letsencrypt.org/directory";
+const LETS_ENCRYPT_STAGING = "https://acme-staging-v02.api.letsencrypt.org/directory";
+
+// One policy for every name, with the issuer named, so Caddy never falls back to its default pair (Let's Encrypt and ZeroSSL).
+const tlsApp = (tls: TlsMode) => ({
+  automation: {
+    policies: [{
+      issuers: [tls.issuer === "internal" ? { module: "internal" } : {
+        module: "acme", ca: tls.issuer === "acme" ? LETS_ENCRYPT : LETS_ENCRYPT_STAGING, ...(tls.email ? { email: tls.email } : {}),
+      }],
+    }],
+  },
+});
+
+// Writes a value only when it differs: every write is a config reload.
+async function setKey(what: string, path: string, value: unknown, opts: CaddyOptions): Promise<void> {
+  const { json } = await call(what, "GET", path, opts, undefined, [400, 404]);
+  if (json !== null && JSON.stringify(json) === JSON.stringify(value)) return;
+  // PUT adds the key if it is missing, PATCH replaces it if it is there.
+  const set = await call(what, "PUT", path, opts, value, [409]);
+  if (set.status === 409) await call(what, "PATCH", path, opts, value);
+}
+
+// Puts Caddy into the known starting state, from the settings, every time the server starts.
+//   IP mode (tls null):  one HTTP server on port 80, automatic HTTPS off, no certificates.
+//   Domain mode:        one server on port 443 with automatic HTTPS on. Caddy then gets a certificate for every host name in
+//                       a route (the dashboard's and one per app), and itself serves port 80: a redirect to HTTPS for those
+//                       names and the certificate authority's challenge, nothing else. Certificates and the account are
+//                       kept in Caddy's data volume, so a restart of Caddy or of the server loses none.
+// Routes that fit the mode are left alone. In domain mode a route for a name outside the domain (one an IP-mode install
+// left) is removed first: a name that is not ours must never be handed to a certificate authority.
+export async function ensureBaseConfig(opts: CaddyOptions = {}, tls: TlsMode | null = null): Promise<void> {
   const what = "set up its base configuration";
-  const server = { listen: [":80"], routes: [], automatic_https: { disable: true } };
+  const server = tls ? { listen: [":443"], routes: [] } : { listen: [":80"], routes: [], automatic_https: { disable: true } };
   // Caddy only creates the last key of a path, so add the shallowest missing level, wrapped around the rest.
   const levels: [string, unknown][] = [
     ["/config/apps", { http: { servers: { nd: server } } }],
@@ -96,13 +133,26 @@ export async function ensureBaseConfig(opts: CaddyOptions = {}): Promise<void> {
     const { json } = await call(what, "GET", path, opts, undefined, [400, 404]);
     if (json === null) {
       await call(what, "PUT", path, opts, value);
-      return;
+      break;
     }
   }
-  await call(what, "PATCH", `${SERVER_PATH}/listen`, opts, [":80"]);
-  // PUT adds the key if it is missing, PATCH replaces it if it is there.
-  const set = await call(what, "PUT", `${SERVER_PATH}/automatic_https`, opts, { disable: true }, [409]);
-  if (set.status === 409) await call(what, "PATCH", `${SERVER_PATH}/automatic_https`, opts, { disable: true });
+  if (tls) {
+    await setKey(what, "/config/apps/tls", tlsApp(tls), opts);
+    for (const r of await rawRoutes(opts)) {
+      if (r["@id"] && !r.match?.[0]?.host?.every((h) => h === tls.domain || h.endsWith(`.${tls.domain}`))) await call(what, "DELETE", `/id/${r["@id"]}`, opts, undefined, [404]);
+    }
+    await setKey(what, `${SERVER_PATH}/listen`, [":443"], opts);
+    await setKey(what, `${SERVER_PATH}/automatic_https`, {}, opts);
+  } else {
+    await setKey(what, `${SERVER_PATH}/automatic_https`, { disable: true }, opts);
+    await setKey(what, `${SERVER_PATH}/listen`, [":80"], opts);
+    await call(what, "DELETE", "/config/apps/tls", opts, undefined, [400, 404]);
+  }
+}
+
+async function rawRoutes(opts: CaddyOptions): Promise<{ "@id"?: string; match?: { host?: string[] }[] }[]> {
+  const { json } = await call("list routes", "GET", `${SERVER_PATH}/routes`, opts);
+  return (json ?? []) as { "@id"?: string; match?: { host?: string[] }[] }[];
 }
 
 // Creates the route, or swaps it in place. The swap is one PATCH of one object, which Caddy applies

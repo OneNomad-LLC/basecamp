@@ -39,6 +39,34 @@ export async function routeBackToLive(db: DbOrTx, ops: RouteOps, hostname: strin
 }
 
 /**
+ * Moves each live deployment's route to the address the server gives it now. The address follows how the server is installed
+ * (`<label>.<ip>.sslip.io` or `<label>.<domain>`), so a re-run of the installer with another public URL changes every app's
+ * address: this adds the route at the new one (when the container runs) and then removes the old one. An app's old address stops
+ * answering; its new one is what the API reports as `url`. Run at every start, after Caddy's base configuration is set.
+ * Returns the hostnames it added.
+ */
+export async function repointLiveRoutes(db: DbOrTx, ops: RouteOps): Promise<string[]> {
+  const live = await db.select().from(deployment).where(eq(deployment.status, "live"));
+  if (live.length === 0) return [];
+  const routes = await listRoutes(ops.caddy);
+  const added: string[] = [];
+  for (const d of live) {
+    const want = await ops.hostnameOf(db, d).catch(() => null); // an address that cannot be made is the deploy job's to report
+    if (!want) continue;
+    const [theApp] = await db.select().from(app).where(eq(app.id, d.appId));
+    const mine = routes.filter((r) => r.deploymentId === d.id);
+    if (!theApp || (mine.length > 0 && mine.every((r) => r.hostname === want))) continue;
+    if (!mine.some((r) => r.hostname === want)) {
+      if (!(await inspectContainer(containerName(d.id)))?.running) continue;
+      await setRoute({ hostname: want, upstream: `${containerName(d.id)}:${settingsOf(d, theApp).port}`, deploymentId: d.id }, ops.caddy);
+      added.push(want);
+    }
+    for (const r of mine) if (r.hostname !== want) await removeRoute(r.hostname, ops.caddy);
+  }
+  return added;
+}
+
+/**
  * Repairs routes that point at a deployment that no longer exists or has ended (superseded, failed, cancelled): an
  * app deleted while a deploy was in flight, an app whose address changed (its old address), or a switch whose
  * route could not be put back. A route for a deployment that is starting, checking or live is never touched.

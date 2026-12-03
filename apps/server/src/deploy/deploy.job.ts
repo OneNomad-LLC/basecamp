@@ -22,7 +22,7 @@ import { getRoute, removeRoute, setRoute, type Route } from "../proxy/caddy.ts";
 import { sleep } from "../sleep.ts";
 import { containerName } from "./names.ts";
 import { ACTIVE, IN_PROGRESS, RETIRED } from "./statuses.ts";
-import { appOfRoute, reapRoutes, routeBackToLive, type RouteOps } from "./routes.ts";
+import { appOfRoute, reapRoutes, repointLiveRoutes, routeBackToLive, type RouteOps } from "./routes.ts";
 import { diagnose, type ContainerFacts, type Diagnosis, type DiagnoseFacts, type HealthCheckFacts } from "./diagnose.ts";
 import { loadBaseFacts, settingsOf, type BaseFacts } from "./facts.ts";
 import { waitUntilHealthy, type HealthOptions } from "./health.ts";
@@ -58,6 +58,17 @@ export const DEFAULT_GRACE_MS = 30_000;
 /** `docker stop` waits this long for the app to exit on SIGTERM before it is killed. */
 export const DEFAULT_STOP_TIMEOUT_SECONDS = 10;
 const RUNTIME_TAIL = 20;
+/**
+ * How long a brand-new app address may wait for its certificate before the deployment fails. Issuing one takes Caddy a few
+ * seconds to half a minute when DNS and the ports are right; when the first try fails it tries again after a pause of about a
+ * minute, which two minutes still covers. Longer would hold the environment's lock (and the deploy) for something that is
+ * almost always a DNS, firewall or rate-limit problem a retry will not fix. An address that already has a certificate (a
+ * redeploy, a rollback) passes the check on its first request.
+ */
+export const CERTIFICATE_WAIT_MS = 120_000;
+const PROXY_PROBE_MS = 10_000;
+
+type DeployConfig = Pick<Deps["config"], "dataDir" | "caddyAdminUrl" | "caddyHttpUrl" | "appsNetwork" | "appsDomain" | "caddyHttpsUrl" | "tlsIssuer">;
 /** Reading what a failed container and its log say may take this long before the deployment is failed without it. */
 const EVIDENCE_TIMEOUT_MS = 20_000;
 
@@ -80,7 +91,16 @@ export interface DeployContext {
    * is sent: on Docker Desktop the published ports are not where the installed stack has them.
    */
   caddyHttpUrl?: string | null;
-  /** The check through the proxy: how long to keep trying. Default 10 s. */
+  /**
+   * Domain mode: the apps' domain (set when the server's public URL is https). Apps are then served over HTTPS and the check
+   * through the proxy is made at `caddyHttpsUrl` (null: no check) with the app's name as the server name, and waits for a
+   * brand-new address's certificate to be issued. Unset: IP mode, plain HTTP, `caddyHttpUrl` as before.
+   */
+  appsDomain?: string | null;
+  caddyHttpsUrl?: string | null;
+  /** `acme` (a publicly trusted issuer) also requires the certificate's chain to be trusted; `internal` and `acme-staging` only require it to be for the app's name. */
+  tlsIssuer?: "acme" | "acme-staging" | "internal";
+  /** The check through the proxy: how long to keep trying. Default 10 s, and 120 s in domain mode (a new address's certificate, see CERTIFICATE_WAIT_MS). */
   probe?: Pick<HealthOptions, "intervalMs" | "requestTimeoutMs" | "startupMs">;
   graceMs?: number;
   stopTimeoutSeconds?: number;
@@ -114,9 +134,10 @@ export type DeployTuning = Partial<Pick<DeployContext, "graceMs" | "stopTimeoutS
  * The one place a deploy context is made, for the deploy job and for a rollback, so both get the same logger, network,
  * proxy addresses and reach. (They were made twice, and the rollback's copy had no logger: its clean-up errors were dropped.)
  */
-export function deployContextFor(deps: Pick<Deps, "db" | "log"> & { deployTuning?: DeployTuning; config: Pick<Deps["config"], "dataDir" | "caddyAdminUrl" | "caddyHttpUrl" | "appsNetwork"> }): DeployContext & { waitMs?: number } {
+export function deployContextFor(deps: Pick<Deps, "db" | "log"> & { deployTuning?: DeployTuning; config: DeployConfig }): DeployContext & { waitMs?: number } {
   return {
     db: deps.db, dataDir: deps.config.dataDir, caddyAdminUrl: deps.config.caddyAdminUrl, caddyHttpUrl: deps.config.caddyHttpUrl ?? null,
+    appsDomain: deps.config.appsDomain ?? null, caddyHttpsUrl: deps.config.caddyHttpsUrl ?? null, tlsIssuer: deps.config.tlsIssuer ?? "acme",
     appsNetwork: deps.config.appsNetwork ?? DEFAULT_APPS_NETWORK, reach: defaultReach(),
     ...(deps.log ? { log: deps.log } : {}),
     ...deps.deployTuning,
@@ -128,7 +149,7 @@ export function deployContextFor(deps: Pick<Deps, "db" | "log"> & { deployTuning
  * dead process left behind. The returned promise settles when that is done: `loadJobFiles` awaits it and the worker
  * starts after, so no job is claimed while recovery is still deciding which deployments are stuck.
  */
-export default async function registerDeployJob(deps: Pick<Deps, "db" | "log"> & { deployTuning?: DeployTuning; config: Pick<Deps["config"], "dataDir" | "caddyAdminUrl" | "caddyHttpUrl" | "appsNetwork"> }): Promise<void> {
+export default async function registerDeployJob(deps: Pick<Deps, "db" | "log"> & { deployTuning?: DeployTuning; config: DeployConfig }): Promise<void> {
   const ctx = deployContextFor(deps);
   registerHandler(DEPLOY_JOB_TYPE, (j, signal) => runDeploy(ctx, j, signal));
   // A failure here must not stop the server; the next start tries again.
@@ -163,9 +184,12 @@ class RouteNotRestored extends Error {
 /** The proxy took the route, but a request through it did not reach the new container. */
 class RouteNotServing extends Error {
   saw: string;
-  constructor(saw: string) {
+  /** Set when the request through the proxy failed for want of a certificate (domain mode): the name and how long it waited. */
+  certificate: { host: string; waitedSeconds: number } | null;
+  constructor(saw: string, certificate: RouteNotServing["certificate"] = null) {
     super("The proxy cannot reach the new version.");
     this.saw = saw;
+    this.certificate = certificate;
   }
 }
 class HealthFailed extends Error {
@@ -211,6 +235,7 @@ function warnCleanup(ctx: Pick<DeployContext, "log">, e: unknown, deploymentId?:
 function messageOf(err: unknown): string {
   if (err instanceof ApiException) return err.error.message;
   if (err instanceof DockerError || err instanceof AddressConflict) return err.message;
+  if (err instanceof RouteNotServing && err.certificate) return `The new version passed its health check, but ${err.certificate.host} still had no certificate after ${err.certificate.waitedSeconds} seconds. The route was put back.`;
   if (err instanceof RouteNotServing) return `The new version passed its health check, but a request sent through the proxy did not reach it (${err.saw}). The route was put back.`;
   if (err instanceof RouteNotRestored) return `${err.message} The new version was kept running and the proxy may still send it traffic.`;
   return "The server hit an unexpected error while deploying. Check the server logs, then deploy again.";
@@ -327,12 +352,26 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
         }
         // The health check reached the container directly. Reach it the way visitors will: through the proxy, on the
         // app's address. If the proxy cannot (a network it is not on, a name it cannot resolve) the route goes back.
-        if (ctx.caddyHttpUrl) {
+        // In domain mode the request goes to Caddy's HTTPS listener with the app's name as the server name: it succeeds only if Caddy
+        // holds a certificate for that name (and, with a public issuer, one a public root vouches for) and the route reaches the
+        // container. Plain HTTP with the Host header, or following the redirect, would prove neither. It does not prove the
+        // name resolves to this server from outside: that was proved to the certificate authority when it issued the certificate.
+        const proxyUrl = ctx.appsDomain ? ctx.caddyHttpsUrl : ctx.caddyHttpUrl;
+        if (proxyUrl) {
           const path = settings.healthCheckPath.startsWith("/") ? settings.healthCheckPath : `/${settings.healthCheckPath}`;
-          const probe = await waitUntilHealthy({ url: `${ctx.caddyHttpUrl.replace(/\/+$/, "")}${path}`, host: hostname, signal, intervalMs: 500, requestTimeoutMs: 3000, startupMs: 10_000, ...ctx.probe });
+          if (ctx.appsDomain) await log("switch_traffic", "system", `Waiting for the certificate for ${hostname} (up to ${Math.round((ctx.probe?.startupMs ?? CERTIFICATE_WAIT_MS) / 1000)} seconds if it has to be issued).`);
+          const probe = await waitUntilHealthy({
+            url: `${proxyUrl.replace(/\/+$/, "")}${path}`, host: hostname, signal, intervalMs: 500, requestTimeoutMs: 3000,
+            startupMs: ctx.appsDomain ? CERTIFICATE_WAIT_MS : PROXY_PROBE_MS, ...(ctx.appsDomain ? { tls: { trusted: ctx.tlsIssuer === "acme" } } : {}), ...ctx.probe,
+          });
           if (probe.result === "aborted") throw new Cancelled();
-          if (probe.result === "healthy") await log("switch_traffic", "system", "A request through the proxy reached this version.");
-          if (probe.result !== "healthy") throw new RouteNotServing(probe.saw === null ? "nothing was tried" : typeof probe.saw === "string" ? `the request ${probe.saw === "timeout" ? "timed out" : "was refused"}` : `the proxy answered HTTP ${probe.saw.status}`);
+          if (probe.result === "healthy") await log("switch_traffic", "system", ctx.appsDomain ? `A request through the proxy over HTTPS reached this version, with a certificate for ${hostname}.` : "A request through the proxy reached this version.");
+          if (probe.result !== "healthy") {
+            const saw = probe.saw === null ? "nothing was tried" : typeof probe.saw === "string"
+              ? (probe.saw === "no_certificate" ? "there was no usable certificate for the name" : `the request ${probe.saw === "timeout" ? "timed out" : "was refused"}`)
+              : `the proxy answered HTTP ${probe.saw.status}`;
+            throw new RouteNotServing(saw, probe.saw === "no_certificate" ? { host: hostname, waitedSeconds: probe.waitedSeconds } : null);
+          }
         }
         const old = await tx.update(deployment).set({ status: "superseded" })
           .where(and(eq(deployment.environmentId, dep.environmentId), eq(deployment.status, "live"))).returning({ id: deployment.id });
@@ -368,7 +407,8 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
       ...(addressProblem ? { addressProblem } : {}),
       ...(err instanceof AddressConflict ? { addressConflict: err.hostname } : {}),
       ...(err instanceof RouteNotRestored ? { routeNotRestored: true } : {}),
-      ...(err instanceof RouteNotServing ? { routeProbe: err.saw } : {}),
+      ...(err instanceof RouteNotServing && !err.certificate ? { routeProbe: err.saw } : {}),
+      ...(err instanceof RouteNotServing && err.certificate ? { certificateWait: err.certificate } : {}),
     };
     const base = await baseFacts();
     // What is known without reading anything. Reading the container and its output can throw or hang; neither may stop
@@ -591,7 +631,10 @@ export async function recoverInterruptedWork(ctx: Pick<DeployContext, "db" | "da
     failed.push(d.id);
   }
   // Routes first: one left pointing at a failed switch's container goes back to the live version before that container is removed.
-  await reapRoutes(db, { caddy: { adminUrl: ctx.caddyAdminUrl }, hostnameOf: routeHostname }).catch((e) => ctx.log?.warn({ reason: reasonOf(e) }, "Stale routes could not be repaired; the next start tries again."));
+  const routeOps: RouteOps = { caddy: { adminUrl: ctx.caddyAdminUrl }, hostnameOf: routeHostname };
+  await reapRoutes(db, routeOps).catch((e) => ctx.log?.warn({ reason: reasonOf(e) }, "Stale routes could not be repaired; the next start tries again."));
+  // After a re-run of the installer with another public URL (IP to domain, or back): live apps move to their new address.
+  await repointLiveRoutes(db, routeOps).catch((e) => ctx.log?.warn({ reason: reasonOf(e) }, "Live apps' routes could not be moved to their current addresses; the next start tries again."));
   await retireContainers(db, { stopTimeoutSeconds: ctx.stopTimeoutSeconds }).catch((e) => warnCleanup(ctx, e));
   if (ctx.retention !== false) await applyRetentionEverywhere(db, { log: ctx.log, dataDir: ctx.dataDir, ...ctx.retention });
   return { failed, requeued };

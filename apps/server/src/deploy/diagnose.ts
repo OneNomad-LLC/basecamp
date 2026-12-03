@@ -12,7 +12,7 @@ import { redact } from "../logs/store.ts";
  */
 
 /** What the health check saw when it tried the container. */
-export type HealthCheckResult = "refused" | "timeout" | { status: number };
+export type HealthCheckResult = "refused" | "timeout" | "no_certificate" | { status: number };
 
 export interface ContainerFacts {
   /** False while the container was still running when the check gave up. */
@@ -64,6 +64,8 @@ export interface DiagnoseFacts {
   routeNotRestored?: boolean;
   /** The proxy accepted the route, but a request through it did not reach the new container: what that request saw. */
   routeProbe?: string;
+  /** Domain mode: the proxy still had no usable certificate for the app's new address after the wait: the address and the seconds waited. */
+  certificateWait?: { host: string; waitedSeconds: number };
   /** The deployment serving traffic now (a previous version, or null if none). */
   liveDeploymentId: string | null;
   /** Secret values to mask again in anything echoed. Belt and braces: lines are already redacted. */
@@ -223,7 +225,7 @@ const matchAddressUnavailable: Matcher = {
     c.facts.addressProblem
       ? {
           reason: `The server could not work out an address for this app: ${c.facts.addressProblem} Nothing is wrong with the app.`,
-          nextAction: "This version gives apps an address built from the server's IP address, so the server has to be installed with its public IP address (for example --public-url http://203.0.113.5), not a domain name. Domains arrive in a later version. Install again with the IP address, then deploy again.",
+          nextAction: "An app's address is built from the server's record: its IP address (for a server installed with --public-url http://<IPv4>) or its domain (for one installed with --public-url https://<domain>). This server has neither recorded as one of those. Run the installer again with the --public-url the server is meant to have, restart the server (the installer does), then deploy again.",
           command: null,
         }
       : null,
@@ -240,6 +242,20 @@ const matchAddressConflict: Matcher = {
           command: null,
         }
       : null,
+};
+
+// Domain mode: the app is healthy and routed, but the certificate authority has not issued a certificate for its new address. Nothing is wrong with the app.
+const matchCertificateNotIssued: Matcher = {
+  kind: "certificate_not_issued",
+  match: (c) => {
+    const w = c.facts.certificateWait;
+    if (!w) return null;
+    return {
+      reason: `The new version passed its health check, but ${w.host} had no certificate after ${w.waitedSeconds} seconds, so it was not switched in and nothing was changed. Nothing is wrong with the app.`,
+      nextAction: `Caddy gets each app's certificate from Let's Encrypt the first time the address is used. Check, in this order: (1) DNS: ${w.host} must resolve to this server's IPv4 address, which needs a wildcard A record for the server's domain that is not proxied (not an "orange cloud" record); (2) the server's firewall and the cloud provider's firewall let the internet reach ports 80 and 443; (3) the authority's rate limit for certificates per domain per week (each app address is its own certificate). Caddy says which in its log: \`sudo docker logs nomad-caddy 2>&1 | grep -i -E "obtain|acme|error" | tail -n 20\`. When it is fixed, run \`${c.redeploy}\`.`,
+      command: c.redeploy,
+    };
+  },
 };
 
 // The proxy took the route, but a request sent through it never reached the new container. Nothing is wrong with the app.
@@ -652,6 +668,7 @@ export const matchers: readonly Matcher[] = [
   matchServerRestarted,
   matchAddressUnavailable,
   matchAddressConflict,
+  matchCertificateNotIssued,
   matchRouteNotServing,
   matchProxyUnavailable,
   matchImageMissing,

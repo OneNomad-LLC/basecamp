@@ -76,6 +76,18 @@ describe("result shape", () => {
     expect(d.nextAction).toContain("apps network");
   });
 
+  it("certificate_not_issued: names the address and the wait, lists what to check in order, never blames the app, and wins over route_not_serving", () => {
+    const d = diagnose(deploy({ step: "switch_traffic", container: running, certificateWait: { host: "web-proj.basecamp.example.com", waitedSeconds: 120 }, routeProbe: "the proxy answered HTTP 502" }));
+    expect(d.kind).toBe("certificate_not_issued");
+    expect(d.reason).toContain("web-proj.basecamp.example.com had no certificate after 120 seconds");
+    expect(d.reason).toContain("Nothing is wrong with the app");
+    expect(d.nextAction).toMatch(/wildcard.*not proxied/);
+    expect(d.nextAction).toContain("ports 80 and 443");
+    expect(d.nextAction).toContain("rate limit");
+    expect(d.nextAction).toContain("docker logs nomad-caddy");
+    expect(d.command).toBe(`${nd} deploy --prod`);
+  });
+
   it("address_unavailable: says what was wrong and what to do, and does not blame the app", () => {
     const d = diagnose(deploy({ step: "start_container", addressProblem: '"deploy.example.com" is not an IP address, so no automatic address can be made from it.' }));
     expect(d.kind).toBe("address_unavailable");

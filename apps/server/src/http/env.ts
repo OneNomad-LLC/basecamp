@@ -7,6 +7,10 @@ import { brand } from "@nomad-deploy/schema/brand";
 
 export const DEFAULT_APPS_NETWORK = "nomad-apps";
 
+/** Where certificates come from in domain mode. `internal` is Caddy's own authority: for tests and for trying it without DNS. */
+export const tlsIssuers = ["acme", "acme-staging", "internal"] as const;
+export type TlsIssuer = (typeof tlsIssuers)[number];
+
 export interface Settings {
   databaseUrl: string;
   dataDir: string;
@@ -14,6 +18,16 @@ export interface Settings {
   host: string;
   port: number;
   publicBaseUrl: string;
+  /**
+   * Domain mode: the public URL is https://<domain>; the dashboard and the apps (one label below) are served under that domain
+   * with certificates Caddy gets by itself. Null: IP mode, plain http at an IPv4 address, apps under sslip.io.
+   */
+  appsDomain: string | null;
+  /** This server's own IPv4 address (ND_SERVER_IP), recorded at setup. Domain mode only: in IP mode the address is the public URL's. */
+  serverIp: string | null;
+  tlsIssuer: TlsIssuer;
+  /** Contact address given to the certificate authority (ND_ACME_EMAIL). Optional. */
+  acmeEmail: string | null;
   caddyAdminUrl: string;
   /**
    * Where the server reaches Caddy's HTTP listener, to check through the proxy that a new version is reachable before
@@ -21,6 +35,8 @@ export interface Settings {
    * ports are then published somewhere the server cannot know); null means no check through the proxy.
    */
   caddyHttpUrl: string | null;
+  /** Domain mode: where Caddy's HTTPS listener is reached from here; the switch checks through it that a new app address has its certificate. Null: no check. */
+  caddyHttpsUrl: string | null;
   /** The Docker network app containers join. Caddy must be attached to it too. */
   appsNetwork: string;
   /** Whose X-Forwarded-For is believed: true (anyone: only when nothing but the proxy can reach the server), false, or addresses and CIDR ranges. */
@@ -39,9 +55,9 @@ export interface Settings {
 export class SettingsError extends Error {}
 
 /** In the installed stack the admin address is Caddy's own address (10.255.77.2), and Caddy listens on its port 80 there. */
-export function caddyHttpUrlFor(adminUrl: string): string | null {
+export function caddyHttpUrlFor(adminUrl: string, scheme: "http" | "https" = "http"): string | null {
   const host = new URL(adminUrl).hostname;
-  return host === "localhost" || host === "127.0.0.1" || host === "[::1]" ? null : `http://${host}`;
+  return host === "localhost" || host === "127.0.0.1" || host === "[::1]" ? null : `${scheme}://${host}`;
 }
 
 // proxy-addr (behind Fastify's trustProxy) also knows these three names.
@@ -99,6 +115,17 @@ export function readSettings(env: Record<string, string | undefined>): Settings 
     if (raw === "false") return false;
     throw new SettingsError(`${name("PRUNE_IMAGE_LAYERS")} must be true or false, but it is "${raw}".`);
   };
+  // https needs a name: a certificate for a bare address is not something this version asks for.
+  const appsDomain = parsed.protocol === "https:" ? parsed.hostname : null;
+  if (appsDomain && isIP(appsDomain.replace(/^\[|\]$/g, ""))) {
+    throw new SettingsError(`${name("PUBLIC_BASE_URL")} is https, which needs a domain name, but it is "${publicBaseUrl}". Use http with the address, or a domain.`);
+  }
+  const serverIp = optional("SERVER_IP") ?? null;
+  if (serverIp !== null && isIP(serverIp) !== 4) throw new SettingsError(`${name("SERVER_IP")} must be an IPv4 address, but it is "${serverIp}".`);
+  const tlsIssuer = (optional("TLS_ISSUER") ?? "acme") as TlsIssuer;
+  if (!tlsIssuers.includes(tlsIssuer)) throw new SettingsError(`${name("TLS_ISSUER")} must be one of ${tlsIssuers.join(", ")}, but it is "${tlsIssuer}".`);
+  const acmeEmail = optional("ACME_EMAIL") ?? null;
+  if (acmeEmail !== null && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(acmeEmail)) throw new SettingsError(`${name("ACME_EMAIL")} must be an email address, but it is "${acmeEmail}".`);
   const caddyAdminUrl = optional("CADDY_ADMIN_URL") ?? "http://127.0.0.1:2019";
   const caddyHttpUrl = (): string | null => {
     const explicit = optional("CADDY_HTTP_URL");
@@ -110,6 +137,17 @@ export function readSettings(env: Record<string, string | undefined>): Settings 
     }
     return explicit;
   };
+  // Reached at the same host as the HTTP address by default; a test that publishes Caddy on other ports sets it with its port.
+  const caddyHttpsUrl = (): string | null => {
+    const explicit = optional("CADDY_HTTPS_URL");
+    if (explicit === undefined) return optional("CADDY_HTTP_URL") === undefined ? caddyHttpUrlFor(caddyAdminUrl, "https") : null;
+    try {
+      new URL(explicit);
+    } catch {
+      throw new SettingsError(`${name("CADDY_HTTPS_URL")} must be a full URL such as https://10.255.77.2, but it is "${explicit}".`);
+    }
+    return explicit;
+  };
   return {
     databaseUrl: required("DATABASE_URL", "postgres://user:password@localhost:5432/nomad"),
     dataDir,
@@ -117,8 +155,13 @@ export function readSettings(env: Record<string, string | undefined>): Settings 
     host: optional("HOST") ?? "127.0.0.1",
     port: integer("PORT", 3000),
     publicBaseUrl,
+    appsDomain,
+    serverIp,
+    tlsIssuer,
+    acmeEmail,
     caddyAdminUrl,
     caddyHttpUrl: caddyHttpUrl(),
+    caddyHttpsUrl: appsDomain ? caddyHttpsUrl() : null,
     appsNetwork: optional("APPS_NETWORK") ?? DEFAULT_APPS_NETWORK,
     trustProxy: parseTrustProxy(optional("TRUST_PROXY")),
     maxUploadBytes: integer("MAX_UPLOAD_BYTES", 512 * 1024 * 1024),

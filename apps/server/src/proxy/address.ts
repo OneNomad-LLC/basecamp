@@ -67,13 +67,20 @@ export function bareHost(address: string): string {
   return m ? m[1]! : v;
 }
 
+/**
+ * The address of an app environment. With `domain` (a server installed with `https://<domain>`) it is one label below
+ * that domain, `<label>.<domain>`, which needs the wildcard DNS record; without it, `<label>.<ip with dashes>.sslip.io`.
+ * The label is the same in both: see hostLabel.
+ */
 export function autoAddress(input: {
   appSlug: string;
   projectSlug: string;
   serverIp: string;
   previewBranch?: string;
+  domain?: string | null;
 }): string {
   const parts = [input.appSlug, input.projectSlug, ...(input.previewBranch ? [input.previewBranch] : [])];
+  if (input.domain) return `${hostLabel(parts)}.${input.domain.toLowerCase()}`;
   return `${hostLabel(parts)}.${ipLabel(bareHost(input.serverIp))}.sslip.io`;
 }
 
@@ -82,14 +89,14 @@ export class AddressNotFoundError extends Error {
   constructor() { super("The app, its project or its server no longer exists."); }
 }
 
-/** The hostname an environment is served on. Production of an app: `<app>-<project>[-<hash>].<server ip>.sslip.io` (see hostLabel). */
+/** The hostname an environment is served on. Production of an app: `<app>-<project>[-<hash>].<server ip>.sslip.io`, or `.<domain>` on a server with a domain (see hostLabel). */
 export async function routeHostname(db: DbOrTx, d: { appId: string; environmentId: string }): Promise<string> {
-  const [row] = await db.select({ appSlug: app.slug, projectSlug: project.slug, serverIp: server.address, kind: environment.kind, branch: environment.branch })
+  const [row] = await db.select({ appSlug: app.slug, projectSlug: project.slug, serverIp: server.address, domain: server.wildcardDomain, kind: environment.kind, branch: environment.branch })
     .from(app)
     .innerJoin(project, eq(project.id, app.projectId))
     .innerJoin(server, eq(server.id, app.serverId))
     .innerJoin(environment, eq(environment.id, d.environmentId))
     .where(eq(app.id, d.appId));
   if (!row) throw new AddressNotFoundError();
-  return autoAddress({ appSlug: row.appSlug, projectSlug: row.projectSlug, serverIp: row.serverIp, ...(row.kind === "preview" && row.branch ? { previewBranch: row.branch } : {}) });
+  return autoAddress({ appSlug: row.appSlug, projectSlug: row.projectSlug, serverIp: row.serverIp, domain: row.domain, ...(row.kind === "preview" && row.branch ? { previewBranch: row.branch } : {}) });
 }

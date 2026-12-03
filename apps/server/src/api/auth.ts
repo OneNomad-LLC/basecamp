@@ -9,7 +9,7 @@ import { sessionPrincipal } from "../auth/authorize.ts";
 import { CLI_LOGIN_LIFETIME_MS, CLI_LOGIN_POLL_INTERVAL_SECONDS, createCliLoginStore } from "../auth/cli-login.ts";
 import { hashPassword, verifyPassword } from "../auth/password.ts";
 import { createSession, revokeSession } from "../auth/sessions.ts";
-import { completeSetup } from "../auth/setup.ts";
+import { completeSetup, serverRecordFor } from "../auth/setup.ts";
 import { createToken } from "../auth/tokens.ts";
 import { anonymous, recordAudit } from "../audit.ts";
 import type { Db } from "../db/client.ts";
@@ -17,7 +17,6 @@ import { organisation, user as userTable } from "../db/schema.ts";
 import { clearSessionCookie, setSessionCookie } from "../http/cookie.ts";
 import type { Registrar } from "../http/handle.ts";
 import { logError } from "../logger.ts";
-import { bareHost } from "../proxy/address.ts";
 
 // Rate limits (in memory, per server process; see http/ratelimit.ts). Counted per attempt, not per failure.
 const MIN = 60_000;
@@ -79,9 +78,10 @@ export default (handle: Registrar) => {
       });
     }
     const { config } = ctx.deps;
+    const record = serverRecordFor(config);
     const { user, sessionToken, expiresAt } = await completeSetup(ctx.deps.db, {
       rawToken: ctx.body.setupToken, email: ctx.body.email, password: ctx.body.password,
-      serverAddress: bareHost(new URL(config.publicBaseUrl).hostname), organisationName: ctx.body.organisationName, ip: ctx.ip,
+      serverAddress: record.address, wildcardDomain: record.wildcardDomain, organisationName: ctx.body.organisationName, ip: ctx.ip,
     });
     setSessionCookie(ctx.reply, config, sessionToken, expiresAt);
     return { user: toUser(user) };

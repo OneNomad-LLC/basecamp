@@ -43,6 +43,7 @@ export const diagnosisKinds = [
   "proxy_unavailable",
   "address_conflict",
   "route_not_serving",
+  "certificate_not_issued",
   "image_missing",
   "out_of_memory",
   "build_out_of_memory",

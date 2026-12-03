@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import http from "node:http";
+import https from "node:https";
 
 // Helpers for tests that install a whole Nomad Deploy stack on this machine's Docker daemon: names with a random
 // prefix, the installer run either inside an Ubuntu container (the Windows and macOS development machines, where
@@ -28,10 +29,12 @@ export interface Stack {
   id: string;
   hostDir: string;
   httpPort: number;
+  /** Caddy's published HTTPS port on this machine (domain mode). */
+  httpsPort: number;
   adminNet: string;
   names: { server: string; postgres: string; caddy: string; apps: string; client: string };
-  /** Runs install.sh from `root` the way the guide runs it, plus the test-only overrides. `extra` is the guide's flags. */
-  install(extra: string[]): { code: number | null; stderr: string; json: Record<string, unknown> };
+  /** Runs install.sh from `root` the way the guide runs it, plus the test-only overrides. `extra` is the guide's flags; `env` more settings for this run (ND_TLS_ISSUER, ND_INSTALL_HOSTS). */
+  install(extra: string[], env?: Record<string, string>): { code: number | null; stderr: string; json: Record<string, unknown> };
   prepare(): void;
   /** Removes the three containers, the networks, the volumes and the install directory of this stack, nothing else. */
   removeStack(): void;
@@ -54,7 +57,7 @@ export function newStack(root: string, onHost: boolean): Stack {
     ...(onHost ? { ND_INSTALL_BIN: `${hostDir}/bin` } : {}),
   };
   return {
-    id, hostDir, httpPort, adminNet, names,
+    id, hostDir, httpPort, httpsPort: httpPort + 1, adminNet, names,
     prepare() {
       if (onHost) { spawnSync("sudo", ["mkdir", "-p", hostDir]); return; }
       // The installer container needs the Docker CLI with the compose and buildx plugins (a real server gets both from Docker's apt repository).
@@ -63,14 +66,15 @@ export function newStack(root: string, onHost: boolean): Stack {
       // hostDir is a path on the Docker VM, mounted at the same path in the installer container, so the daemon and the script agree on it.
       docker(["run", "--rm", "-v", "/tmp:/t", "alpine", "mkdir", "-p", `/t/${id}`]);
     },
-    install(extra) {
+    install(extra, env = {}) {
       const src = onHost ? root : "/src";
       const args = ["sh", `${src}/install/install.sh`, "--json", "--build-from", src, "--data-dir", `${hostDir}/data`, ...extra];
+      const all = { ...overrides, ...env };
       const r = onHost
-        ? spawnSync("sudo", ["env", ...Object.entries(overrides).map(([k, v]) => `${k}=${v}`), ...args], { encoding: "utf8" })
+        ? spawnSync("sudo", ["env", ...Object.entries(all).map(([k, v]) => `${k}=${v}`), ...args], { encoding: "utf8" })
         : docker([
           "run", "--rm", "-v", "/var/run/docker.sock:/var/run/docker.sock", "-v", `${root}:/src:ro`, "-v", `${hostDir}:${hostDir}`,
-          ...Object.entries(overrides).flatMap(([k, v]) => ["-e", `${k}=${v}`]), testImage, ...args,
+          ...Object.entries(all).flatMap(([k, v]) => ["-e", `${k}=${v}`]), testImage, ...args,
         ]);
       return { code: r.status, stderr: r.stderr, json: JSON.parse(r.stdout.trim().split("\n").at(-1) || "{}") as Record<string, unknown> };
     },
@@ -93,6 +97,29 @@ export function viaPort(port: number, host: string, path: string, o: { method?: 
       const chunks: Buffer[] = [];
       x.on("data", (c: Buffer) => chunks.push(c));
       x.on("end", () => done({ status: x.statusCode, headers: x.headers, body: Buffer.concat(chunks).toString("utf8") }));
+    });
+    r.on("timeout", () => r.destroy(new Error("timeout")));
+    r.on("error", (e: NodeJS.ErrnoException) => done({ body: "", error: e.code ?? e.message }));
+    r.end(o.body);
+  });
+}
+
+export interface SecureAnswer extends Answer { cert?: { names: string; serial: string; issuer: string } }
+
+/**
+ * The same over HTTPS (domain mode): Caddy's published HTTPS port with `host` as the server name and the Host header, and the
+ * certificate checked for real against `ca` (Caddy's own test authority's root, read from its container): the chain, the
+ * name and the dates, as a browser that trusted that root would. `error` carries Node's verification code when it fails.
+ */
+export function viaHttps(port: number, host: string, path: string, ca: string, o: { method?: string; headers?: Record<string, string>; body?: Buffer | string } = {}): Promise<SecureAnswer> {
+  return new Promise((done) => {
+    const r = https.request({ host: "127.0.0.1", port, path, method: o.method ?? "GET", headers: { ...o.headers, host }, servername: host, ca, agent: false, timeout: 15_000 }, (x) => {
+      const chunks: Buffer[] = [];
+      x.on("data", (c: Buffer) => chunks.push(c));
+      x.on("end", () => {
+        const c = (x.socket as import("node:tls").TLSSocket).getPeerCertificate();
+        done({ status: x.statusCode, headers: x.headers, body: Buffer.concat(chunks).toString("utf8"), cert: { names: c.subjectaltname ?? "", serial: c.serialNumber, issuer: String(c.issuer?.CN ?? "") } });
+      });
     });
     r.on("timeout", () => r.destroy(new Error("timeout")));
     r.on("error", (e: NodeJS.ErrnoException) => done({ body: "", error: e.code ?? e.message }));

@@ -10,7 +10,7 @@ import { seedOrganisation, withTestDb } from "./db.ts";
 // A7: an address that cannot be made is "no URL"; a database failure is not.
 const t = withTestDb();
 beforeEach(() => t.reset());
-const config = { publicBaseUrl: "http://203.0.113.10" };
+const config = { appsDomain: null };
 
 it("routeHostname lives beside autoAddress and gives the app's address", async () => {
   const org = await seedOrganisation(t.db);
@@ -32,4 +32,18 @@ it("environmentUrl is null when the app is gone", async () => {
 it("environmentUrl does not turn a database failure into 'no URL'", async () => {
   const broken = { select: () => { throw new Error("Connection terminated unexpectedly"); } } as unknown as DbOrTx;
   await expect(environmentUrl(broken, config, { appId: "app_x", environmentId: "env_x" })).rejects.toThrow("Connection terminated");
+});
+
+// Task 1.49: a server with a domain.
+it("on a server with a domain, an app's address is one label below the domain, over https, with the same label as in IP mode", async () => {
+  const org = await seedOrganisation(t.db);
+  const s = await seedDeployable(t.db, org.id);
+  const ipForm = await routeHostname(t.db, { appId: s.app.id, environmentId: s.env.id });
+  await t.db.update(server).set({ address: "203.0.113.10", wildcardDomain: "basecamp.example.com" }).where(eq(server.organisationId, org.id));
+  const host = await routeHostname(t.db, { appId: s.app.id, environmentId: s.env.id });
+  expect(host).toBe("web-proj.basecamp.example.com");
+  expect(host.split(".")[0]).toBe(ipForm.split(".")[0]);
+  expect(await environmentUrl(t.db, { appsDomain: "basecamp.example.com" }, { appId: s.app.id, environmentId: s.env.id })).toBe("https://web-proj.basecamp.example.com");
+  // The mode decides the scheme, and nothing about the public URL does.
+  expect(await environmentUrl(t.db, { appsDomain: null }, { appId: s.app.id, environmentId: s.env.id })).toBe("http://web-proj.basecamp.example.com");
 });

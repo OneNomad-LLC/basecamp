@@ -3,6 +3,7 @@ import { hostname } from "node:os";
 import { fileURLToPath } from "node:url";
 import { BUILD_GROUP } from "./build/build.job.ts";
 import { pruneAuthRows } from "./auth/prune.ts";
+import { serverRecordFor, syncServerRecord } from "./auth/setup.ts";
 import { closeDb, createDb, migrateDb } from "./db/client.ts";
 import { loadOrCreateKey } from "./crypto.ts";
 import { pruneDanglingLayers } from "./docker/images.ts";
@@ -29,13 +30,17 @@ async function main() {
   // An unreachable Caddy is not fatal: the API still works, health says "degraded", and the check below
   // sets Caddy up as soon as it answers.
   const logRef: { current?: Logger } = {}; // the server's logger, once it exists
-  const proxy = createProxyReadiness({ ensure: () => ensureBaseConfig({ adminUrl: s.caddyAdminUrl }), log: () => logRef.current });
+  const tls = s.appsDomain ? { domain: s.appsDomain, issuer: s.tlsIssuer, email: s.acmeEmail } : null;
+  // Before Caddy is set up: a server that is already set up has its record follow the install (a re-run with another public URL).
+  await syncServerRecord(db, serverRecordFor(s));
+  const proxy = createProxyReadiness({ ensure: () => ensureBaseConfig({ adminUrl: s.caddyAdminUrl }, tls), log: () => logRef.current });
   await proxy.setUp();
 
   const deps: Deps = {
     db, key, clock: () => new Date(),
     config: {
       dataDir: s.dataDir, publicBaseUrl: s.publicBaseUrl, caddyAdminUrl: s.caddyAdminUrl, caddyHttpUrl: s.caddyHttpUrl, appsNetwork: s.appsNetwork,
+      appsDomain: s.appsDomain, serverIp: s.serverIp, caddyHttpsUrl: s.caddyHttpsUrl, tlsIssuer: s.tlsIssuer,
       cookie: cookieSettings(s.publicBaseUrl), maxUploadBytes: s.maxUploadBytes, trustProxy: s.trustProxy,
       sseHeartbeatMs: SSE_HEARTBEAT_MS,
       version: (JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string }).version,

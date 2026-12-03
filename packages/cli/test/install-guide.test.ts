@@ -90,6 +90,48 @@ describe("the install guide: the installer", () => {
   });
 });
 
+describe("the install guide: domain mode (task 1.49)", () => {
+  const rows = (heading: string) => section(heading).split("\n").filter((l) => l.startsWith("|"));
+  const row = (code: number) => rows("### Installer exit codes").find((l) => l.startsWith(`| ${code} |`)) ?? "";
+
+  it("gives the two new exit codes the names the installer reports them under, and says what to do", () => {
+    for (const [code, name] of [[31, "dns"], [32, "certificate"]] as const) {
+      expect(row(code), `exit ${code}`).toContain(`\`${name}\``);
+      expect(installSh).toMatch(new RegExp(`(?:check_fail|fail_now) ${name} \\$EX_${name === "dns" ? "DNS" : "CERT"}\\b`));
+    }
+    expect(row(31)).toContain("DNS only");
+    expect(row(31)).toContain("nd-dns-check");
+    expect(guide).toContain("sudo docker logs nomad-caddy");
+  });
+
+  it("names the two DNS records, that they must not be proxied, and the wildcard", () => {
+    const s = guide.slice(guide.indexOf("### 3.2 Domain mode"), guide.indexOf("### 3.3 Moving"));
+    expect(s).toContain("*.basecamp.example.com");
+    expect(s).toMatch(/DNS only/);
+    expect(s).toMatch(/orange cloud/);
+    expect(s).toContain("nd-dns-check");
+  });
+
+  it("states the certificate limits with their source, and that each app address is its own certificate", () => {
+    const s = guide.slice(guide.indexOf("### 3.2 Domain mode"), guide.indexOf("### 3.3 Moving"));
+    expect(s).toContain("https://letsencrypt.org/docs/rate-limits/");
+    expect(s).toMatch(/50 certificates per registered domain per 7 days/);
+    expect(s).toMatch(/own certificate/);
+  });
+
+  it("lists the certificate failure kind, and every kind the guide names exists", async () => {
+    const { diagnosisKinds } = await import("@nomad-deploy/schema/entities/deployment");
+    expect(diagnosisKinds).toContain("certificate_not_issued");
+    expect(guide).toContain("`failure.kind` is `certificate_not_issued`");
+    for (const m of guide.matchAll(/`failure\.kind` is `([a-z_]+)`/g)) expect(diagnosisKinds as readonly string[], m[1]).toContain(m[1]);
+  });
+
+  it("moves a server from an IP address to a domain with flags the installer has, and keeps IP mode's warning to IP mode", () => {
+    expect(section("### 3.3 Moving a server")).toContain("--server-ip");
+    expect(section("### Security notes")).toMatch(/plain-HTTP warning applies to IP mode only/);
+  });
+});
+
 describe("the install guide: nd-admin and the CLI's exit codes", () => {
   it("uses only subcommands and flags the admin command has", async () => {
     let help = "";

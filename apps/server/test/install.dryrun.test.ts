@@ -113,8 +113,9 @@ describe("install.sh --dry-run", () => {
     expect(run("ubuntu:24.04", ["--nope"]).code).toBe(2);
     const help = run("ubuntu:24.04", ["--help"]);
     expect(help.code).toBe(0);
-    for (const code of [0, 1, 2, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30]) expect(help.out).toMatch(new RegExp(`^\\s+${code}  `, "m"));
-    for (const flag of ["--dry-run", "--json", "--public-url", "--image", "--build-from", "--data-dir"]) expect(help.out).toContain(flag);
+    for (const code of [0, 1, 2, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32]) expect(help.out).toMatch(new RegExp(`^\\s+${code}  `, "m"));
+    for (const flag of ["--dry-run", "--json", "--public-url", "--image", "--build-from", "--data-dir", "--server-ip", "--acme-email"]) expect(help.out).toContain(flag);
+    expect(help.out).toContain("ND_TLS_ISSUER");
   });
 
   it("finds a default address without calling out, or says to pass --public-url", () => {
@@ -187,8 +188,8 @@ describe("install.sh --public-url", () => {
   });
 
   for (const [what, url, why] of [
-    ["a domain name", "https://deploy.example.com", "not an IPv4 address"],
-    ["a domain name over http", "http://deploy.example.com", "not an IPv4 address"],
+    ["a domain name over plain http", "http://deploy.example.com", "domain name over plain http"],
+    ["an https address of an IP address", "https://203.0.113.7", "https:// address of an IP address"],
     ["an address with a port", "http://203.0.113.7:8080", "has a port"],
     ["an IPv6 address", "http://[2001:db8::1]", "IPv6"],
     ["an IPv6 address with a port", "http://[2001:db8::1]:8080", "IPv6"],
@@ -460,5 +461,178 @@ describe("install.sh, rules for the real server that a container cannot show", (
       expect(l).toContain("--max-time");
       expect(l).toContain("--retry");
     }
+  });
+});
+
+// Task 1.49: domain mode. The DNS check runs here against a stand-in for DNS (ND_INSTALL_HOSTS, a file of "<address> <name>" lines),
+// and a dry run is enough to see every refusal and what a real run would do.
+describe("install.sh in domain mode (--public-url https://<domain>)", () => {
+  const D = "deploy.example.com";
+  const ok = (extra: string[] = [], env: Record<string, string> = {}, hosts = `203.0.113.7 ${D}\\n203.0.113.7 nd-dns-check.${D}\\n`) =>
+    run("ubuntu:24.04", [], {
+      env,
+      shell: `printf '${hosts}' > /tmp/hosts && ND_INSTALL_HOSTS=/tmp/hosts sh /install/install.sh --dry-run --json --image example/x:1 --public-url https://${D} --server-ip 203.0.113.7 ${extra.join(" ")}`,
+    });
+
+  it("passes when both records point at the server, and says what a real run would do", () => {
+    const r = ok();
+    expect(r.code, r.err).toBe(0);
+    expect(r.json).toMatchObject({
+      ok: true, dryRun: true, publicUrl: `https://${D}`, mode: "domain", appsAddress: `https://<app>-<project>[-<hash>].${D}`,
+      serverIp: "203.0.113.7", tlsIssuer: "acme", dnsCheck: "passed",
+    });
+    expect(r.err).toContain(`DNS: ${D} and *.${D}`);
+    const plan = (r.json.plan as string[]).join("\n");
+    expect(plan).toContain(`Caddy serves HTTPS on port 443 and redirects port 80 to it`);
+    expect(plan).toContain("from acme");
+    expect(plan).toContain("their old addresses stop answering");
+    expect(r.out.split("\n")).toHaveLength(1);
+  });
+
+  it("keeps IP mode's JSON unchanged apart from the mode's own fields", () => {
+    const r = run("ubuntu:24.04", ["--dry-run", "--json", "--image", "example/x:1", "--public-url", "http://203.0.113.7"]);
+    expect(r.json).toMatchObject({ ok: true, publicUrl: "http://203.0.113.7", mode: "ip", appsAddress: "http://<app>-<project>[-<hash>].203-0-113-7.sslip.io", serverIp: null, tlsIssuer: null, dnsCheck: null });
+    expect((r.json.plan as string[]).join("\n")).not.toContain("domain mode");
+  });
+
+  it("lower-cases the name and drops a trailing slash", () => {
+    const r = run("ubuntu:24.04", [], { shell: `printf '203.0.113.7 deploy.example.com\\n203.0.113.7 nd-dns-check.deploy.example.com\\n' > /tmp/hosts && ND_INSTALL_HOSTS=/tmp/hosts sh /install/install.sh --dry-run --json --image example/x:1 --public-url 'https://Deploy.Example.COM/' --server-ip 203.0.113.7` });
+    expect(r.json).toMatchObject({ ok: true, publicUrl: `https://${D}` });
+  });
+
+  it("skips the DNS check with the test authority, and says so", () => {
+    const r = run("ubuntu:24.04", [], { env: { ND_TLS_ISSUER: "internal" }, shell: `sh /install/install.sh --dry-run --json --image example/x:1 --public-url https://${D} --server-ip 203.0.113.7` });
+    expect(r.code, r.err).toBe(0);
+    expect(r.json).toMatchObject({ tlsIssuer: "internal", dnsCheck: "skipped" });
+    expect(r.err).toContain("DNS check skipped");
+  });
+
+  it("rehearsal against Let's Encrypt's staging directory still checks DNS", () => {
+    const r = ok([], { ND_TLS_ISSUER: "acme-staging" }, "");
+    expect(r.code).toBe(31);
+  });
+
+  describe("exit 31: the domain does not lead to this server", () => {
+    it("says the dashboard's record is missing, and the wildcard's, with the records to create, and changes nothing", () => {
+      const r = ok([], {}, "");
+      expect(r.code).toBe(31);
+      expect(r.json).toMatchObject({ ok: false, dryRun: true, error: { code: "dns" } });
+      const e = r.json.error as { message: string; hint: string };
+      expect(e.message).toContain(`${D} has no A record`);
+      expect(e.message).toContain(`nd-dns-check.${D} has no A record`);
+      expect(e.message).toContain(`the wildcard record *.${D}`);
+      expect(e.message).toContain("203.0.113.7");
+      expect(e.hint).toContain(`${D} and *.${D}`);
+      expect(e.hint).toContain("DNS only");
+      expect(e.hint).toContain("orange cloud");
+      expect(e.hint).toContain("Nothing was changed");
+    });
+
+    it("names only the wildcard when the dashboard's record is right", () => {
+      const r = ok([], {}, `203.0.113.7 ${D}\\n`);
+      expect(r.code).toBe(31);
+      const m = (r.json.error as { message: string }).message;
+      expect(m).toContain(`nd-dns-check.${D} has no A record`);
+      expect(m).not.toContain(`${D} has no A record; `);
+    });
+
+    it("says where a record leads when it leads elsewhere, as a proxied record does", () => {
+      const r = ok([], {}, `104.18.1.1 ${D}\\n203.0.113.7 nd-dns-check.${D}\\n`);
+      expect(r.code).toBe(31);
+      expect((r.json.error as { message: string }).message).toContain(`${D} resolves to 104.18.1.1, not to 203.0.113.7`);
+    });
+
+    it("is not satisfied by a name that also leads somewhere else", () => {
+      expect(ok([], {}, `203.0.113.7 ${D}\\n198.51.100.4 ${D}\\n203.0.113.7 nd-dns-check.${D}\\n`).code).toBe(31);
+    });
+
+    it("warns about an IPv6 address the authority would try first, and still passes", () => {
+      const r = ok([], {}, `203.0.113.7 ${D}\\n203.0.113.7 nd-dns-check.${D}\\n2001:db8::1 ${D}\\n`);
+      expect(r.code).toBe(0);
+      expect(r.err).toContain("also has an IPv6 address (2001:db8::1)");
+    });
+
+    it("is one of several failures a dry run reports", () => {
+      const r = run("ubuntu:24.04", [], { env: { ND_INSTALL_MEM_MB: "1024" }, shell: `: > /tmp/hosts && ND_INSTALL_HOSTS=/tmp/hosts sh /install/install.sh --dry-run --json --image example/x:1 --public-url https://${D} --server-ip 203.0.113.7` });
+      expect(r.code).toBe(13);
+      expect((r.json.otherFailures as { code: string; exitCode: number }[]).find((f) => f.code === "dns")?.exitCode).toBe(31);
+    });
+  });
+
+  describe("what is refused, with exit 2", () => {
+    const withUrl = (url: string) => run("ubuntu:24.04", ["--dry-run", "--json", "--image", "example/x:1", "--public-url", `'${url}'`], { env: { ND_TLS_ISSUER: "internal" } });
+    for (const [what, url, why] of [
+      ["a name with one label", "https://localhost", "not a usable domain name"],
+      ["a name that starts with a hyphen", "https://-a.example.com", "not a usable domain name"],
+      ["an empty label", "https://a..example.com", "not a usable domain name"],
+      ["an underscore", "https://a_b.example.com", "not a usable domain name"],
+      ["a label over 63 characters", `https://${"a".repeat(64)}.example.com`, "not a usable domain name"],
+      ["a name over 189 characters", `https://${"a".repeat(60)}.${"b".repeat(60)}.${"c".repeat(60)}.${"d".repeat(10)}.example.com`, "not a usable domain name"],
+      ["a port", "https://deploy.example.com:8443", "has a port"],
+    ] as const) {
+      it(`${what}`, () => {
+        const r = withUrl(url);
+        expect(r.code).toBe(2);
+        expect((r.json.error as { message: string }).message).toContain(why);
+      });
+    }
+
+    it("http:// with a domain, and says why and what to use", () => {
+      const r = withUrl("http://deploy.example.com");
+      expect(r.code).toBe(2);
+      const e = r.json.error as { message: string; hint: string };
+      expect(e.message).toContain("A domain is only supported with HTTPS");
+      expect(e.message).toContain("use https://deploy.example.com");
+      expect(e.hint).toContain("https://<domain>");
+    });
+
+    it("the flags of domain mode in an install by IP address, so a mistake does not look like it worked", () => {
+      const ip = ["--dry-run", "--json", "--image", "example/x:1", "--public-url", "http://203.0.113.7"];
+      const a = run("ubuntu:24.04", [...ip, "--server-ip", "203.0.113.7"]);
+      expect(a.code).toBe(2);
+      expect((a.json.error as { message: string }).message).toContain("--server-ip is for a domain install");
+      expect(run("ubuntu:24.04", [...ip, "--acme-email", "ops@example.com"]).code).toBe(2);
+    });
+
+    it("a --server-ip that is not an IPv4 address, an --acme-email that is not an email, an unknown ND_TLS_ISSUER", () => {
+      const dom = (flags: string, env: Record<string, string> = { ND_TLS_ISSUER: "internal" }) =>
+        run("ubuntu:24.04", [], { env, shell: `sh /install/install.sh --dry-run --json --image example/x:1 --public-url https://${D} ${flags}` });
+      expect(dom("--server-ip 203.0.113").code).toBe(2);
+      expect(dom("--server-ip 203.0.113.7 --acme-email nobody").code).toBe(2);
+      const bad = dom("--server-ip 203.0.113.7", { ND_TLS_ISSUER: "letsencrypt" });
+      expect(bad.code).toBe(2);
+      expect((bad.json.error as { message: string }).message).toContain("ND_TLS_ISSUER must be acme, acme-staging or internal");
+    });
+  });
+
+  it("exits 19 when it cannot tell this server's public address and none is given: behind NAT, the address found is private", () => {
+    const r = run("ubuntu:24.04", [], { env: { ND_TLS_ISSUER: "internal" }, shell: `sh /install/install.sh --dry-run --json --image example/x:1 --public-url https://${D}` });
+    expect(r.code).toBe(19);
+    expect(r.json).toMatchObject({ ok: false, error: { code: "no_address" } });
+    expect((r.json.error as { hint: string }).hint).toContain("--server-ip");
+  });
+
+  it("takes the contact address and the issuer through to the plan, and a re-run keeps what an earlier run saved", () => {
+    const saved = "ND_NAME=nomad\\nND_IMAGE=example/x:1\\nND_POSTGRES_PASSWORD=pw\\nND_PUBLIC_BASE_URL=https://deploy.example.com\\nND_DATA_DIR=/var/lib/nomad\\nND_HTTP_PORT=80\\nND_HTTPS_PORT=443\\nND_ADMIN_NET=10.255.77\\nND_TLS_ISSUER=internal\\nND_SERVER_IP=203.0.113.7\\nND_ACME_EMAIL=ops@example.com\\n";
+    const r = run("ubuntu:24.04", [], { shell: `mkdir -p /opt/nomad && printf '${saved}' > /opt/nomad/.env && touch /opt/nomad/.started && sh /install/install.sh --dry-run --json` });
+    expect(r.code, r.err).toBe(0);
+    expect(r.json).toMatchObject({ mode: "domain", publicUrl: `https://${D}`, serverIp: "203.0.113.7", tlsIssuer: "internal", dnsCheck: "skipped" });
+    expect(r.err).toContain("contact ops@example.com");
+  });
+
+  it("lets an install by IP address be run again with a domain (and back): the public address, unlike the name, ports and range, may change", () => {
+    const saved = "ND_NAME=nomad\\nND_IMAGE=example/x:1\\nND_POSTGRES_PASSWORD=pw\\nND_PUBLIC_BASE_URL=http://203.0.113.7\\nND_DATA_DIR=/var/lib/nomad\\nND_HTTP_PORT=80\\nND_HTTPS_PORT=443\\nND_ADMIN_NET=10.255.77\\n";
+    const r = run("ubuntu:24.04", [], { env: { ND_TLS_ISSUER: "internal" }, shell: `mkdir -p /opt/nomad && printf '${saved}' > /opt/nomad/.env && touch /opt/nomad/.started && sh /install/install.sh --dry-run --json --public-url https://${D} --server-ip 203.0.113.7` });
+    expect(r.code, r.err).toBe(0);
+    expect(r.json).toMatchObject({ mode: "domain", publicUrl: `https://${D}` });
+    const back = run("ubuntu:24.04", [], { shell: `mkdir -p /opt/nomad && printf '${saved.replace("http://203.0.113.7", `https://${D}`)}' > /opt/nomad/.env && touch /opt/nomad/.started && sh /install/install.sh --dry-run --json --public-url http://203.0.113.7` });
+    expect(back.code, back.err).toBe(0);
+    expect(back.json).toMatchObject({ mode: "ip", publicUrl: "http://203.0.113.7", serverIp: null });
+  });
+
+  it("compose passes the server's address, the issuer and the contact to the server, with Let's Encrypt as the default", () => {
+    const env = (e: NodeJS.ProcessEnv) => composeConfig(e).services.server!.environment as Record<string, string>;
+    expect(env(process.env)).toMatchObject({ ND_TLS_ISSUER: "acme", ND_SERVER_IP: "", ND_ACME_EMAIL: "" });
+    expect(env({ ...process.env, ND_TLS_ISSUER: "internal", ND_SERVER_IP: "203.0.113.7", ND_ACME_EMAIL: "ops@example.com" })).toMatchObject({ ND_TLS_ISSUER: "internal", ND_SERVER_IP: "203.0.113.7", ND_ACME_EMAIL: "ops@example.com" });
   });
 });

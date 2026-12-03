@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { request } from "node:http";
+import { request as requestTls } from "node:https";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -93,6 +94,7 @@ const extraContainers: string[] = [];
 const imageTags: string[] = [];
 let adminUrl = "";
 let httpPort = 0;
+let httpsPort = 0;
 const reach = defaultReach();
 
 const freePort = () =>
@@ -231,14 +233,15 @@ async function rawRun(name: string, image: string, cmd: string, extra: Record<st
 beforeAll(async () => {
   const adminPort = await freePort();
   httpPort = await freePort();
+  httpsPort = await freePort();
   adminUrl = `http://127.0.0.1:${adminPort}`;
   try {
     await Promise.all([ensureImagePulled(CADDY_IMAGE), ensureImagePulled(BASE)]);
     await ensureNetwork(net);
     const config = JSON.stringify({ admin: { listen: "0.0.0.0:2019", origins: [`127.0.0.1:${adminPort}`] } });
     await rawRun(caddyName, CADDY_IMAGE, `echo '${config}' > /c.json && exec caddy run --config /c.json`, {
-      ExposedPorts: { "2019/tcp": {}, "80/tcp": {} },
-      HostConfig: { PortBindings: { "2019/tcp": [{ HostIp: "127.0.0.1", HostPort: String(adminPort) }], "80/tcp": [{ HostIp: "127.0.0.1", HostPort: String(httpPort) }] } },
+      ExposedPorts: { "2019/tcp": {}, "80/tcp": {}, "443/tcp": {} },
+      HostConfig: { PortBindings: { "2019/tcp": [{ HostIp: "127.0.0.1", HostPort: String(adminPort) }], "80/tcp": [{ HostIp: "127.0.0.1", HostPort: String(httpPort) }], "443/tcp": [{ HostIp: "127.0.0.1", HostPort: String(httpsPort) }] } },
     });
     await until(() => fetch(`${adminUrl}/config/`, { headers: { origin: adminUrl } }).then((r) => r.ok).catch(() => false), "Caddy");
     await ensureBaseConfig({ adminUrl });
@@ -1063,5 +1066,117 @@ describe("a deployment never replaces one that was created after it", () => {
     expect(o.steps.find((x) => x.name === "switch_traffic")!.status).toBe("succeeded");
     expect(wasLive(o)).toBe(true);
     expect(await answer(await hostOf(s, newer), "B")).toMatchObject({ body: "B" });
+  }, 120_000);
+});
+
+// Task 1.49: domain mode. The same Caddy, switched to domain mode with its own test authority (last in the file: it changes what
+// the others would see). The probe goes to Caddy's HTTPS port with the app's name as the server name; to make a certificate
+// "not come", the name is put in automatic HTTPS's skip list, which is what a failed issuance looks like from outside: a handshake
+// alert for a name Caddy has no certificate for.
+describe("a deploy in domain mode", () => {
+  const DOMAIN = `nd${sfx}.example.test`;
+  const tls = { domain: DOMAIN, issuer: "internal" as const };
+  const SERVER_PATH = `${"/config/apps/http/servers/nd"}`;
+
+  const admin = (method: string, path: string, body?: unknown) =>
+    fetch(`${adminUrl}${path}`, { method, headers: { origin: adminUrl, connection: "close", ...(body === undefined ? {} : { "content-type": "application/json" }) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+  const skipCertificatesFor = async (hosts: string[]) => {
+    const r = await admin("PATCH", `${SERVER_PATH}/automatic_https`, hosts.length ? { skip_certificates: hosts } : {});
+    expect(r.ok, await r.text()).toBe(true);
+  };
+
+  /** Over HTTPS to the published port with the name as server name. The certificate is not verified here: the deploy job's own probe is what is under test; the installed-stack test verifies the chain. */
+  const secure = (hostname: string) =>
+    new Promise<{ status: number; body: string; names: string }>((resolve, reject) => {
+      const req = requestTls({ host: "127.0.0.1", port: httpsPort, servername: hostname, headers: { host: hostname }, rejectUnauthorized: false, agent: false }, (res) => {
+        let body = "";
+        res.on("data", (d) => (body += d));
+        res.on("end", () => resolve({ status: res.statusCode ?? 0, body: body.trim(), names: (res.socket as import("node:tls").TLSSocket).getPeerCertificate().subjectaltname ?? "" }));
+      });
+      req.on("error", reject);
+      req.setTimeout(5000, () => req.destroy(new Error("timeout")));
+      req.end();
+    });
+
+  const domainCtx = (over: Partial<DeployContext> = {}): Partial<DeployContext> => ({
+    appsDomain: DOMAIN, tlsIssuer: "internal", caddyHttpUrl: null, caddyHttpsUrl: `https://127.0.0.1:${httpsPort}`, probe: { intervalMs: 200, requestTimeoutMs: 2000, startupMs: 20_000 }, ...over,
+  });
+  async function seedDomainApp(names: { appSlug?: string } = {}) {
+    const s = await seedApp(names);
+    await t.db.update(server).set({ wildcardDomain: DOMAIN }).where(eq(server.organisationId, s.orgId));
+    return s;
+  }
+
+  beforeAll(async () => { await ensureBaseConfig({ adminUrl }, tls); });
+  afterAll(async () => { await skipCertificatesFor([]).catch(() => undefined); await ensureBaseConfig({ adminUrl }); });
+
+  it("goes live at https://<label>.<domain>, behind a certificate for that name, and says it waited for it", async () => {
+    const s = await seedDomainApp();
+    const id = await seedDeployment(s, images.a);
+    await run(s, id, domainCtx());
+    expect((await row(id)).status, JSON.stringify((await row(id)).failure)).toBe("live");
+    const host = await hostOf(s, id);
+    expect(host).toBe(`${s.slug}-proj.${DOMAIN}`);
+    expect(await getRoute(host, { adminUrl })).toMatchObject({ hostname: host, deploymentId: id });
+    const a = await secure(host);
+    expect(a).toMatchObject({ status: 200, body: "A" });
+    expect(a.names).toBe(`DNS:${host}`);
+    expect((await logsOf(s, id)).map((l) => l.text).join("\n")).toContain(`with a certificate for ${host}`);
+  }, 120_000);
+
+  it("waits for a certificate that is slow to come, and goes live when it arrives", async () => {
+    const s = await seedDomainApp();
+    const host = `${s.slug}-proj.${DOMAIN}`;
+    await skipCertificatesFor([host]);
+    const id = await seedDeployment(s, images.a);
+    const done = run(s, id, domainCtx());
+    await until(async () => (await getRoute(host, { adminUrl }))?.deploymentId === id, "the route to be added");
+    await sleep(1500);
+    expect((await row(id)).status).toBe("checking"); // still waiting: it does not report live at an address that fails
+    await skipCertificatesFor([]);
+    await done;
+    expect((await row(id)).status, JSON.stringify((await row(id)).failure)).toBe("live");
+    expect(await secure(host)).toMatchObject({ status: 200, body: "A" });
+  }, 120_000);
+
+  it("fails with its own diagnosis when the certificate never comes, puts the route back and removes the container", async () => {
+    const s = await seedDomainApp();
+    const host = `${s.slug}-proj.${DOMAIN}`;
+    await skipCertificatesFor([host]);
+    const id = await seedDeployment(s, images.a);
+    const began = Date.now();
+    await expect(run(s, id, domainCtx({ probe: { intervalMs: 200, requestTimeoutMs: 2000, startupMs: 2500 } }))).rejects.toBeInstanceOf(DeployFailedError);
+    expect(Date.now() - began).toBeLessThan(40_000); // it gave up at its limit and did not hang
+    const r = await row(id);
+    expect(r.status).toBe("failed");
+    expect(r.failure).toMatchObject({ step: "switch_traffic", kind: "certificate_not_issued" });
+    expect(r.failure!.reason).toContain(host);
+    expect(r.failure!.nextAction).toMatch(/wildcard.*not proxied/);
+    expect(r.failure!.nextAction).toContain("rate limit");
+    expect(await getRoute(host, { adminUrl })).toBeNull();
+    expect(await containersOf(id, s.appId)).toEqual([]);
+    expect(isClosed(s, id)).toBe(true);
+    await skipCertificatesFor([]);
+  }, 120_000);
+
+  it("a redeploy of the same address and a rollback to it need no new certificate: they go live at once", async () => {
+    const s = await seedDomainApp();
+    const first = await seedDeployment(s, images.a);
+    await run(s, first, domainCtx());
+    const host = await hostOf(s, first);
+    const serial = (await secure(host)).names;
+    const second = await seedDeployment(s, images.b);
+    const began = Date.now();
+    await run(s, second, domainCtx({ probe: { intervalMs: 200, requestTimeoutMs: 2000, startupMs: 3000 } })); // a short limit: a certificate to be issued would not fit in it
+    expect(Date.now() - began).toBeLessThan(15_000);
+    expect((await row(second)).status).toBe("live");
+    expect(await secure(host)).toMatchObject({ status: 200, body: "B", names: serial });
+  }, 120_000);
+
+  it("fails a deployment whose probe cannot reach the proxy, as route_not_serving and not as a certificate problem", async () => {
+    const s = await seedDomainApp();
+    const id = await seedDeployment(s, images.a);
+    await expect(run(s, id, domainCtx({ caddyHttpsUrl: "https://127.0.0.1:1", probe: { intervalMs: 100, requestTimeoutMs: 500, startupMs: 600 } }))).rejects.toBeInstanceOf(DeployFailedError);
+    expect((await row(id)).failure).toMatchObject({ kind: "route_not_serving" });
   }, 120_000);
 });

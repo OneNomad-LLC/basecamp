@@ -20,6 +20,7 @@ You are an AI agent with a shell on a fresh Linux server, or SSH access to one. 
   - At least 10 GB free where Docker keeps images, and 1 GB free for the data directory.
   - Ports 80 and 443 free on the server, and reachable from the internet. If the provider has a cloud firewall, ports 80 and 443 must be open in it.
 - The server's public IPv4 address. Ask the person if you do not know it. Do not guess.
+- For HTTPS, a domain the person owns and can add two DNS records to (section 3.2). Without one, the install is by IP address over plain HTTP.
 - The person, available once, a few minutes after the install finishes.
 
 ## How this file is marked
@@ -68,7 +69,7 @@ Nothing is published. There is no server image to pull and no package on npm. So
 
 The path that will work once publishing is decided is in the section "Published install (not available yet)". It is one `curl | sh` line and one `npm install -g`.
 
-The public address has limits today. The only address that works for deploying apps is `http://` plus the server's IPv4 address, with no port and no domain name. Section 3 says why and what happens otherwise.
+The public address comes in two forms: `http://` plus the server's IPv4 address (IP mode), or `https://` plus a domain the person owns, with automatic certificates (domain mode). No port, no IPv6. Section 3 says what each needs and what happens otherwise. If the person gave you a domain, read section 3.2 before you start.
 
 ## 1. Checks first
 
@@ -179,15 +180,16 @@ All of `install.sh`, `compose.yml`, `nd-admin` and `apps/server/Dockerfile` must
 
 ### 1.5 The installer's dry run
 
-The dry run runs every check the real install runs and prints what the install would do. It changes nothing and installs nothing. Set the address first: it is the server's public IPv4 address.
+The dry run runs every check the real install runs and prints what the install would do. It changes nothing and installs nothing. Set the address first: it is the server's public IPv4 address, in IP mode. For a domain, skip these two exports and set the variables in section 3.2 instead (`PUBLIC_URL` is then `https://<domain>` and `DOMAIN_FLAGS` is `--server-ip <the address>`); the rest of this section is the same, and the dry run also checks DNS.
 
 ```sh
 # on the server
 export SERVER_IP="<the server's public IPv4 address>"
 export PUBLIC_URL="http://$SERVER_IP"
+export DOMAIN_FLAGS=""
 export RUN_DIR="$HOME/nd-install-run"
 mkdir -p -m 700 "$RUN_DIR"
-RESULT="$(sudo sh "$CHECKOUT/install/install.sh" --dry-run --json --build-from "$CHECKOUT" --public-url "$PUBLIC_URL" 2>"$RUN_DIR/dry-run.log")"
+RESULT="$(sudo sh "$CHECKOUT/install/install.sh" --dry-run --json --build-from "$CHECKOUT" --public-url "$PUBLIC_URL" $DOMAIN_FLAGS 2>"$RUN_DIR/dry-run.log")"
 echo "exit $?"
 printf '%s\n' "$RESULT"
 ```
@@ -235,6 +237,7 @@ How to read the JSON:
 | `ok` | `true`: every check passed and the exit code is 0. `false`: at least one check failed. |
 | `dryRun` | always `true` here. |
 | `publicUrl` | the address the install would use. It must be the address you passed. |
+| `mode`, `appsAddress`, `serverIp`, `tlsIssuer`, `dnsCheck` | as in section 2's result: the mode, the pattern of app addresses, and in domain mode the address the DNS records must point at, the certificate source and whether DNS passed. |
 | `setupUrl`, `setupComplete`, `version` | always `null` in a dry run. |
 | `keyFile` | where the encryption key will be created. Section 9 says what that means. |
 | `dataDir` | where uploads and logs go. |
@@ -274,7 +277,9 @@ exit 13
 |---|---|
 | `--dry-run` | runs every check, prints the plan, changes nothing |
 | `--json` | one JSON object on stdout; progress on stderr |
-| `--public-url` | the address people use: `http://` and the server's IPv4 address, no port, no domain name, no IPv6 (exit 2 otherwise). Always pass it (section 3) |
+| `--public-url` | the address people use: `http://<IPv4>` (IP mode) or `https://<domain>` (domain mode); no port, no IPv6, no `http://` with a domain, no `https://` with an address (exit 2). Always pass it (section 3) |
+| `--server-ip` | domain mode only: the server's public IPv4 address, which both DNS records must point at. Needed unless the address on the server's default route is a public one (exit 19 otherwise) |
+| `--acme-email` | domain mode only: a contact address for the certificate authority. Optional |
 | `--image` | use a published server image. Not available today |
 | `--build-from` | build the server image from a checkout. Use this today |
 | `--data-dir` | where uploads, logs and the key live. Do not change it |
@@ -289,7 +294,7 @@ The install takes 3 to 30 minutes, longer than a tool call or an SSH session can
 export RUN_DIR="$HOME/nd-install-run"
 mkdir -p -m 700 "$RUN_DIR"
 rm -f "$RUN_DIR/exit" "$RUN_DIR/result.json" "$RUN_DIR/install.log"
-nohup sh -c 'sudo sh "$1/install/install.sh" --json --build-from "$1" --public-url "$2" >"$3/result.json" 2>"$3/install.log" </dev/null; echo $? >"$3/exit"' sh "$CHECKOUT" "$PUBLIC_URL" "$RUN_DIR" >/dev/null 2>&1 &
+nohup sh -c 'sudo sh "$1/install/install.sh" --json --build-from "$1" --public-url "$2" $4 >"$3/result.json" 2>"$3/install.log" </dev/null; echo $? >"$3/exit"' sh "$CHECKOUT" "$PUBLIC_URL" "$RUN_DIR" "$DOMAIN_FLAGS" >/dev/null 2>&1 &
 ```
 
 Then poll. Run this block again and again until it says `finished`; each run waits up to two minutes:
@@ -362,6 +367,9 @@ On success the exit code is 0 and `$RESULT` is one JSON object (this is real; th
 |---|---|
 | `ok` | `true` on success. On failure: `{"ok":false,"error":{"code","message","hint"}}`, the exit code is not 0, and there are no other fields. |
 | `publicUrl` | the address the server uses. Check that it is the one you passed. |
+| `mode` | `ip` or `domain`. |
+| `appsAddress` | the pattern of an app's address, for example `https://<app>-<project>[-<hash>].deploy.example.com`. Never build one yourself. |
+| `serverIp`, `tlsIssuer`, `dnsCheck` | domain mode: the address the DNS records must point at; `acme`, `acme-staging` or `internal`; `passed`, or `skipped` (only with `internal`). All `null` in IP mode. |
 | `setupUrl` | the one-time link for the owner, or `null` when setup is already complete. It is a secret until the person has used it. |
 | `setupComplete` | `false`: an owner does not exist yet. `true`: one does. |
 | `keyFile` | where the encryption key is. Back it up (section 11). |
@@ -389,17 +397,95 @@ If the exit code is not 0, read `$RESULT` (it holds `error.code`, `error.message
 
 ## 3. The public address
 
-Always pass `--public-url`. The installer can guess the address from the server's routing table, but on a cloud server with a private network address it guesses wrong, and a wrong address is hard to notice.
+Always pass `--public-url`. The installer can guess the address from the server's routing table, but on a cloud server with a private network address it guesses wrong, and a wrong address is hard to notice. The form of the address is the mode, and there are two:
 
-What is supported today:
+| | IP mode | Domain mode |
+|---|---|---|
+| `--public-url` | `http://<IPv4>`, for example `http://203.0.113.9` | `https://<domain>`, for example `https://deploy.example.com` |
+| Other flags | none | `--server-ip <IPv4>` (the server's public address; optional only when the address on its default route is public), `--acme-email <address>` (optional) |
+| The dashboard | plain HTTP | HTTPS; plain HTTP is redirected to it |
+| An app's address | `http://<app>-<project>[-<hash>].<ip with dashes>.sslip.io` | `https://<app>-<project>[-<hash>].<domain>` (one label below the domain) |
+| Certificates | none | one per name from Let's Encrypt, made by Caddy |
+| DNS you must set | none (sslip.io resolves the app names) | two A records, see 3.2 |
 
-- `http://` followed by the server's public IPv4 address. No port. No domain name. Example: `http://203.0.113.9`. This works, end to end. The installer's guess takes this form too.
-- Apps get addresses of the form `http://<app>-<project>[-<hash>].<ip with dashes>.sslip.io`, which a public service (sslip.io) resolves to the server's IP address. The `-<hash>` part, 8 hex characters of a hash of the two slugs, appears when the app's slug or the project's slug contains a dash (as `sample-app` does), so two different apps never get the same address. Never build an address yourself: read it from the deploy's output (section 7). (Looking up such a name is a DNS question to that public service: it learns the name, and nothing about the server is reported to it.) The machine that fetches an app needs to resolve `*.sslip.io`.
+Both forms work end to end. In both, never build an address yourself: read it from the deploy's output (section 7). The `-<hash>` part, 8 hex characters of a hash of the two slugs, appears when the app's slug or the project's slug contains a dash (as `sample-app` does), so two different apps never get the same address. The label is the same in both modes, so moving a server from one to the other moves an address and never renames one. The API's `url` on a deployment and on an app is always the address to fetch: `http://` in IP mode, `https://` in domain mode.
 
-What does not work yet, and what happens:
+### 3.1 IP mode
 
-- A domain name (`https://deploy.example.com`), a port in the address (`http://203.0.113.9:8080`) and an IPv6 address (`http://[2001:db8::1]`). The installer refuses all three with exit code 2 (`usage`) and says what is supported. The reason: the automatic app addresses are built from the server's IPv4 address and the addresses the server reports carry no port, so a domain or a port could not make working app addresses. Domains arrive in phase 2. The server's own code can build addresses from an IPv6 address, but the installer's routing and address detection are only exercised with IPv4, so it refuses IPv6 rather than guess. The dry run reports the refusal like any failed check, so run it first.
-- `https://`. Nothing answers on port 443 yet, and the session cookie would be marked secure. Phase 2 adds HTTPS.
+`http://` followed by the server's public IPv4 address. No port. This is exactly what it has always been. Apps resolve through a public service (sslip.io), which learns the name asked about and nothing else; the machine that fetches an app needs to resolve `*.sslip.io`. The dashboard and the owner's password travel over plain HTTP: the person should use a network they trust, and the session cookie is not marked `Secure`.
+
+### 3.2 Domain mode
+
+Use it when the person has a domain they control and wants HTTPS. Ask the person which name to use; do not choose one. A name such as `basecamp.example.com` is the server's own dashboard, and every app sits one label below it, so the person needs two DNS records at their DNS provider, both type A, both pointing at the server's public IPv4 address:
+
+| Name | Type | Value |
+|---|---|---|
+| `basecamp.example.com` (the name you pass) | A | the server's public IPv4 address |
+| `*.basecamp.example.com` (a wildcard, for the apps) | A | the same address |
+
+Both records must be **DNS only**: an unproxied record. If the provider offers a proxy (Cloudflare's "orange cloud" is the common one), turn it off for both records. A proxied record answers with the provider's addresses, not the server's, so the certificate authority never reaches this server and no certificate is issued, unless the provider is set to pass the challenge through, which this guide does not cover. An AAAA record must either point at this server too or not exist: the authority tries IPv6 first.
+
+The installer checks DNS **before it changes anything** (so in the dry run too), from the server, with the server's own resolver: that `basecamp.example.com` and `nd-dns-check.basecamp.example.com` (a name under the wildcard that no app can have) both resolve to the address given with `--server-ip`. If not, it exits 31 and says which record is missing or wrong and what it should be. A name that was asked about before its record existed can be remembered as "missing" by resolvers for a while (up to an hour for some providers): if the record is there and the check still fails, wait and run the dry run again; do not reinstall.
+
+Set the variables, then use the dry run and the install exactly as in sections 1.5 and 2 (they pass `$PUBLIC_URL` and `$DOMAIN_FLAGS`):
+
+```sh
+# on the server
+export SERVER_IP="<the server's public IPv4 address>"
+export DOMAIN="<the name the person chose>"
+export PUBLIC_URL="https://$DOMAIN"
+export DOMAIN_FLAGS="--server-ip $SERVER_IP"
+getent ahostsv4 "$DOMAIN"
+getent ahostsv4 "nd-dns-check.$DOMAIN"
+```
+
+Both `getent` lines must print `$SERVER_IP` (and only that). They are the same lookup the installer makes. What a domain install needs, besides the records: ports 80 and 443 open to the internet (Let's Encrypt connects to port 80, and sometimes 443, of every name it issues for, so this includes the cloud firewall), and Caddy's data volume `nomad_caddy_data`, which keeps the certificates and the account: do not delete it.
+
+How certificates work, so you can reason about failures:
+
+- Caddy obtains **one certificate per name**: the dashboard's name when the install finishes (the installer waits up to 120 seconds for it and exits 32 if it does not come), and one for each app's address **the first time that app is deployed**. There is no wildcard certificate in this version (it needs a different kind of proof that is planned for a later version).
+- A first deploy of an app therefore waits for its certificate before it goes live, up to 120 seconds, while the old version of anything else keeps serving. The deploy's log says `Waiting for the certificate for <address>`. If no certificate comes, the deploy fails with `failure.kind` `certificate_not_issued` (section 9), the route is put back, and nothing is served at that address. A redeploy and a rollback reuse the app's address and so its certificate: they do not wait.
+- Certificates renew by themselves, about 30 days before they expire, while the server runs. They live in the volume `nomad_caddy_data`, so restarting Caddy or the server loses none.
+- Plain HTTP requests to the dashboard's name or to an app's name are answered with a redirect to HTTPS (status 308). Nothing else answers on port 80 except Let's Encrypt's challenge.
+- The dashboard sends `Strict-Transport-Security: max-age=2592000` (30 days), without `includeSubDomains` and without `preload`: an operator's domain is not ours to commit. Apps send whatever they send.
+- The session cookie is `Secure` and the same-origin check expects `https://<domain>`. `nd login https://<domain>` works as it does for any address, and the CLI's warning about plain HTTP appears for IP mode only.
+
+**Let's Encrypt's rate limits** (from its published page, https://letsencrypt.org/docs/rate-limits/, read for this guide): up to 50 certificates per registered domain per 7 days, up to 5 certificates for the exact same set of names per 7 days, and up to 5 failed validations per name per hour. Each app address is its own certificate here, so a server that creates many apps in a week can reach the 50: the registered domain is the domain the person owns (`example.com` for `basecamp.example.com`), shared with everything else they issue certificates for under it, not only this server. A repeated failing deploy of one new address also uses the failed-validation limit. The wildcard certificate that removes the first problem is planned for phase 2. When a limit is reached, Caddy's log names it and the deploy fails with `certificate_not_issued`; the limit lifts by itself after its window. To rehearse a domain install without spending any of this, run the installer with `ND_TLS_ISSUER=acme-staging` (Let's Encrypt's staging directory, much higher limits; its certificates are not trusted by browsers or `curl`), and run it again without the variable for the real thing. UNVERIFIED: that Caddy then asks for real certificates for names that already have staging ones (it keeps certificates per authority, so it should); neither authority was contacted when this was written.
+
+`ND_TLS_ISSUER=internal` makes Caddy issue from its own test authority instead: no DNS check, no traffic to any authority, certificates no browser trusts. It exists for the repository's tests and for trying a domain install without DNS; do not use it for a server people will use.
+
+### 3.3 Moving a server from an IP address to a domain
+
+The installer can be run again with `--public-url https://<domain>` on a server installed by IP address; the public address, the server's address (`--server-ip`) and the certificate settings may change on any run, unlike the name, ports and admin range (section 9). It is safe before or after the owner has been set up:
+
+- It recreates the server container with the new address. The server then switches Caddy into domain mode, removes any route that is not under the domain (an IP-mode install's routes would otherwise be offered to a certificate authority), and gets the dashboard's certificate.
+- **Apps already live move with it.** When the server restarts it gives each live app its new address, `https://<label>.<domain>`, and removes the old route: the old `sslip.io` address stops answering, and the app's certificate is requested at once. The app's container is not restarted. The API's `url` already reports the new address. Anything that pointed people at the old address has to be changed by the person.
+- Before setup, the setup link is replaced by one that begins `https://<domain>/setup`. After setup, the owner's session from the old address does not carry over (a cookie belongs to its address): they sign in again at the new one.
+- To go back, run it again with `--public-url http://<IPv4>`: the server leaves domain mode the same way, and the apps move back to their `sslip.io` addresses. Certificates stay in the volume.
+
+The exact sequence, for a server already installed by IP address and not yet set up (`$CHECKOUT` is the checkout the first install used, updated to the version that has domain mode; the person creates the two DNS records first):
+
+```sh
+# on the server
+export CHECKOUT="/usr/local/src/nomad-deploy"
+export SERVER_IP="<the server's public IPv4 address>"
+export DOMAIN="<the name the person chose>"
+getent ahostsv4 "$DOMAIN"
+getent ahostsv4 "nd-dns-check.$DOMAIN"
+sudo sh "$CHECKOUT/install/install.sh" --dry-run --json --build-from "$CHECKOUT" --public-url "https://$DOMAIN" --server-ip "$SERVER_IP"
+```
+
+The dry run must exit 0 with `"mode":"domain"` and `"dnsCheck":"passed"`. Exit 31 names the record to fix. Then run it for real in the background exactly as section 2 does, with `PUBLIC_URL="https://$DOMAIN"` and `DOMAIN_FLAGS="--server-ip $SERVER_IP"` set, and poll. It takes the time of a normal re-run plus up to two minutes for the certificate. Then check, from the server:
+
+```sh
+# on the server
+curl -fsS "https://$DOMAIN/v1/health" | grep -q '"status":"ok"' && echo "healthy" || echo "NOT healthy"
+curl -sS -o /dev/null -w '%{http_code} %{redirect_url}\n' "http://$DOMAIN/"
+echo | openssl s_client -connect "$DOMAIN:443" -servername "$DOMAIN" 2>/dev/null | openssl x509 -noout -issuer -enddate -ext subjectAltName
+sudo nd-admin status --json
+```
+
+The health body says `"status":"ok"`; the second line prints `308 https://<domain>/`; the third names Let's Encrypt as the issuer and the domain as the subject alternative name; `publicBaseUrl` in the last is the `https://` address. Then hand the person the new setup link from the install's result (section 5), which begins with `https://`. If the install exits 32, the server is running but the certificate was not issued: section 9, "Certificates".
 
 If the dry run's `publicUrl` has a private address (`10.x.x.x`, `172.16.x.x` to `172.31.x.x`, `192.168.x.x`, `100.64.x.x` to `100.127.x.x`, `127.x.x.x`, `169.254.x.x`), the installer printed `warning: the address found, ... is a private one` on stderr. Do not install with it. Get the real public address from the person and pass it.
 
@@ -418,7 +504,9 @@ curl -4 -fsS --max-time 10 https://api.ipify.org
 
 UNVERIFIED: neither was run on a real server. The first works on DigitalOcean only and prints nothing useful elsewhere. The second sends the server's own address back to a third party's web service (api.ipify.org): it is a way to check, not part of the install, and the installer never does it. Use an address only when the person confirms it.
 
-The address can be changed later by running the installer again with a different IPv4 `--public-url`. It recreates the server container, and the setup link, if setup is not complete, changes with it. Do not change it after the person has set up unless the address was wrong.
+The address can be changed later by running the installer again with a different `--public-url` (section 3.3 for the move to a domain). It recreates the server container, and the setup link, if setup is not complete, changes with it. Do not change it after the person has set up unless the address was wrong or the person asked for a domain.
+
+Not supported, refused with exit 2 (`usage`; the dry run reports it like any failed check): a port in the address, an IPv6 address, `http://` with a domain name (a domain is only supported with HTTPS: browsers send people to `https://` anyway, and always for `.dev` names), and `https://` with an IP address (a certificate is issued for a name). Phase 2 adds custom domains for single apps, wildcard certificates and HTTPS for an install by IP address.
 
 ## 4. Verify
 
@@ -488,7 +576,7 @@ Hand the person the setup link, which is in `$SETUP_URL`. You print it to the pe
 
 Say exactly this, with the link filled in:
 
-> Nomad Deploy is installed. To finish, open this link in your browser: `<the setup link>`. It asks for an email address and a password: those become the owner account. Choose a password you do not use anywhere else, because this version has no HTTPS yet and the page loads over plain http, so use a network you trust. Do not tell me the password; I do not need it and must not have it. The link works once and expires in 24 hours. If it stops working, tell me and I will make a new one. Tell me when you are done.
+> Nomad Deploy is installed. To finish, open this link in your browser: `<the setup link>`. It asks for an email address and a password: those become the owner account. Choose a password you do not use anywhere else. [IP mode only, add: This server has no HTTPS yet and the page loads over plain http, so use a network you trust. In domain mode, leave that out: the page is HTTPS.] Do not tell me the password; I do not need it and must not have it. The link works once and expires in 24 hours. If it stops working, tell me and I will make a new one. Tell me when you are done.
 
 Rules, with no exceptions:
 
@@ -843,7 +931,7 @@ How to read it:
 | Field | Meaning |
 |---|---|
 | `failure.step` | which of the four steps failed: `build`, `start_container`, `health_check` or `switch_traffic` |
-| `failure.kind` | a short name for the cause: `wrong_port`, `localhost_only`, `health_path_not_found`, `out_of_memory` (the running app), `build_out_of_memory` (the build), `build_timeout` (the build ran too long), `address_conflict` and `route_not_serving` (the switch; section 9), `missing_module`, `lockfile_missing`, `compile_error`, `unrecognised`, and others. Branch on this, not on the reason text |
+| `failure.kind` | a short name for the cause: `wrong_port`, `localhost_only`, `health_path_not_found`, `out_of_memory` (the running app), `build_out_of_memory` (the build), `build_timeout` (the build ran too long), `address_conflict`, `route_not_serving` and `certificate_not_issued` (the switch; section 9), `missing_module`, `lockfile_missing`, `compile_error`, `unrecognised`, and others. Branch on this, not on the reason text |
 | `failure.reason` | the cause in plain words, and whether production is affected |
 | `failure.lastLines` | the end of the log, with secrets masked |
 | `failure.nextAction` | what to do, in a sentence |
@@ -921,7 +1009,7 @@ Run the command, read the exit code, find the row. Where a row says "stop", chan
 |---|---|---|---|
 | 0 | | success, or a dry run where every check passed | go on |
 | 1 | | unexpected failure | read the last 40 lines of the log. If they name a network problem (could not resolve, timed out, connection reset), run the same command once more. Otherwise stop |
-| 2 | `usage`, `existing_data` | bad flag, a `--public-url` that is a domain name, has a port or is an IPv6 address, or the flags conflict with an existing install | read `error.message`. Unknown option: remove it. Data directory differs: run without `--data-dir`. A bad `--public-url`: pass `http://` and the IPv4 address (section 3). "already installed with ... not ..." for `ND_INSTALL_ADMIN_NET`, a port or the name: run without that variable (the installer keeps the saved one). `existing_data` means a database volume exists but `/opt/nomad/.env` does not: stop and ask the person. Do not run the `down -v` command in its hint: it deletes the database |
+| 2 | `usage`, `existing_data` | bad flag, a `--public-url` that has a port, is an IPv6 address, is `http://` with a domain or `https://` with an address, a `--server-ip` or `--acme-email` that is malformed or given for an IP-mode install, or the flags conflict with an existing install | read `error.message`. Unknown option: remove it. Data directory differs: run without `--data-dir`. A bad `--public-url`: pass `http://<IPv4>` or `https://<domain>` (section 3). "already installed with ... not ..." for `ND_INSTALL_ADMIN_NET`, a port or the name: run without that variable (the installer keeps the saved one). `existing_data` means a database volume exists but `/opt/nomad/.env` does not: stop and ask the person. Do not run the `down -v` command in its hint: it deletes the database |
 | 10 | `not_root` | not running as root | add `sudo` |
 | 11 | `unsupported_os` | not Ubuntu 22.04, 24.04 or Debian 12 | stop: tell the person which system the server runs |
 | 12 | `unsupported_arch` | not x86-64 or arm64 | stop |
@@ -931,7 +1019,7 @@ Run the command, read the exit code, find the row. Where a row says "stop", chan
 | 16 | `docker_install`, `docker_not_running` | Docker could not be installed or will not start | apt busy even after the installer's 10-minute wait: see section 1.2, then run again. Network: check `curl -fsS -o /dev/null -w '%{http_code}\n' "https://download.docker.com/linux/$(. /etc/os-release; echo "$ID")/gpg"` prints `200` (the path says `ubuntu` or `debian`, whichever this server is). Daemon down: `sudo systemctl status docker`. Then run again: it is safe to repeat |
 | 17 | `docker_too_old`, `compose_missing` | Docker older than 24, or no compose plugin | `docker version --format '{{.Server.Version}}'`. If Docker came from the distribution (`docker.io`) and `docker ps -a` lists no containers, ask the person, then `sudo apt-get remove -y docker.io` and run the installer again, which installs Docker from Docker's repository. If containers exist, stop. A Docker from snap is refused with its own code (27) |
 | 18 | `no_image` | no server image to use | add `--build-from "$CHECKOUT"` |
-| 19 | `no_address` | cannot work out the server's address | pass `--public-url` (section 3) |
+| 19 | `no_address` | cannot work out the server's address (for a domain: its public IPv4 address, when the one on its default route is private, as behind NAT) | pass `--public-url`, and for a domain `--server-ip` (section 3) |
 | 20 | `files_missing` | `compose.yml`, `nd-admin` or the Dockerfile not found | run `install.sh` from the checkout, and check section 1.4 |
 | 21 | `image_build`, `image_pull`, `image_missing` | the server image could not be built or pulled | read the build output in the log. Out of disk: `df -h /var/lib/docker`; the server clears unused image layers when it starts, so `sudo docker restart nomad-server` reclaims some space (not run). Then run again |
 | 22 | `start` | a container did not start | read the output in the log. A port conflict names the port. A clash with the private admin network `10.255.77.0/29` names that range: pick a free one and pass it on this and every later run, see below |
@@ -943,6 +1031,8 @@ Run the command, read the exit code, find the row. Where a row says "stop", chan
 | 28 | `postgres_major` | this update would change Postgres to another major version, which cannot open the data the old one wrote | stop: nothing was changed. Tell the person. Do not remove the volume or edit the compose file |
 | 29 | `backup` | the database could not be saved before the server was replaced | nothing was changed and the old server still runs. Check free space (`df -h /var/lib/nomad`) and `sudo docker logs nomad-postgres`, then run again |
 | 30 | `platform_pull` | the Postgres or Caddy image could not be pulled: a registry or network problem, not a container problem | check the server can reach Docker Hub (`curl -sS -o /dev/null -w '%{http_code}\n' https://registry-1.docker.io/v2/` prints `401`, which means reachable), then run again: it is safe to repeat |
+| 31 | `dns` | domain mode: the domain does not resolve to this server's IPv4 address. Nothing was changed | read `error.message`: it says which of the two names is missing or wrong (`<domain>`, and `nd-dns-check.<domain>` for the wildcard `*.<domain>`) and what each resolves to. Do not install. Ask the person to create or fix the two A records at their DNS provider, DNS only (not proxied), pointing at the `--server-ip` address (section 3.2), wait until `getent ahostsv4 <name>` on the server shows the address, and run the dry run again |
+| 32 | `certificate` | domain mode: the server is running, but no certificate for the domain was issued within 120 seconds | section 9, "Certificates". Nothing else is wrong with the install, and running it again is safe: it only retries the certificate |
 
 ### CLI exit codes
 
@@ -977,7 +1067,8 @@ Run the command, read the exit code, find the row. Where a row says "stop", chan
 | You lost your token | The secret is shown once and cannot be read again | make a new one with the capturing command in section 6.2 (never `nd-admin token create` bare: it prints the secret). The old token still works until it is revoked. If you still have it, `nd logout` revokes it on the server (and forgets it here); if you do not, only the owner can revoke it, in a browser, because a token can only end itself. Tell the person its name and id |
 | `nd` prints `not_signed_in`, `token_invalid` | The token was revoked, or the login file is gone | make a new token |
 | `nd` sits at "Using project ..." with several projects | Two projects exist | pass `--project <slug>` |
-| A deploy never ends, `nd deployments get` shows `starting` | The server was installed with a domain name or a port in its address, by an installer from before it refused them (section 3) | not fixable today with this address: run the installer again with `--public-url http://<IPv4>` (section 3) and deploy again |
+| `failure.kind` is `address_unavailable` | The server's record has neither an IP address nor a domain it can build an app address from (an install made before domain mode, with a name in its address) | run the installer again with the `--public-url` the server is meant to have (section 3), then deploy again |
+| `failure.kind` is `certificate_not_issued` (domain mode) | The new version is healthy, but Let's Encrypt did not issue a certificate for the app's new address within 120 seconds. Nothing was switched in and nothing is served at that address | section 9, "Certificates". Do not retry in a loop: each failed try counts against Let's Encrypt's limit of 5 failed validations per name per hour |
 | `failure.kind` is `build_out_of_memory`, or the build log ends with a killed process | The build went over its own memory limit. A build has its own limit, 1,024 MB unless the app sets another, and the app's `--memory` does not change it | run `failure.command`: it raises the build limit and deploys again (`nd apps set <app> --build-memory 2048 && nd deploy --prod`). The server needs that memory free while it builds: on a 2 GB server a 1,024 MB build leaves little for running apps, so ask the person before going past 1,024 MB |
 | `failure.kind` is `build_timeout` | The build ran past its time limit (30 minutes unless the app sets another) and the server stopped it. Usually the build is short of memory and is thrashing instead of failing, or it is waiting for input or the network | read the end of the log with `failure.command` (`nd logs <app> --deployment <id>`). If it stops in the middle of a compile or bundle step, raise the build memory limit as in the row above. If it stops at an install or download, or at a prompt, fix that in the build. If the build is only slow, allow more time with `nd apps set <app> --build-timeout 60` and deploy again |
 | `failure.kind` is `out_of_memory` | The running app was killed for using more than its memory limit (`nd apps set <app> --memory <mb>`, default 512) | run `failure.command`. This is not the build: a build has its own limit |
@@ -986,13 +1077,29 @@ Run the command, read the exit code, find the row. Where a row says "stop", chan
 | `nd logs --deployment <id>` exits 5 with `log_removed` | The server keeps the logs of recent deployments only; retention removed this old one's log to save disk | nothing to fix. The deployment, its status and its failure are still there: `nd deployments get <id>` |
 | The server itself runs out of memory while building, even within the limits above | A 2 GB server has little room for a build | ask the person before changing the server. If they agree, add swap. UNVERIFIED: `sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile` |
 | `nd` stack trace with `EPIPE` | You piped `nd --help` into `head` | harmless; write to a file instead |
-| Setup page shows "Not secure" | The page is plain http today | expected until phase 2. Tell the person (section 5) |
-| An app address does not resolve | Your machine cannot resolve `sslip.io` | use `--resolve` (section 7) or another machine |
+| Setup page shows "Not secure" | An IP-mode install: the page is plain http | expected; HTTPS needs a domain (section 3.2). Tell the person (section 5). In domain mode it means the certificate is not a public one (`ND_TLS_ISSUER` is `internal` or `acme-staging`) |
+| An app address does not resolve | IP mode: your machine cannot resolve `sslip.io`. Domain mode: the wildcard record `*.<domain>` is missing, or not visible from your machine yet | IP mode: use `--resolve` (section 7) or another machine. Domain mode: `getent ahostsv4 <the app's name>` must print the server's address; if it does not, the person fixes the wildcard record |
+| Domain mode: `curl` to an app says the certificate is not trusted or the connection is reset at the handshake | The certificate for that name does not exist yet, or the server uses a test authority | `failure.kind` of the app's last deploy tells; `ND_TLS_ISSUER` in `/opt/nomad/.env` tells which authority (read the line, never print the file) |
 | `nd deploy` exit 6, folder too big or empty | Over 50,000 files, 256 MB per file or 2 GB | deploy a smaller folder. `nd` leaves out `.git`, `node_modules` and files that may hold secrets (`.env`, private keys, `.npmrc` with a login) already; the deploy says which |
 
 #### Updating
 
 To move to a newer version, put the newer source in the checkout (section 1.4) and run the installer again with the same flags (section 2). It keeps the database password and the key. When the new server image differs from the running one, the installer first saves the database to `<data dir>/backups/nomad-<date>-<time>.dump` (`/var/lib/nomad/backups` on a normal server; a folder only root can read, files mode 600; the newest 5 are kept), says `Updating the server: <old image> -> <new image>`, and only then replaces the server, whose start runs database migrations forward with no way back. A run with nothing to change dumps nothing. If the dump fails it stops with exit 29 and the old server is still running. If the new version would change Postgres to another major version, which cannot read the old data, it stops before changing anything, with exit 28: do not work around that, tell the person. A dump holds every value in the database: never print it, and move it off the server only to where the person says. This guide does not script a restore.
+
+#### Certificates
+
+For installer exit 32 and `failure.kind` `certificate_not_issued`. Check these in order, and stop at the first that is wrong; the first two are the person's to fix.
+
+1. DNS. From the server, `getent ahostsv4 <the name>` must print the server's address, for the dashboard's name and for the app's name (the message and `failure.reason` name it). A missing wildcard record is the usual cause for an app. A proxied ("orange cloud") record is the other: it resolves, but to the provider's address, not the server's.
+2. The firewalls. Ports 80 and 443 must reach the server from the internet: the cloud provider's firewall (outside the server, and the one you cannot see from it), then nothing else (`ufw` does not apply to Docker's published ports, section 1.3).
+3. Caddy's own account of it, which names a rate limit when that is the cause:
+
+```sh
+# on the server
+sudo docker logs nomad-caddy 2>&1 | grep -i -E "obtain|acme|error|rate" | tail -n 20
+```
+
+A line naming `rateLimited` means Let's Encrypt's limits (section 3.2): wait for the window (an hour for failed validations, up to 7 days for the per-domain total) and tell the person; do not retry in a loop. When DNS and the ports are fixed, run the installer again (exit 32) or `failure.command` (a deploy): both ask again. UNVERIFIED: the text of Caddy's log lines was not seen against a real authority; the `grep` words are the ones its issuance logs use.
 
 #### I need an elevated scope
 
@@ -1006,6 +1113,7 @@ The server keeps an encryption key in the file named by `keyFile` in the install
 
 - Do not change the server's firewall rules (`ufw`, `iptables`, `nft`). Do not enable or reset one. The cloud firewall is the person's to change.
 - Do not expose Postgres or Caddy's admin port. Neither is published today; do not publish them. Do not edit `compose.yml` or `/opt/nomad/.env`.
+- Do not put a proxy or CDN in front of a domain install's two records (a proxied, "orange cloud" record): the certificates cannot be issued. Do not delete the volume `nomad_caddy_data` (it holds the certificates and the account, and a new set counts against Let's Encrypt's weekly limits), and do not use `ND_TLS_ISSUER=internal` on a server people use.
 - Do not set the proxy trust setting (`ND_TRUST_PROXY`) to `true`. It would let any visitor forge the address that sign-in limits and the audit log record. The installer sets it to Caddy's one address.
 - Do not open the setup link, choose the owner's password, or ask the person for it.
 - Do not print secrets: the setup link (except once to the person), the token, the contents of the key file, or `/opt/nomad/.env`. Do not put them in logs, files you leave behind, command lines or the chat. Do not run `echo "$ND_TOKEN"`.
@@ -1016,6 +1124,8 @@ The server keeps an encryption key in the file named by `keyFile` in the install
 - Do not create more tokens than you need. Each one stays valid until the owner revokes it.
 
 ### Security notes: what this version does not protect against
+
+The plain-HTTP warning applies to IP mode only: in IP mode the dashboard, the owner's password, tokens and every request to an app cross the network unencrypted, and anyone on the path can read or change them. In domain mode the dashboard and the apps are HTTPS with certificates a browser trusts (Let's Encrypt), the session cookie is `Secure`, and the dashboard sends `Strict-Transport-Security` for 30 days. What domain mode adds to what is exposed: ports 80 and 443 answer for the domain's names, so the DNS records make the server's address public knowledge, and every app address ever given a certificate is listed in public certificate transparency logs (a name cannot be kept secret). The app containers still run unencrypted behind Caddy on the server's private Docker network.
 
 An accepted risk, decided for this first version: the apps you deploy run on the same server and the same Docker network as the platform, and nothing stops them from looking around.
 
@@ -1030,7 +1140,7 @@ An accepted risk, decided for this first version: the apps you deploy run on the
 
 Tell the person all of this, in plain words:
 
-1. The dashboard address (`publicUrl`) and the sample app's address (`$APP_URL`). Say the dashboard is plain http until a later version.
+1. The dashboard address (`publicUrl`) and the sample app's address (`$APP_URL`). In IP mode say the dashboard is plain http (HTTPS needs a domain: section 3.2). In domain mode say that each new app's first deploy waits for a certificate, and that Let's Encrypt limits how many certificates a domain can get in a week (section 3.2).
 2. That **the server needs a backup off this server**, and what a usable backup is. The key alone is not enough. A usable backup has four things, and the command below makes all four in one private folder: the database (a `pg_dump` of the Docker volume `nomad_pgdata`), the secrets folder (it holds the encryption key `keyFile`; without the key every stored secret is lost), the data folder (uploads and logs), and the env file `/opt/nomad/.env` (it holds the database password; without it the database volume cannot be opened). Make the backup, then tell the person where it is and that it must be copied off this server. Do not copy it anywhere without being told where. It holds every secret: never print it.
 3. Your token: its name (`install-agent`), its id, its scopes (`deploy`, `logs:read`, `rollback`), that it covers all projects, and that it never expires. Say that only the owner can revoke it.
 4. What you deployed: the project `sample`, the app `sample-app`, which version is live (v2, after the rollback), and the folder `$HOME/sample-app` with `.nd/link.json` in it.

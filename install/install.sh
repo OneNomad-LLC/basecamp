@@ -22,6 +22,7 @@ MIN_DISK_MB=10240      # free space where Docker keeps its images
 MIN_DATA_DISK_MB=1024  # free space where the data directory goes
 MIN_DOCKER_MAJOR=24
 READY_WAIT_SECONDS=180
+CERT_WAIT_SECONDS=120  # domain mode: how long the dashboard's certificate may take (one issuance, and Caddy's first retry)
 KEEP_DUMPS=5           # database dumps kept in <data dir>/backups, newest first
 
 # Deployment-time names and paths. The ND_INSTALL_* variables exist so the script can be tested; an
@@ -32,8 +33,11 @@ BIN_DIR="${ND_INSTALL_BIN:-/usr/local/bin}"            # where nd-admin goes
 # container, network and volume (ND_INSTALL_NAME, default nomad), the two published ports (ND_INSTALL_HTTP_PORT, 80, and
 # ND_INSTALL_HTTPS_PORT, 443) and the first three bytes of the private /29 Caddy's admin API lives on
 # (ND_INSTALL_ADMIN_NET, default 10.255.77).
-# One server setting is saved there too and may change on any run: ND_PRUNE_IMAGE_LAYERS (default true; false where
-# other software shares this server's Docker, because the server's start-up clear of unused layers is daemon-wide).
+# Server settings saved there too, which may change on any run (they only change what the server does at its next start):
+# ND_PRUNE_IMAGE_LAYERS (default true; false where other software shares this server's Docker, because the server's start-up
+# clear of unused layers is daemon-wide), ND_TLS_ISSUER (domain mode: acme, acme-staging or internal; default acme), the
+# public URL (--public-url, so IP mode can become domain mode on a re-run), --server-ip and --acme-email. The test overrides
+# ND_INSTALL_HOSTS (a file of "<ipv4> <name>" lines that stands in for DNS) is a test override like the ND_INSTALL_* ones.
 DEFAULT_DATA_DIR="/var/lib/nomad"
 
 # Exit codes. Documented in --help; keep both in step.
@@ -59,6 +63,8 @@ EX_DOCKER_SNAP=27
 EX_PG_MAJOR=28
 EX_BACKUP=29
 EX_PULL=30
+EX_DNS=31
+EX_CERT=32
 
 # ----------------------------------------------------------------------------------------------------------
 # Output
@@ -92,19 +98,36 @@ containers, then prints a one-time setup link for the owner. Never asks a questi
 Options:
   --dry-run            Run every check and print what would be done. Changes nothing, installs nothing.
   --json               Print one JSON object on stdout at the end. Progress goes to stderr.
-  --public-url <url>   The address people will use: http:// and this server's IPv4 address, for example
-                       http://203.0.113.7. No port, no IPv6 address and no domain name yet (the automatic app
-                       addresses are built from the IPv4 address; domain names come in a later version).
-                       Default: http://<this server's address on its default route>.
+  --public-url <url>   The address people will use. Two forms, which decide the mode:
+                         http://<IPv4>       for example http://203.0.113.7. Plain HTTP; apps get
+                                             http://<app>-<project>.<ip with dashes>.sslip.io
+                         https://<domain>    for example https://deploy.example.com. HTTPS with automatic
+                                             certificates; apps get https://<app>-<project>.<domain> (one label below
+                                             the domain). Needs two DNS records pointing here (see --server-ip) and
+                                             ports 80 and 443 open to the internet.
+                       No port, no IPv6 address, no http:// with a domain (a domain is only supported with HTTPS)
+                       and no https:// with an address. Default: http://<this server's address on its default route>.
+  --server-ip <ipv4>   Domain mode only: this server's public IPv4 address, which both DNS records must point at.
+                       Default: the address on the default route, if it is a public one; else this flag is required.
+  --acme-email <addr>  Domain mode only: a contact address for the certificate authority (expiry warnings). Default none.
   --image <ref>        Use this published server image.
   --build-from <path>  Build the server image here from a checkout of the source (needs <path>/apps/server/Dockerfile).
                        One of --image or --build-from is required the first time; later runs reuse the last.
   --data-dir <path>    Where uploads, logs and the encryption key live on this host. Default /var/lib/nomad.
   -h, --help           Show this help.
 
+Setting (environment variable, saved in /opt/nomad/.env, may change on any run):
+  ND_TLS_ISSUER        Domain mode: where certificates come from. acme (the default: Let's Encrypt), acme-staging
+                       (Let's Encrypt's rehearsal directory: certificates no browser trusts, a much higher rate limit)
+                       or internal (Caddy's own authority: no DNS check, no outside traffic; for tests and for trying it
+                       without DNS; browsers will not trust the certificates).
+
 JSON output on success (stdout):
-  {"ok":true,"publicUrl":"...","setupUrl":"...or null","setupComplete":false,"keyFile":"...","dataDir":"...",
+  {"ok":true,"publicUrl":"...","mode":"ip"|"domain","appsAddress":"...","serverIp":"...or null","tlsIssuer":"...or null",
+   "dnsCheck":"passed"|"skipped"|null,"setupUrl":"...or null","setupComplete":false,"keyFile":"...","dataDir":"...",
    "version":"...","changed":["..."]}      (a dry run adds "dryRun":true and "plan":[...], and has no setupUrl)
+  appsAddress is the pattern of an app's address: https://<app>-<project>[-<hash>].<domain>, or
+  http://<app>-<project>[-<hash>].<ip with dashes>.sslip.io.
 On failure:
   {"ok":false,"error":{"code":"...","message":"...","hint":"..."}}   and the exit code below.
 A dry run reports every failing check (the first one is "error", the rest are in "otherFailures").
@@ -112,8 +135,8 @@ A dry run reports every failing check (the first one is "error", the rest are in
 Exit codes:
    0  success (or a dry run where every check passed)
    1  unexpected failure: read the messages above it
-   2  bad usage (a --public-url that is a domain name, has a port or is an IPv6 address, for one), or the
-      flags conflict with an existing install
+   2  bad usage (a --public-url that has a port, is an IPv6 address, is http:// with a domain or https:// with an
+      address, for one), or the flags conflict with an existing install
   10  not running as root: run it with sudo
   11  unsupported operating system (supported: Ubuntu 22.04 and 24.04, Debian 12)
   12  unsupported CPU architecture (supported: x86-64 and arm64)
@@ -123,7 +146,7 @@ Exit codes:
   16  Docker is missing and could not be installed (or would not start)
   17  Docker is too old (24 or newer), or its compose plugin is missing
   18  no server image: pass --image <ref> or --build-from <path>
-  19  cannot work out this server's address: pass --public-url
+  19  cannot work out this server's address: pass --public-url (and, for a domain, --server-ip)
   20  a required file is missing (compose.yml or nd-admin next to this script, or the Dockerfile)
   21  the server image could not be pulled or built
   22  the containers did not start
@@ -135,13 +158,18 @@ Exit codes:
   28  this update would change Postgres to another major version, which cannot read the existing data (nothing was changed)
   29  the database could not be saved before the server was replaced (nothing was changed)
   30  the Postgres or Caddy image could not be pulled (a registry or network problem, not a container problem)
+  31  domain mode: the domain does not resolve to this server's IPv4 address (the message says which record to
+      create or fix; nothing was changed)
+  32  domain mode: everything started, but no certificate for the domain was issued in time (ports 80 and 443,
+      DNS or the authority's rate limit; the message says what to check; running again is safe)
 
 What it does, in order: checks the machine; installs Docker from Docker's official apt repository if it is
 missing; creates the private networks and volumes; writes /opt/nomad/.env (readable by root only) and
 compose.yml; starts Postgres, the server and Caddy; waits for the server's health route; prepares the
 automatic builder image; installs nd-admin into /usr/local/bin; prints the setup link. The only network
-traffic is Docker's apt repository, image pulls, and the builder image. Nothing is reported anywhere. (App
-addresses resolve through the public sslip.io DNS service: a lookup of a name, nothing about this server is sent.)
+traffic is Docker's apt repository, image pulls, and the builder image. Nothing is reported anywhere. (In IP mode
+app addresses resolve through the public sslip.io DNS service: a lookup of a name, nothing about this server is sent.
+In domain mode this server asks DNS about the domain, and Caddy asks Let's Encrypt for one certificate per name.)
 
 The server expects Docker to itself: when it starts it removes unused image layers on this Docker, which would
 also touch layers other software sharing this Docker keeps. Do not install it on a shared Docker.
@@ -272,6 +300,13 @@ settle_saved_settings() {
     *) fail_now usage $EX_USAGE "ND_PRUNE_IMAGE_LAYERS must be true or false, but it is \"$PRUNE_LAYERS\"." \
          "Set ND_PRUNE_IMAGE_LAYERS=false where other software shares this server's Docker, or leave it unset." ;;
   esac
+  # The same for where certificates come from. Only domain mode uses it; it is saved either way, so a later move to a domain keeps it.
+  TLS_ISSUER="${ND_TLS_ISSUER:-$(env_get ND_TLS_ISSUER)}"; TLS_ISSUER="${TLS_ISSUER:-acme}"
+  case "$TLS_ISSUER" in
+    acme|acme-staging|internal) ;;
+    *) fail_now usage $EX_USAGE "ND_TLS_ISSUER must be acme, acme-staging or internal, but it is \"$TLS_ISSUER\"." \
+         "Leave it unset for Let's Encrypt, or set acme-staging to rehearse without its rate limit, or internal for Caddy's own test authority (no DNS needed, browsers will not trust it)." ;;
+  esac
 }
 os_get() { # key
   sed -n "s/^$1=//p" "$OS_RELEASE" 2>/dev/null | tail -n 1 | tr -d '"'
@@ -288,6 +323,8 @@ PUBLIC_URL_FLAG=""
 IMAGE_FLAG=""
 BUILD_FROM=""
 DATA_DIR_FLAG=""
+SERVER_IP_FLAG=""
+ACME_EMAIL_FLAG=""
 
 parse_args() {
   while [ $# -gt 0 ]; do
@@ -295,19 +332,23 @@ parse_args() {
       --dry-run) DRY_RUN=1 ;;
       --json) JSON=1 ;;
       -h|--help) usage; exit 0 ;;
-      --public-url|--image|--build-from|--data-dir)
+      --public-url|--image|--build-from|--data-dir|--server-ip|--acme-email)
         [ $# -ge 2 ] || fail_now usage $EX_USAGE "$1 needs a value." "Run install.sh --help."
         case "$1" in
           --public-url) PUBLIC_URL_FLAG="$2" ;;
           --image) IMAGE_FLAG="$2" ;;
           --build-from) BUILD_FROM="$2" ;;
           --data-dir) DATA_DIR_FLAG="$2" ;;
+          --server-ip) SERVER_IP_FLAG="$2" ;;
+          --acme-email) ACME_EMAIL_FLAG="$2" ;;
         esac
         shift ;;
       --public-url=*) PUBLIC_URL_FLAG="${1#*=}" ;;
       --image=*) IMAGE_FLAG="${1#*=}" ;;
       --build-from=*) BUILD_FROM="${1#*=}" ;;
       --data-dir=*) DATA_DIR_FLAG="${1#*=}" ;;
+      --server-ip=*) SERVER_IP_FLAG="${1#*=}" ;;
+      --acme-email=*) ACME_EMAIL_FLAG="${1#*=}" ;;
       *) fail_now usage $EX_USAGE "Unknown option \"$1\"." "Run install.sh --help for the list of options." ;;
     esac
     shift
@@ -418,7 +459,7 @@ check_docker() {
       plan "start the Docker service (systemctl enable --now docker)"
       return
     fi
-    have systemctl && systemctl enable --now docker </dev/null >&2 2>&1 || true
+    if have systemctl; then systemctl enable --now docker </dev/null >&2 2>&1 || true; fi
     docker info </dev/null >/dev/null 2>&1 || { check_fail docker_not_running $EX_DOCKER_INSTALL "Docker is installed but the daemon is not answering." \
       "Start it (systemctl start docker) and check 'docker info', then run this again."; return; }
   fi
@@ -539,10 +580,7 @@ resolve_public_url() {
   PUBLIC_URL="$PUBLIC_URL_FLAG"
   [ -n "$PUBLIC_URL" ] || PUBLIC_URL="$(env_get ND_PUBLIC_BASE_URL)"
   if [ -z "$PUBLIC_URL" ]; then
-    # Read from the routing table: nothing is sent anywhere.
-    addr=""
-    if have ip; then addr="$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -n 1)"; fi
-    if [ -z "$addr" ] && have hostname; then addr="$(hostname -I 2>/dev/null | awk '{ print $1 }')"; fi
+    addr="$(default_route_address)"
     if [ -z "$addr" ]; then
       check_fail no_address $EX_NO_ADDRESS "Cannot work out this server's address." "Pass the address people will use, for example --public-url http://203.0.113.7"
       PUBLIC_URL="http://unknown"
@@ -558,21 +596,138 @@ resolve_public_url() {
     *) check_fail usage $EX_USAGE "--public-url must start with http:// or https://, but it is \"$PUBLIC_URL\"." "Example: --public-url http://203.0.113.7"; PUBLIC_URL="http://unknown" ;;
   esac
   PUBLIC_URL="${PUBLIC_URL%/}"
+  SCHEME="${PUBLIC_URL%%://*}"
   PUBLIC_HOST="${PUBLIC_URL#*://}"; PUBLIC_HOST="${PUBLIC_HOST%%[/?#]*}"
-  # What can work in this version: the automatic app addresses are built from the server's IPv4 address
-  # (<app>-<project>.<ip>.sslip.io) and the addresses the server reports carry no port. Domains arrive in phase 2.
-  supported="This version supports http:// and the server's IPv4 address alone, for example --public-url http://203.0.113.7. Domain names, ports and IPv6 addresses come in a later version."
-  bad=""
+  # Two forms work, and the form is the mode (see the settings in docs/agents/INSTALL.md, section 3):
+  #   http://<IPv4>     IP mode: plain HTTP, apps at <app>-<project>.<ip with dashes>.sslip.io. Exactly as it always was.
+  #   https://<domain>  domain mode: HTTPS with automatic certificates, apps at <app>-<project>.<domain>.
+  # Not a port (the addresses the server reports carry none), not IPv6, not http:// with a name (a domain is only supported with
+  # HTTPS) and not https:// with an address (a certificate is issued for a name).
+  supported="Two forms work: http://<IPv4 address>, for example --public-url http://203.0.113.7, and https://<domain>, for example --public-url https://deploy.example.com. Ports and IPv6 addresses come in a later version."
+  bad=""; MODE=ip
   case "$PUBLIC_HOST" in
     \[*) bad="is an IPv6 address, which the installer does not support yet" ;;
     *:*) bad="has a port, and the addresses this version reports carry no port" ;;
-    *) ipv4_ok "$PUBLIC_HOST" || bad="is not an IPv4 address (a domain name cannot work yet)" ;;
+    *)
+      if ipv4_ok "$PUBLIC_HOST"; then
+        [ "$SCHEME" = http ] || bad="is an https:// address of an IP address, and a certificate is issued for a name, not an address. Use http://$PUBLIC_HOST, or give a domain name"
+      else
+        MODE=domain
+        PUBLIC_HOST="$(printf '%s' "$PUBLIC_HOST" | tr '[:upper:]' '[:lower:]')"
+        if [ "$SCHEME" = http ]; then
+          bad="is a domain name over plain http. A domain is only supported with HTTPS (browsers send people to https:// anyway, and always for .dev names), so use https://$PUBLIC_HOST"
+        elif ! domain_ok "$PUBLIC_HOST"; then
+          bad="is not a usable domain name (lower-case letters, digits and hyphens in labels of at most 63 characters, at least two labels, 189 characters at most; an internationalised name must be given in its xn-- form)"
+        fi
+      fi ;;
   esac
   if [ -n "$bad" ]; then
     check_fail usage $EX_USAGE "The public address \"$PUBLIC_URL\" ${bad}." "$supported"
-    PUBLIC_URL="http://unknown"; PUBLIC_HOST="unknown"
+    PUBLIC_URL="http://unknown"; PUBLIC_HOST="unknown"; MODE=ip
+  else
+    PUBLIC_URL="${SCHEME}://${PUBLIC_HOST}"
   fi
-  ok "public address: ${PUBLIC_URL}"
+  ok "public address: ${PUBLIC_URL} (${MODE} mode)"
+}
+
+# A DNS name: lower-case letters, digits and hyphens, labels of 1 to 63 characters that neither start nor end with a hyphen, at
+# least two labels, and at most 189 characters so that an app's label of up to 63 characters and a dot fit in front (253 in all).
+domain_ok() {
+  [ "${#1}" -le 189 ] || return 1
+  case "$1" in *.*) ;; *) return 1 ;; esac
+  case "$1" in *[!a-z0-9.-]*|.*|*.|*..*|-*|*.-*|*-.*|*-) return 1 ;; esac
+  old_ifs="$IFS"; IFS=.; set -f
+  # shellcheck disable=SC2086  # split on the dots on purpose; globbing is off
+  set -- $1
+  IFS="$old_ifs"; set +f
+  for label in "$@"; do [ "${#label}" -le 63 ] || return 1; done
+}
+
+default_route_address() { # this server's address on its default route; nothing is sent
+  addr=""
+  if have ip; then addr="$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -n 1)"; fi
+  if [ -z "$addr" ] && have hostname; then addr="$(hostname -I 2>/dev/null | awk '{ print $1 }')"; fi
+  printf '%s' "$addr"
+}
+
+# What the mode needs besides the public URL. IP mode: nothing (and the domain-only flags are refused, not ignored, so a typo
+# does not look like it worked). Domain mode: this server's public IPv4 address, which both DNS records must point at, and an
+# optional contact address for the certificate authority. Both are saved and may change on any run.
+resolve_mode_settings() {
+  SERVER_IP=""; ACME_EMAIL=""; DNS_CHECK=""
+  if [ "$MODE" = ip ]; then
+    [ -z "$SERVER_IP_FLAG" ] || check_fail usage $EX_USAGE "--server-ip is for a domain install (--public-url https://<domain>), and this one is by IP address." "Leave it out: the address in --public-url is this server's address."
+    [ -z "$ACME_EMAIL_FLAG" ] || check_fail usage $EX_USAGE "--acme-email is for a domain install (--public-url https://<domain>), and this one is by IP address." "Leave it out: an install by IP address gets no certificates."
+    APPS_ADDRESS="http://<app>-<project>[-<hash>].$(printf '%s' "$PUBLIC_HOST" | tr . -).sslip.io"
+    return
+  fi
+  APPS_ADDRESS="https://<app>-<project>[-<hash>].${PUBLIC_HOST}"
+  SERVER_IP="${SERVER_IP_FLAG:-$(env_get ND_SERVER_IP)}"
+  if [ -z "$SERVER_IP" ]; then
+    addr="$(default_route_address)"
+    if [ -z "$addr" ] || private_ip "$addr"; then
+      check_fail no_address $EX_NO_ADDRESS "Cannot tell this server's public IPv4 address${addr:+: the address on its default route, $addr, is a private one (this server is behind NAT)}." \
+        "Pass it with --server-ip <IPv4 address>: the public address from the cloud provider's console. Both DNS records must point at it."
+      SERVER_IP="0.0.0.0"
+    else SERVER_IP="$addr"; fi
+  fi
+  ipv4_ok "$SERVER_IP" || { check_fail usage $EX_USAGE "--server-ip \"$SERVER_IP\" is not an IPv4 address." "Example: --server-ip 203.0.113.7"; SERVER_IP="0.0.0.0"; }
+  ACME_EMAIL="${ACME_EMAIL_FLAG:-$(env_get ND_ACME_EMAIL)}"
+  if [ -n "$ACME_EMAIL" ]; then
+    case "$ACME_EMAIL" in
+      *@*.*) plain_value "$ACME_EMAIL" || { check_fail usage $EX_USAGE "--acme-email \"$ACME_EMAIL\" has a space, a quote, a backslash or a dollar sign." "Example: --acme-email ops@example.com"; ACME_EMAIL=""; } ;;
+      *) check_fail usage $EX_USAGE "--acme-email \"$ACME_EMAIL\" is not an email address." "Example: --acme-email ops@example.com"; ACME_EMAIL="" ;;
+    esac
+  fi
+  ok "domain mode: $PUBLIC_HOST and *.$PUBLIC_HOST must point at $SERVER_IP; certificates from $TLS_ISSUER${ACME_EMAIL:+, contact $ACME_EMAIL}"
+}
+
+# The IPv4 (or, with "6", the IPv6) addresses a name has, one per line, as this server's resolver sees them. The test override
+# is a file of "<address> <name>" lines.
+resolve_addresses() { # name [6]
+  if [ -n "${ND_INSTALL_HOSTS:-}" ]; then
+    if [ "${2:-4}" = 6 ]; then awk -v n="$1" '$2 == n && $1 ~ /:/ { print $1 }' "$ND_INSTALL_HOSTS" 2>/dev/null
+    else awk -v n="$1" '$2 == n && $1 !~ /:/ { print $1 }' "$ND_INSTALL_HOSTS" 2>/dev/null; fi
+    return 0
+  fi
+  if [ "${2:-4}" = 6 ]; then getent ahostsv6 "$1" </dev/null 2>/dev/null | awk '$1 !~ /^::ffff:/ { print $1 }' | sort -u
+  else getent ahostsv4 "$1" </dev/null 2>/dev/null | awk '{ print $1 }' | sort -u; fi
+}
+
+# What is wrong with one name's record, in words, or nothing when it points only at this server.
+dns_problem() { # name
+  got="$(resolve_addresses "$1" | tr '\n' ' ' | sed 's/ $//')"
+  if [ -z "$got" ]; then printf '%s has no A record' "$1"
+  elif [ "$got" != "$SERVER_IP" ]; then printf '%s resolves to %s, not to %s' "$1" "$got" "$SERVER_IP"
+  fi
+}
+
+# Before anything is changed: the certificate authority will ask the internet for these names, so they must lead here. Two
+# records: the dashboard's name, and a wildcard for the apps (one name under it is checked: no app can have this label).
+check_dns() {
+  [ "$MODE" = domain ] || return 0
+  if [ "$TLS_ISSUER" = internal ]; then
+    DNS_CHECK=skipped
+    ok "DNS check skipped: ND_TLS_ISSUER=internal makes certificates without a certificate authority, so nothing here proves $PUBLIC_HOST reaches this server"
+    return
+  fi
+  if [ -z "${ND_INSTALL_HOSTS:-}" ] && ! have getent; then
+    check_fail dns $EX_DNS "Cannot check DNS: this server has no getent command." "Install libc-bin (it is part of every Ubuntu and Debian), then run this again."
+    return
+  fi
+  probe="nd-dns-check.${PUBLIC_HOST}"
+  p1="$(dns_problem "$PUBLIC_HOST")"; p2="$(dns_problem "$probe")"
+  if [ -n "$p1" ] || [ -n "$p2" ]; then
+    check_fail dns $EX_DNS "The domain does not lead to this server (${SERVER_IP}), so no certificate can be issued: ${p1}${p1:+${p2:+; }}${p2:+${p2} (the wildcard record *.${PUBLIC_HOST} is missing or wrong; ${probe} is a name under it)}." \
+      "At the DNS provider, create two A records pointing at ${SERVER_IP}: ${PUBLIC_HOST} and *.${PUBLIC_HOST} (the wildcard, for the apps). Make them DNS only: a proxied ('orange cloud') record answers with the provider's address and the certificate authority never reaches this server. Remove any AAAA record that does not point here. Wait for the records to be visible (a name asked about before it existed can be remembered as missing for up to an hour), then run this again. Nothing was changed."
+    return
+  fi
+  for n in "$PUBLIC_HOST" "$probe"; do
+    v6="$(resolve_addresses "$n" 6 | tr '\n' ' ' | sed 's/ $//')"
+    [ -z "$v6" ] || warn "$n also has an IPv6 address ($v6). The certificate authority tries IPv6 first: it must lead to this server too, or be removed."
+  done
+  DNS_CHECK=passed
+  ok "DNS: $PUBLIC_HOST and *.$PUBLIC_HOST (checked with $probe) point at $SERVER_IP"
 }
 
 resolve_data_dir() {
@@ -620,6 +775,9 @@ ND_HTTP_PORT=$HTTP_PORT
 ND_HTTPS_PORT=$HTTPS_PORT
 ND_ADMIN_NET=$ADMIN_NET
 ND_PRUNE_IMAGE_LAYERS=$PRUNE_LAYERS
+ND_TLS_ISSUER=$TLS_ISSUER
+ND_SERVER_IP=$SERVER_IP
+ND_ACME_EMAIL=$ACME_EMAIL
 EOF
   )
   if [ -f "$ENV_FILE" ] && cmp -s "$new" "$ENV_FILE"; then rm -f "$new"; ok "env file unchanged"
@@ -741,18 +899,45 @@ process.exit(1);
 ' </dev/null >&2
 }
 
+# Domain mode: Caddy asks the certificate authority for the dashboard's name as soon as it has a route (set_control_route), and
+# the first one takes seconds (the account, then the challenge: Caddy asks the internet for http://<name>/.well-known/..., which
+# is why the DNS record and port 80 matter). Waiting here, with the server's own probe (the one that gates a deploy), means the
+# setup link this run prints works the moment it is shown, and a problem is named now and not by a browser's error page.
+wait_certificate() {
+  [ "$MODE" = domain ] || return 0
+  step "Waiting for the certificate for ${PUBLIC_HOST} (up to ${CERT_WAIT_SECONDS} seconds the first time)"
+  docker exec -e ND_CERT_HOST="$PUBLIC_HOST" -e ND_CERT_WAIT="$CERT_WAIT_SECONDS" "$SERVER" node -e '
+import("./src/http/env.ts").then(async ({ readSettings }) => {
+  const s = readSettings(process.env);
+  const { waitUntilHealthy } = await import("./src/deploy/health.ts");
+  const o = await waitUntilHealthy({ url: s.caddyHttpsUrl + "/v1/health", host: process.env.ND_CERT_HOST, tls: { trusted: s.tlsIssuer === "acme" }, startupMs: Number(process.env.ND_CERT_WAIT) * 1000, intervalMs: 1000, requestTimeoutMs: 5000 });
+  console.error(o.result === "healthy" ? "certificate in place" : "last try saw " + JSON.stringify(o.saw));
+  process.exit(o.result === "healthy" ? 0 : 1);
+}, (e) => { console.error(e instanceof Error ? e.message : e); process.exit(1); });
+' </dev/null >&2
+}
+
 json_field() { # json key  (string values only)
   printf '%s' "$1" | sed -n "s/.*\"$2\":\"\\([^\"]*\\)\".*/\\1/p" | head -n 1
 }
 
+# The mode's part of the JSON output, shared by a real run and a dry run.
+mode_json() {
+  tls_json=null
+  if [ "$MODE" = domain ]; then tls_json="$(json_or_null "$TLS_ISSUER")"; fi
+  printf '"mode":"%s","appsAddress":"%s","serverIp":%s,"tlsIssuer":%s,"dnsCheck":%s' \
+    "$MODE" "$(json_str "$APPS_ADDRESS")" "$(json_or_null "$SERVER_IP")" "$tls_json" "$(json_or_null "$DNS_CHECK")"
+}
+
 finish() { # setup_url setup_complete version changed
   if [ "$JSON" = 1 ]; then
-    printf '{"ok":true,"publicUrl":"%s","setupUrl":%s,"setupComplete":%s,"keyFile":"%s","dataDir":"%s","version":%s,"changed":[%s]}\n' \
-      "$(json_str "$PUBLIC_URL")" "$(json_or_null "$1")" "$2" "$(json_str "$KEY_FILE")" "$(json_str "$DATA_DIR")" "$(json_or_null "$3")" "$4"
+    printf '{"ok":true,"publicUrl":"%s",%s,"setupUrl":%s,"setupComplete":%s,"keyFile":"%s","dataDir":"%s","version":%s,"changed":[%s]}\n' \
+      "$(json_str "$PUBLIC_URL")" "$(mode_json)" "$(json_or_null "$1")" "$2" "$(json_str "$KEY_FILE")" "$(json_str "$DATA_DIR")" "$(json_or_null "$3")" "$4"
     return
   fi
   printf '\nNomad Deploy is running.\n\n'
   printf '  Dashboard:  %s\n' "$PUBLIC_URL"
+  printf '  Apps:       %s\n' "$APPS_ADDRESS"
   if [ "$2" = true ]; then
     printf '  Setup:      already complete. Sign in as the owner at the dashboard.\n'
   else
@@ -808,8 +993,8 @@ dry_run_report() {
 '
     for s in $PLAN; do steps="${steps}${steps:+,}\"$(json_str "$s")\""; done
     IFS="$old_ifs"
-    printf '{"ok":true,"dryRun":true,"publicUrl":"%s","setupUrl":null,"setupComplete":null,"keyFile":"%s","dataDir":"%s","version":null,"plan":[%s]}\n' \
-      "$(json_str "$PUBLIC_URL")" "$(json_str "$KEY_FILE")" "$(json_str "$DATA_DIR")" "$steps"
+    printf '{"ok":true,"dryRun":true,"publicUrl":"%s",%s,"setupUrl":null,"setupComplete":null,"keyFile":"%s","dataDir":"%s","version":null,"plan":[%s]}\n' \
+      "$(json_str "$PUBLIC_URL")" "$(mode_json)" "$(json_str "$KEY_FILE")" "$(json_str "$DATA_DIR")" "$steps"
   fi
   exit 0
 }
@@ -836,6 +1021,8 @@ main() {
   check_existing_data
   resolve_sources
   resolve_public_url
+  resolve_mode_settings
+  check_dns
   check_postgres_major
 
   if [ "$DRY_RUN" = 1 ]; then
@@ -856,6 +1043,10 @@ main() {
     plan "start ${POSTGRES} (postgres:17.6-alpine, not published), ${SERVER} (migrations run on start), ${CADDY} (caddy:2.11.2-alpine, ports ${HTTP_PORT} and ${HTTPS_PORT})"
     plan "wait up to ${READY_WAIT_SECONDS}s for the server's health route (/v1/health)"
     plan "route ${PUBLIC_HOST} to the server through Caddy (over the private admin network, which is the only address the server trusts forwarded headers from)"
+    if [ "$MODE" = domain ]; then
+      plan "domain mode: Caddy serves HTTPS on port 443 and redirects port 80 to it; it gets one certificate per name (${PUBLIC_HOST} now, each app's address when the app is first deployed) from ${TLS_ISSUER}, kept in the volume ${NAME}_caddy_data; apps are served at ${APPS_ADDRESS}"
+      plan "wait up to ${CERT_WAIT_SECONDS}s for the certificate for ${PUBLIC_HOST}; if the server is already set up and was installed by IP address, its apps move to their new addresses when it restarts (their old addresses stop answering)"
+    fi
     plan "prepare the automatic builder image (downloads BuildKit and Railpack, once)"
     plan "install nd-admin to $BIN_DIR/nd-admin"
     plan "print the setup link (or say setup is complete)"
@@ -897,6 +1088,10 @@ main() {
   docker exec "$SERVER" node -e 'import("./src/build/railpack.ts").then((m) => m.ensureBuilderImage((l) => console.error(l))).then(() => process.exit(0), (e) => { console.error(e instanceof Error ? e.message : e); process.exit(1); })' </dev/null >&2 ||
     fail_now builder $EX_BUILDER "Could not prepare the automatic builder image." "Read the output above (it needs to download from Docker Hub, ghcr.io and GitHub), then run this again: it is safe to repeat."
   ok "builder image ready"
+
+  wait_certificate || fail_now certificate $EX_CERT "The server is running, but no certificate for ${PUBLIC_HOST} was issued within ${CERT_WAIT_SECONDS} seconds, so https://${PUBLIC_HOST} does not work yet." \
+    "Check, in this order: that ports 80 and 443 reach this server from the internet (the cloud provider's firewall: this installer cannot see it); that ${PUBLIC_HOST} still resolves to ${SERVER_IP} from outside, with a DNS only record; and Caddy's own account of why: 'docker logs ${CADDY} 2>&1 | grep -i -E \"obtain|acme|error\" | tail -n 20' (a rate limit is named there). Then run this again: it is safe to repeat, and it only retries the certificate. Nothing else is wrong with the install."
+  [ "$MODE" != domain ] || ok "certificate for ${PUBLIC_HOST} in place"
 
   step "Installing nd-admin"
   mkdir -p "$BIN_DIR"

@@ -90,3 +90,27 @@ describe("autoAddress", () => {
     expect(() => autoAddress({ ...base, serverIp: "deploy.example.com:8443" })).toThrow(/"deploy\.example\.com" is not an IP address/);
   });
 });
+
+describe("autoAddress with a domain (task 1.49)", () => {
+  const domain = "basecamp.onenomad.dev";
+  it("puts the label one level below the domain, with no IP in it", () => {
+    expect(autoAddress({ ...base, domain })).toBe("web-tidewater.basecamp.onenomad.dev");
+    expect(autoAddress({ ...base, serverIp: "not an ip at all", domain })).toBe("web-tidewater.basecamp.onenomad.dev");
+  });
+
+  it("keeps the label rules: a hash for a dash in a slug, the preview branch part, 63 characters", () => {
+    expect(autoAddress({ ...base, appSlug: "my-app", domain })).toMatch(/^my-app-tidewater-[0-9a-f]{8}\.basecamp\.onenomad\.dev$/);
+    expect(autoAddress({ ...base, previewBranch: "pr-12", domain })).toBe("web-tidewater-pr-12.basecamp.onenomad.dev");
+    expect(label(autoAddress({ ...base, appSlug: "a".repeat(100), domain })).length).toBeLessThanOrEqual(63);
+  });
+
+  it("has the same label as the sslip.io form for every input, so a re-run of the installer moves an address and never renames one", () => {
+    for (const appSlug of ["web", "my-app", "Web App", "x".repeat(70)]) {
+      expect(label(autoAddress({ ...base, appSlug, domain }))).toBe(label(autoAddress({ ...base, appSlug })));
+    }
+  });
+
+  it("lower-cases the domain", () => {
+    expect(autoAddress({ ...base, domain: "Basecamp.OneNomad.dev" })).toBe("web-tidewater.basecamp.onenomad.dev");
+  });
+});

@@ -4,13 +4,13 @@ import { deployment } from "../db/schema.ts";
 import type { Deps } from "../http/deps.ts";
 import { AddressNotFoundError, ServerAddressError, routeHostname } from "../proxy/address.ts";
 
-type UrlConfig = Pick<Deps["config"], "publicBaseUrl">;
+type UrlConfig = Pick<Deps["config"], "appsDomain">;
 
 /**
- * The address a client fetches for an app environment: the scheme the server itself is served on (so plain http
- * until the install has a domain) and the hostname the proxy routes, with no port or trailing slash.
+ * The address a client fetches for an app environment, with no port or trailing slash: https on a server with a domain
+ * (its certificates are automatic), plain http on one installed by IP address. The mode decides, not the public URL.
  */
-export const urlFor = (config: UrlConfig, hostname: string): string => `${new URL(config.publicBaseUrl).protocol}//${hostname}`;
+export const urlFor = (config: UrlConfig, hostname: string): string => `${config.appsDomain ? "https" : "http"}://${hostname}`;
 
 /**
  * The app environment's address, or null when none can be made (the server's address is a domain name, which the deploy

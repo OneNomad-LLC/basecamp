@@ -10,6 +10,14 @@ export interface Config {
   /** Where people reach the server, e.g. `https://deploy.example.com`. Decides cookie `Secure` and the allowed Origin. */
   publicBaseUrl: string;
   caddyAdminUrl: string;
+  /** Domain mode (an https public URL): the server's own domain, which apps sit one label below. Null or unset: IP mode, plain http. */
+  appsDomain?: string | null;
+  /** Domain mode: this machine's IPv4 address (ND_SERVER_IP), recorded as the server's address at setup. */
+  serverIp?: string | null;
+  /** Domain mode: where Caddy's HTTPS listener is reached from here (ND_CADDY_HTTPS_URL), to check a new app address has its certificate before it goes live. */
+  caddyHttpsUrl?: string | null;
+  /** Domain mode: where certificates come from (ND_TLS_ISSUER). `acme` means the check also requires a chain a public root vouches for. */
+  tlsIssuer?: "acme" | "acme-staging" | "internal";
   /** Where Caddy's HTTP listener is reached from here (ND_CADDY_HTTP_URL), to probe a route before it is committed. Unset or null: no probe. */
   caddyHttpUrl?: string | null;
   /** The Docker network app containers join (ND_APPS_NETWORK). Unset means `nomad-apps`. */
