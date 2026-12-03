@@ -136,6 +136,8 @@ describe("who is calling", () => {
     expect((await me({ authorization: "Bearer ndt_garbage" })).statusCode).toBe(401);
     expect((await me({ authorization: "Bearer something-else" })).statusCode).toBe(401);
     expect((await me({ ...owner.headers, authorization: "Bearer ndt_garbage" })).statusCode).toBe(401);
+    // A13: a Bearer header without our token prefix is still the caller's credential, so the cookie does not rescue it either.
+    expect((await me({ ...owner.headers, authorization: "Bearer something-else" })).statusCode).toBe(401);
   });
 });
 
