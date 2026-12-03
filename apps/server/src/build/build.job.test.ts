@@ -11,7 +11,7 @@ import { eq } from "drizzle-orm";
 import { app, deployment, environment, job, sourceUpload } from "../db/schema.ts";
 import { docker } from "../docker/client.ts";
 import { listImages, removeImage } from "../docker/images.ts";
-import { enqueue, registerHandler, resetHandlers, runWorker } from "../jobs/queue.ts";
+import { registerHandler, resetHandlers, runWorker } from "../jobs/queue.ts";
 import { realOps, removeAppOutsideDatabase } from "../projects/teardown.ts";
 import { readLogs } from "../logs/store.ts";
 import { seedOrganisation, seedProject, seedServer, seedUser, withTestDb } from "../../test/db.ts";
