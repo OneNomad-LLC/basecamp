@@ -192,7 +192,8 @@ slowDescribe("install.sh, a real install", () => {
     docker(["rm", "-f", client, server, postgres, caddy]);
     if (appId) {
       const images = docker(["images", "-q", ...owned]).stdout.split(/\s+/).filter(Boolean);
-      if (images.length) docker(["rmi", "-f", ...images]);
+      // --no-prune: a plain rmi also deletes untagged parent layers, which a build elsewhere on this daemon may be using (task 1.46).
+      if (images.length) docker(["rmi", "--no-prune", "-f", ...images]);
       docker(["volume", "rm", `nomad-buildcache-${appId}`]);
     }
     for (const n of [apps, `${id}_db`, `${id}_edge`, `${id}_admin`]) docker(["network", "rm", n]);
