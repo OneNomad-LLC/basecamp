@@ -30,7 +30,8 @@ export default function register(program: Command, ctx: Context): void {
     .option("--to <deployment-id>", "roll back to this deployment instead of the one that was live before the current one (see `deployments list`)")
     .option("--yes", "do not ask first (a terminal asks; with no terminal it never asks)")
     .action(async (appArg: string | undefined, opts: { to?: string; yes?: boolean }) => {
-      const { project, app } = await resolveAppOrOnly(ctx, appArg);
+      // No terminal (an agent, a script) or --json: never "the only app", because that meaning changes when a second app is made.
+      const { project, app } = await resolveAppOrOnly(ctx, appArg, { guess: canPrompt(ctx) });
       const client = ctx.client();
       const params = { project, app };
       const body = opts.to === undefined ? {} : { deploymentId: deploymentIdArg(opts.to, "--to") };
@@ -84,7 +85,7 @@ export default function register(program: Command, ctx: Context): void {
     [`${nd} rollback`, `${nd} rollback web --to dep_... --yes`, `${nd} rollback web --dry-run`],
     [exitCodes.usage, exitCodes.forbidden, exitCodes.notFound, exitCodes.validation, exitCodes.operationFailed, exitCodes.conflict, exitCodes.timedOut],
     [
-      "Goes back to the deployment that was live before the current one, or to --to <id>. Only a deployment that went live and still has its image can be chosen (the last 10 are kept); `deployments list` shows them.",
+      "Goes back to the deployment that was live before the current one, or to --to <id>. Which app: the one named, else the one linked to this folder by `deploy`; at a terminal, else the project's only app (it says so). With no terminal, or with --json, it never guesses: with no app named and no link it is a usage error (exit 2) that lists the apps. Only a deployment that went live and still has its image can be chosen (the last 10 are kept); `deployments list` shows them.",
       "Asking: at a terminal it shows the target's id, ref and age and asks you to type yes; --yes skips that. With no terminal, or with --json, it never asks and does not need --yes: an agent with the default `rollback` scope can do it on its own. --dry-run prints the plan and changes nothing.",
       "On success it prints the deployment now live, its ref and its address. Nothing is rebuilt; it normally takes about a second, and the command waits up to 120 seconds (the server's own limit is 90).",
       "Outcomes and exit codes:",
@@ -92,7 +93,7 @@ export default function register(program: Command, ctx: Context): void {
       "  7  rollback_target_unusable, with `detail.reason`: not_in_this_app (the id is not this app's), never_live (it never served traffic), image_removed (retention deleted its image), image_missing (the image is gone from the server), no_previous (nothing earlier to go back to), no_environment (the app was never deployed), did_not_start (the old version failed its health check: traffic did not move, and the reason, last lines, next action and the deployment still serving are shown).   10  the server does not answer in 120 seconds: the outcome is unknown, so run `deployments list` before trying again.",
       "  4  the token lacks the `rollback` scope; 5  app or deployment not found.",
       "Press Ctrl-C to stop waiting (exit 130); a rollback that has started still finishes on the server.",
-      "The project comes from --project, then ND_PROJECT; with neither, the only project you can see is used. With no app named, the only app in the project is used.",
+      "The project comes from --project, then ND_PROJECT; with neither, the only project you can see is used.",
     ].join("\n"),
   );
 }

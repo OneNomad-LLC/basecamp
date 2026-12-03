@@ -1,4 +1,5 @@
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { PassThrough } from "node:stream";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
@@ -9,7 +10,7 @@ import { idPrefixes, newId } from "@nomad-deploy/schema/ids";
 import { diagnose, type DiagnoseFacts } from "../../../apps/server/src/deploy/diagnose.ts";
 import { NomadTimeoutError } from "@nomad-deploy/sdk/errors";
 import { exitCodes } from "../src/errors.ts";
-import { cleanTempDirs, runCli, sendJson, startFakeServer, type Result } from "../src/testing.ts";
+import { cleanTempDirs, makeTempDir, runCli, sendJson, startFakeServer, type Result } from "../src/testing.ts";
 
 // `deployments`, `logs` and `rollback`, through the real SDK against a fake server that records every request.
 
@@ -540,11 +541,39 @@ describe("rollback", () => {
     expect(plain.stdout).not.toContain("Note:");
   });
 
-  it("sends --to, and uses the only app when none is named", async () => {
+  it("C19: with no terminal or with --json and no app named, no link, it is a usage error that lists the apps and changes nothing", async () => {
+    const [a, b] = [appRow("web"), appRow("api")];
+    for (const apps of [[a], [a, b]]) {
+      const s = await fake({ "GET /v1/projects/my-site/apps": page(apps), [`POST /v1/projects/my-site/apps/${a.id}/rollback`]: [200, rolledBack()] });
+      for (const argv of [["rollback"], ["rollback", "--json"], ["rollback", "--yes", "--dry-run"]]) {
+        const r = await s.cli(argv);
+        expect(r.code, `${apps.length} apps: ${argv.join(" ")}`).toBe(exitCodes.usage);
+        expect(r.stderr + r.stdout).toContain(apps.map((x) => x.slug).join(", "));
+        expect(r.stderr + r.stdout).toMatch(/does not guess/);
+      }
+      expect(s.calls.filter((c) => c.method === "POST")).toEqual([]);
+    }
+  });
+
+  it("C19: a folder link or a named app proceeds with no terminal; at a terminal the only app is still used, and it says so", async () => {
+    const only = appRow("web");
+    const s = await fake({ "GET /v1/projects/my-site/apps": page([only]), [`POST /v1/projects/my-site/apps/${only.id}/rollback`]: [200, rolledBack()], [`POST ${appPath}/rollback`]: [200, rolledBack()], [`POST /v1/projects/${prj.id}/apps/${only.id}/rollback`]: [200, rolledBack()] });
+    const dir = makeTempDir("nd-link-");
+    mkdirSync(join(dir, ".nd"));
+    writeFileSync(join(dir, ".nd", "link.json"), JSON.stringify({ version: 1, server: s.url, project: prj.id, projectSlug: "my-site", app: only.id, appSlug: "web" }));
+    const linked = await runCli(["rollback", "--json"], { cwd: dir, env: { ND_SERVER: s.url, ND_TOKEN: TOKEN, ND_PROJECT: "my-site" } });
+    expect(linked.code, linked.stderr).toBe(0);
+    expect((await s.cli(["rollback", "web", "--json"])).code).toBe(0);
+    const terminal = await s.cli(["rollback", "--yes"], { tty: true, stdin: asked("") });
+    expect(terminal.code, terminal.stderr).toBe(0);
+    expect(terminal.stderr).toContain("Using app web, the only one in this project");
+  });
+
+  it("sends --to, and uses the only app when none is named (at a terminal)", async () => {
     const only = appRow("web");
     const d = rolledBack();
     const s = await fake({ "GET /v1/projects/my-site/apps": page([only]), [`POST /v1/projects/my-site/apps/${only.id}/rollback`]: [200, d] });
-    const r = await s.cli(["rollback", "--to", target]);
+    const r = await s.cli(["rollback", "--to", target, "--yes"], { tty: true, stdin: asked("") });
     expect(r.code, r.stderr).toBe(0);
     expect(s.calls.at(-1)!.body).toEqual({ deploymentId: target });
     expect(r.stderr).toContain("Using app web");
