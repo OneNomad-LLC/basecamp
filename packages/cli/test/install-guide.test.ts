@@ -168,6 +168,13 @@ describe("the install guide: running the CLI on a fresh server", () => {
   });
 });
 
+describe("the install guide: the firewall", () => {
+  it("never changes the server's firewall: Docker's published ports bypass ufw, so it is not the cure", () => {
+    for (const line of shLines) expect(line, line).not.toMatch(/ufw (allow|enable|reset|deny|delete)|iptables|nft /);
+    expect(guide).toMatch(/Docker publishes ports 80 and 443/);
+  });
+});
+
 describe("the install guide: the health route", () => {
   it("checks the body, because the route answers 200 when it is degraded and curl -f cannot see that", () => {
     const checks = shLines.filter((l) => l.includes("/v1/health"));

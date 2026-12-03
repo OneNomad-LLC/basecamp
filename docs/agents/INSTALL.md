@@ -115,7 +115,9 @@ status: done
 
 UNVERIFIED on a real server: the output above is from the cloud-init documentation. `cloud-init` may exit with 2 (done, with recoverable errors) on a healthy droplet: that is not a failure. If it is not installed, nothing is printed and nothing needs waiting for. Do not kill any process that holds the apt lock. If the installer exits 16 after its 10 minutes, find out what holds apt (`ps aux | grep -E 'apt|dpkg'`), tell the person, and run the installer again later.
 
-### 1.3 The firewall on the server
+### 1.3 The firewall
+
+Look at the server's firewall, so you know what you are dealing with. This only reads:
 
 ```sh
 # on the server
@@ -127,11 +129,11 @@ Status: inactive
 ```
 
 - `Status: inactive`, or the command is not found: nothing to do.
-- `Status: active`: ports 80 and 443 must be allowed. If they are not listed, you may run `sudo ufw allow 80/tcp` and `sudo ufw allow 443/tcp`. Change nothing else in the firewall. Do not run `ufw enable` or `ufw reset`.
+- `Status: active`: change nothing. Do not run `ufw allow`, `ufw enable` or `ufw reset`.
 
-UNVERIFIED: the `ufw` output above is from the ufw documentation, not from a run.
+`ufw` does not decide who can reach Nomad Deploy. Docker publishes ports 80 and 443 for Caddy with its own firewall rules, which are applied before `ufw`'s, so those two ports are reachable from the internet whether or not `ufw` allows them (and a `ufw allow` for them changes nothing). UNVERIFIED on a real server: this is Docker's documented behaviour, and it was not run here, nor was the `ufw` output above (it is from the ufw documentation).
 
-A cloud firewall (one set in the provider's console, outside the server) cannot be read from the server. You find out in section 4, from another machine. If you know the provider has one, ask the person to allow inbound TCP 80 and 443 now.
+What can block ports 80 and 443 is a cloud firewall: one set in the provider's console, outside the server, which cannot be read from the server. You find out in section 4, from another machine. If you know the provider has one, ask the person to allow inbound TCP 80 and 443 now (and 22 for SSH, if it is not already).
 
 ### 1.4 Get the source onto the server
 
@@ -428,7 +430,7 @@ Check it from another machine too. A cloud firewall that blocks port 80 does not
 curl -fsS -m 10 "$PUBLIC_URL/v1/health" | grep -q '"status":"ok"' && echo "healthy from here" || echo "NOT healthy from here"
 ```
 
-If that times out while the server's own check passes, the cloud firewall or the server's firewall blocks port 80: section 9, "Firewall closed". If you have no other machine, the person's opening of the setup link in section 5 is that check.
+If that times out while the server's own check passes, the cloud firewall blocks port 80 (not `ufw`: section 1.3): section 9, "Firewall closed". If you have no other machine, the person's opening of the setup link in section 5 is that check.
 
 Then the admin command. It runs on the server and needs `sudo`:
 
@@ -945,7 +947,7 @@ Run the command, read the exit code, find the row. Where a row says "stop", chan
 
 | What you see | Cause | What to do |
 |---|---|---|
-| Health passes on the server, but not from another machine | Firewall closed | allow TCP 80 and 443 in the server's firewall (`ufw`, section 1.3) and in the provider's cloud firewall. The second is outside the server: ask the person |
+| Health passes on the server, but not from another machine | The provider's cloud firewall is closed (it is outside the server). `ufw` is not the cause: Docker's published ports bypass it (section 1.3) | ask the person to allow inbound TCP 80 and 443 in the provider's console. Do not touch `ufw` or `iptables` |
 | Installer exit 15, `ss` shows nginx or apache | Port in use by another web server | stop; ask the person. This installer needs the machine's ports 80 and 443 for itself |
 | Installer exit 17 | Docker from a distribution package is too old | see the row above |
 | `publicUrl` is a private address, or stderr says `the address found ... is a private one` | The server is behind NAT, which most clouds are | get the public address from the person and pass `--public-url http://<it>` |
@@ -973,7 +975,7 @@ The server keeps an encryption key in the file named by `keyFile` in the install
 
 ## 10. What you must not do
 
-- Do not change firewall rules except to open TCP 80 and 443. Do not enable or reset a firewall.
+- Do not change the server's firewall rules (`ufw`, `iptables`, `nft`). Do not enable or reset one. The cloud firewall is the person's to change.
 - Do not expose Postgres or Caddy's admin port. Neither is published today; do not publish them. Do not edit `compose.yml` or `/opt/nomad/.env`.
 - Do not set the proxy trust setting (`ND_TRUST_PROXY`) to `true`. It would let any visitor forge the address that sign-in limits and the audit log record. The installer sets it to Caddy's one address.
 - Do not open the setup link, choose the owner's password, or ask the person for it.
