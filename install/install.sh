@@ -63,8 +63,10 @@ PLAN=""           # what would be done, one step per line
 say() { printf '%s\n' "$*" >&2; }
 step() { printf '==> %s\n' "$*" >&2; }
 warn() { printf 'warning: %s\n' "$*" >&2; }
+# A step the real run would take. dry_run_report prints them, and only when every check passed: a plan beside a
+# failed check would read as if the install could go ahead.
 plan() { PLAN="${PLAN}${PLAN:+
-}$*"; printf '  would: %s\n' "$*" >&2; }
+}$*"; }
 
 json_str() { printf '%s' "$1" | tr -d '\n\r\t' | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'; }
 json_or_null() { if [ -n "$1" ]; then printf '"%s"' "$(json_str "$1")"; else printf 'null'; fi; }
@@ -555,10 +557,17 @@ dry_run_report() {
       printf '{"ok":false,"dryRun":true,"error":{"code":"%s","message":"%s","hint":"%s"},"otherFailures":[%s]}\n' \
         "$(json_str "$name")" "$(json_str "$msg")" "$(json_str "$hint")" "$others"
     fi
-    say "Dry run: $n check(s) failed. Nothing was changed. Exit code $code."
+    names="$(printf '%s\n' "$FAILS" | sed 's/|.*//' | tr '\n' ' ' | sed -e 's/ $//' -e 's/ /, /g')"
+    say "Dry run: $n check(s) failed ($names). Nothing would be done until they pass: fix them and run the dry run again."
+    say "Nothing was changed. Exit code $code."
     exit "$code"
   fi
-  say "Dry run: every check passed. Nothing was changed."
+  say "Dry run: every check passed. Nothing was changed. This is what a real run would do:"
+  old_ifs="$IFS"; IFS='
+'
+  for s in $PLAN; do printf '  would: %s\n' "$s" >&2; done
+  IFS="$old_ifs"
+  say "The encryption key would be created at $KEY_FILE on first start. Back it up: losing it loses every stored secret."
   if [ "$JSON" = 1 ]; then
     steps=""
     old_ifs="$IFS"; IFS='
@@ -608,7 +617,6 @@ main() {
     plan "prepare the automatic builder image (downloads BuildKit and Railpack, once)"
     plan "install nd-admin to $BIN_DIR/nd-admin"
     plan "print the setup link (or say setup is complete)"
-    say "The encryption key would be created at $KEY_FILE on first start. Back it up: losing it loses every stored secret."
     dry_run_report
   fi
 

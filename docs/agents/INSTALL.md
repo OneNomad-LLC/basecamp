@@ -200,7 +200,7 @@ exit 0
 {"ok":true,"dryRun":true,"publicUrl":"http://203.0.113.7","setupUrl":null,"setupComplete":null,"keyFile":"/var/lib/nomad/secrets/secret.key","dataDir":"/var/lib/nomad","version":null,"plan":["install Docker Engine and the compose plugin from https://download.docker.com/linux/ubuntu (noble, stable) with apt","create the directories /var/lib/nomad/data and /var/lib/nomad/secrets (mode 700) and /opt/nomad","write /opt/nomad/.env (mode 600, with a new random database password that is never printed) and /opt/nomad/compose.yml","create the Docker network nomad-apps (Caddy, the server and the app containers join it; private networks and volumes are created by compose)","build the server image nomad-server:local from /src/apps/server/Dockerfile","start nomad-postgres (postgres:17.6-alpine, not published), nomad-server (migrations run on start), nomad-caddy (caddy:2.11.2-alpine, ports 80 and 443)","wait up to 180s for the server's health route (/v1/health)","route 203.0.113.7 to the server through Caddy (over the private admin network, which is the only address the server trusts forwarded headers from)","prepare the automatic builder image (downloads BuildKit and Railpack, once)","install nd-admin to /usr/local/bin/nd-admin","print the setup link (or say setup is complete)"]}
 ```
 
-(Your `--build-from` path is `/usr/local/src/nomad-deploy`, so the build line reads that path.) The log file, `tail -n 22 /tmp/nd-dry-run.log`:
+(Your `--build-from` path is `/usr/local/src/nomad-deploy`, so the build line reads that path.) The log file, `cat /tmp/nd-dry-run.log` (the plan is printed last, and only when every check passed):
 
 ```text
 ok    running as root
@@ -210,12 +210,23 @@ ok    memory 15545 MB
 ok    disk 876914 MB free for Docker, 876914 MB free for data
 ok    ports 80 and 443 are free
 ok    Docker is not installed; it would be installed
-  would: install Docker Engine and the compose plugin from https://download.docker.com/linux/ubuntu (noble, stable) with apt
 ok    install files found in /src/install
 ok    server image: nomad-server:local (build)
 ok    public address: http://203.0.113.7
 
-Dry run: every check passed. Nothing was changed.
+Dry run: every check passed. Nothing was changed. This is what a real run would do:
+  would: install Docker Engine and the compose plugin from https://download.docker.com/linux/ubuntu (noble, stable) with apt
+  would: create the directories /var/lib/nomad/data and /var/lib/nomad/secrets (mode 700) and /opt/nomad
+  would: write /opt/nomad/.env (mode 600, with a new random database password that is never printed) and /opt/nomad/compose.yml
+  would: create the Docker network nomad-apps (Caddy, the server and the app containers join it; private networks and volumes are created by compose)
+  would: build the server image nomad-server:local from /src/apps/server/Dockerfile
+  would: start nomad-postgres (postgres:17.6-alpine, not published), nomad-server (migrations run on start), nomad-caddy (caddy:2.11.2-alpine, ports 80 and 443)
+  would: wait up to 180s for the server's health route (/v1/health)
+  would: route 203.0.113.7 to the server through Caddy (over the private admin network, which is the only address the server trusts forwarded headers from)
+  would: prepare the automatic builder image (downloads BuildKit and Railpack, once)
+  would: install nd-admin to /usr/local/bin/nd-admin
+  would: print the setup link (or say setup is complete)
+The encryption key would be created at /var/lib/nomad/secrets/secret.key on first start. Back it up: losing it loses every stored secret.
 ```
 
 How to read the JSON:
@@ -234,7 +245,7 @@ How to read the JSON:
 | `error.hint` | what to do about it. |
 | `otherFailures` | every other failed check, each with `code`, `exitCode`, `message` and `hint`. Only when `ok` is `false`. |
 
-The process exit code is the exit code of the first failed check, not the largest. A failed run prints `Dry run: N check(s) failed. Nothing was changed. Exit code C.` as its last stderr line.
+The process exit code is the exit code of the first failed check, not the largest. A failed run prints no plan (a plan next to a failed check would read as if the install could go ahead, and `plan` is not in the JSON). Its last two stderr lines are `Dry run: N check(s) failed (name, name). Nothing would be done until they pass: fix them and run the dry run again.` and `Nothing was changed. Exit code C.`
 
 Read `error` and every item of `otherFailures`. Fix what you can fix by yourself using section 9. If something you cannot fix remains, stop and tell the person.
 

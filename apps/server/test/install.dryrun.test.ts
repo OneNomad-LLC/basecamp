@@ -123,3 +123,28 @@ describe("install.sh --dry-run", () => {
     if (r.code === 0) expect(r.err).toContain("private");
   });
 });
+
+describe("install.sh, a dry run in which a check failed", () => {
+  const noImage = ["--dry-run", "--json", "--public-url", "http://203.0.113.7"];
+
+  it("prints no plan, names the failed checks, and never shows an empty image name", () => {
+    const r = run("ubuntu:24.04", noImage, { env: { ND_INSTALL_MEM_MB: "1024" } });
+    expect(r.code).toBe(13);
+    expect(r.err).not.toContain("would:");
+    expect(r.err).not.toMatch(/image\s*$/m); // "reuse the server image " with nothing after it
+    expect(r.err).toContain("2 check(s) failed (too_little_memory, no_image)");
+    expect(r.err).toContain("Nothing would be done until they pass");
+    // The JSON keeps its documented shape: an error and the other failures, and no plan to mislead.
+    expect(r.json).toMatchObject({ ok: false, dryRun: true, error: { code: "too_little_memory" } });
+    expect((r.json.otherFailures as { code: string }[]).map((f) => f.code)).toEqual(["no_image"]);
+    expect(r.json).not.toHaveProperty("plan");
+  });
+
+  it("still prints the plan, after the checks, when every check passed", () => {
+    const r = run("ubuntu:24.04", common);
+    expect(r.code).toBe(0);
+    expect(r.err).toContain("every check passed");
+    expect(r.err).toMatch(/would: pull the server image example\/[0-9a-f]+:1\n/);
+    expect(r.err.indexOf("would:")).toBeGreaterThan(r.err.indexOf("every check passed"));
+  });
+});
