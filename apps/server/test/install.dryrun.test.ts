@@ -259,6 +259,23 @@ describe("install.sh, settings it saves in the env file", () => {
   }
 });
 
+/** The compose file as Docker reads it, with the values the installer's env file would give. */
+function composeConfig(): { services: Record<string, Record<string, unknown>> } {
+  const env = { ...process.env, ND_NAME: "nomad", ND_IMAGE: "example/x:1", ND_POSTGRES_PASSWORD: "pw", ND_PUBLIC_BASE_URL: "http://203.0.113.7", ND_DATA_DIR: "/var/lib/nomad", ND_ADMIN_NET: "10.255.77" };
+  const r = spawnSync("docker", ["compose", "-f", join(installDir, "compose.yml"), "config", "--format", "json"], { encoding: "utf8", env });
+  if (r.status !== 0) throw new Error(`docker compose config failed: ${r.stderr}`);
+  return JSON.parse(r.stdout) as { services: Record<string, Record<string, unknown>> };
+}
+
+describe("install/compose.yml", () => {
+  it("rotates the log of all three platform containers (D7)", () => {
+    const { services } = composeConfig();
+    for (const name of ["postgres", "server", "caddy"]) {
+      expect(services[name]!.logging, name).toEqual({ driver: "json-file", options: { "max-size": "10m", "max-file": "3" } });
+    }
+  });
+});
+
 describe("install.sh, a Docker that cannot work (D6)", () => {
   // A stand-in docker that answers the version and compose checks; `compose` is what `docker compose version` calls.
   const fakeDocker = (dir: string, composeWorks: boolean) =>

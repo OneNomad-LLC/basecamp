@@ -17,11 +17,21 @@
 #          Apps cannot reach Postgres (db) or Caddy's admin API (admin); they can reach the server's API port.
 name: ${ND_NAME:-nomad}
 
+# The same rotation the server gives the app containers it starts (apps/server/src/docker/containers.ts LOG_ROTATION):
+# the server logs every request and its health check calls it every 10 seconds, so without a limit the log of the
+# platform's own containers grows until the disk is full.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
 services:
   postgres:
     image: postgres:17.6-alpine
     container_name: ${ND_NAME:?}-postgres
     restart: unless-stopped
+    logging: *logging
     # Small on purpose: the whole platform has to idle well inside 2 GB.
     command: ["postgres", "-c", "shared_buffers=64MB", "-c", "max_connections=50"]
     environment:
@@ -41,6 +51,7 @@ services:
     image: ${ND_IMAGE:?}
     container_name: ${ND_NAME:?}-server
     restart: unless-stopped
+    logging: *logging
     depends_on:
       postgres:
         condition: service_healthy
@@ -78,6 +89,7 @@ services:
     image: caddy:2.11.2-alpine
     container_name: ${ND_NAME:?}-caddy
     restart: unless-stopped
+    logging: *logging
     # First start reads this boot config (admin API on the admin network's address only). After that Caddy
     # resumes its own saved config, which holds the routes the server adds.
     environment:
