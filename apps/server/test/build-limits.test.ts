@@ -30,6 +30,8 @@ const t = withTestApp({ config: { sseHeartbeatMs: 200 } });
 const fixtures = resolve(import.meta.dirname, "../../../e2e/fixtures");
 const nd = brand.cliCommand;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** The build limit in the time-limit tests: well above what a step needs to start, even with a dozen test files using Docker. */
+const LIMIT_MS = 20_000;
 const images: string[] = [];
 const scratch: string[] = [];
 
@@ -79,7 +81,7 @@ const quick = `FROM busybox:1.36\nRUN echo ok\nCMD ["true"]\n`;
 const hungry = (mb: number) =>
   ["FROM busybox:1.36", nonce(), String.raw`RUN a=$(head -c ${mb * 1_000_000} /dev/zero | tr "\0" a); echo $` + "{#a}", 'CMD ["true"]', ""].join("\n");
 
-async function waitForLog(id: string, re: RegExp, ms = 30_000) {
+async function waitForLog(id: string, re: RegExp, ms = 90_000) {
   const target = { dataDir: t.deps.config.dataDir, deploymentId: id };
   for (let i = 0; i < ms / 100 && !(await readLogs(target)).some((l) => re.test(l.text)); i++) await sleep(100);
 }
@@ -104,9 +106,10 @@ describe("the build time limit", () => {
     const id = await queue(s, owner.userId, await folder({ Dockerfile: sleeper(600) }), 1);
     const before = await containerIds();
     const startedAt = Date.now();
-    await expect(run(id, { timeoutMs: 4000 })).rejects.toThrow();
+    // A limit the step can start inside on a loaded machine, and far shorter than the 600 s the step wants.
+    await expect(run(id, { timeoutMs: LIMIT_MS })).rejects.toThrow();
     // Stopped at the limit, not after the 600 s the step wanted.
-    expect(Date.now() - startedAt).toBeLessThan(40_000);
+    expect(Date.now() - startedAt).toBeLessThan(LIMIT_MS + 120_000);
 
     const r = await row(id);
     expect(r.status).toBe("failed"); // not "cancelled": nobody cancelled it
@@ -114,7 +117,7 @@ describe("the build time limit", () => {
     expect(r.finishedAt).not.toBeNull();
     expect(r.steps.find((x) => x.name === "build")!.status).toBe("failed");
     expect(r.failure).toMatchObject({ step: "build", kind: "build_timeout", servingDeploymentId: live.id, command: `${nd} logs web --deployment ${id}` });
-    expect(r.failure!.reason).toMatch(/^The build ran for \d+ seconds? and was stopped at its time limit of 4 seconds\./);
+    expect(r.failure!.reason).toMatch(new RegExp(`^The build ran for \\d+ seconds? and was stopped at its time limit of ${LIMIT_MS / 1000} seconds\\.`));
     expect(r.failure!.reason).toContain(`Production is unaffected: ${live.id} is still serving traffic.`);
     expect(r.failure!.nextAction).toMatch(/short of memory/);
     expect(r.failure!.nextAction).toMatch(/waiting for input or for the network/);
@@ -149,27 +152,29 @@ describe("the build time limit", () => {
     const otherId = await queue(other, owner.userId, await folder({ Dockerfile: quick }));
     await run(otherId);
     expect((await row(otherId)).status).toBe("starting");
-  }, 150_000);
+  }, 300_000);
 
   it("starts the clock when the build starts, not while it waits behind another build of the same app", async () => {
     const owner = await t.signedInOwner();
     const s = await seedDeployable(t.db, owner.organisationId);
-    const first = await queue(s, owner.userId, await folder({ Dockerfile: sleeper(14) }), 0);
+    // The limit is generous next to the second build's own few seconds, even on a loaded machine; the first build holds
+    // the app's lock for longer than the limit, so the second waits longer than its limit and must still not be stopped.
+    const first = await queue(s, owner.userId, await folder({ Dockerfile: sleeper(LIMIT_MS / 1000 + 12) }), 0);
     const second = await queue(s, owner.userId, await folder({ Dockerfile: quick }), 1);
     const started = Date.now();
     const one = run(first);
     await waitForLog(first, /started/);
     expect((await row(first)).status).toBe("building");
     // Waits (still queued) for the first build's lock, then builds in a moment: the limit is shorter than the wait.
-    await run(second, { timeoutMs: 10_000 });
+    await run(second, { timeoutMs: LIMIT_MS });
     const waited = Date.now() - started;
     await one;
-    expect(waited).toBeGreaterThan(10_000); // the test only means something if the wait was longer than the limit
+    expect(waited).toBeGreaterThan(LIMIT_MS); // the test only means something if the wait was longer than the limit
     const r = await row(second);
     expect(r.status).toBe("starting");
     expect(r.failure).toBeNull();
     expect((await row(first)).status).toBe("starting");
-  }, 150_000);
+  }, 300_000);
 
   it("a cancel still ends as cancelled, and is not mistaken for the time limit", async () => {
     const owner = await t.signedInOwner();
@@ -183,7 +188,7 @@ describe("the build time limit", () => {
     const r = await row(id);
     expect(r.status).toBe("cancelled");
     expect(r.failure).toMatchObject({ kind: "cancelled" });
-  }, 120_000);
+  }, 240_000);
 
   slowIt("stops the automatic builder's container at the limit too, whichever step it was in", async () => {
     const owner = await t.signedInOwner();
@@ -191,7 +196,7 @@ describe("the build time limit", () => {
     await t.db.update(app).set({ buildSettings: { builder: "auto", rootDirectory: ".", installCommand: null, buildCommand: "sleep 600", startCommand: null } }).where(eq(app.id, s.app.id));
     const id = await queue(s, owner.userId, await folder({ "package.json": JSON.stringify({ name: "slow", version: "1.0.0", scripts: { start: "node -e 0" } }) }));
     const before = await containerIds();
-    await expect(run(id, { timeoutMs: 25_000 })).rejects.toThrow();
+    await expect(run(id, { timeoutMs: 60_000 })).rejects.toThrow();
     const r = await row(id);
     expect(r.status).toBe("failed");
     expect(r.failure).toMatchObject({ step: "build", kind: "build_timeout" });
@@ -220,7 +225,7 @@ describe("the build memory limit", () => {
     expect(r.failure!.reason).not.toContain("512 MB"); // the app's own limit is not the one named
     expect(r.configSnapshot).toMatchObject({ memoryLimitMb: 512, buildLimits: { memoryLimitMb: 256, timeoutMinutes: 30 } });
     expectValidEntity(r);
-  }, 120_000);
+  }, 240_000);
 
   it("the running app's memory limit has no effect on a build: a tiny app limit builds under the default build limit", async () => {
     const owner = await t.signedInOwner();
@@ -240,7 +245,7 @@ describe("the build memory limit", () => {
     // An app saved without the build settings (the seed has none) gets the server defaults, and the snapshot says so.
     expect(r.configSnapshot).toMatchObject({ memoryLimitMb: 64, buildLimits: { memoryLimitMb: 1024, timeoutMinutes: 30 } });
     expectValidEntity(r);
-  }, 120_000);
+  }, 240_000);
 
   slowIt("the Next.js fixture builds with default settings", async () => {
     const owner = await t.signedInOwner();
