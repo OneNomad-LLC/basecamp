@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { dirname, resolve } from "node:path";
+import { readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
 
@@ -248,4 +249,24 @@ describe("install.sh, settings it saves in the env file", () => {
       expect(hint).toContain("down");
     });
   }
+});
+
+describe("install.sh, rules for the real server that a container cannot show", () => {
+  const source = readFileSync(join(installDir, "install.sh"), "utf8");
+
+  it("runs every apt command through the helpers that wait for apt's locks", () => {
+    // `apt-get install` waits for the dpkg lock only when told to, and `apt-get update` needs its own retry (checked in an ubuntu:24.04 container).
+    expect(source).toMatch(/apt-get -o "DPkg::Lock::Timeout=\$APT_WAIT_SECONDS"/);
+    expect(source.split("\n").filter((l) => /^\s*apt-get\s/.test(l))).toEqual([]);
+  });
+
+  it("gives every download a connect time-out, a total time-out and retries", () => {
+    const curls = source.split("\n").filter((l) => /^\s*(?:[a-z_]+ &&\s*)?curl /.test(l));
+    expect(curls.length).toBeGreaterThan(0);
+    for (const l of curls) {
+      expect(l).toContain("--connect-timeout");
+      expect(l).toContain("--max-time");
+      expect(l).toContain("--retry");
+    }
+  });
 });

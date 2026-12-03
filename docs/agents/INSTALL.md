@@ -98,28 +98,22 @@ sudo-ok
 - If `git` is missing and you want to clone, run `sudo apt-get install -y git`. If `tar`, `sed`, `awk`, `curl` or `sha256sum` (package `coreutils`) is missing, install it the same way.
 - On a fresh server the first lines print before `sudo-ok`: `sudo -n true` asks for nothing when it is allowed. (The output above is shown as it looks on a normal server. UNVERIFIED on a real server: this container had no sudo, so only `id -u` and the `command -v` line were run there.)
 
-### 1.2 The apt lock
+### 1.2 A new server's first minutes
 
-A new cloud server often runs automatic updates for the first few minutes. They hold the apt lock, and the installer cannot install Docker while they do. You only need this check if Docker is not installed (`command -v docker` prints nothing).
+A new cloud server runs first-boot setup (`cloud-init`) and then automatic updates for the first few minutes. Both hold apt's locks, and Docker cannot be installed while they do. You only need this step if Docker is not installed (`command -v docker` prints nothing).
+
+The installer waits for apt by itself: every apt command it runs waits up to 10 minutes for the lock (and says `waiting for another apt process to finish` on stderr while it does). This was run for real: an installer started while another apt process held both of apt's locks waited, and then installed Docker. So you do not need a wait loop of your own. If you want to see first-boot setup finish before you begin, this waits for it:
 
 ```sh
 # on the server
-pgrep -a -x 'apt|apt-get|dpkg|unattended-upgr' || echo "apt is free"
+command -v cloud-init >/dev/null && cloud-init status --wait
 ```
 
 ```text
-apt is free
+status: done
 ```
 
-UNVERIFIED: `pgrep` is part of `procps`, which a normal Ubuntu server has. If a process is listed, wait for it:
-
-```sh
-# on the server
-n=0; while pgrep -x 'apt|apt-get|dpkg|unattended-upgr' >/dev/null && [ "$n" -lt 60 ]; do n=$((n+1)); sleep 10; done
-pgrep -a -x 'apt|apt-get|dpkg|unattended-upgr' || echo "apt is free"
-```
-
-This waits at most 10 minutes. If apt is still busy after that, stop and tell the person which process holds it.
+UNVERIFIED on a real server: the output above is from the cloud-init documentation. `cloud-init` may exit with 2 (done, with recoverable errors) on a healthy droplet: that is not a failure. If it is not installed, nothing is printed and nothing needs waiting for. Do not kill any process that holds the apt lock. If the installer exits 16 after its 10 minutes, find out what holds apt (`ps aux | grep -E 'apt|dpkg'`), tell the person, and run the installer again later.
 
 ### 1.3 The firewall on the server
 

@@ -334,22 +334,42 @@ check_docker() {
   else ok "Docker ${dv} with compose"; fi
 }
 
+# A new cloud server runs cloud-init and unattended upgrades in its first minutes, and both hold apt's locks. apt-get install
+# and upgrade wait for the dpkg lock when told to (-o DPkg::Lock::Timeout, checked on Ubuntu 24.04); apt-get update does
+# not wait for the lists lock whatever the option says (checked too), so it is tried again here while its message says
+# the lock is taken. Both give up after about ten minutes.
+APT_WAIT_SECONDS=600
+apt_get() { apt-get -o "DPkg::Lock::Timeout=$APT_WAIT_SECONDS" -o Acquire::Retries=3 "$@" </dev/null; }
+apt_update() {
+  tries=0
+  while :; do
+    out="$(apt_get update -y 2>&1)" && { printf '%s\n' "$out" >&2; return 0; }
+    rc=$?
+    printf '%s\n' "$out" >&2
+    case "$out" in *"Could not get lock"*) ;; *) return "$rc" ;; esac
+    tries=$((tries + 1))
+    [ "$tries" -lt $((APT_WAIT_SECONDS / 10)) ] || return "$rc"
+    say "waiting for another apt process to finish (try $tries of $((APT_WAIT_SECONDS / 10)))"
+    sleep 10
+  done
+}
+
 install_docker() {
   step "Installing Docker from Docker's official apt repository (${OS_ID} ${OS_CODENAME})"
   have apt-get || { check_fail docker_install $EX_DOCKER_INSTALL "apt-get is not available, so Docker cannot be installed here." "Install Docker Engine 24 or newer and the compose plugin yourself, then run this again."; return; }
   export DEBIAN_FRONTEND=noninteractive
   {
-    apt-get update -y </dev/null &&
-    apt-get install -y ca-certificates curl </dev/null &&
+    apt_update &&
+    apt_get install -y ca-certificates curl &&
     install -m 0755 -d /etc/apt/keyrings &&
-    curl -fsSL "https://download.docker.com/linux/${OS_ID}/gpg" -o /etc/apt/keyrings/docker.asc </dev/null &&
+    curl -fsSL --connect-timeout 20 --max-time 120 --retry 3 --retry-delay 2 "https://download.docker.com/linux/${OS_ID}/gpg" -o /etc/apt/keyrings/docker.asc </dev/null &&
     chmod a+r /etc/apt/keyrings/docker.asc &&
     printf 'deb [arch=%s signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/%s %s stable\n' \
       "$(dpkg --print-architecture)" "$OS_ID" "$OS_CODENAME" > /etc/apt/sources.list.d/docker.list &&
-    apt-get update -y </dev/null &&
-    apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin </dev/null
+    apt_update &&
+    apt_get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
   } >&2 || { fail_now docker_install $EX_DOCKER_INSTALL "Installing Docker failed." \
-    "Read the apt output above. Fix the cause (network, a locked apt, disk space), then run this again: it is safe to repeat."; }
+    "Read the apt output above. It waited up to ${APT_WAIT_SECONDS} seconds for another apt process (a new server's first updates) before giving up. Fix the cause (network, a locked apt that stays locked, disk space), then run this again: it is safe to repeat."; }
   have systemctl && { systemctl enable --now docker </dev/null >&2 2>&1 || true; }
   docker info </dev/null >/dev/null 2>&1 || fail_now docker_install $EX_DOCKER_INSTALL "Docker was installed but its daemon will not start." \
     "Check 'systemctl status docker' and 'journalctl -u docker', then run this again."
