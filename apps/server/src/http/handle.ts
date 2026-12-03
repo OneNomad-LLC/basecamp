@@ -61,6 +61,9 @@ export type Handler<R extends AnyRoute> = (ctx: Ctx<R>) => Promise<RouteResponse
 /** What an api file's default export receives. */
 export type Registrar = <R extends AnyRoute>(route: R, handler: Handler<R>) => void;
 
+const sameCaller = (a: Principal, b: Principal): boolean =>
+  a.kind === b.kind && a.userId === b.userId && (a.kind !== "token" || (b.kind === "token" && a.tokenId === b.tokenId));
+
 function bug(request: FastifyRequest, route: Route, what: string): never {
   request.log.error({ route: route.operationId, requestId: request.id }, `BUG in the handler for ${route.operationId}: ${what}`);
   throw new ApiException(apiError("internal"));
@@ -84,12 +87,27 @@ export function createRegistrar(app: FastifyInstance, deps: Deps, handled: Set<s
         if (!isPublic && !principal) throw new ApiException(apiError("auth_required"));
 
         let authorized = isPublic;
+        let authorizedTarget: Target | null = null;
         let stream: SseStream | null = null;
         const doAuthorize = async (target: Target): Promise<Principal> => {
           if (!principal) throw new ApiException(apiError("auth_required"));
           await authorize(deps.db, principal, anyRoute, target);
           authorized = true;
+          authorizedTarget = target;
           return principal;
+        };
+        // A stream outlives the request that was checked when it opened, so every heartbeat asks again: is it still the
+        // same caller, with a credential that still works, and may it still do this to this row?
+        const stillAllowed = async (): Promise<boolean> => {
+          const now = await resolvePrincipal(request, deps);
+          if (!now || !principal || !authorizedTarget || !sameCaller(now, principal)) return false;
+          try {
+            await authorize(deps.db, now, anyRoute, authorizedTarget);
+            return true;
+          } catch (e) {
+            if (e instanceof ApiException) return false;
+            throw e;
+          }
         };
 
         // Routes with no path parameters are not about one project, so the shell can decide now.
@@ -124,7 +142,7 @@ export function createRegistrar(app: FastifyInstance, deps: Deps, handled: Set<s
             if (!route.stream) bug(request, route, "ctx.stream() on a route that is not a stream route");
             if (!authorized) bug(request, route, "ctx.stream() before ctx.authorize()");
             if (stream) bug(request, route, "ctx.stream() called twice");
-            stream = openSse(request, reply, deps.config.sseHeartbeatMs);
+            stream = openSse(request, reply, deps.config.sseHeartbeatMs, route.access.kind === "public" ? undefined : stillAllowed);
             return stream;
           },
         } as Ctx<R>;
