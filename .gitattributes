@@ -1,0 +1,4 @@
+# Linux is the deploy target: keep LF everywhere so shell scripts run on the server
+* text=auto eol=lf
+*.woff2 binary
+*.png binary
