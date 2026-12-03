@@ -207,10 +207,11 @@ describe("a good deploy", () => {
     const dir = site();
     const r = await w.cli(["deploy", dir]);
     expect(r.code).toBe(0);
-    const lines = r.stdout.split("\n").filter(Boolean);
-    expect(lines.slice(0, 3)).toEqual(["Step 1/3 : install", "Step 2/3 : build", "Starting the app"]);
-    expect(lines.at(-1)).toBe(URL_OF);
-    expect(lines.at(-2)).toMatch(/^Deployed dep_\w+ to production \(app web\)\.$/);
+    // C7: the result is the URL line, alone on stdout, so `url=$(nd deploy)` works. The build log and the status line are on stderr.
+    expect(r.stdout).toBe(`${URL_OF}\n`);
+    const err = r.stderr.split("\n");
+    expect(err.filter((l) => /^(Step \d|Starting the app)/.test(l))).toEqual(["Step 1/3 : install", "Step 2/3 : build", "Starting the app"]);
+    expect(err.find((l) => l.startsWith("Deployed "))).toMatch(/^Deployed dep_\w+ to production \(app web\)\.$/);
     expect(r.stderr).toMatch(/Using app web, the only one in this project/);
     expect(r.stderr).toMatch(/does NOT cancel the deployment/);
 
@@ -345,8 +346,8 @@ describe("a deploy that does not end well", () => {
     expect(r.stderr).toMatch(/Example app listening on port 8080/);
     expect(r.stderr).toContain(`Production is unaffected: deployment ${SERVING} is still serving`);
     expect(r.stderr).toMatch(/next:\s+The app listens on 8080/);
-    expect(r.stdout).not.toContain(URL_OF);
-    expect(r.stdout.split("\n").filter(Boolean)).toEqual(["building", "boom"]);
+    expect(r.stdout).toBe(""); // no result, so nothing for `url=$(...)` to capture; the log is on stderr
+    expect(r.stderr).toMatch(/^building\nboom$/m);
   });
 
   it("failed with --json: the whole failure object unchanged, and the deployment id, in the failed event and in the end line", async () => {
@@ -386,7 +387,8 @@ describe("a deploy that does not end well", () => {
     const w = await world(failing(failure({ kind: "cancelled", step: "build", reason: "Cancelled by ann@example.com.", nextAction: "Nothing to fix. To try again, run `nd deploy --prod`.", command: "nd deploy --prod" }), "cancelled"));
     const r = await w.cli(["deploy", site()]);
     expect(r.code).toBe(7);
-    expect(r.stdout).toMatch(/was cancelled: Cancelled by ann@example\.com\. It is not an error to fix\. Production is unaffected/);
+    expect(r.stdout).toBe("");
+    expect(r.stderr).toMatch(/was cancelled: Cancelled by ann@example\.com\. It is not an error to fix\. Production is unaffected/);
     expect(r.stderr).not.toMatch(/error:/);
     const j = await w.cli(["deploy", site(), "--json"]);
     expect(j.lines<{ event: string; data: { ok?: boolean; reason?: string } }>().map((l) => l.event)).toEqual(["created", "log", "log", "cancelled", "end"]);
@@ -405,7 +407,8 @@ describe("a deploy that does not end well", () => {
     expect(r.code).toBe(7);
     expect(r.stderr).toContain(`was replaced by a newer deployment (${NEWER}, live) before it went live`);
     expect(r.stderr).toContain(URL_OF); // the newer one's address, in the hint
-    expect(r.stdout.trim().split("\n").at(-1)).toBe("built");
+    expect(r.stdout).toBe("");
+    expect(r.stderr).toMatch(/^built$/m);
     const j = await w.cli(["deploy", site(), "--json"]);
     const ev = j.lines<{ event: string; data: Record<string, any> }>().find((l) => l.event === "superseded")!; // eslint-disable-line @typescript-eslint/no-explicit-any
     expect(ev.data).toMatchObject({ wasLive: false, newer: { id: NEWER, status: "live", url: URL_OF } });
@@ -415,7 +418,7 @@ describe("a deploy that does not end well", () => {
     const w = await world({ stream: async (c) => { await new Promise((r) => setTimeout(r, 400)); goodRun(c); } });
     const r = await w.cli(["deploy", site()]);
     expect(r.code).toBe(0);
-    expect(r.stdout.trim().split("\n").at(-1)).toBe(URL_OF);
+    expect(r.stdout).toBe(`${URL_OF}\n`);
   });
 
   it("a stream that drops resumes with `since`, shows each line once, and judges by the deployment afterwards", async () => {
@@ -439,7 +442,8 @@ describe("a deploy that does not end well", () => {
     const r = await w.cli(["deploy", site()]);
     expect(r.code).toBe(0);
     expect(w.connections()).toBe(2);
-    expect(r.stdout.split("\n").filter(Boolean)).toEqual(["one", "two", "two", "three", expect.stringMatching(/^Deployed /), URL_OF]);
+    expect(r.stdout).toBe(`${URL_OF}\n`);
+    expect(r.stderr.split("\n").filter((l) => ["one", "two", "three"].includes(l))).toEqual(["one", "two", "two", "three"]);
   });
 
   it("gives up after --timeout: exit 10, says it was NOT cancelled and how to look at it or cancel it", async () => {

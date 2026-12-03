@@ -10,7 +10,7 @@ import type { Command } from "commander";
 import { envNames, normalizeServerUrl } from "../config.ts";
 import { CliError, exitCodes, operationFailed, usageError } from "../errors.ts";
 import { followDeployment } from "../follow.ts";
-import { printLog } from "../log-stream.ts";
+import { formatLogLine, printLog } from "../log-stream.ts";
 import { linkApplies as linkAppliesTo, linkPath, readLink, usableLink, type Link } from "../folder-link.ts";
 import { helpAfter, nd } from "../help.ts";
 import { describeError, type Context } from "../main.ts";
@@ -323,7 +323,8 @@ export default function register(program: Command, ctx: Context): void {
     try {
       result = await followDeployment({
         client, deploymentId: deployment.id, signal: ctx.signal, timeoutMs,
-        onLine: (line) => printLog(stream, line, "build", true),
+        // In text mode the build log is progress, not the result: stderr, so stdout holds only the result (the URL). --json keeps one event per line.
+        onLine: (line) => (ctx.json ? printLog(stream, line, "build", true) : ctx.out.info(formatLogLine(line, "build", true))),
       });
     } catch (e) {
       // For example a token without `logs:read`: the deployment exists and carries on, so say how to reach it.
@@ -358,13 +359,15 @@ export default function register(program: Command, ctx: Context): void {
       case "live": {
         const url = final.url;
         if (!url) ctx.out.warn(`Deployment ${final.id} is live but the server gave no address for it. \`${nd} apps get ${app.slug}\` shows it.`);
-        stream.event("deployed", { deployment: final, url }, `Deployed ${final.id} to production (app ${app.slug}).`);
+        stream.event("deployed", { deployment: final, url });
+        if (!ctx.json) ctx.out.info(`Deployed ${final.id} to production (app ${app.slug}).`);
         return stream.end("finished", url ?? undefined);
       }
       case "cancelled": {
         const serving = failure?.servingDeploymentId ?? null;
         stream.event("cancelled", { deployment: final, failure, servingDeploymentId: serving });
-        return stream.end("cancelled", `Deployment ${final.id} was cancelled${failure?.reason ? `: ${failure.reason}` : "."} It is not an error to fix. ${servingText(serving)}`);
+        if (!ctx.json) ctx.out.info(`Deployment ${final.id} was cancelled${failure?.reason ? `: ${failure.reason}` : "."} It is not an error to fix. ${servingText(serving)}`);
+        return stream.end("cancelled");
       }
       case "superseded": {
         const newer = (await client.deploymentsList({ params: { project, app: app.id }, query: { limit: 5 }, signal: ctx.signal }).catch(() => null))?.items.find((d) => d.id !== final.id) ?? null;
@@ -410,8 +413,9 @@ export default function register(program: Command, ctx: Context): void {
     [
       "WHAT IT DOES",
       "  Packs the folder into a .tar.gz, uploads it, creates a deployment, follows the build log to the end, and prints the URL.",
-      "  Text mode: build lines on stdout, then \"Deployed <id> ...\", and the URL as the LAST line, so `url=$(nd deploy)` works.",
-      "  Progress and hints go to stderr. A deploy that fails, is cancelled or times out prints no URL.",
+      "  Text mode: the RESULT is the URL, alone on stdout, so `url=$(nd deploy)` works. The build log (one line each, as it arrives), \"Deployed <id> ...\",",
+      "  progress and hints all go to stderr. A deploy that fails, is cancelled or times out prints no URL: stdout stays empty.",
+      "  (`nd logs` is the other way round: there the log IS the result and is on stdout.)",
       "  Needs a token with the `deploy` scope (and `logs:read` to follow the build; without it use --no-wait).",
       "",
       "WHICH APP",
