@@ -43,11 +43,12 @@ export const toProject = (r: ProjectRow): Project => ({
   name: r.name, slug: r.slug, createdAt: r.createdAt.toISOString(),
 });
 
-export const toApp = (r: AppRow): App => ({
+/** `url` is the app's live address (see projects/address.ts); null when nothing is live. */
+export const toApp = (r: AppRow, url: string | null = null): App => ({
   id: r.id as App["id"], organisationId: r.organisationId as App["organisationId"],
   projectId: r.projectId as App["projectId"], serverId: r.serverId as App["serverId"],
   name: r.name, slug: r.slug, source: r.source, buildSettings: r.buildSettings, port: r.port,
-  healthCheckPath: r.healthCheckPath, cpuLimit: r.cpuLimit, memoryLimitMb: r.memoryLimitMb,
+  healthCheckPath: r.healthCheckPath, cpuLimit: r.cpuLimit, memoryLimitMb: r.memoryLimitMb, url,
   createdAt: r.createdAt.toISOString(),
 });
 

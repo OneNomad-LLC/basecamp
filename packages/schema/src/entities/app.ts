@@ -45,6 +45,8 @@ export const appSchema = z.object({
   slug,
   source: appSourceSchema,
   ...appConfigShape,
+  // Where the app answers now: a full URL, null when no deployment is live. Fetch it as it is.
+  url: z.url().nullable(),
   createdAt: timestamp,
 });
 export type App = z.infer<typeof appSchema>;

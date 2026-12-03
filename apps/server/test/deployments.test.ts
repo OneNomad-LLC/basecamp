@@ -336,3 +336,37 @@ describe("cancel", () => {
     expect((await t.db.select().from(deployment))[0]!.status).toBe("building");
   });
 });
+
+describe("live address", () => {
+  // Server 203.0.113.10, project "proj", app "web", and the test server is served over plain http.
+  const address = "http://web-proj.203-0-113-10.sslip.io";
+
+  it("is set on a live deployment, with the scheme the server is served on, and null on every other state", async () => {
+    const { owner, s } = await setup();
+    const old = await seedDeployment(t.db, s, owner.userId, { status: "superseded", index: 0 });
+    const live = await seedDeployment(t.db, s, owner.userId, { status: "live", index: 1 });
+    const failed = await seedDeployment(t.db, s, owner.userId, { status: "failed", index: 2 });
+    expect((await get(owner, live.id)).json().url).toBe(address);
+    expect((await get(owner, old.id)).json().url).toBeNull();
+    expect((await get(owner, failed.id)).json().url).toBeNull();
+    const page = (await list(owner, s)).json().items as { id: string; url: string | null }[];
+    expect(page.map((d) => [d.id, d.url])).toEqual([[failed.id, null], [live.id, address], [old.id, null]]);
+  });
+
+  it("is on the app while a deployment is live, and null when nothing is", async () => {
+    const { owner, s } = await setup();
+    const params = { project: s.project.slug, app: s.app.slug };
+    expect((await t.call(routes.appsGet, { as: owner, params })).json().url).toBeNull();
+    await seedDeployment(t.db, s, owner.userId, { status: "live" });
+    expect((await t.call(routes.appsGet, { as: owner, params })).json().url).toBe(address);
+    const apps = (await t.call(routes.appsList, { as: owner, params: { project: s.project.slug } })).json().items as { url: string | null }[];
+    expect(apps.map((a) => a.url)).toEqual([address]);
+  });
+
+  it("a dry-run deploy names the same address", async () => {
+    const { owner, s } = await setup();
+    const up = await seedUploadRow(t.db, s);
+    const plan = (await create(owner, s, { uploadId: up.id }, { dryRun: "true" })).json();
+    expect(plan.summary).toContain(`serve it at ${address}.`);
+  });
+});

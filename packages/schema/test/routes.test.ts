@@ -114,13 +114,16 @@ describe("route shapes", () => {
   it("carries the failure diagnosis on a deployment response", () => {
     const dep = {
       id: newId("dep"), organisationId: newId("org"), appId: newId("app"), environmentId: newId("env"),
-      ref: "upl", image: null, status: "failed",
+      ref: "upl", image: null, status: "failed", url: null,
       steps: [{ name: "build", status: "failed", startedAt: null, finishedAt: null }],
       failure: { step: "build", reason: "npm ci failed", lastLines: ["error"], nextAction: "Fix package-lock.json" },
       createdBy: { type: "user", userId: newId("usr") },
       createdAt: "2026-12-03T10:00:00.000Z", startedAt: null, finishedAt: null,
     };
-    expect(routes.deploymentsGet.response.parse(dep).failure?.nextAction).toBe("Fix package-lock.json");
+    // A failure stored before kind, command and servingDeploymentId existed reads with their defaults.
+    const failure = routes.deploymentsGet.response.parse(dep).failure;
+    expect(failure?.nextAction).toBe("Fix package-lock.json");
+    expect(failure).toMatchObject({ kind: "unrecognised", command: null, servingDeploymentId: null });
   });
 
   it("fills and converts paths", () => {

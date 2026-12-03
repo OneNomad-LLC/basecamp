@@ -10,6 +10,7 @@ import type { Registrar } from "../http/handle.ts";
 import { afterCursor, findApp, findProject, pageOfRows, toApp, type AppRow } from "../projects/lookup.ts";
 import { freeSlug, isUniqueViolation, slugConflict, slugify } from "../projects/slug.ts";
 import { removeAppOutsideDatabase } from "../projects/teardown.ts";
+import { appUrls } from "../projects/address.ts";
 
 const NEXT_DEPLOY = "A change to the settings takes effect on the next deploy. The running version is not touched.";
 
@@ -94,7 +95,8 @@ export default (handle: Registrar) => {
     const rows = await db.select().from(app)
       .where(and(eq(app.projectId, proj.id), afterCursor(app.createdAt, app.id, ctx.query.cursor)))
       .orderBy(desc(app.createdAt), desc(app.id)).limit(ctx.query.limit + 1);
-    return pageOfRows(rows, ctx.query.limit, toApp);
+    const urls = await appUrls(db, ctx.deps.config, rows.map((r) => r.id));
+    return pageOfRows(rows, ctx.query.limit, (r) => toApp(r, urls.get(r.id) ?? null));
   });
 
   handle(routes.appsGet, async (ctx) => {
@@ -102,7 +104,7 @@ export default (handle: Registrar) => {
     const proj = await findProject(db, ctx.principal!.organisationId, ctx.params.project);
     const row = await findApp(db, proj, ctx.params.app);
     await ctx.authorize({ organisationId: row.organisationId, projectId: proj.id });
-    return toApp(row);
+    return toApp(row, (await appUrls(db, ctx.deps.config, [row.id])).get(row.id) ?? null);
   });
 
   handle(routes.appsUpdate, async (ctx) => {

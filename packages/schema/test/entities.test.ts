@@ -37,6 +37,7 @@ const app = {
   healthCheckPath: "/",
   cpuLimit: 1,
   memoryLimitMb: 512,
+  url: null,
   createdAt: now,
 };
 const token = {
@@ -60,6 +61,7 @@ const deployment = {
   ref: "abc123",
   image: null,
   status: "queued",
+  url: null,
   steps: [{ name: "build", status: "pending", startedAt: null, finishedAt: null }],
   failure: null,
   createdBy: { type: "token", tokenId: token.id, userId: usr },

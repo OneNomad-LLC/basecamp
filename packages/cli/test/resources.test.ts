@@ -24,7 +24,7 @@ const project = (name: string, slug: string) => ({ id: newId(idPrefixes.project)
 const appOf = (projectId: string, over: Record<string, unknown> = {}) => ({
   id: newId(idPrefixes.app), organisationId: org, projectId, serverId: newId(idPrefixes.server), name: "Web", slug: "web",
   source: { type: "upload" }, buildSettings: { builder: "auto", rootDirectory: ".", installCommand: null, buildCommand: null, startCommand: null },
-  port: 3000, healthCheckPath: "/", cpuLimit: 1, memoryLimitMb: 512, createdAt: stamp, ...over,
+  port: 3000, healthCheckPath: "/", cpuLimit: 1, memoryLimitMb: 512, url: null, createdAt: stamp, ...over,
 });
 const tokenOf = (over: Record<string, unknown> = {}) => ({
   id: newId(idPrefixes.token), organisationId: org, userId: newId(idPrefixes.user), name: "ci", scopes: ["deploy", "logs:read", "rollback"],
@@ -234,11 +234,12 @@ describe("apps and which project", () => {
 
   it("lists with name, slug, id and port, and follows pages with --all", async () => {
     const s = await fake({
-      "GET /v1/projects/my-site/apps": ({ query }) => (query.get("cursor") ? page([appOf(site.id, { slug: "two", name: "Two", port: 8080 })]) : page([web], "c1")),
+      "GET /v1/projects/my-site/apps": ({ query }) => (query.get("cursor") ? page([appOf(site.id, { slug: "two", name: "Two", port: 8080, url: "http://two.example.test" })]) : page([web], "c1")),
     });
     const r = await s.cli(["apps", "list", "--project", "my-site", "--all"]);
-    expect(r.stdout.split("\n")[0]).toMatch(/^NAME\s+SLUG\s+ID\s+PORT$/);
-    expect(r.stdout).toMatch(/Two\s+two\s+app_\S+\s+8080/);
+    expect(r.stdout.split("\n")[0]).toMatch(/^NAME\s+SLUG\s+ID\s+PORT\s+URL$/);
+    expect(r.stdout).toMatch(/Two\s+two\s+app_\S+\s+8080\s+http:\/\/two\.example\.test/);
+    expect(r.stdout).toMatch(/Web\s+web\s+app_\S+\s+3000\s+-$/m);
     expect(s.calls).toHaveLength(2);
   });
 
@@ -264,7 +265,9 @@ describe("apps and which project", () => {
 
   it("gets one app by slug or id, as text and as JSON", async () => {
     const s = await fake({ ...base(), [`GET /v1/projects/my-site/apps/${web.id}`]: () => [200, web] });
-    expect((await s.cli(["apps", "get", "web", "--project", "my-site"])).stdout).toContain("health check: /");
+    const text = (await s.cli(["apps", "get", "web", "--project", "my-site"])).stdout;
+    expect(text).toContain("health check: /");
+    expect(text).toContain("url:          (not live)");
     expect((await s.cli(["apps", "get", web.id, "--project", "my-site", "--json"])).json()).toEqual(web);
   });
 

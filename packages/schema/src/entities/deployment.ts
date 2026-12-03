@@ -83,6 +83,8 @@ export const deploymentSchema = z.object({
   ref: z.string().min(1), // commit SHA or upload reference
   image: z.string().nullable(), // set once the build produces one
   status: deploymentStatusSchema,
+  // Where the app answers: a full URL, set while this deployment is live and null otherwise. Fetch it as it is.
+  url: z.url().nullable(),
   steps: z.array(deploymentStepSchema),
   failure: deploymentFailureSchema.nullable(),
   createdBy: actorSchema,

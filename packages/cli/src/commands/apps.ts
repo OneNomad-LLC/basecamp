@@ -15,6 +15,7 @@ const columns = [
   { header: "SLUG", value: (a: App) => a.slug },
   { header: "ID", value: (a: App) => a.id },
   { header: "PORT", value: (a: App) => String(a.port) },
+  { header: "URL", value: (a: App) => a.url ?? "-" },
 ];
 
 interface SettingFlags {
@@ -83,6 +84,7 @@ const describe = (a: App): string =>
     `${a.name}`,
     `  slug:         ${a.slug}`,
     `  id:           ${a.id}`,
+    `  url:          ${a.url ?? "(not live)"}`,
     `  port:         ${a.port}`,
     `  health check: ${a.healthCheckPath}`,
     `  cpu:          ${a.cpuLimit} core${a.cpuLimit === 1 ? "" : "s"}`,

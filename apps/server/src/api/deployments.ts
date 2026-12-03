@@ -9,6 +9,7 @@ import { app, deployment, environment, job, sourceUpload, user } from "../db/sch
 import { enqueueBuild, BUILD_JOB_TYPE, DEPLOY_JOB_TYPE } from "../build/build.job.ts";
 import { diagnose } from "../deploy/diagnose.ts";
 import { routeHostname } from "../deploy/deploy.job.ts";
+import { deploymentUrl, urlFor } from "../projects/address.ts";
 import { loadBaseFacts } from "../deploy/facts.ts";
 import type { Registrar } from "../http/handle.ts";
 import { cancelJob } from "../jobs/queue.ts";
@@ -27,14 +28,14 @@ const legacyFailure = { kind: "unrecognised", command: null, servingDeploymentId
 const notFound = () => new ApiException(apiError("not_found"));
 
 /** The deployment row in the API's shape. A `failure` stored before `kind`, `command` and `servingDeploymentId` existed gets their defaults. */
-export function toDeployment(r: DeploymentRow): Deployment {
+export function toDeployment(r: DeploymentRow, url: string | null = null): Deployment {
   const createdBy: Deployment["createdBy"] = r.actorType === "token" && r.actorTokenId
     ? { type: "token", tokenId: r.actorTokenId as Id<typeof idPrefixes.token>, userId: r.actorUserId as Id<typeof idPrefixes.user> }
     : { type: "user", userId: r.actorUserId as Id<typeof idPrefixes.user> };
   return {
     id: r.id as Deployment["id"], organisationId: r.organisationId as Deployment["organisationId"],
     appId: r.appId as Deployment["appId"], environmentId: r.environmentId as Deployment["environmentId"],
-    ref: r.ref, image: r.image, status: r.status, steps: r.steps, failure: r.failure && { ...legacyFailure, ...r.failure }, createdBy,
+    ref: r.ref, image: r.image, status: r.status, url, steps: r.steps, failure: r.failure && { ...legacyFailure, ...r.failure }, createdBy,
     createdAt: r.createdAt.toISOString(), startedAt: r.startedAt?.toISOString() ?? null, finishedAt: r.finishedAt?.toISOString() ?? null,
   };
 }
@@ -86,11 +87,11 @@ export default (handle: Registrar) => {
     }
 
     if (ctx.dryRun) {
-      const address = await routeHostname(db, { appId: theApp.id, environmentId: env.id });
+      const address = urlFor(ctx.deps.config, await routeHostname(db, { appId: theApp.id, environmentId: env.id }));
       const [busy] = await db.select({ id: deployment.id }).from(deployment)
         .where(and(eq(deployment.appId, theApp.id), inArray(deployment.status, ["queued", "building"]))).limit(1);
       return ctx.plan({
-        summary: `Would build ${proj.slug}/${theApp.slug} from upload ${upload.id} and, if it is healthy, serve it at https://${address}.`,
+        summary: `Would build ${proj.slug}/${theApp.slug} from upload ${upload.id} and, if it is healthy, serve it at ${address}.`,
         wouldDo: [
           { action: "create deployment", target: `${proj.slug}/${theApp.slug}`, detail: { uploadId: upload.id, sizeBytes: upload.sizeBytes, environment: kind } },
           { action: "build image, start it, check its health, then switch traffic", target: address },
@@ -127,14 +128,15 @@ export default (handle: Registrar) => {
     const rows = await db.select().from(deployment)
       .where(and(eq(deployment.appId, theApp.id), status ? eq(deployment.status, status) : undefined, afterCursor(deployment.createdAt, deployment.id, cursor)))
       .orderBy(desc(deployment.createdAt), desc(deployment.id)).limit(limit + 1);
-    return pageOfRows(rows, limit, toDeployment);
+    const urls = new Map(await Promise.all(rows.filter((r) => r.status === "live").map(async (r) => [r.id, await deploymentUrl(db, ctx.deps.config, r)] as const)));
+    return pageOfRows(rows, limit, (r) => toDeployment(r, urls.get(r.id) ?? null));
   });
 
   handle(routes.deploymentsGet, async (ctx) => {
     const { db } = ctx.deps;
     const { dep, app: theApp } = await findDeployment(db, ctx.principal!.organisationId, ctx.params.deploymentId);
     await ctx.authorize({ organisationId: dep.organisationId, projectId: theApp.projectId });
-    return toDeployment(dep);
+    return toDeployment(dep, await deploymentUrl(db, ctx.deps.config, dep));
   });
 
   handle(routes.deploymentsCancel, async (ctx) => {
@@ -183,6 +185,6 @@ export default (handle: Registrar) => {
       await appendLog(target, { stream: "system", step, text: "Deployment cancelled. The version that was serving, if any, still is." });
       await closeLog(target);
     }
-    return toDeployment(now!);
+    return toDeployment(now!, await deploymentUrl(db, ctx.deps.config, now!));
   });
 };
