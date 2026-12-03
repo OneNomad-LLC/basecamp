@@ -1,0 +1,200 @@
+import { eq } from "drizzle-orm";
+import { brand } from "@nomad-deploy/schema/brand";
+import { elevatedTokenScopes } from "@nomad-deploy/schema/entities/token";
+import { userSchema } from "@nomad-deploy/schema/entities/user";
+import { ApiException, apiError } from "@nomad-deploy/schema/errors";
+import { routes } from "@nomad-deploy/schema/routes/registry";
+import type { Principal } from "../auth/authorize.ts";
+import { CLI_LOGIN_LIFETIME_MS, CLI_LOGIN_POLL_INTERVAL_SECONDS, createCliLoginStore } from "../auth/cli-login.ts";
+import { hashPassword, verifyPassword } from "../auth/password.ts";
+import { SESSION_ABSOLUTE_LIFETIME_MS, createSession, revokeSession } from "../auth/sessions.ts";
+import { completeSetup } from "../auth/setup.ts";
+import { createToken } from "../auth/tokens.ts";
+import { recordAudit } from "../audit.ts";
+import { user as userTable } from "../db/schema.ts";
+import { clearSessionCookie, setSessionCookie } from "../http/cookie.ts";
+import type { Registrar } from "../http/handle.ts";
+
+// Rate limits (in memory, per server process; see http/ratelimit.ts). Counted per attempt, not per failure.
+const MIN = 60_000;
+const limits = {
+  setup: { max: 10, windowMs: 15 * MIN }, // per IP. The link carries 256 bits; this only stops noise.
+  signInIp: { max: 20, windowMs: 15 * MIN }, // per IP: slows one machine guessing across emails.
+  // per email: slows guessing one account from many IPs. It also lets a stranger delay that person's own
+  // sign-in for up to 15 minutes; accepted for a small self-hosted install.
+  signInEmail: { max: 8, windowMs: 15 * MIN },
+  cliStartIp: { max: 10, windowMs: 10 * MIN }, // per IP: starts are public and each holds memory.
+  cliApproveUser: { max: 10, windowMs: 10 * MIN }, // per signed-in user: guesses at the user code (20^8 codes, 10 minute life).
+  cliApproveIp: { max: 20, windowMs: 10 * MIN },
+  cliPollIp: { max: 200, windowMs: 10 * MIN }, // per IP, on top of the per-request gap in the store.
+};
+
+const toUser = (r: typeof userTable.$inferSelect) => userSchema.parse({
+  id: r.id, organisationId: r.organisationId, email: r.email, isOwner: r.isOwner,
+  twoFactorEnabled: r.twoFactorEnabled, createdAt: r.createdAt.toISOString(),
+});
+
+const asPrincipal = (u: { id: string; organisationId: string; isOwner: boolean }): Principal =>
+  ({ kind: "session", userId: u.id, organisationId: u.organisationId, isOwner: u.isOwner });
+
+// An unknown email still pays for one argon2 verification, so timing does not say which emails exist.
+let dummyHash: Promise<string> | undefined;
+const getDummyHash = () => (dummyHash ??= hashPassword("not-a-real-password-for-timing"));
+
+export default (handle: Registrar) => {
+  // Pending CLI logins live in this server's memory (see auth/cli-login.ts for the limit).
+  const cliLogins = createCliLoginStore();
+
+  handle(routes.authSetup, async (ctx) => {
+    ctx.rateLimit({ key: `${ctx.ip}:auth.setup`, ...limits.setup });
+    if (ctx.dryRun) {
+      return ctx.plan({
+        summary: "Create the owner account from the setup link and sign in.",
+        wouldDo: [{ action: "create owner", target: ctx.body.email.trim().toLowerCase() }, { action: "create session", target: ctx.body.email.trim().toLowerCase() }],
+      });
+    }
+    const { config } = ctx.deps;
+    const { user, sessionToken } = await completeSetup(ctx.deps.db, {
+      rawToken: ctx.body.setupToken, email: ctx.body.email, password: ctx.body.password,
+      serverAddress: new URL(config.publicBaseUrl).host,
+    });
+    setSessionCookie(ctx.reply, config, sessionToken, new Date(Date.now() + SESSION_ABSOLUTE_LIFETIME_MS));
+    await recordAudit(ctx.deps.db, {
+      by: asPrincipal(user), action: "auth.setup", target: { type: "user", id: user.id },
+      organisationId: user.organisationId, ip: ctx.ip,
+    });
+    return { user: toUser(user) };
+  });
+
+  handle(routes.authSignIn, async (ctx) => {
+    const email = ctx.body.email.trim().toLowerCase();
+    ctx.rateLimit({ key: `${ctx.ip}:auth.sign_in`, ...limits.signInIp });
+    ctx.rateLimit({ key: `auth.sign_in:${email}`, ...limits.signInEmail });
+    if (ctx.dryRun) {
+      return ctx.plan({
+        summary: "Sign in with email and password.",
+        wouldDo: [{ action: "create session", target: email }],
+        warnings: ["The credentials are not checked in a dry run."],
+      });
+    }
+    const { db, config } = ctx.deps;
+    const [row] = await db.select().from(userTable).where(eq(userTable.email, email)).limit(1);
+    const ok = await verifyPassword(ctx.body.password, row ? row.passwordHash : await getDummyHash());
+    if (!row || !ok) throw new ApiException(apiError("invalid_credentials"));
+    // Two-factor sign-in is phase 7 (Q-7). Never let a user who has it on in without the code.
+    if (row.twoFactorEnabled) {
+      throw new ApiException(apiError("forbidden", { reason: "two_factor_unsupported" }, {
+        message: "This account has two-factor sign-in on, which this version of the server cannot check yet.",
+        hint: "Ask the owner to turn two-factor off on the server, or wait for the release that supports it.",
+      }));
+    }
+    const s = await db.transaction(async (tx) => {
+      const created = await createSession(tx, { userId: row.id, organisationId: row.organisationId });
+      await recordAudit(tx, {
+        by: asPrincipal(row), action: "auth.sign_in", target: { type: "user", id: row.id },
+        organisationId: row.organisationId, ip: ctx.ip,
+      });
+      return created;
+    });
+    setSessionCookie(ctx.reply, config, s.token, s.expiresAt);
+    return { user: toUser(row) };
+  });
+
+  handle(routes.authSignOut, async (ctx) => {
+    if (ctx.dryRun) return ctx.plan({ summary: "End this session.", wouldDo: [{ action: "revoke session", target: ctx.principal!.userId }, { action: "clear cookie", target: ctx.deps.config.cookie.name }] });
+    const { db, config } = ctx.deps;
+    const p = ctx.principal!;
+    const cookie = ctx.request.cookies[config.cookie.name];
+    if (cookie) await revokeSession(db, cookie);
+    await recordAudit(db, {
+      by: p, action: "auth.sign_out", target: { type: "user", id: p.userId }, organisationId: p.organisationId, ip: ctx.ip,
+    });
+    clearSessionCookie(ctx.reply, config);
+    return { signedOut: true as const };
+  });
+
+  handle(routes.authMe, async (ctx) => {
+    const p = ctx.principal!;
+    const [row] = await ctx.deps.db.select().from(userTable).where(eq(userTable.id, p.userId));
+    if (!row) throw new ApiException(apiError("auth_required"));
+    return {
+      user: toUser(row),
+      token: p.kind === "token" ? { id: p.tokenId, scopes: [...p.scopes] } : null,
+    };
+  });
+
+  handle(routes.cliLoginStart, async (ctx) => {
+    ctx.rateLimit({ key: `${ctx.ip}:cli_login.start`, ...limits.cliStartIp });
+    if (ctx.dryRun) {
+      return ctx.plan({ summary: "Start a CLI login.", wouldDo: [{ action: "create pending login", target: ctx.body.clientName }] });
+    }
+    const started = cliLogins.start(ctx.body.clientName, ctx.deps.clock());
+    const url = new URL("/cli-login", ctx.deps.config.publicBaseUrl);
+    url.searchParams.set("code", started.userCode);
+    return {
+      deviceCode: started.deviceCode, userCode: started.userCode, verificationUrl: url.toString(),
+      expiresInSeconds: CLI_LOGIN_LIFETIME_MS / 1000, intervalSeconds: CLI_LOGIN_POLL_INTERVAL_SECONDS,
+    };
+  });
+
+  handle(routes.cliLoginApprove, async (ctx) => {
+    const p = ctx.principal!;
+    ctx.rateLimit({ key: `${p.userId}:cli_login.approve`, ...limits.cliApproveUser });
+    ctx.rateLimit({ key: `${ctx.ip}:cli_login.approve`, ...limits.cliApproveIp });
+    const { deny, scopes, userCode } = ctx.body;
+    // A person may grant what they could use themselves. Roles are per project, so for now only
+    // the owner may grant the elevated scopes.
+    const elevated = scopes.filter((s) => (elevatedTokenScopes as readonly string[]).includes(s));
+    if (!deny && elevated.length > 0 && !p.isOwner) {
+      throw new ApiException(apiError("forbidden", { scopes: elevated }, {
+        message: `Only the owner can give a login the ${elevated.join(", ")} scope${elevated.length > 1 ? "s" : ""}.`,
+        hint: "Approve with the default scopes, or ask the owner to approve this login.",
+      }));
+    }
+    if (ctx.dryRun) {
+      return ctx.plan({
+        summary: deny ? "Deny a CLI login." : "Approve a CLI login.",
+        wouldDo: [{ action: deny ? "deny login" : "approve login", target: userCode }],
+        warnings: deny ? [] : [`The CLI would receive a token with: ${scopes.join(", ")}.`],
+      });
+    }
+    const decided = cliLogins.decide(userCode, ctx.deps.clock(), p, deny ? { deny: true } : { deny: false, scopes });
+    if (!decided) {
+      throw new ApiException(apiError("not_found", undefined, {
+        message: "No login is waiting with that code. It may have expired or been answered already.",
+        hint: `Run \`${brand.cliCommand} login\` again and use the new code.`,
+      }));
+    }
+    await recordAudit(ctx.deps.db, {
+      by: p, action: "cli_login.approve", target: { type: "cli_login", id: decided.requestId },
+      organisationId: p.organisationId, ip: ctx.ip,
+      detail: { denied: deny, scopes: deny ? [] : scopes, clientName: decided.clientName },
+    });
+    return { status: deny ? ("denied" as const) : ("approved" as const) };
+  });
+
+  handle(routes.cliLoginPoll, async (ctx) => {
+    ctx.rateLimit({ key: `${ctx.ip}:cli_login.poll`, ...limits.cliPollIp });
+    if (ctx.dryRun) {
+      return ctx.plan({ summary: "Collect the token of an approved CLI login.", wouldDo: [{ action: "create token if approved", target: "the approved login" }] });
+    }
+    const { db, clock } = ctx.deps;
+    const r = cliLogins.poll(ctx.body.deviceCode, clock());
+    if (r.status !== "approved") return { status: r.status };
+    const g = r.grant;
+    const day = clock().toISOString().slice(0, 10);
+    const created = await db.transaction(async (tx) => {
+      const t = await createToken(tx, {
+        organisationId: g.organisationId, userId: g.userId, name: `${g.clientName} (CLI, ${day})`.slice(0, 100),
+        scopes: g.scopes, projectIds: null, expiresAt: null, createdFrom: "api",
+      });
+      await recordAudit(tx, {
+        by: { kind: "session", userId: g.userId, organisationId: g.organisationId, isOwner: g.isOwner },
+        action: "token.create", target: { type: "token", id: t.id }, organisationId: g.organisationId, ip: ctx.ip,
+        detail: { via: "cli_login", scopes: g.scopes, tokenId: t.id },
+      });
+      return t;
+    });
+    return { status: "approved" as const, token: created };
+  });
+};
