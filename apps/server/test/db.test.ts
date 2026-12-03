@@ -1,5 +1,6 @@
-import { beforeEach, expect, test } from "vitest";
+import { beforeEach, expect, test, vi } from "vitest";
 import { count } from "drizzle-orm";
+import { closeDb, createDb } from "../src/db/client.ts";
 import * as schema from "../src/db/schema.ts";
 import { seedOrganisation, seedProject, seedUser, withTestDb } from "./db.ts";
 
@@ -14,6 +15,26 @@ test("writes and reads through the handle, and in a transaction", async () => {
   });
   const [row] = await t.db.select({ n: count() }).from(schema.projectMember);
   expect(row!.n).toBe(1);
+});
+
+// A2: Postgres restarting emits `error` on the idle clients of the pool. With no listener that is an uncaught exception.
+test("an error on an idle pooled client is handed to the handler, not thrown", async () => {
+  const seen: unknown[] = [];
+  const db = createDb(t.url, (e) => seen.push(e));
+  try {
+    expect(() => db.$client.emit("error", new Error("terminating connection due to administrator command"))).not.toThrow();
+    expect(seen).toHaveLength(1);
+  } finally { await closeDb(db); }
+});
+
+test("without a handler of its own, the pool's error is written to stderr as one line", async () => {
+  const lines: string[] = [];
+  const spy = vi.spyOn(console, "error").mockImplementation((...a: unknown[]) => { lines.push(a.join(" ")); });
+  const db = createDb(t.url);
+  try {
+    expect(() => db.$client.emit("error", new Error("boom"))).not.toThrow();
+    expect(lines.join("")).toContain("idle database connection");
+  } finally { spy.mockRestore(); await closeDb(db); }
 });
 
 test("reset clears data, including append-only audit events", async () => {

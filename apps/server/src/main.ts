@@ -55,7 +55,7 @@ async function main() {
 
   const stopWorker = new AbortController();
   const worker = runWorker({
-    db, workerId: `${hostname()}-${process.pid}`, pollIntervalMs: 1000, concurrency: 4, groupLimits: { build: 2 }, signal: stopWorker.signal,
+    db, workerId: `${hostname()}-${process.pid}`, pollIntervalMs: 1000, concurrency: 4, groupLimits: { build: 2 }, signal: stopWorker.signal, log: app.log,
   });
 
   let stopping = false;
