@@ -1,0 +1,199 @@
+import { and, eq } from "drizzle-orm";
+import { ApiException, apiError, type ApiError } from "@nomad-deploy/schema/errors";
+import type { ProjectRole } from "@nomad-deploy/schema/entities/project-role";
+import type { TokenScope } from "@nomad-deploy/schema/entities/token";
+import type { AnyRoute, OperationId } from "@nomad-deploy/schema/routes/registry";
+import type { DbOrTx } from "../db/client.ts";
+import { projectMember } from "../db/schema.ts";
+import type { SessionWithUser } from "./sessions.ts";
+import type { TokenPrincipal } from "./tokens.ts";
+
+// The permission boundary. Every request that is not public passes through assertCan or authorize,
+// once, before the endpoint does any work. The rules are plain functions over plain data; the only
+// database read is loadMemberRole, kept apart so decide() can be tested without a database.
+//
+//   1. public routes need nothing.
+//   2. no principal: auth_required.
+//   3. another organisation's data: not_found, never forbidden, so its existence does not leak.
+//   4. session-only routes refuse every token (forbidden).
+//   5. the person: the owner may do everything in their organisation; anyone else needs a project
+//      membership (none: not_found, same as another organisation) whose role is high enough (forbidden).
+//   6. a token: first the person's check above, then its scopes (missing_scope), then its project list
+//      (forbidden). A token therefore never exceeds the person it belongs to.
+
+export type Principal =
+  | { kind: "session"; userId: string; organisationId: string; isOwner: boolean }
+  | { kind: "token"; userId: string; organisationId: string; isOwner: boolean; tokenId: string; scopes: readonly TokenScope[]; projectIds: readonly string[] | null };
+
+export const principalFromSession = (s: SessionWithUser): Principal =>
+  ({ kind: "session", userId: s.userId, organisationId: s.organisationId, isOwner: s.user.isOwner });
+
+export const principalFromToken = (t: TokenPrincipal): Principal =>
+  ({ kind: "token", userId: t.userId, organisationId: t.organisationId, isOwner: t.isOwner, tokenId: t.tokenId, scopes: t.scopes, projectIds: t.projectIds });
+
+/** What a request is about. `projectId` is null for organisation-wide routes (list, create project, me, tokens). */
+export interface Target {
+  organisationId: string;
+  projectId: string | null;
+}
+
+/** The part of a route authorisation looks at. Pass the registry route itself. */
+export type RouteAction = Pick<AnyRoute, "operationId" | "access">;
+
+type NeededRole = ProjectRole | "owner";
+const roleRank: Record<ProjectRole, number> = { viewer: 1, developer: 2, admin: 3 };
+
+// The lowest role that may call each route, from the SOW "Auth and permissions" table. `null` means
+// no project role is involved (the route is not about one project, or is open to any signed-in person).
+// Typed over every operation id, so a route added to the registry without a line here fails typecheck;
+// the tests fail it too.
+export const routeRoles: Record<OperationId, NeededRole | null> = {
+  health: null,
+  authSetup: null,
+  authSignIn: null,
+  authSignOut: null,
+  authMe: null,
+  cliLoginStart: null,
+  cliLoginApprove: null,
+  cliLoginPoll: null,
+  tokensCreate: null, // own tokens only; the endpoint filters by user. The token itself is capped by its user.
+  tokensList: null,
+  tokensRevoke: null,
+  projectsCreate: "owner", // a project has no admin before it exists
+  projectsList: null, // the endpoint filters with filterVisibleProjectIds
+  projectsGet: "viewer",
+  projectsUpdate: "admin", // "all project settings"
+  projectsDelete: "admin",
+  appsCreate: "admin",
+  appsList: "viewer",
+  appsGet: "viewer",
+  appsUpdate: "developer", // app config, non-secret vars
+  appsDelete: "admin",
+  uploadsCreate: "developer",
+  deploymentsCreate: "developer",
+  deploymentsList: "viewer",
+  deploymentsGet: "viewer",
+  deploymentsCancel: "developer",
+  deploymentLogs: "viewer",
+  deploymentLogStream: "viewer",
+  runtimeLogs: "viewer",
+  runtimeLogStream: "viewer",
+  rollback: "developer",
+};
+
+// Elevated scopes also raise the role floor, so a policy line cannot accidentally let a developer
+// through to deleting, domains or secret values.
+const scopeRoleFloor: Partial<Record<TokenScope, NeededRole>> = { delete: "admin", domains: "admin", "secrets:read": "admin" };
+
+export type Denial =
+  | { code: "auth_required" }
+  | { code: "not_found" }
+  | { code: "forbidden"; needs: NeededRole | "person" | "project" }
+  | { code: "missing_scope"; scope: TokenScope };
+export type Decision = { ok: true } | { ok: false; denial: Denial };
+
+const ok: Decision = { ok: true };
+const deny = (denial: Denial): Decision => ({ ok: false, denial });
+
+const higher = (a: NeededRole | null, b: NeededRole | undefined): NeededRole | null =>
+  !b ? a : !a ? b : a === "owner" || b === "owner" ? "owner" : roleRank[a] >= roleRank[b] ? a : b;
+
+/**
+ * The decision, as a pure function. `memberRole` is the person's role on `target.projectId`
+ * (from loadMemberRole), or null if they are not a member. Ignored for the owner.
+ */
+export function decide(principal: Principal | null, route: RouteAction, target: Target, memberRole: ProjectRole | null): Decision {
+  const { access } = route;
+  if (access.kind === "public") return ok;
+  if (!principal) return deny({ code: "auth_required" });
+  if (target.organisationId !== principal.organisationId) return deny({ code: "not_found" });
+  if (access.kind === "session") return principal.kind === "session" ? ok : deny({ code: "forbidden", needs: "person" });
+
+  // The person behind the principal must be allowed first.
+  let needed = routeRoles[route.operationId];
+  if (access.kind === "scope") needed = higher(needed, scopeRoleFloor[access.scope]);
+  if (!principal.isOwner) {
+    if (needed === "owner") return deny({ code: "forbidden", needs: "owner" });
+    if (target.projectId !== null) {
+      if (!memberRole) return deny({ code: "not_found" });
+      if (needed && roleRank[memberRole] < roleRank[needed]) return deny({ code: "forbidden", needs: needed });
+    }
+  }
+  if (principal.kind === "session") return ok;
+
+  // Then the token's own limits.
+  if (access.kind === "scope" && !principal.scopes.includes(access.scope)) return deny({ code: "missing_scope", scope: access.scope });
+  if (principal.projectIds !== null) {
+    // A project-limited token cannot act organisation-wide (it could create a project outside its list).
+    if (target.projectId === null ? access.kind === "scope" : !principal.projectIds.includes(target.projectId)) {
+      return deny({ code: "forbidden", needs: "project" });
+    }
+  }
+  return ok;
+}
+
+export const can = (principal: Principal | null, route: RouteAction, target: Target, memberRole: ProjectRole | null): boolean =>
+  decide(principal, route, target, memberRole).ok;
+
+const hints = {
+  owner: "Only the owner can do this. Ask the owner to do it.",
+  person: "This needs a person signed in to the dashboard. Tokens cannot do it.",
+  project: "This token is limited to other projects. Create a token that includes this project.",
+} as const;
+
+export function denialToError(d: Denial): ApiError {
+  switch (d.code) {
+    case "auth_required": return apiError("auth_required");
+    case "not_found": return apiError("not_found");
+    case "missing_scope": return apiError("missing_scope", { scope: d.scope });
+    case "forbidden":
+      return apiError("forbidden", { needs: d.needs }, {
+        hint: d.needs === "owner" || d.needs === "person" || d.needs === "project" ? hints[d.needs]
+          : `This needs the ${d.needs} role on the project or higher. Ask a project admin or the owner to change your role.`,
+      });
+  }
+}
+
+/** Throws the ApiException the HTTP shell sends as-is. */
+export function assertCan(principal: Principal | null, route: RouteAction, target: Target, memberRole: ProjectRole | null): void {
+  const d = decide(principal, route, target, memberRole);
+  if (!d.ok) throw new ApiException(denialToError(d.denial));
+}
+
+/** The person's role on one project, or null. Scoped to the principal's organisation. */
+export async function loadMemberRole(db: DbOrTx, principal: Principal, projectId: string): Promise<ProjectRole | null> {
+  const [row] = await db.select({ role: projectMember.role }).from(projectMember).where(and(
+    eq(projectMember.organisationId, principal.organisationId),
+    eq(projectMember.userId, principal.userId),
+    eq(projectMember.projectId, projectId),
+  ));
+  return row?.role ?? null;
+}
+
+/** Every project the person is a member of in their organisation. */
+export async function loadMemberProjectIds(db: DbOrTx, principal: Principal): Promise<string[]> {
+  const rows = await db.select({ id: projectMember.projectId }).from(projectMember).where(and(
+    eq(projectMember.organisationId, principal.organisationId),
+    eq(projectMember.userId, principal.userId),
+  ));
+  return rows.map((r) => r.id);
+}
+
+/**
+ * What the HTTP shell calls, once per request: loads the role only when the decision needs it, then asserts.
+ * `target.organisationId` is the organisation of the thing the request names (its row's own organisationId).
+ */
+export async function authorize(db: DbOrTx, principal: Principal | null, route: RouteAction, target: Target): Promise<void> {
+  const needsRole = principal && !principal.isOwner && target.projectId !== null && route.access.kind !== "public" && target.organisationId === principal.organisationId;
+  assertCan(principal, route, target, needsRole ? await loadMemberRole(db, principal, target.projectId!) : null);
+}
+
+/**
+ * For list endpoints. `candidateIds` are project ids from the principal's own organisation.
+ * Owner: all. Anyone else: the ones they are a member of. A token: also only those on its project list.
+ */
+export function filterVisibleProjectIds(principal: Principal, candidateIds: readonly string[], memberProjectIds: readonly string[]): string[] {
+  const member = new Set(memberProjectIds);
+  const listed = principal.kind === "token" && principal.projectIds ? new Set(principal.projectIds) : null;
+  return candidateIds.filter((id) => (principal.isOwner || member.has(id)) && (!listed || listed.has(id)));
+}
