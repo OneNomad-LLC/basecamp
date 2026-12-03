@@ -45,12 +45,12 @@ const tmp = mkdtempSync(join(tmpdir(), "nd-e2e-"));
 
 const docker = (args: string[], input?: string) => spawnSync("docker", args, { encoding: "utf8", input });
 
-function install(extra: string[], net = adminNet) {
+function install(extra: string[], net = adminNet, build = true) {
   const r = docker([
     "run", "--rm", "-v", "/var/run/docker.sock:/var/run/docker.sock", "-v", `${root}:/src:ro`, "-v", `${hostDir}:${hostDir}`,
     "-e", `ND_INSTALL_NAME=${id}`, "-e", `ND_INSTALL_DIR=${hostDir}/opt`, "-e", `ND_INSTALL_HTTP_PORT=${httpPort}`,
     "-e", `ND_INSTALL_HTTPS_PORT=${Number(httpPort) + 1}`, "-e", `ND_INSTALL_ADMIN_NET=${net}`,
-    testImage, "sh", "/src/install/install.sh", "--json", "--build-from", "/src", "--data-dir", `${hostDir}/data`, ...extra,
+    testImage, "sh", "/src/install/install.sh", "--json", ...(build ? ["--build-from", "/src"] : []), "--data-dir", `${hostDir}/data`, ...extra,
   ]);
   return { code: r.status, err: r.stderr, json: JSON.parse(r.stdout.trim().split("\n").at(-1) ?? "{}") as Record<string, unknown> };
 }
@@ -174,6 +174,7 @@ slowDescribe("install.sh, a real install", () => {
   let clientIp = "";
   let appId = "";
   let firstDeployment = "";
+  let upgradeImage = "";
   const appHost = `web-demo.${publicHost.replaceAll(".", "-")}.sslip.io`;
 
   beforeAll(() => {
@@ -191,6 +192,7 @@ slowDescribe("install.sh, a real install", () => {
       if (containers.length) docker(["rm", "-f", ...containers]);
     }
     docker(["rm", "-f", client, server, postgres, caddy]);
+    if (upgradeImage) docker(["rmi", "--no-prune", upgradeImage]);
     if (appId) {
       const images = docker(["images", "-q", ...owned]).stdout.split(/\s+/).filter(Boolean);
       // --no-prune: a plain rmi also deletes untagged parent layers, which a build elsewhere on this daemon may be using (task 1.46).
@@ -341,6 +343,37 @@ console.log(r.status);`)).toBe("200");
     // And the owner can still sign in through the public address.
     expect(post("/v1/auth/sign-in", { email: "owner@example.test", password: "correct horse battery staple" }).status).toBe(200);
   }, 300_000);
+
+  it("saves the database before replacing the server with a different image, and keeps the newest five dumps (D12)", () => {
+    // The cheapest honest trigger: another image id for the saved image name, as a rebuild from a newer checkout or a pull gives.
+    const upgraded = `${id}-upgrade:1`;
+    upgradeImage = upgraded;
+    expect(docker(["build", "-q", "-t", upgraded, "-"], "FROM nomad-server:local\nLABEL nd.test=upgrade\n").status).toBe(0);
+    const onVm = (script: string) => docker(["run", "--rm", "-v", "/tmp:/t", "alpine", "sh", "-c", script]).stdout;
+    onVm(`mkdir -p /t/${id}/data/backups; for d in 1 2 3 4 5 6; do echo old > /t/${id}/data/backups/nomad-2020010$d-000000.dump; done; sed -i "s#^ND_IMAGE=.*#ND_IMAGE=${upgraded}#" /t/${id}/opt/.env`);
+
+    const r = install([], adminNet, false); // no --build-from: it reuses the image named in the env file
+    expect(r.code, r.err.slice(-1500)).toBe(0);
+    expect(r.json).toMatchObject({ ok: true, changed: ["server"] });
+    expect(r.err).toContain("Updating the server: nomad-server:local");
+    expect(r.err).toContain(`-> ${upgraded}`);
+
+    // Mode 700 folder, five dumps: the two oldest of the seven are gone, and the newest is the real one, mode 600.
+    const listing = onVm(`stat -c '%a' /t/${id}/data/backups; stat -c '%a %n' /t/${id}/data/backups/* | sed 's#/t/${id}/data/backups/##'`).trim().split("\n");
+    expect(listing[0]).toBe("700");
+    const files = listing.slice(1);
+    expect(files).toHaveLength(5);
+    expect(files.at(-1)).toMatch(/^600 nomad-/); // the one the installer wrote (the old ones were made by this test)
+    expect(files.some((f) => f.includes("nomad-20200101") || f.includes("nomad-20200102"))).toBe(false);
+    const newest = files.at(-1)!.split(" ")[1]!;
+    expect(newest).not.toContain("nomad-2020");
+    const toc = docker(["run", "--rm", "-v", "/tmp:/t", "postgres:17.6-alpine", "pg_restore", "--list", `/t/${id}/data/backups/${newest}`]).stdout;
+    expect(toc).toContain("TABLE public deployment");
+    expect(docker(["inspect", "-f", "{{.Config.Image}}", server]).stdout.trim()).toBe(upgraded);
+    // And a run with nothing to change dumps nothing.
+    expect(install([], adminNet, false).json).toMatchObject({ ok: true, changed: [] });
+    expect(onVm(`ls /t/${id}/data/backups | wc -l`).trim()).toBe("5");
+  }, 600_000);
 
   it("reports the server container unhealthy when its database is down, and healthy again when it is back (D8)", async () => {
     const healthOf = () => docker(["inspect", "-f", "{{.State.Health.Status}}", server]).stdout.trim();

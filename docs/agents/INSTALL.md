@@ -925,6 +925,8 @@ Run the command, read the exit code, find the row. Where a row says "stop", chan
 | 25 | `admin` | `nd-admin` could not be installed or gave no setup link | run `sudo nd-admin status` by hand and read why |
 | 26 | `install_running` | another run of the installer is already going (only one real run at a time) | do not start another. Poll `$RUN_DIR/exit` as in section 2 and wait for the first. If you are sure nothing runs (`pgrep -f install.sh` finds nothing), remove the lock folder the message names, and run again |
 | 27 | `docker_snap` | Docker on this server comes from snap (`snap list docker` lists it). Its confinement cannot read `/opt` or bind `/var/lib`, so an install would fail in confusing ways | stop and ask the person. If no containers on the server matter, they can remove it (`sudo snap remove docker`); then run the installer again, which installs Docker from Docker's repository. UNVERIFIED on a real server: the snap check was run against a stand-in `docker` program under `/snap/bin`, not against a snap install |
+| 28 | `postgres_major` | this update would change Postgres to another major version, which cannot open the data the old one wrote | stop: nothing was changed. Tell the person. Do not remove the volume or edit the compose file |
+| 29 | `backup` | the database could not be saved before the server was replaced | nothing was changed and the old server still runs. Check free space (`df -h /var/lib/nomad`) and `sudo docker logs nomad-postgres`, then run again |
 
 ### CLI exit codes
 
@@ -964,6 +966,10 @@ Run the command, read the exit code, find the row. Where a row says "stop", chan
 | Setup page shows "Not secure" | The page is plain http today | expected until phase 2. Tell the person (section 5) |
 | An app address does not resolve | Your machine cannot resolve `sslip.io` | use `--resolve` (section 7) or another machine |
 | `nd deploy` exit 6, folder too big or empty | Over 50,000 files, 256 MB per file or 2 GB | deploy a smaller folder. `nd` leaves out `.git`, `node_modules` and `.env` files already |
+
+#### Updating
+
+To move to a newer version, put the newer source in the checkout (section 1.4) and run the installer again with the same flags (section 2). It keeps the database password and the key. When the new server image differs from the running one, the installer first saves the database to `<data dir>/backups/nomad-<date>-<time>.dump` (`/var/lib/nomad/backups` on a normal server; a folder only root can read, files mode 600; the newest 5 are kept), says `Updating the server: <old image> -> <new image>`, and only then replaces the server, whose start runs database migrations forward with no way back. A run with nothing to change dumps nothing. If the dump fails it stops with exit 29 and the old server is still running. If the new version would change Postgres to another major version, which cannot read the old data, it stops before changing anything, with exit 28: do not work around that, tell the person. A dump holds every value in the database: never print it, and move it off the server only to where the person says. This guide does not script a restore.
 
 #### I need an elevated scope
 

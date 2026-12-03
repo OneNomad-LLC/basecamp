@@ -113,7 +113,7 @@ describe("install.sh --dry-run", () => {
     expect(run("ubuntu:24.04", ["--nope"]).code).toBe(2);
     const help = run("ubuntu:24.04", ["--help"]);
     expect(help.code).toBe(0);
-    for (const code of [0, 1, 2, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27]) expect(help.out).toMatch(new RegExp(`^\\s+${code}  `, "m"));
+    for (const code of [0, 1, 2, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29]) expect(help.out).toMatch(new RegExp(`^\\s+${code}  `, "m"));
     for (const flag of ["--dry-run", "--json", "--public-url", "--image", "--build-from", "--data-dir"]) expect(help.out).toContain(flag);
   });
 
@@ -273,6 +273,28 @@ describe("install/compose.yml", () => {
     for (const name of ["postgres", "server", "caddy"]) {
       expect(services[name]!.logging, name).toEqual({ driver: "json-file", options: { "max-size": "10m", "max-file": "3" } });
     }
+  });
+});
+
+describe("install.sh, updates (D12)", () => {
+  // A stand-in docker whose Postgres container runs the given image.
+  const withPostgres = (image: string) =>
+    `mkdir /fake && printf '#!/bin/sh\\ncase "$1" in version) echo 29.0.0;; inspect) case "$*" in *Config.Image*) echo ${image};; *) exit 1;; esac;; volume|network|image) exit 1;; *) exit 0;; esac\\n' > /fake/docker && chmod +x /fake/docker && PATH=/fake:$PATH`;
+
+  it("refuses a change of Postgres's major version, with what to do, and changes nothing", () => {
+    const r = run("ubuntu:24.04", [], { shell: `${withPostgres("postgres:16.3-alpine")} sh /install/install.sh --dry-run ${common.join(" ")}` });
+    expect(r.code).toBe(28);
+    expect(r.json).toMatchObject({ ok: false, error: { code: "postgres_major" } });
+    const { message, hint } = r.json.error as { message: string; hint: string };
+    expect(message).toContain("from version 16 to 17");
+    expect(hint).toContain("pg_dump");
+    expect(hint).toContain("Nothing was changed");
+  });
+
+  it("lets a minor change through", () => {
+    const r = run("ubuntu:24.04", [], { shell: `${withPostgres("postgres:17.2-alpine")} sh /install/install.sh --dry-run ${common.join(" ")}` });
+    expect(r.code).toBe(0);
+    expect(r.err).toContain("Postgres stays on version 17");
   });
 });
 

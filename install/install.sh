@@ -22,6 +22,7 @@ MIN_DISK_MB=10240      # free space where Docker keeps its images
 MIN_DATA_DISK_MB=1024  # free space where the data directory goes
 MIN_DOCKER_MAJOR=24
 READY_WAIT_SECONDS=180
+KEEP_DUMPS=5           # database dumps kept in <data dir>/backups, newest first
 
 # Deployment-time names and paths. The ND_INSTALL_* variables exist so the script can be tested; an
 # operator does not need them.
@@ -53,6 +54,8 @@ EX_BUILDER=24
 EX_ADMIN=25
 EX_BUSY=26
 EX_DOCKER_SNAP=27
+EX_PG_MAJOR=28
+EX_BACKUP=29
 
 # ----------------------------------------------------------------------------------------------------------
 # Output
@@ -126,6 +129,8 @@ Exit codes:
   25  could not install nd-admin or get the setup link
   26  another run of this installer is already going (wait for it; only one runs at a time)
   27  Docker on this server comes from snap, which cannot work (remove it; the installer then installs Docker itself)
+  28  this update would change Postgres to another major version, which cannot read the existing data (nothing was changed)
+  29  the database could not be saved before the server was replaced (nothing was changed)
 
 What it does, in order: checks the machine; installs Docker from Docker's official apt repository if it is
 missing; creates the private networks and volumes; writes /opt/nomad/.env (readable by root only) and
@@ -598,6 +603,49 @@ EOF
   else cp "$SRC_COMPOSE" "$INSTALL_DIR/compose.yml"; ok "compose.yml written"; fi
 }
 
+# Postgres cannot open data written by another major version. Running this installer from a newer checkout whose
+# compose file names another major would recreate the container on the old volume and the database would not start,
+# so refuse before anything is changed.
+pg_major_of() { sed -n 's/^[[:space:]]*image:[[:space:]]*postgres:\([0-9][0-9]*\).*/\1/p' "$1" | head -n 1; }
+check_postgres_major() {
+  [ -n "${SRC_COMPOSE:-}" ] || return 0
+  have docker || return 0
+  running_image="$(docker inspect -f '{{.Config.Image}}' "$POSTGRES" </dev/null 2>/dev/null || true)"
+  [ -n "$running_image" ] || return 0
+  cur="${running_image#*:}"; cur="${cur%%[!0-9]*}"
+  new="$(pg_major_of "$SRC_COMPOSE")"
+  if [ -n "$cur" ] && [ -n "$new" ] && [ "$cur" != "$new" ]; then
+    check_fail postgres_major $EX_PG_MAJOR "This update would change Postgres from version $cur to $new, and Postgres $new cannot open the data Postgres $cur wrote in the volume ${NAME}_pgdata." \
+      "Nothing was changed. Do not run this version on this server. Either stay on the version installed now, or move the data deliberately: make a backup (docs/agents/INSTALL.md, section 11), dump the database with pg_dump from the running Postgres $cur, and load it into a new volume under Postgres $new. This installer does not do that for you."
+  else ok "Postgres stays on version ${cur:-?}"; fi
+}
+
+# Before the server container is replaced with one running a different image, which runs its database migrations forward
+# on start (no way back), save the database: <data dir>/backups/nomad-<date>-<time>.dump, mode 600, newest KEEP_DUMPS kept.
+backup_before_upgrade() {
+  have_img="$(docker inspect -f '{{.Image}}' "$SERVER" </dev/null 2>/dev/null || true)"
+  [ -n "$have_img" ] || return 0   # no server yet: a first install, nothing to save
+  new_img="$(docker image inspect -f '{{.Id}}' "$IMAGE" </dev/null 2>/dev/null || true)"
+  [ "$have_img" != "$new_img" ] || return 0
+  step "Updating the server: $(docker inspect -f '{{.Config.Image}}' "$SERVER" </dev/null 2>/dev/null) (${have_img#sha256:}) -> $IMAGE (${new_img#sha256:}) on this server. Saving the database first"
+  wait_healthy "$POSTGRES" || fail_now backup $EX_BACKUP "Postgres is not healthy, so the database cannot be saved before the update." "Nothing was changed. Read the log above (docker logs ${POSTGRES}), then run this again."
+  mkdir -p "$DATA_DIR/backups" && chmod 700 "$DATA_DIR/backups"
+  dump="$DATA_DIR/backups/nomad-$(date +%Y%m%d-%H%M%S).dump"
+  if ! ( umask 077; docker exec "$POSTGRES" pg_dump -U nomad -d nomad -Fc </dev/null > "$dump" ) || [ ! -s "$dump" ]; then
+    rm -f "$dump"
+    fail_now backup $EX_BACKUP "The database could not be saved before the update." "Nothing was changed: the old server is still running. Check free disk space in $DATA_DIR and 'docker logs ${POSTGRES}', then run this again."
+  fi
+  chmod 600 "$dump"
+  # The names sort by date, so the glob lists the oldest first: remove from the front until KEEP_DUMPS are left.
+  total=0
+  for f in "$DATA_DIR"/backups/nomad-*.dump; do [ -e "$f" ] && total=$((total + 1)); done
+  for f in "$DATA_DIR"/backups/nomad-*.dump; do
+    [ "$total" -gt "$KEEP_DUMPS" ] || break
+    rm -f "$f"; total=$((total - 1))
+  done
+  ok "database saved to $dump (the newest $KEEP_DUMPS dumps are kept)"
+}
+
 get_image() {
   case "$IMAGE_MODE" in
     build)
@@ -749,11 +797,13 @@ main() {
   check_existing_data
   resolve_sources
   resolve_public_url
+  check_postgres_major
 
   if [ "$DRY_RUN" = 1 ]; then
     installed=""; [ -f "$ENV_FILE" ] && installed=1
     if [ -n "$installed" ]; then
       plan "keep the existing database password and encryption key, the name ${NAME}, ports ${HTTP_PORT} and ${HTTPS_PORT} and the private admin network ${ADMIN_NET}.0/29; only change what differs, with docker compose up -d"
+      plan "when the server container runs a different image from the one to be used (an update): save the database first to $DATA_DIR/backups (mode 600, the newest ${KEEP_DUMPS} kept), then replace it; a change of Postgres's major version is refused"
     else
       plan "create the directories $DATA_DIR/data and $DATA_DIR/secrets (mode 700) and $INSTALL_DIR"
       plan "write $ENV_FILE (mode 600, with a new random database password that is never printed) and $INSTALL_DIR/compose.yml"
@@ -790,6 +840,7 @@ main() {
   compose up -d postgres ||
     fail_now start $EX_START "Could not start Postgres." "Read the output above. If it names the network ${ADMIN_NET}.0/29, set ND_INSTALL_ADMIN_NET to a free private range and run again."
   step "Starting the server (it runs its database migrations)"
+  backup_before_upgrade
   compose up -d server || fail_now start $EX_START "Could not start the server container." "Read the output above, then run this again."
   step "Starting Caddy"
   compose up -d caddy || fail_now start $EX_START "Could not start Caddy." "Read the output above (a port conflict names the port), then run this again."
