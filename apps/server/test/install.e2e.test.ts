@@ -50,6 +50,8 @@ function install(extra: string[], net = adminNet, build = true) {
     "run", "--rm", "-v", "/var/run/docker.sock:/var/run/docker.sock", "-v", `${root}:/src:ro`, "-v", `${hostDir}:${hostDir}`,
     "-e", `ND_INSTALL_NAME=${id}`, "-e", `ND_INSTALL_DIR=${hostDir}/opt`, "-e", `ND_INSTALL_HTTP_PORT=${httpPort}`,
     "-e", `ND_INSTALL_HTTPS_PORT=${Number(httpPort) + 1}`, "-e", `ND_INSTALL_ADMIN_NET=${net}`,
+    // The installed server would clear unused image layers on the whole daemon at each start, breaking builds of other tests (B19).
+    "-e", "ND_PRUNE_IMAGE_LAYERS=false",
     testImage, "sh", "/src/install/install.sh", "--json", ...(build ? ["--build-from", "/src"] : []), "--data-dir", `${hostDir}/data`, ...extra,
   ]);
   return { code: r.status, err: r.stderr, json: JSON.parse(r.stdout.trim().split("\n").at(-1) ?? "{}") as Record<string, unknown> };
@@ -229,6 +231,9 @@ slowDescribe("install.sh, a real install", () => {
     expect(docker(["port", postgres]).stdout.trim()).toBe("");
     const status = docker(["exec", server, "node", "src/admin/cli.ts", "status", "--json"]);
     expect(JSON.parse(status.stdout)).toMatchObject({ ok: true, setupComplete: false });
+    // B19: the installer carried ND_PRUNE_IMAGE_LAYERS through the env file and compose, so the server cleared no layers at start.
+    const serverLog = docker(["logs", server]);
+    expect(serverLog.stdout + serverLog.stderr).toContain("Not clearing unused image layers");
 
     // The server is on the apps network (its health check of a new app container needs that), Caddy is on it too,
     // and the app network is the one the installer made, not one the deploy job made.
