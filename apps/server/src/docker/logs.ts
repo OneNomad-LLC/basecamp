@@ -1,6 +1,7 @@
 import { PassThrough } from "node:stream";
 import { docker } from "./client.ts";
 import { mapDockerError } from "./errors.ts";
+import { lineSplitter } from "./lines.ts";
 
 export interface LogEntry {
   stream: "stdout" | "stderr";
@@ -19,27 +20,14 @@ export interface StreamLogsOptions {
   signal?: AbortSignal;
 }
 
-function lineSplitter(stream: LogEntry["stream"], onEntry: (e: LogEntry) => void) {
-  let rest = "";
-  const emit = (text: string) => {
+function entrySplitter(stream: LogEntry["stream"], onEntry: (e: LogEntry) => void) {
+  return lineSplitter((text) => {
     // Docker prefixes every line with an RFC 3339 timestamp when timestamps are requested.
     const sp = text.indexOf(" ");
     const time = sp > 0 ? new Date(text.slice(0, sp)) : new Date(NaN);
     if (Number.isNaN(time.getTime())) onEntry({ stream, time: new Date(), line: text });
     else onEntry({ stream, time, line: text.slice(sp + 1) });
-  };
-  return {
-    write(chunk: Buffer) {
-      rest += chunk.toString("utf8");
-      const parts = rest.split("\n");
-      rest = parts.pop() ?? "";
-      for (const p of parts) emit(p.replace(/\r$/, ""));
-    },
-    flush() {
-      if (rest) emit(rest);
-      rest = "";
-    },
-  };
+  });
 }
 
 /**
@@ -60,8 +48,8 @@ export async function streamLogs(idOrName: string, onEntry: (e: LogEntry) => voi
       // dockerode types logs() as either a Buffer or a stream depending on `follow`; both are handled below.
     } as { follow: true })) as unknown as NodeJS.ReadableStream | Buffer;
 
-    const out = lineSplitter("stdout", onEntry);
-    const err = lineSplitter("stderr", onEntry);
+    const out = entrySplitter("stdout", onEntry);
+    const err = entrySplitter("stderr", onEntry);
     const stdout = new PassThrough();
     const stderr = new PassThrough();
     stdout.on("data", (c: Buffer) => out.write(c));

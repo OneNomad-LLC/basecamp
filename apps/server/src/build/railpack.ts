@@ -2,7 +2,7 @@ import { createReadStream, createWriteStream } from "node:fs";
 import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
-import { PassThrough, Readable } from "node:stream";
+import { PassThrough, Readable, Writable } from "node:stream";
 import { randomBytes } from "node:crypto";
 import * as tar from "tar";
 import { docker } from "../docker/client.ts";
@@ -10,6 +10,7 @@ import { type DockerError, mapDockerError } from "../docker/errors.ts";
 import { buildImage, inspectImage } from "../docker/images.ts";
 import { type Owner, ownerLabels } from "../docker/labels.ts";
 import { removeContainer } from "../docker/containers.ts";
+import { lineSplitter } from "../docker/lines.ts";
 import { buildCacheVolume } from "../docker/volumes.ts";
 import { dockerignore } from "./dockerignore.ts";
 
@@ -77,7 +78,12 @@ export interface BuildLimits {
   memoryBytes: number;
 }
 
+/** The image the builder produces is written to the server's disk before it is loaded. Larger than this, the build is stopped. */
+export const MAX_IMAGE_TAR_BYTES = 8 * 1024 ** 3;
+
 export interface RailpackBuildOptions {
+  /** Tests only: replaces MAX_IMAGE_TAR_BYTES. */
+  maxImageBytes?: number;
   contextDir: string;
   tag: string;
   owner: Owner;
@@ -133,22 +139,6 @@ async function packContext(dir: string): Promise<Readable> {
     await readdir(dir),
   );
   return Readable.fromWeb(stream as import("node:stream/web").ReadableStream<Uint8Array>);
-}
-
-function lines(onLine: (line: string) => void) {
-  let rest = "";
-  return {
-    write(chunk: Buffer) {
-      rest += chunk.toString("utf8");
-      const parts = rest.split("\n");
-      rest = parts.pop() ?? "";
-      for (const p of parts) onLine(p.replace(/\r$/, ""));
-    },
-    flush() {
-      if (rest) onLine(rest.replace(/\r$/, ""));
-      rest = "";
-    },
-  };
 }
 
 /**
@@ -220,9 +210,25 @@ export async function runRailpack(options: RailpackBuildOptions): Promise<string
     await container.putArchive(await packContext(contextDir), { path: "/" });
 
     const attached = await container.attach({ stream: true, stdout: true, stderr: true });
-    const out = createWriteStream(imageTar);
+    const file = createWriteStream(imageTar);
+    const cap = options.maxImageBytes ?? MAX_IMAGE_TAR_BYTES;
+    let written = 0;
+    let tooBig = false;
+    // The builder's stdout is the image: bytes past the cap are dropped and the builder is stopped.
+    const out = new Writable({
+      write(chunk: Buffer, _encoding, done) {
+        written += chunk.length;
+        if (written <= cap) return void file.write(chunk, done);
+        if (!tooBig) {
+          tooBig = true;
+          void container.kill().catch(() => undefined);
+        }
+        done();
+      },
+      final(done) { file.end(done); },
+    });
     const err = new PassThrough();
-    const splitter = lines(onLine);
+    const splitter = lineSplitter(onLine);
     err.on("data", (c: Buffer) => splitter.write(c));
     d.modem.demuxStream(attached, out, err);
     const streamsDone = new Promise<void>((resolve) => attached.once("end", () => resolve()));
@@ -242,6 +248,7 @@ export async function runRailpack(options: RailpackBuildOptions): Promise<string
     out.end();
     await new Promise<void>((r) => out.once("close", () => r()));
 
+    if (tooBig) throw new RailpackFailure("image size", `The built image is larger than ${Math.round(cap / 1024 ** 3)} GB, which is more than the server will unpack.`, tail);
     if (signal?.aborted) throw new RailpackFailure(step, "The build was cancelled.", tail);
     if (exit.StatusCode !== 0) {
       const info = await container.inspect();

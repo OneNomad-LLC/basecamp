@@ -8,7 +8,7 @@ import { docker } from "../docker/client.ts";
 import { inspectContainer, removeContainer, runContainer } from "../docker/containers.ts";
 import { removeImage } from "../docker/images.ts";
 import { ensureNetwork, removeNetwork } from "../docker/networks.ts";
-import { ensureBuilderImage } from "./railpack.ts";
+import { ensureBuilderImage, RailpackFailure, runRailpack } from "./railpack.ts";
 import { type BuildPlan, BuildStepError, executePlan, planBuild } from "./plan.ts";
 import { slowIt } from "../../test/slow.ts";
 
@@ -210,6 +210,17 @@ describe("executePlan (real Docker)", () => {
     } finally {
       for (const o of [one, two]) await docker().getVolume(`nomad-buildcache-${o.appId}`).remove().catch(() => undefined);
     }
+  }, 240_000);
+
+  slowIt("B11: stops a build whose image is larger than the cap, with nothing left on disk or in Docker", async () => {
+    const owner = { appId: `app_${run}`, deploymentId: `dep_${rand()}` };
+    const tag = `nd-test/capped-${run}:1`;
+    const err = await runRailpack({ contextDir: fx("static-site"), tag, owner, limits, commands: {}, maxImageBytes: 100_000 }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(RailpackFailure);
+    expect((err as RailpackFailure).step).toBe("image size");
+    expect((err as RailpackFailure).message).toMatch(/larger than/);
+    const left = await docker().listContainers({ all: true, filters: { label: [`dev.nomad-deploy.app=app_${run}`] } });
+    expect(left.filter((c) => c.Labels["dev.nomad-deploy.role"] === "builder")).toEqual([]);
   }, 240_000);
 
   it("stops a running automatic build when the signal aborts, and leaves no builder container", async () => {

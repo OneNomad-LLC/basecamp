@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { ApiException, apiError } from "@nomad-deploy/schema/errors";
 import { idPrefixes, isId } from "@nomad-deploy/schema/ids";
 import type { LogLine } from "@nomad-deploy/schema/routes/logs";
+import { MAX_LINE_CHARS } from "../docker/lines.ts";
 import { type LogEntry as DockerLogEntry, streamLogs } from "../docker/logs.ts";
 
 export type LogStep = "build" | "start container" | "health check" | "switch traffic" | "runtime";
@@ -39,8 +40,7 @@ export interface AppendOptions {
 export const DEFAULT_MAX_BYTES = 10 * 1024 * 1024;
 /** System lines still accepted after the cap, so a failure reason is never lost. */
 export const FINAL_SYSTEM_LINES = 20;
-/** One line is cut to this many characters. */
-export const MAX_LINE_CHARS = 16 * 1024;
+export { MAX_LINE_CHARS };
 /** Secrets shorter than this are not masked: masking "a" would shred every line. */
 export const MIN_SECRET_LENGTH = 4;
 export const MASK = "***";
@@ -192,8 +192,32 @@ export async function readLogs(target: LogTarget, options: ReadOptions = {}): Pr
   return select(parse(text), options);
 }
 
-/** The last `n` lines, for failure diagnosis. */
-export const lastLines = (target: LogTarget, n: number, step?: LogStep): Promise<LogRecord[]> => readLogs(target, { tail: n, ...(step ? { step } : {}) });
+const TAIL_WINDOW_BYTES = 256 * 1024;
+
+/**
+ * The last `n` lines, for failure diagnosis. Reads the end of the file, and more of it only when that did not hold
+ * `n` lines of the wanted step: a log may be 10 MB and this runs on every failure.
+ */
+export async function lastLines(target: LogTarget, n: number, step?: LogStep): Promise<LogRecord[]> {
+  const { file } = paths(target);
+  await states.get(file)?.chain;
+  const handle = await open(file, "r").catch((e: NodeJS.ErrnoException) => (e.code === "ENOENT" ? null : Promise.reject(e)));
+  if (!handle) return [];
+  try {
+    const { size } = await handle.stat();
+    for (let window = TAIL_WINDOW_BYTES; ; window *= 4) {
+      const start = Math.max(0, size - window);
+      const buffer = Buffer.alloc(size - start);
+      await handle.read(buffer, 0, buffer.length, start);
+      let text = buffer.toString("utf8");
+      if (start > 0) text = text.slice(text.indexOf("\n") + 1); // the first line is cut off
+      const found = select(parse(text), { tail: n, ...(step ? { step } : {}) });
+      if (found.length >= n || start === 0) return found;
+    }
+  } finally {
+    await handle.close();
+  }
+}
 
 /** Mark the deployment's log finished: followers end after delivering what is there. */
 export async function closeLog(target: LogTarget): Promise<void> {
