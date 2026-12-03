@@ -6,7 +6,8 @@ import { closeDb, createDb, migrateDb } from "./db/client.ts";
 import { loadOrCreateKey } from "./crypto.ts";
 import { pruneDanglingLayers } from "./docker/images.ts";
 import { runWorker } from "./jobs/queue.ts";
-import { logError, reasonOf, serverLoggerOptions } from "./logger.ts";
+import { logError, reasonOf, serverLoggerOptions, type Logger } from "./logger.ts";
+import { createProxyReadiness } from "./proxy/readiness.ts";
 import { ensureBaseConfig, listRoutes } from "./proxy/caddy.ts";
 import { cookieSettings } from "./http/cookie.ts";
 import type { Deps } from "./http/deps.ts";
@@ -21,11 +22,9 @@ async function main() {
   const key = loadOrCreateKey(s.keyFile);
   // An unreachable Caddy is not fatal: the API still works, health says "degraded", and the check below
   // sets Caddy up as soon as it answers.
-  const proxy = { adminUrl: s.caddyAdminUrl, ready: false };
-  const setUpProxy = async () => {
-    try { await ensureBaseConfig({ adminUrl: proxy.adminUrl }); proxy.ready = true; } catch { proxy.ready = false; }
-  };
-  await setUpProxy();
+  const logRef: { current?: Logger } = {}; // the server's logger, once it exists
+  const proxy = createProxyReadiness({ ensure: () => ensureBaseConfig({ adminUrl: s.caddyAdminUrl }), log: () => logRef.current });
+  await proxy.setUp();
 
   const deps: Deps = {
     db, key, clock: () => new Date(),
@@ -37,9 +36,9 @@ async function main() {
     },
     healthChecks: {
       proxy: async () => {
-        if (!proxy.ready) await setUpProxy();
-        if (!proxy.ready) return "fail";
-        try { await listRoutes({ adminUrl: proxy.adminUrl }); return "ok"; } catch { return "fail"; }
+        if (!proxy.isReady()) await proxy.setUp();
+        if (!proxy.isReady()) return "fail";
+        try { await listRoutes({ adminUrl: s.caddyAdminUrl }); return "ok"; } catch { return "fail"; }
       },
     },
   };
@@ -47,7 +46,8 @@ async function main() {
   // The jobs log through the same logger as requests. Each *.job.ts default export receives the deps and registers its handler.
   deps.log = app.log;
   await loadJobFiles(fileURLToPath(new URL(".", import.meta.url)), deps);
-  if (!proxy.ready) app.log.warn(`Caddy is not reachable at ${s.caddyAdminUrl}. The server is starting anyway; health will say degraded until it answers.`);
+  logRef.current = app.log;
+  if (!proxy.isReady()) app.log.warn({ reason: proxy.lastReason() }, `Caddy is not reachable at ${s.caddyAdminUrl}. The server is starting anyway; health will say degraded until it answers.`);
 
   // Before the worker claims any job, so no build of ours is running: removing an image keeps its untagged layers
   // (see removeImage), and this is where they are reclaimed. Only here, never from a job: a layer an old build left
