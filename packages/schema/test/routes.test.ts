@@ -122,8 +122,9 @@ describe("one naming scheme", () => {
     expect(routes.appsDelete.response.safeParse({ id: newId("prj"), deleted: true }).success).toBe(false);
     const me = routes.authMe.response;
     const user = { id: newId("usr"), organisationId: newId("org"), email: "a@b.co", isOwner: true, twoFactorEnabled: false, createdAt: "2026-12-03T10:00:00.000Z" };
-    expect(me.safeParse({ user, token: { id: "tok_nope", scopes: ["deploy"] } }).success).toBe(false);
-    expect(me.safeParse({ user, token: { id: newId("tok"), scopes: ["deploy"] } }).success).toBe(true);
+    const organisation = { id: newId("org"), name: "Acme" };
+    expect(me.safeParse({ user, organisation, token: { id: "tok_nope", scopes: ["deploy"] } }).success).toBe(false);
+    expect(me.safeParse({ user, organisation, token: { id: newId("tok"), scopes: ["deploy"] } }).success).toBe(true);
   });
 
   it("takes a boolean query as a boolean from callers and as a string from a query string", () => {

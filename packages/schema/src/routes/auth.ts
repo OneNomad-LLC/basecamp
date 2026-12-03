@@ -62,6 +62,7 @@ export const me = defineRoute({
   access: access.authenticated,
   response: z.object({
     user: userSchema,
+    organisation: z.object({ id: idSchema(idPrefixes.organisation), name: z.string().min(1).max(100) }).meta({ id: "MeOrganisation" }),
     // null for a browser session, which carries the user's full permissions.
     token: z.object({ id: idSchema(idPrefixes.token), scopes: z.array(openEnum(tokenScopes)) }).nullable(),
   }).meta({ id: "Me" }),

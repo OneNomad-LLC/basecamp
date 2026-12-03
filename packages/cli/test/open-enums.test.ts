@@ -131,7 +131,7 @@ describe("other response enums", () => {
     const s = await server((req, res) => {
       const path = new URL(req.url ?? "/", "http://x").pathname;
       if (path === "/v1/health") return sendJson(res, 200, { status: "recovering", version: "9", checks: { database: "slow" } });
-      if (path === "/v1/auth/me") return sendJson(res, 200, { user: { id: newId(idPrefixes.user), organisationId: org, email: "a@b.co", isOwner: true, twoFactorEnabled: false, createdAt: stamp }, token: { id: newId(idPrefixes.token), scopes: ["deploy", "teleport"] } });
+      if (path === "/v1/auth/me") return sendJson(res, 200, { user: { id: newId(idPrefixes.user), organisationId: org, email: "a@b.co", isOwner: true, twoFactorEnabled: false, createdAt: stamp }, organisation: { id: org, name: "Acme" }, token: { id: newId(idPrefixes.token), scopes: ["deploy", "teleport"] } });
       if (path.endsWith("/logs")) return sendJson(res, 200, { lines: [{ timestamp: stamp, stream: "audit", line: "x", step: null }] });
       sendJson(res, 404, { code: "not_found", message: "no", hint: "no", status: 404 });
     });

@@ -60,7 +60,7 @@ async function fakeServer(script: Step[] = [], options: { expiresInSeconds?: num
     if (req.url === "/v1/auth/me") {
       meAuth.push(req.headers.authorization);
       if (!valid.some((t) => req.headers.authorization === `Bearer ${t}`)) return sendJson(res, 401, apiError("token_invalid"));
-      return sendJson(res, 200, { user, token: { id: tokenRow.id, scopes: tokenRow.scopes } });
+      return sendJson(res, 200, { user, organisation: { id: user.organisationId, name: "Acme" }, token: { id: tokenRow.id, scopes: tokenRow.scopes } });
     }
     sendJson(res, 404, apiError("not_found"));
   });

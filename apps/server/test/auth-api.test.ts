@@ -185,7 +185,7 @@ describe("sign in", () => {
     expect(rows[1]).toMatchObject({ actorUserId: null, ip, targetType: "email", targetId: "nobody@example.test", detail: { email: "nobody@example.test" } });
     expect(JSON.stringify(rows)).not.toMatch(/wrong/);
     const { items } = await listAudit(t.db, { organisationId: u.organisationId, limit: 10 });
-    expect(items.filter((i) => i.action === "auth.sign_in_failed").map((i) => i.actor)).toEqual([{ type: "user", userId: null }, { type: "user", userId: null }]);
+    expect(items.filter((i) => i.action === "auth.sign_in_failed").map((i) => i.actor)).toEqual([{ type: "user", userId: null, label: null }, { type: "user", userId: null, label: null }]);
   });
 
   it("writes nothing for an attempt the rate limit refused, and nothing for a good sign-in", async () => {
@@ -267,7 +267,9 @@ describe("sign out and me", () => {
   it("me answers for a session (token null) and for a token (its scopes)", async () => {
     const owner = await t.signedInOwner();
     const s = await t.call(routes.authMe, { as: owner });
-    expect(json(s)).toMatchObject({ user: { id: owner.userId, isOwner: true }, token: null });
+    expect(json(s)).toMatchObject({ user: { id: owner.userId, isOwner: true }, organisation: { id: owner.organisationId, name: expect.any(String) }, token: null });
+    const [org] = await t.db.select({ name: organisationTable.name }).from(organisationTable).where(eq(organisationTable.id, owner.organisationId));
+    expect(json(s).organisation.name).toBe(org!.name);
     const tok = await t.tokenFor(owner, { scopes: ["deploy"] });
     const r = await t.call(routes.authMe, { as: tok });
     expect(json(r)).toMatchObject({ user: { id: owner.userId }, token: { id: tok.tokenId, scopes: ["deploy"] } });
