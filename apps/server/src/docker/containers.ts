@@ -1,0 +1,178 @@
+import { docker } from "./client.ts";
+import { DockerError, isNotFound, mapDockerError } from "./errors.ts";
+import { LABEL_PORT, type Owner, isManaged, ownerFilter, ownerFromLabels, ownerLabels } from "./labels.ts";
+
+export interface RunContainerOptions {
+  image: string;
+  /** Unique container name. Use a generated one; a clash throws container_name_conflict. */
+  name: string;
+  owner: Owner;
+  env?: Record<string, string>;
+  /** Extra labels. Product labels always win. */
+  labels?: Record<string, string>;
+  cpus?: number;
+  memoryBytes?: number;
+  /** An existing user-defined network (see ensureNetwork). "host", "none" and "bridge" are refused. */
+  network: string;
+  /** Port the app listens on inside the container. */
+  port?: number;
+  /** Also publish `port` on 127.0.0.1 at a random host port (reachable from the host on any OS). */
+  publishPort?: boolean;
+  restart?: "no" | "always" | "unless-stopped" | "on-failure";
+  /** Only with restart "on-failure". */
+  restartMaxRetries?: number;
+  command?: string[];
+}
+
+/**
+ * Create and start a container. App containers never get the Docker socket, privileged mode,
+ * host networking, host binds or extra capabilities: those options simply do not exist here.
+ * Returns the container id.
+ */
+export async function runContainer(options: RunContainerOptions): Promise<string> {
+  const { image, name, owner, network, port } = options;
+  if (!name) throw new DockerError("invalid_input", "A container name is required.");
+  if (!network || ["host", "none", "bridge"].includes(network)) {
+    throw new DockerError("invalid_input", `Network "${network}" is not allowed for app containers; use a named private network.`);
+  }
+  const portKey = port ? `${port}/tcp` : undefined;
+  const d = docker();
+  let id: string | undefined;
+  try {
+    const container = await d.createContainer({
+      name,
+      Image: image,
+      Env: Object.entries(options.env ?? {}).map(([k, v]) => `${k}=${v}`),
+      Labels: ownerLabels(owner, { ...options.labels, ...(port ? { [LABEL_PORT]: String(port) } : {}) }),
+      ...(options.command ? { Cmd: options.command } : {}),
+      ...(portKey ? { ExposedPorts: { [portKey]: {} } } : {}),
+      HostConfig: {
+        NetworkMode: network,
+        Privileged: false,
+        ReadonlyRootfs: false,
+        SecurityOpt: ["no-new-privileges"],
+        RestartPolicy: {
+          Name: options.restart ?? "no",
+          ...(options.restart === "on-failure" && options.restartMaxRetries ? { MaximumRetryCount: options.restartMaxRetries } : {}),
+        },
+        ...(options.memoryBytes ? { Memory: options.memoryBytes, MemorySwap: options.memoryBytes } : {}),
+        ...(options.cpus ? { NanoCpus: Math.round(options.cpus * 1e9) } : {}),
+        ...(portKey && options.publishPort ? { PortBindings: { [portKey]: [{ HostIp: "127.0.0.1", HostPort: "" }] } } : {}),
+      },
+    });
+    id = container.id;
+    await container.start();
+    return id;
+  } catch (err) {
+    if (id) await removeContainer(id, { force: true }).catch(() => undefined);
+    throw mapDockerError(err, `container "${name}" (image "${image}")`);
+  }
+}
+
+/** Stop a container we own. Already stopped or gone is fine. */
+export async function stopContainer(idOrName: string, options: { timeoutSeconds?: number } = {}): Promise<void> {
+  try {
+    const c = docker().getContainer(idOrName);
+    await assertManaged(idOrName);
+    await c.stop({ t: options.timeoutSeconds ?? 10 });
+  } catch (err) {
+    const status = (err as { statusCode?: number }).statusCode;
+    if (status === 404 || status === 304) return;
+    throw mapDockerError(err, `container "${idOrName}"`);
+  }
+}
+
+/** Remove a container we own. Already gone is fine. Anonymous volumes go with it. */
+export async function removeContainer(idOrName: string, options: { force?: boolean } = {}): Promise<void> {
+  try {
+    await assertManaged(idOrName);
+    await docker().getContainer(idOrName).remove({ force: options.force ?? false, v: true });
+  } catch (err) {
+    if (isNotFound(err)) return;
+    throw mapDockerError(err, `container "${idOrName}"`);
+  }
+}
+
+async function assertManaged(idOrName: string): Promise<void> {
+  const info = await docker().getContainer(idOrName).inspect();
+  if (!isManaged(info.Config.Labels)) {
+    throw new DockerError("not_managed", `Container "${idOrName}" was not created by this product; leaving it alone.`);
+  }
+}
+
+export type ContainerHealth = "none" | "starting" | "healthy" | "unhealthy";
+
+export interface Endpoint {
+  host: string;
+  port: number;
+}
+
+export interface ContainerInfo {
+  id: string;
+  name: string;
+  image: string;
+  /** Docker's state: created, running, paused, restarting, removing, exited, dead. */
+  status: string;
+  running: boolean;
+  exitCode: number;
+  oomKilled: boolean;
+  /** Docker's own error text for a failed start, if any. */
+  error: string;
+  startedAt: Date | undefined;
+  finishedAt: Date | undefined;
+  restartCount: number;
+  health: ContainerHealth;
+  owner: Owner | undefined;
+  /** Reachable from other containers on the same network. */
+  internalAddress: Endpoint | undefined;
+  /** Reachable from the host (127.0.0.1), when the container was run with publishPort. */
+  publishedAddress: Endpoint | undefined;
+}
+
+function date(s: string): Date | undefined {
+  const t = new Date(s);
+  return Number.isNaN(t.getTime()) || t.getUTCFullYear() < 2 ? undefined : t;
+}
+
+/** Inspect a container. Returns undefined when it does not exist. */
+export async function inspectContainer(idOrName: string): Promise<ContainerInfo | undefined> {
+  try {
+    const i = await docker().getContainer(idOrName).inspect();
+    const labels = i.Config.Labels ?? {};
+    const port = Number(labels[LABEL_PORT]) || Number(Object.keys(i.Config.ExposedPorts ?? {})[0]?.split("/")[0]) || undefined;
+    const networks = Object.values(i.NetworkSettings.Networks ?? {});
+    const ip = networks.map((n) => n.IPAddress).find(Boolean);
+    const bound = port ? i.NetworkSettings.Ports?.[`${port}/tcp`]?.[0] : undefined;
+    return {
+      id: i.Id,
+      name: i.Name.replace(/^\//, ""),
+      image: i.Config.Image,
+      status: i.State.Status,
+      running: i.State.Running,
+      exitCode: i.State.ExitCode,
+      oomKilled: i.State.OOMKilled,
+      error: i.State.Error ?? "",
+      startedAt: date(i.State.StartedAt),
+      finishedAt: date(i.State.FinishedAt),
+      restartCount: i.RestartCount,
+      health: ((i.State as { Health?: { Status?: string } }).Health?.Status ?? "none") as ContainerHealth,
+      owner: ownerFromLabels(labels),
+      internalAddress: ip && port ? { host: ip, port } : undefined,
+      publishedAddress: bound?.HostPort ? { host: "127.0.0.1", port: Number(bound.HostPort) } : undefined,
+    };
+  } catch (err) {
+    if (isNotFound(err)) return undefined;
+    throw mapDockerError(err, `container "${idOrName}"`);
+  }
+}
+
+/** List containers we created (running or not), optionally narrowed to an app or deployment. */
+export async function listContainers(owner: Partial<Owner> = {}): Promise<ContainerInfo[]> {
+  try {
+    const list = await docker().listContainers({ all: true, filters: { label: ownerFilter(owner) } });
+    const infos = await Promise.all(list.map((c) => inspectContainer(c.Id)));
+    return infos.filter((i): i is ContainerInfo => i !== undefined);
+  } catch (err) {
+    throw mapDockerError(err, "container list");
+  }
+}
