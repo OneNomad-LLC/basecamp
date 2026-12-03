@@ -7,7 +7,7 @@ import { routes } from "@nomad-deploy/schema/routes/registry";
 import type { Principal } from "../auth/authorize.ts";
 import { CLI_LOGIN_LIFETIME_MS, CLI_LOGIN_POLL_INTERVAL_SECONDS, createCliLoginStore } from "../auth/cli-login.ts";
 import { hashPassword, verifyPassword } from "../auth/password.ts";
-import { SESSION_ABSOLUTE_LIFETIME_MS, createSession, revokeSession } from "../auth/sessions.ts";
+import { createSession, revokeSession } from "../auth/sessions.ts";
 import { completeSetup } from "../auth/setup.ts";
 import { createToken } from "../auth/tokens.ts";
 import { anonymous, recordAudit } from "../audit.ts";
@@ -80,15 +80,11 @@ export default (handle: Registrar) => {
       });
     }
     const { config } = ctx.deps;
-    const { user, sessionToken } = await completeSetup(ctx.deps.db, {
+    const { user, sessionToken, expiresAt } = await completeSetup(ctx.deps.db, {
       rawToken: ctx.body.setupToken, email: ctx.body.email, password: ctx.body.password,
-      serverAddress: bareHost(new URL(config.publicBaseUrl).hostname), organisationName: ctx.body.organisationName,
+      serverAddress: bareHost(new URL(config.publicBaseUrl).hostname), organisationName: ctx.body.organisationName, ip: ctx.ip,
     });
-    setSessionCookie(ctx.reply, config, sessionToken, new Date(Date.now() + SESSION_ABSOLUTE_LIFETIME_MS));
-    await recordAudit(ctx.deps.db, {
-      by: asPrincipal(user), action: "auth.setup", target: { type: "user", id: user.id },
-      organisationId: user.organisationId, ip: ctx.ip,
-    });
+    setSessionCookie(ctx.reply, config, sessionToken, expiresAt);
     return { user: toUser(user) };
   });
 

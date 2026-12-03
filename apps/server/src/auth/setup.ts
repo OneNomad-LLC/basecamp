@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { and, asc, eq, gt, isNull, sql } from "drizzle-orm";
 import { ApiException, apiError } from "@nomad-deploy/schema/errors";
 import { idPrefixes, newId } from "@nomad-deploy/schema/ids";
+import { recordAudit } from "../audit.ts";
 import type { Db, DbOrTx } from "../db/client.ts";
 import { organisation, server, setupLink, user } from "../db/schema.ts";
 import { assertPasswordPolicy, hashPassword } from "./password.ts";
@@ -89,7 +90,7 @@ export async function getSetupStatus(db: DbOrTx): Promise<{ needed: boolean; has
  */
 export async function completeSetup(
   db: Db,
-  input: { rawToken: string; email: string; password: string; serverAddress: string; organisationName?: string | undefined },
+  input: { rawToken: string; email: string; password: string; serverAddress: string; organisationName?: string | undefined; ip?: string },
 ) {
   return db.transaction(async (tx) => {
     assertPasswordPolicy(input.password);
@@ -117,7 +118,12 @@ export async function completeSetup(
         id: newId(idPrefixes.server), organisationId: link.organisationId, address: input.serverAddress,
       });
     }
-    const { token: sessionToken } = await createSession(tx, { userId: owner!.id, organisationId: link.organisationId });
-    return { user: owner!, sessionToken };
+    const { token: sessionToken, expiresAt } = await createSession(tx, { userId: owner!.id, organisationId: link.organisationId });
+    // Same transaction: if the audit row cannot be written, the link is not spent and there is no owner.
+    await recordAudit(tx, {
+      by: { kind: "session", userId: owner!.id, organisationId: owner!.organisationId, isOwner: true },
+      action: "auth.setup", target: { type: "user", id: owner!.id }, organisationId: owner!.organisationId, ip: input.ip ?? null,
+    });
+    return { user: owner!, sessionToken, expiresAt };
   });
 }

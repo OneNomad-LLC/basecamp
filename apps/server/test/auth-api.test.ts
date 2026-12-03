@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { routes } from "@nomad-deploy/schema/routes/registry";
 import type { Route } from "@nomad-deploy/schema/routes/define";
 import { CLI_LOGIN_LIFETIME_MS, CLI_LOGIN_MAX_PENDING } from "../src/auth/cli-login.ts";
@@ -55,6 +55,35 @@ describe("setup", () => {
     expect(json(me).user.id).toBe(body.user.id);
     const [audit] = await t.db.select().from(auditEvent).where(eq(auditEvent.action, "auth.setup"));
     expect(audit?.actorUserId).toBe(body.user.id);
+  });
+
+  // A3: the audit row is part of the setup. If it cannot be written, nothing is: the link stays usable.
+  it("writes the audit row in the setup's own transaction: a failed audit leaves the link unspent and no owner", async () => {
+    const org = await ensureOrganisation(t.db);
+    const link = await createSetupLink(t.db, { organisationId: org.id, createdFrom: "server" });
+    await t.db.execute(sql`create function zz_refuse() returns trigger language plpgsql as $$ begin raise exception 'audit refused'; end $$`);
+    await t.db.execute(sql`create trigger zz_refuse before insert on audit_event for each row execute function zz_refuse()`);
+    try {
+      const res = await call(routes.authSetup, { setupToken: link.token, email: "o@example.test", password: PASSWORD });
+      expect(res.statusCode).toBe(500);
+      expect(res.headers["set-cookie"]).toBeUndefined();
+      expect(await t.db.select().from(userTable)).toHaveLength(0);
+      expect(await t.db.select().from(sessionTable)).toHaveLength(0);
+    } finally {
+      await t.db.execute(sql`drop trigger zz_refuse on audit_event`);
+      await t.db.execute(sql`drop function zz_refuse()`);
+    }
+    const again = await call(routes.authSetup, { setupToken: link.token, email: "o@example.test", password: PASSWORD });
+    expect(again.statusCode).toBe(201);
+  });
+
+  it("sets the cookie to expire when the stored session does", async () => {
+    const org = await ensureOrganisation(t.db);
+    const link = await createSetupLink(t.db, { organisationId: org.id, createdFrom: "server" });
+    const res = await call(routes.authSetup, { setupToken: link.token, email: "o@example.test", password: PASSWORD });
+    const [row] = await t.db.select().from(sessionTable);
+    const expires = /expires=([^;]+)/i.exec(String(res.headers["set-cookie"]))?.[1];
+    expect(new Date(expires!).getTime()).toBe(Math.floor(row!.expiresAt.getTime() / 1000) * 1000);
   });
 
   it("takes an optional organisation name, trimmed, at most 100 characters", async () => {

@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import { seedOrganisation, seedUser, withTestDb } from "../../test/db.ts";
-import { organisation, server, setupLink, user } from "../db/schema.ts";
+import { auditEvent, organisation, server, session, setupLink, user } from "../db/schema.ts";
 import { verifyPassword } from "./password.ts";
 import { getSession } from "./sessions.ts";
 import {
@@ -12,7 +12,7 @@ const t = withTestDb();
 beforeEach(() => t.reset());
 
 const PASSWORD = "correct horse battery staple";
-const finish = (rawToken: string, over: Partial<{ email: string; password: string; organisationName: string }> = {}) =>
+const finish = (rawToken: string, over: Partial<{ email: string; password: string; organisationName: string; ip: string }> = {}) =>
   completeSetup(t.db, { rawToken, email: "Owner@Example.test", password: PASSWORD, serverAddress: "203.0.113.5", ...over });
 async function newLink() {
   const org = await ensureOrganisation(t.db);
@@ -34,6 +34,15 @@ describe("setup", () => {
   it("ensureOrganisation creates only one row when first called concurrently", async () => {
     await Promise.all([ensureOrganisation(t.db), ensureOrganisation(t.db), ensureOrganisation(t.db)]);
     expect(await t.db.select().from(organisation)).toHaveLength(1);
+  });
+
+  it("returns the session's own expiry and records the audit row in the same transaction", async () => {
+    const { token } = await newLink();
+    const done = await finish(token, { ip: "198.51.100.7" });
+    const [row] = await t.db.select().from(session);
+    expect(done.expiresAt.getTime()).toBe(row!.expiresAt.getTime());
+    const [audit] = await t.db.select().from(auditEvent);
+    expect(audit).toMatchObject({ action: "auth.setup", actorUserId: done.user.id, ip: "198.51.100.7" });
   });
 
   it("happy path: owner, server and a working session", async () => {
