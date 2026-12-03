@@ -1,0 +1,991 @@
+# Install Nomad Deploy: a guide for an AI agent
+
+You are an AI agent with a shell on a fresh Linux server, or SSH access to one. A person asked you to install Nomad Deploy on it. Follow this file from top to bottom. It is complete: you need no other source. Every command below was run, and the output shown is real unless the text says UNVERIFIED.
+
+## What you will have done at the end
+
+1. Checked the server and run the installer's dry run, which changes nothing.
+2. Installed Nomad Deploy: Docker if it is missing, then the server, Postgres and Caddy as containers.
+3. Handed the person one setup link. They open it and choose the owner's email and password. That is the only step that needs a person.
+4. Made your own access token on the server and signed the `nd` command line in with it.
+5. Deployed a small sample app, broken it on purpose, seen the old version keep serving, and rolled back.
+
+## What you need before you start
+
+- Root, or `sudo` without a password prompt, on the server.
+- A server that passes the installer's own checks. They are exactly these (read from `install/install.sh`):
+  - Ubuntu 22.04, Ubuntu 24.04 or Debian 12. Nothing else is supported.
+  - x86-64 or arm64.
+  - At least 2 GB of memory (the installer's limit is 1800 MB as the server reports it).
+  - At least 10 GB free where Docker keeps images, and 1 GB free for the data directory.
+  - Ports 80 and 443 free on the server, and reachable from the internet. If the provider has a cloud firewall, ports 80 and 443 must be open in it.
+- The server's public IPv4 address. Ask the person if you do not know it. Do not guess.
+- The person, available once, a few minutes after the install finishes.
+
+## How this file is marked
+
+| Mark | Meaning |
+|---|---|
+| a `sh` code block | commands you run, exactly as written. A test parses every `nd` command in them with the real CLI. |
+| a `text` or `json` code block | output you should see. Numbers, ids and times differ on your run. |
+| a `sh-future` code block | a command that does not work yet. Do not run it. |
+| `UNVERIFIED:` | not run by the author. Run it, but do not rely on its output being exactly as shown. |
+| `<UPPER-CASE>` | a value that does not exist yet and is listed in the placeholder table below. |
+| `$NAME` | a shell variable you set in a block above it. |
+
+Lines that start with `# on the server` run on the server. Lines that start with `# on the CLI machine` run where `nd` runs. They can be the same machine. If you reach the server over SSH, run the server blocks there, for example `ssh "$SSH_TARGET" 'sudo sh -s' < block.sh`, or one command at a time with `ssh "$SSH_TARGET" sudo ...`.
+
+If your shell forgets variables between commands, set the variables again at the top of every command you run.
+
+## Placeholders
+
+Nothing is published yet, so some values do not exist. Where one is needed, this file uses a placeholder. When publishing is decided, fill these in and replace the one section named "Published install". Every placeholder in this file is in this table, and a test checks it.
+
+| Placeholder | What goes there |
+|---|---|
+| `<REPO-URL>` | the address the source repository is cloned from. Today: the address you were given for this repository, which is where you got this file |
+| `<INSTALL-URL>` | the address of the install script for a one-line install. It must also deliver `compose.yml` and `nd-admin`; how is undecided (Q-13) |
+| `<IMAGE-REF>` | the published server image, for `--image` |
+| `<NPM-PACKAGE>` | the published command-line package, for `npm install -g` |
+
+These names are stand-ins today and will change with the final name (Q-1). Use them exactly as written now.
+
+| Stand-in | Today |
+|---|---|
+| product name | `Nomad Deploy` |
+| command line | `nd` |
+| server admin command | `nd-admin` |
+| name prefix of containers, networks and volumes | `nomad` |
+| install directory and data directory | `/opt/nomad` and `/var/lib/nomad` |
+| package scope | `@nomad-deploy` |
+
+## The state of things today
+
+Nothing is published. There is no server image to pull and no package on npm. So this file uses the path that works today:
+
+- You put a copy of the repository on the server and the installer builds the server image there (`--build-from`).
+- You run the command line from a copy of the repository too (Node 24 and pnpm).
+
+The path that will work once publishing is decided is in the section "Published install (not available yet)". It is one `curl | sh` line and one `npm install -g`.
+
+The public address has limits today. The only address that works for deploying apps is `http://` plus the server's IPv4 address, with no port and no domain name. Section 3 says why and what happens otherwise.
+
+## 1. Checks first
+
+These commands only read. Run all of them. Stop at the first one that fails and follow its row in section 9.
+
+### 1.1 Who you are, and the tools you need
+
+```sh
+# on the server
+id -u
+sudo -n true && echo sudo-ok
+command -v git tar curl sed awk
+```
+
+```text
+0
+sudo-ok
+/usr/bin/git
+/usr/bin/tar
+/usr/bin/curl
+/usr/bin/sed
+/usr/bin/awk
+```
+
+- `id -u` prints `0` when you are root. If it does, leave `sudo` off every command in this file. If it prints anything else, `sudo-ok` must follow. If it does not, stop and tell the person you need root or passwordless sudo.
+- If `git` is missing and you want to clone, run `sudo apt-get install -y git`. If `tar`, `sed`, `awk` or `curl` is missing, install it the same way.
+- On a fresh server the first lines print before `sudo-ok`: `sudo -n true` asks for nothing when it is allowed. (The output above is shown as it looks on a normal server. UNVERIFIED on a real server: this container had no sudo, so only `id -u` and the `command -v` line were run there.)
+
+### 1.2 The apt lock
+
+A new cloud server often runs automatic updates for the first few minutes. They hold the apt lock, and the installer cannot install Docker while they do. You only need this check if Docker is not installed (`command -v docker` prints nothing).
+
+```sh
+# on the server
+pgrep -a -x 'apt|apt-get|dpkg|unattended-upgr' || echo "apt is free"
+```
+
+```text
+apt is free
+```
+
+UNVERIFIED: `pgrep` is part of `procps`, which a normal Ubuntu server has. If a process is listed, wait for it:
+
+```sh
+# on the server
+n=0; while pgrep -x 'apt|apt-get|dpkg|unattended-upgr' >/dev/null && [ "$n" -lt 60 ]; do n=$((n+1)); sleep 10; done
+pgrep -a -x 'apt|apt-get|dpkg|unattended-upgr' || echo "apt is free"
+```
+
+This waits at most 10 minutes. If apt is still busy after that, stop and tell the person which process holds it.
+
+### 1.3 The firewall on the server
+
+```sh
+# on the server
+sudo ufw status
+```
+
+```text
+Status: inactive
+```
+
+- `Status: inactive`, or the command is not found: nothing to do.
+- `Status: active`: ports 80 and 443 must be allowed. If they are not listed, you may run `sudo ufw allow 80/tcp` and `sudo ufw allow 443/tcp`. Change nothing else in the firewall. Do not run `ufw enable` or `ufw reset`.
+
+UNVERIFIED: the `ufw` output above is from the ufw documentation, not from a run.
+
+A cloud firewall (one set in the provider's console, outside the server) cannot be read from the server. You find out in section 4, from another machine. If you know the provider has one, ask the person to allow inbound TCP 80 and 443 now.
+
+### 1.4 Get the source onto the server
+
+Put a copy of the repository at `/usr/local/src/nomad-deploy` on the server. Use the first way that works.
+
+Way A, the server can clone it:
+
+```sh
+# on the server
+export CHECKOUT=/usr/local/src/nomad-deploy
+sudo git clone --depth 1 <REPO-URL> "$CHECKOUT"
+```
+
+Way B, you have a copy on your own machine and the server cannot clone. Make an archive without `node_modules` and `.git`, copy it over SSH, unpack it:
+
+```sh
+# on the CLI machine, in the folder that holds the repository
+tar --exclude=node_modules --exclude=.git -czf /tmp/nomad-deploy-src.tgz -C "$REPO_DIR" .
+scp /tmp/nomad-deploy-src.tgz "$SSH_TARGET":/tmp/nomad-deploy-src.tgz
+ssh "$SSH_TARGET" 'sudo mkdir -p /usr/local/src/nomad-deploy && sudo tar -xzf /tmp/nomad-deploy-src.tgz -C /usr/local/src/nomad-deploy'
+```
+
+`$REPO_DIR` is the folder on your machine with `package.json` and `install/` in it. Verified: this `tar` command, and unpacking its output, give a tree that the CLI runs from (section 6). UNVERIFIED: the `scp` and `ssh` lines.
+
+Check what arrived:
+
+```sh
+# on the server
+export CHECKOUT=/usr/local/src/nomad-deploy
+ls "$CHECKOUT/install" "$CHECKOUT/apps/server/Dockerfile"
+```
+
+```text
+/usr/local/src/nomad-deploy/apps/server/Dockerfile
+
+/usr/local/src/nomad-deploy/install:
+compose.yml
+install.sh
+nd-admin
+```
+
+All of `install.sh`, `compose.yml`, `nd-admin` and `apps/server/Dockerfile` must be there. If one is missing, the copy is incomplete: copy again.
+
+### 1.5 The installer's dry run
+
+The dry run runs every check the real install runs and prints what the install would do. It changes nothing and installs nothing. Set the address first. `<IPv4>` is the server's public address.
+
+```sh
+# on the server
+export SERVER_IP="<the server's public IPv4 address>"
+export PUBLIC_URL="http://$SERVER_IP"
+RESULT="$(sudo sh "$CHECKOUT/install/install.sh" --dry-run --json --build-from "$CHECKOUT" --public-url "$PUBLIC_URL" 2>/tmp/nd-dry-run.log)"
+echo "exit $?"
+printf '%s\n' "$RESULT"
+```
+
+Stdout is exactly one JSON object. Progress goes to stderr, which the command above saves in `/tmp/nd-dry-run.log`. A passing run (this one was run in `ubuntu:24.04`, with Docker not installed, which is the normal state of a fresh server):
+
+```text
+exit 0
+{"ok":true,"dryRun":true,"publicUrl":"http://203.0.113.7","setupUrl":null,"setupComplete":null,"keyFile":"/var/lib/nomad/secrets/secret.key","dataDir":"/var/lib/nomad","version":null,"plan":["install Docker Engine and the compose plugin from https://download.docker.com/linux/ubuntu (noble, stable) with apt","create the directories /var/lib/nomad/data and /var/lib/nomad/secrets (mode 700) and /opt/nomad","write /opt/nomad/.env (mode 600, with a new random database password that is never printed) and /opt/nomad/compose.yml","create the Docker network nomad-apps (Caddy, the server and the app containers join it; private networks and volumes are created by compose)","build the server image nomad-server:local from /src/apps/server/Dockerfile","start nomad-postgres (postgres:17.6-alpine, not published), nomad-server (migrations run on start), nomad-caddy (caddy:2.11.2-alpine, ports 80 and 443)","wait up to 180s for the server's health route (/v1/health)","route 203.0.113.7 to the server through Caddy (over the private admin network, which is the only address the server trusts forwarded headers from)","prepare the automatic builder image (downloads BuildKit and Railpack, once)","install nd-admin to /usr/local/bin/nd-admin","print the setup link (or say setup is complete)"]}
+```
+
+(Your `--build-from` path is `/usr/local/src/nomad-deploy`, so the build line reads that path.) The log file, `tail -n 22 /tmp/nd-dry-run.log`:
+
+```text
+ok    running as root
+ok    operating system ubuntu 24.04 (noble)
+ok    architecture x86_64
+ok    memory 15545 MB
+ok    disk 876914 MB free for Docker, 876914 MB free for data
+ok    ports 80 and 443 are free
+ok    Docker is not installed; it would be installed
+  would: install Docker Engine and the compose plugin from https://download.docker.com/linux/ubuntu (noble, stable) with apt
+ok    install files found in /src/install
+ok    server image: nomad-server:local (build)
+ok    public address: http://203.0.113.7
+
+Dry run: every check passed. Nothing was changed.
+```
+
+How to read the JSON:
+
+| Field | Meaning |
+|---|---|
+| `ok` | `true`: every check passed and the exit code is 0. `false`: at least one check failed. |
+| `dryRun` | always `true` here. |
+| `publicUrl` | the address the install would use. It must be the address you passed. |
+| `setupUrl`, `setupComplete`, `version` | always `null` in a dry run. |
+| `keyFile` | where the encryption key will be created. Section 9 says what that means. |
+| `dataDir` | where uploads and logs go. |
+| `plan` | what the real run would do, one step per item. Only on success. |
+| `error.code` | the first failed check, as a name. Section 9 has a row for each. |
+| `error.message` | what is wrong, in a sentence. |
+| `error.hint` | what to do about it. |
+| `otherFailures` | every other failed check, each with `code`, `exitCode`, `message` and `hint`. Only when `ok` is `false`. |
+
+The process exit code is the exit code of the first failed check, not the largest. A failed run prints `Dry run: N check(s) failed. Nothing was changed. Exit code C.` as its last stderr line.
+
+Read `error` and every item of `otherFailures`. Fix what you can fix by yourself using section 9. If something you cannot fix remains, stop and tell the person.
+
+#### The server is too small (the failure path)
+
+If the server has too little memory, the dry run exits 13 and changes nothing. This is the real output when the server reports 1024 MB (run in a container with that value forced):
+
+```text
+exit 13
+{"ok":false,"dryRun":true,"error":{"code":"too_little_memory","message":"This server has 1024 MB of memory; the minimum is 2 GB.","hint":"Use a server with at least 2 GB of memory (or add swap and a larger plan). Nothing was changed."},"otherFailures":[]}
+```
+
+Do this and nothing else: do not install, do not add swap, do not retry. Tell the person, in these words with the real numbers filled in:
+
+> I did not install Nomad Deploy. The server has 1024 MB of memory and the minimum is 2 GB. The installer stopped with exit code 13 and changed nothing on the server. I can install it on a server with at least 2 GB of memory (or on this one after you resize it). Tell me when that is ready.
+
+Several failures at once look like this (memory, disk and no source given, run together). The exit code is 13, the first one, and the others are listed:
+
+```text
+exit 13
+{"ok":false,"dryRun":true,"error":{"code":"too_little_memory","message":"This server has 1024 MB of memory; the minimum is 2 GB.","hint":"Use a server with at least 2 GB of memory (or add swap and a larger plan). Nothing was changed."},"otherFailures":[{"code":"too_little_disk","exitCode":14,"message":"Only 2000 MB free where Docker keeps its images; the minimum is 10240 MB.","hint":"Free some space or use a bigger disk."},{"code":"no_image","exitCode":18,"message":"No server image to use: nothing is published yet and no flag was given.","hint":"Pass --image <reference> to use a published image, or --build-from <path to a checkout> to build it here."}]}
+```
+
+#### Installer flags
+
+| Flag | What it does |
+|---|---|
+| `--dry-run` | runs every check, prints the plan, changes nothing |
+| `--json` | one JSON object on stdout; progress on stderr |
+| `--public-url` | the address people use. Always pass it (section 3) |
+| `--image` | use a published server image. Not available today |
+| `--build-from` | build the server image from a checkout. Use this today |
+| `--data-dir` | where uploads, logs and the key live. Do not change it |
+| `--help` | print the flags and exit codes |
+
+## 2. Install
+
+```sh
+# on the server
+RESULT="$(sudo sh "$CHECKOUT/install/install.sh" --json --build-from "$CHECKOUT" --public-url "$PUBLIC_URL" 2>/tmp/nd-install.log)"
+INSTALL_EXIT=$?
+echo "exit $INSTALL_EXIT"
+```
+
+- Run it once, and wait for it to finish. It never asks a question and never reads input.
+- It takes about 3 to 10 minutes the first time. Most of that is building the server image and downloading the builder. UNVERIFIED on a real server; the droplet run (task 1.44) records real times. If Docker is missing it also installs Docker from Docker's own apt repository first.
+- Give the command up to 30 minutes. If `/tmp/nd-install.log` has not grown for 10 minutes, it is stuck: read the last 40 lines (`tail -n 40 /tmp/nd-install.log`), then treat it as exit 1.
+- The result is kept in `$RESULT`, not in a file, because it holds the setup link. Do not write `$RESULT` to a log or into the chat.
+
+The progress, from `/tmp/nd-install.log`, with the Docker build output left out (the build prints a few hundred lines of its own). In this capture the install used the name prefix `ndg7a1` and a data directory under `/tmp`, so it could run beside other work; on a normal server `ndg7a1` reads `nomad` and the paths read `/var/lib/nomad` and `/opt/nomad`:
+
+```text
+==> Checking this server
+ok    running as root
+ok    operating system ubuntu 24.04 (noble)
+ok    architecture x86_64
+ok    memory 15545 MB
+ok    disk 877057 MB free for Docker, 1554 MB free for data
+ok    ports 23417 and 23418 are free
+ok    Docker 29.9.3 with compose
+ok    install files found in /src/install
+ok    server image: nomad-server:local (build)
+ok    public address: http://203.0.113.9
+==> Preparing the server
+==> Writing the install files in /tmp/ndg7a1/opt
+ok    env file written (mode 600)
+ok    compose.yml written
+ok    network ndg7a1-apps created
+==> Building the server image from /src
+==> Starting Postgres
+==> Starting the server (it runs its database migrations)
+==> Starting Caddy
+==> Waiting for the server to answer its health route
+ok    server healthy, address routed, encryption key present
+==> Preparing the automatic builder image (first install only; this downloads BuildKit and Railpack)
+ok    builder image ready
+==> Installing nd-admin
+ok    nd-admin installed at /usr/local/bin/nd-admin
+==> Getting the setup link
+```
+
+On a real server the Docker, `ports` and `memory` lines differ. If Docker was installed by the run, a line `ok    Docker installed` appears after `==> Installing Docker ...`. UNVERIFIED: that path (apt install of Docker) has not been run on a real server.
+
+On success the exit code is 0 and `$RESULT` is one JSON object (this is real; the token is cut):
+
+```json
+{"ok":true,"publicUrl":"http://203.0.113.9","setupUrl":"http://203.0.113.9/setup#token=<cut>","setupComplete":false,"keyFile":"/tmp/ndg7a1/data/secrets/secret.key","dataDir":"/tmp/ndg7a1/data","version":"0.0.0","changed":["postgres","server","caddy"]}
+```
+
+| Field | Meaning |
+|---|---|
+| `ok` | `true` on success. On failure: `{"ok":false,"error":{"code","message","hint"}}`, the exit code is not 0, and there are no other fields. |
+| `publicUrl` | the address the server uses. Check that it is the one you passed. |
+| `setupUrl` | the one-time link for the owner, or `null` when setup is already complete. It is a secret until the person has used it. |
+| `setupComplete` | `false`: an owner does not exist yet. `true`: one does. |
+| `keyFile` | where the encryption key is. Back it up (section 11). |
+| `dataDir` | uploads and logs. The database is in the Docker volume `nomad_pgdata`. |
+| `version` | the server's version. |
+| `changed` | which containers were created or replaced by this run. A second run with nothing to change prints `[]`. |
+
+Take the fields you need out of `$RESULT` without printing the link:
+
+```sh
+# on the server
+SETUP_URL="$(printf '%s' "$RESULT" | sed -n 's/.*"setupUrl":"\([^"]*\)".*/\1/p')"
+KEY_FILE="$(printf '%s' "$RESULT" | sed -n 's/.*"keyFile":"\([^"]*\)".*/\1/p')"
+[ -n "$SETUP_URL" ] && echo "setup link captured"
+```
+
+```text
+setup link captured
+```
+
+If the exit code is not 0, read `$RESULT` (it holds `error.code`, `error.message` and `error.hint`), read `tail -n 40 /tmp/nd-install.log`, and go to section 9. Running the installer again is safe: it keeps the database password and the key and never recreates a volume.
+
+## 3. The public address
+
+Always pass `--public-url`. The installer can guess the address from the server's routing table, but on a cloud server with a private network address it guesses wrong, and a wrong address is hard to notice.
+
+What is supported today:
+
+- `http://` followed by the server's public IPv4 address. No port. No domain name. Example: `http://203.0.113.9`. This works, end to end. The installer's guess takes this form too.
+- Apps get addresses like `http://sample-app-sample.203-0-113-9.sslip.io`, which a public service (sslip.io) resolves to the server's IP address. The machine that fetches an app needs to resolve `*.sslip.io`.
+
+What does not work yet, and what happens:
+
+- A domain name (`https://deploy.example.com`). The installer accepts it and the dashboard and setup link work, but the server records its own address from the public URL including any port. For anything that is not a bare IP address it cannot make app addresses. Every deploy then gets stuck in `starting` and never ends. Known defect, from reading `apps/server/src/api/auth.ts` and `apps/server/src/proxy/address.ts`; not run. Domains arrive in phase 2.
+- A port in the address (`http://203.0.113.9:8080`). Same defect.
+- `https://`. Nothing answers on port 443 yet, and the session cookie would be marked secure. Phase 2 adds HTTPS.
+
+If the dry run's `publicUrl` has a private address (`10.x.x.x`, `172.16.x.x` to `172.31.x.x`, `192.168.x.x`, `100.64.x.x` to `100.127.x.x`, `127.x.x.x`, `169.254.x.x`), the installer printed `warning: the address found, ... is a private one` on stderr. Do not install with it. Get the real public address from the person and pass it.
+
+The address can be changed later by running the installer again with a different `--public-url`. It recreates the server container, and the setup link, if setup is not complete, changes with it. Do not change it after the person has set up unless the address was wrong.
+
+## 4. Verify
+
+Check the server through the public address, from the server:
+
+```sh
+# on the server
+curl -fsS "$PUBLIC_URL/v1/health"
+```
+
+```json
+{"status":"ok","version":"0.0.0","checks":{"database":"ok","proxy":"ok"}}
+```
+
+`status` must be `ok`, with `database` and `proxy` both `ok`. If curl fails or `status` is not `ok`, go to section 9.
+
+Check it from another machine too. A cloud firewall that blocks port 80 does not stop a request from the server to its own public address, so the check above cannot find it. Run the same curl from your own machine (the CLI machine) if it is not the server:
+
+```sh
+# on the CLI machine
+curl -fsS -m 10 "$PUBLIC_URL/v1/health"
+```
+
+If that times out while the server's own check passes, the cloud firewall or the server's firewall blocks port 80: section 9, "Firewall closed". If you have no other machine, the person's opening of the setup link in section 5 is that check.
+
+Then the admin command. It runs on the server and needs `sudo`:
+
+```sh
+# on the server
+sudo nd-admin status --json
+```
+
+```json
+{"ok":true,"setupComplete":false,"hasLiveSetupLink":true,"publicBaseUrl":"http://203.0.113.9","database":"reachable"}
+```
+
+| Field | Meaning |
+|---|---|
+| `setupComplete` | `true` when the owner exists. |
+| `hasLiveSetupLink` | `true` when an unused, unexpired setup link exists. |
+| `publicBaseUrl` | the address the server uses. |
+| `database` | `reachable` or `unreachable`. If `unreachable` the exit code is 4. |
+
+Healthy right after an install: `ok` true, `setupComplete` false, `hasLiveSetupLink` true, `database` `reachable`, exit code 0.
+
+`nd-admin` takes `status`, `setup-link` and `token create`, each with `--json`, and exits with these codes. The wrapper `nd-admin` adds 126 and 127 before the command runs.
+
+#### nd-admin exit codes
+
+| Code | Meaning | What to do |
+|---|---|---|
+| 0 | success (`setup-link` also exits 0 when setup is already complete) | go on |
+| 1 | unexpected error | read stderr; run `docker logs nomad-server`; stop and report if the cause is not clear |
+| 2 | bad usage, or the server's environment is incomplete | fix the command; the message names the problem |
+| 3 | setup is not complete | `token create` before the person has finished setup: wait for the person (section 5) |
+| 4 | cannot reach the database | `docker ps` must list `nomad-postgres` as healthy; run the installer again |
+| 5 | refused, for example an unknown project or a date in the past | read the message |
+| 126 | the server container is not running | `docker ps -a`; run the installer again |
+| 127 | Docker is not installed or not on PATH | run it with `sudo`; check `command -v docker` |
+
+## 5. The one step that needs a person
+
+Hand the person the setup link, which is in `$SETUP_URL`. You print it to the person once, and nowhere else.
+
+Say exactly this, with the link filled in:
+
+> Nomad Deploy is installed. To finish, open this link in your browser: `<the setup link>`. It asks for an email address and a password: those become the owner account. Choose a password you do not use anywhere else, because this version has no HTTPS yet and the page loads over plain http, so use a network you trust. Do not tell me the password; I do not need it and must not have it. The link works once and expires in 24 hours. If it stops working, tell me and I will make a new one. Tell me when you are done.
+
+Rules, with no exceptions:
+
+- Never open the link yourself. Never fetch it with curl. Never call the setup API. It would make you the one who chose the owner's password.
+- Never choose the owner's password, and never ask the person for it.
+- Do not run `nd-admin setup-link` while the person is still using the link. It makes a new link and the earlier one stops working at once. There is only ever one live link.
+
+How you know setup is complete, without the person saying so. Poll the status every 10 seconds, for at most 30 minutes:
+
+```sh
+# on the server
+i=0
+until sudo nd-admin status --json | grep -q '"setupComplete":true'; do i=$((i+1)); [ "$i" -ge 180 ] && break; sleep 10; done
+sudo nd-admin status --json
+```
+
+The loop ends when `setupComplete` is `true`, or after 180 tries. After it, read the last status: if `setupComplete` is `true`, go on. If it is still `false`, the person has not finished. Tell them the link is still valid (24 hours), and stop polling. Do not make a new link unless the person says it does not work, or `hasLiveSetupLink` is `false`.
+
+When setup is done:
+
+```json
+{"ok":true,"setupComplete":true,"hasLiveSetupLink":false,"publicBaseUrl":"http://203.0.113.9","database":"reachable"}
+```
+
+If the link expired (24 hours passed, or `hasLiveSetupLink` is `false` with `setupComplete` `false`), make a new one and hand over the new link only:
+
+```sh
+# on the server
+sudo nd-admin setup-link --json
+```
+
+```json
+{"ok":true,"status":"link_created","url":"http://203.0.113.9/setup#token=<cut>","expiresAt":"2026-12-04T10:03:34.376Z","message":"Open this link in a browser to create the owner account. It works once."}
+```
+
+Once the owner exists the same command answers, with exit code 0 and no link:
+
+```json
+{"ok":true,"status":"setup_complete","message":"Setup is already complete: this server has an owner. Sign in as the owner."}
+```
+
+## 6. Your own access
+
+You need the `nd` command, then a token that is yours.
+
+### 6.1 The command line
+
+`nd` needs Node 24 or newer and pnpm 10. It runs from the checkout. On the CLI machine (the server, if that is where you work), with the repository at `$CHECKOUT`:
+
+```sh
+# on the CLI machine
+node -v
+cd "$CHECKOUT" && corepack enable && pnpm install --frozen-lockfile --filter @nomad-deploy/cli...
+```
+
+```text
+v24.23.0
+Done in 2.2s using pnpm v10.34.6
+```
+
+`node -v` must print `v24` or higher. The pnpm run prints a warning box about ignored build scripts (`esbuild`); that is normal. The first run downloads about 150 packages, so it needs the network.
+
+If Node 24 is not installed and you do not want to install it, UNVERIFIED: run the command line in a container instead. Docker is on the server after section 2:
+
+```sh
+# on the server
+docker run --rm -v "$CHECKOUT":/work -w /work node:24.23.0-bookworm-slim sh -c 'corepack enable && pnpm install --frozen-lockfile --filter @nomad-deploy/cli...'
+```
+
+and in step 6.3 use this as your `nd`, in place of the wrapper script below. The image name is the one the repository's own tests use. This was run inside a container of that image, with a copy of the repository, and it printed the `Done` line above:
+
+```sh
+# on the server
+nd() { docker run --rm -i --network host -v "$CHECKOUT":/work -v "$PWD":/app -w /app -e ND_SERVER -e ND_TOKEN -e ND_CONFIG_DIR=/app/.nd-config node:24.23.0-bookworm-slim node /work/packages/cli/bin/nd.js "$@"; }
+```
+
+Make `nd` a program, so it survives between your commands:
+
+```sh
+# on the CLI machine
+mkdir -p "$HOME/.local/bin"
+printf '#!/bin/sh\nexec node "%s/packages/cli/bin/nd.js" "$@"\n' "$CHECKOUT" > "$HOME/.local/bin/nd"
+chmod +x "$HOME/.local/bin/nd"
+export PATH="$HOME/.local/bin:$PATH"
+nd version --json
+```
+
+```text
+{
+  "cli": "0.0.0",
+  "server": {
+    "url": "http://203.0.113.9",
+    "reachable": true,
+    "version": "0.0.0",
+    "status": "ok"
+  }
+}
+```
+
+Before you sign in, `nd version --json` prints only `"cli"`. Every `nd` command takes `--json`: one JSON document on stdout, and progress, hints and warnings on stderr. Use `--json` and read stdout.
+
+### 6.2 Make your token
+
+On the server. The command creates a token for the owner, with the default scopes only. There is no flag for scopes.
+
+```sh
+# on the server
+sudo nd-admin token create --name "install-agent" --json
+```
+
+```json
+{"ok":true,"token":{"id":"tok_0q6bfv3vwcpayz2y7hgghv0jg5","name":"sample agent","scopes":["deploy","logs:read","rollback"],"projectIds":null,"expiresAt":null,"createdFrom":"server"},"secret":"ndt_<cut>","message":"Store the secret now: it is shown once and cannot be recovered."}
+```
+
+(The name in the capture is the name used there.) What the token can do:
+
+| Scope | Allows |
+|---|---|
+| `deploy` | create projects and apps, upload and deploy, change an app's settings |
+| `logs:read` | read build, deploy and app logs |
+| `rollback` | roll an app back to an earlier version |
+
+It cannot delete a project or app (scope `delete`), manage domains (`domains`), read secret values (`secrets:read`), or create and list tokens. Those are elevated scopes. A token made by `nd-admin` never has them, and a token cannot make tokens. Verified: `nd tokens create` with this token answers `forbidden` with exit code 4. Only the owner, signed in with a browser, can grant an elevated scope, for example by approving an `nd login` in the browser (section 9, "I need an elevated scope"). Ask the person; do not work around it.
+
+The token belongs to the owner and covers every project the owner can reach. Do not pass `--project`: a token made with `--project <slug>` cannot create projects (section 7 explains).
+
+Keep the secret in a shell variable. Never print it, never write it to a log, a file you leave behind, or the chat:
+
+```sh
+# on the server
+ND_TOKEN="$(sudo nd-admin token create --name "install-agent" --json | sed -n 's/.*"secret":"\([^"]*\)".*/\1/p')"
+case "$ND_TOKEN" in ndt_*) echo "token stored" ;; *) echo "no token: read section 9" ;; esac
+```
+
+```text
+token stored
+```
+
+Run this command once. Each run makes a new token. If the CLI machine is not the server, run the command over SSH and keep the output the same way: `ND_TOKEN="$(ssh "$SSH_TARGET" sudo nd-admin token create --name install-agent --json | sed -n ...)"`.
+
+### 6.3 Sign in
+
+```sh
+# on the CLI machine
+export ND_SERVER="$PUBLIC_URL"
+printf '%s' "$ND_TOKEN" | nd login "$ND_SERVER" --token-stdin --json
+```
+
+```json
+{
+  "server": "http://203.0.113.9",
+  "user": {
+    "id": "usr_66r3wnh95ttqzp4ff2bdxjaat6",
+    "email": "owner@example.test",
+    "isOwner": true
+  },
+  "scopes": [
+    "deploy",
+    "logs:read",
+    "rollback"
+  ]
+}
+```
+
+The login is saved on this machine, so later commands need no variables. The token itself is never printed. Check it:
+
+```sh
+# on the CLI machine
+nd whoami --json
+```
+
+```json
+{
+  "server": "http://203.0.113.9",
+  "user": {
+    "id": "usr_66r3wnh95ttqzp4ff2bdxjaat6",
+    "email": "owner@example.test",
+    "isOwner": true
+  },
+  "authenticatedBy": "saved-login",
+  "scopes": [
+    "deploy",
+    "logs:read",
+    "rollback"
+  ]
+}
+```
+
+`user.isOwner` is `true` and `scopes` is the three default scopes. If it prints `not_signed_in` (exit 3), the token was not accepted: make a new one. Instead of logging in you can set `ND_SERVER` and `ND_TOKEN` in the environment of each command. Do not use `--token`: command lines show up in process lists.
+
+Now remove the token from your shell: `unset ND_TOKEN`.
+
+## 7. Deploy the sample app
+
+The sample app is `e2e/fixtures/sample-app/` in the repository: three files, no dependencies. It listens on the `PORT` environment variable on 0.0.0.0, answers `/health` with `ok`, and answers `/` with `hello from sample-app v1`. The `v1` is the line `const VERSION = "v1";` in `server.js`; you change it to tell versions apart. Work on a copy, not in the checkout:
+
+```sh
+# on the CLI machine
+cp -r "$CHECKOUT/e2e/fixtures/sample-app" "$HOME/sample-app"
+cd "$HOME/sample-app"
+ls
+```
+
+```text
+README.md
+package.json
+server.js
+```
+
+First, who may create a project. Creating a project is allowed only to the owner (or a token the owner made without `--project`). A token made with `--project <slug>` is limited to those projects, so it cannot create a new one. This was run both ways: the default token created the project below; a token made with `--project` was refused with exit code 4 and the hint "This token is limited to other projects. Create a token that includes this project." If your token cannot create a project, make the project another way: ask the owner to create it, or make a new token on the server without `--project` (section 6.2).
+
+Create the project. A dry run first:
+
+```sh
+# on the CLI machine
+nd projects create "Sample" --dry-run --json
+nd projects create "Sample" --json
+```
+
+```json
+{
+  "id": "prj_0s8zmn17s381n8tfrtkrd8yn4n",
+  "organisationId": "org_j7gpe42z9g6dtgt4dbhjjktgcs",
+  "name": "Sample",
+  "slug": "sample",
+  "createdAt": "2026-12-03T10:05:20.500Z",
+  "next": "nd apps create <name> --project sample"
+}
+```
+
+If there is more than one project, `nd` refuses to choose one for you (exit 2). Always pass `--project sample`, as the commands below do.
+
+Deploy. `--create` makes the app if it does not exist. A dry run lists what would be sent and changes nothing:
+
+```sh
+# on the CLI machine
+nd deploy --project sample --app sample-app --create --dry-run --json
+```
+
+Then the real deploy. Send stdout to a file: it holds about 300 lines of build log and you need the last two.
+
+```sh
+# on the CLI machine
+nd deploy --project sample --app sample-app --create --json > /tmp/deploy.json 2> /tmp/deploy.err
+echo "exit $?"
+tail -n 1 /tmp/deploy.json
+```
+
+```text
+exit 0
+{"event":"end","data":{"reason":"finished","ok":true}}
+```
+
+This took 85 seconds the first time (a cold build). It follows the build for up to 15 minutes. Exit codes: 0 live; 7 failed (section 8); 10 gave up waiting but did not cancel the deployment (check with `nd deployments list sample-app --project sample`); the others are in section 9.
+
+The lines in `/tmp/deploy.json` are JSON objects, one per line. In order: `created`, many `log` lines, then exactly one of `deployed`, `failed`, `cancelled`, `superseded` or `timeout`, then `end`. `created` carries the ids of the deployment and the app. The address is in the `deployed` event:
+
+```sh
+# on the CLI machine
+APP_URL="$(sed -n 's/.*"event":"deployed".*"url":"\([^"]*\)"}}$/\1/p' /tmp/deploy.json)"
+echo "$APP_URL"
+```
+
+```text
+http://sample-app-sample.203-0-113-9.sslip.io
+```
+
+(In the capture the server's address was `172.21.0.3`, so the host read `sample-app-sample.172-21-0-3.sslip.io`. The form is `<app>-<project>.<ip with dashes>.sslip.io`.) The deploy also saved `.nd/link.json` in the folder, so later `nd deploy` commands from this folder need no `--app`. It holds ids only.
+
+Fetch it:
+
+```sh
+# on the CLI machine
+curl -fsS "$APP_URL/"
+```
+
+```text
+hello from sample-app v1
+```
+
+If curl cannot resolve the name (`Could not resolve host`), your machine cannot resolve `sslip.io`. Ask Caddy by its address instead (UNVERIFIED): `curl -fsS --resolve "${APP_URL#http://}:80:$SERVER_IP" "$APP_URL/"`.
+
+Make a second version, so there is something to roll back to:
+
+```sh
+# on the CLI machine
+sed -i 's/const VERSION = "v1"/const VERSION = "v2"/' server.js
+nd deploy --json > /tmp/deploy.json 2> /tmp/deploy.err
+echo "exit $?"
+curl -fsS "$APP_URL/"
+```
+
+```text
+exit 0
+hello from sample-app v2
+```
+
+## 8. When a deploy fails
+
+Break the sample on purpose: make it ignore the `PORT` variable and listen on port 4000, and call it v3. The app still starts, but the platform looks for it on the port it assigned (3000), so the health check fails.
+
+```sh
+# on the CLI machine
+sed -i 's/Number(process.env.PORT ?? 3000)/4000/' server.js
+sed -i 's/const VERSION = "v2"/const VERSION = "v3"/' server.js
+grep -n "const port\|const VERSION" server.js
+```
+
+```text
+4:const VERSION = "v3";
+5:const port = 4000;
+```
+
+```sh
+# on the CLI machine
+nd deploy --json > /tmp/deploy.json 2> /tmp/deploy.err
+echo "exit $?"
+grep -v '"event":"log"' /tmp/deploy.json | tail -n 2
+```
+
+The deploy takes about 90 seconds to fail (25 seconds of build, 60 seconds waiting for the health check). The exit code is 7. The `failed` event, with the repeated `failure` cut down to what you need:
+
+```json
+{"event":"failed","data":{"deployment":{"id":"dep_012622v8f0rwtd9ge8tzeg7hcz","status":"failed","url":null,"steps":[{"name":"build","status":"succeeded"},{"name":"start container","status":"succeeded"},{"name":"health check","status":"failed"},{"name":"switch traffic","status":"skipped"}]},"failure":{"step":"health check","kind":"wrong_port","reason":"The app started, but nothing answered on port 3000. Its own output shows it listening on port 4000. Production is unaffected: dep_cyzgb2bmkvy0y22v002vb7010s is still serving traffic.","lastLines":["npm warn config production Use `--omit=dev` instead.","","> sample-app@1.0.0 start","> node server.js","","sample-app v2 listening on 0.0.0.0:4000"],"nextAction":"Set the right port and deploy again: `nd apps set sample-app --port 4000 && nd deploy --prod`.","command":"nd apps set sample-app --port 4000 && nd deploy --prod","servingDeploymentId":"dep_cyzgb2bmkvy0y22v002vb7010s"},"servingDeploymentId":"dep_cyzgb2bmkvy0y22v002vb7010s"}}
+{"event":"end","data":{"reason":"failed","ok":false,"error":{"code":"operation_failed","message":"Deployment dep_012622v8f0rwtd9ge8tzeg7hcz failed at the \"health check\" step: ..."}}}
+```
+
+(The ids and the `v2` in the last line are as captured: the capture broke v2 into the port edit before it bumped the version. Your last log line reads `v3`.)
+
+How to read it:
+
+| Field | Meaning |
+|---|---|
+| `failure.step` | which of the four steps failed: `build`, `start container`, `health check` or `switch traffic` |
+| `failure.kind` | a short name for the cause: `wrong_port`, `localhost_only`, `health_path_not_found`, `out_of_memory`, `missing_module`, `lockfile_missing`, `compile_error`, `unrecognised`, and others. Branch on this, not on the reason text |
+| `failure.reason` | the cause in plain words, and whether production is affected |
+| `failure.lastLines` | the end of the log, with secrets masked |
+| `failure.nextAction` | what to do, in a sentence |
+| `failure.command` | one command that fixes it, or `null` if none does. It is a shell command that starts with `nd`; run it from the app's folder |
+| `servingDeploymentId` | the deployment that is still live. Production did not change |
+
+Confirm that the old version still serves, and that it is the one named:
+
+```sh
+# on the CLI machine
+curl -fsS "$APP_URL/"
+```
+
+```text
+hello from sample-app v2
+```
+
+Now run the suggested fix. For this sample the suggested command is correct: it sets the app's port to 4000, and the platform then sets `PORT=4000`, which the sample's hard-coded port matches.
+
+```sh
+# on the CLI machine
+nd apps set sample-app --port 4000 --project sample --json
+nd deploy --prod --json > /tmp/deploy.json 2> /tmp/deploy.err
+echo "exit $?"
+curl -fsS "$APP_URL/"
+```
+
+```text
+exit 0
+hello from sample-app v3
+```
+
+If a failure has `kind` `unrecognised`, or a `command` of `null`, there is no fix to run. Read `nd logs --deployment <deployment id> --tail 200` yourself. If you still cannot say why, stop and give the person the `reason` and the last lines.
+
+A rollback goes back to the version that was live before the current one. Look first, then do it:
+
+```sh
+# on the CLI machine
+nd rollback sample-app --project sample --dry-run --json
+nd rollback sample-app --project sample --yes --json
+curl -fsS "$APP_URL/"
+```
+
+```text
+hello from sample-app v2
+```
+
+The rollback starts the old image again, with no build, and switches traffic when its health check passes. It took 1.3 seconds. It does not ask a question, because there is no terminal. It restores the settings the old version ran with; the app's saved settings (here the port, 4000) stay as they are.
+
+Confirm what is live:
+
+```sh
+# on the CLI machine
+nd deployments list sample-app --project sample
+```
+
+```text
+ID                              STATUS          KIND      AGE  BY                                    REF                             URL
+dep_8vrqgzzjp34besvvny0ntfht18  live (serving)  rollback  3s   token tok_0q6bfv3vwcpayz2y7hgghv0jg5  upl_4bgk4yej3wv87peq75gt6sr85z  http://sample-app-sample.172-21-0-3.sslip.io
+dep_nhbwzzxcpc57j42kk46dhsqj3b  superseded      build     33s  token tok_0q6bfv3vwcpayz2y7hgghv0jg5  upl_2xfx654y5j7mh59rm74gxh6at1  -
+dep_012622v8f0rwtd9ge8tzeg7hcz  failed          build     2m   token tok_0q6bfv3vwcpayz2y7hgghv0jg5  upl_fe9ksfmxcfszj1n9sccwpc57kz  -
+dep_cyzgb2bmkvy0y22v002vb7010s  superseded      build     2m   token tok_0q6bfv3vwcpayz2y7hgghv0jg5  upl_4bgk4yej3wv87peq75gt6sr85z  -
+dep_88kj8v625q3sg3msyzahbm7qj4  superseded      build     4m   token tok_0q6bfv3vwcpayz2y7hgghv0jg5  upl_6h31cvgwpqhe5br1qhzx95mtte  -
+```
+
+The one with `live (serving)` is what visitors get. Its `REF` is the same as the v2 deployment, which proves it is the old code. Other `nd` commands you may need: `nd logs sample-app --project sample --tail 50` (what the running app printed), `nd deployments get <id>` (steps, timings and the failure of one deployment), `nd apps get sample-app --project sample`.
+
+## 9. Known failures and their fixes
+
+Run the command, read the exit code, find the row. Where a row says "stop", change nothing more and tell the person what you saw.
+
+### Installer exit codes
+
+| Code | Name in `error.code` | What it means | What to do |
+|---|---|---|---|
+| 0 | | success, or a dry run where every check passed | go on |
+| 1 | | unexpected failure | read the last 40 lines of the log. If they name a network problem (could not resolve, timed out, connection reset), run the same command once more. Otherwise stop |
+| 2 | `usage`, `existing_data` | bad flag, or the flags conflict with an existing install | read `error.message`. Unknown option: remove it. Data directory differs: run without `--data-dir`. `existing_data` means a database volume exists but `/opt/nomad/.env` does not: stop and ask the person. Do not run the `down -v` command in its hint: it deletes the database |
+| 10 | `not_root` | not running as root | add `sudo` |
+| 11 | `unsupported_os` | not Ubuntu 22.04, 24.04 or Debian 12 | stop: tell the person which system the server runs |
+| 12 | `unsupported_arch` | not x86-64 or arm64 | stop |
+| 13 | `too_little_memory`, `memory_unknown` | under 2 GB | stop: tell the person, as in section 1.5 |
+| 14 | `too_little_disk`, `disk_unknown` | not enough free space | stop: tell the person which path and how many MB |
+| 15 | `ports_in_use` | something else listens on 80 or 443 | find it: `sudo ss -ltnp 'sport = :80'`. If it is another web server (nginx, Apache), stop and ask the person: do not stop it yourself |
+| 16 | `docker_install`, `docker_not_running` | Docker could not be installed or will not start | apt busy: wait (section 1.2) and run again. Network: check `curl -fsS -o /dev/null -w '%{http_code}\n' https://download.docker.com/linux/ubuntu/gpg` prints `200`. Daemon down: `sudo systemctl status docker`. Then run again: it is safe to repeat |
+| 17 | `docker_too_old`, `compose_missing` | Docker older than 24, or no compose plugin | `docker version --format '{{.Server.Version}}'`. If Docker came from the distribution (`docker.io`) and `docker ps -a` lists no containers, ask the person, then `sudo apt-get remove -y docker.io` and run the installer again, which installs Docker from Docker's repository. If containers exist, stop. If Docker came from snap (`snap list docker`), stop |
+| 18 | `no_image` | no server image to use | add `--build-from "$CHECKOUT"` |
+| 19 | `no_address` | cannot work out the server's address | pass `--public-url` (section 3) |
+| 20 | `files_missing` | `compose.yml`, `nd-admin` or the Dockerfile not found | run `install.sh` from the checkout, and check section 1.4 |
+| 21 | `image_build`, `image_pull`, `image_missing` | the server image could not be built or pulled | read the build output in the log. Out of disk: `df -h /var/lib/docker`. Then run again |
+| 22 | `start` | a container did not start | read the output in the log. A port conflict names the port. A clash with the private admin network `10.255.77.0/29` names that range: pick a free one and pass it on this and every later run, see below |
+| 23 | `not_ready` | the server was not healthy in 180 seconds | `sudo docker logs nomad-server --tail 50`. A bad setting or an unreachable database is the usual cause. Fix it and run again |
+| 24 | `builder` | the automatic builder image could not be prepared | it downloads from Docker Hub, ghcr.io and GitHub: check the server can reach them, then run again |
+| 25 | `admin` | `nd-admin` could not be installed or gave no setup link | run `sudo nd-admin status` by hand and read why |
+
+### CLI exit codes
+
+| Code | Meaning | What to do |
+|---|---|---|
+| 0 | success | go on |
+| 1 | unexpected error, including a server this CLI does not understand | run `nd version --json` and compare the versions; stop if they differ |
+| 2 | usage error: unknown command, missing argument or bad flag. Also: more than one project and none named | read the message; add `--project sample` |
+| 3 | not signed in, or the token is not accepted | run `nd whoami --json`; make a new token (section 6.2) and sign in again |
+| 4 | refused: the token lacks a scope or your role does not allow it | the error names the scope or says what is needed. Do not retry. Ask the person |
+| 5 | not found | check the project and app names with `nd projects list` and `nd apps list --project sample` |
+| 6 | validation, or a conflict with the current state | read the message and hint |
+| 7 | the operation failed (a build, deploy or rollback) | section 8 |
+| 8 | the server could not be reached | check `$ND_SERVER`, then `curl -fsS "$ND_SERVER/v1/health"`; then section 4 |
+| 9 | rate limited | wait 60 seconds, then try again |
+| 10 | gave up waiting; the work is not cancelled | `nd deployments list sample-app --project sample`, then `nd deployments get <id>` |
+| 130 | interrupted | nothing was cancelled |
+
+### Real-server failures
+
+| What you see | Cause | What to do |
+|---|---|---|
+| Health passes on the server, but not from another machine | Firewall closed | allow TCP 80 and 443 in the server's firewall (`ufw`, section 1.3) and in the provider's cloud firewall. The second is outside the server: ask the person |
+| Installer exit 15, `ss` shows nginx or apache | Port in use by another web server | stop; ask the person. This installer needs the machine's ports 80 and 443 for itself |
+| Installer exit 17 | Docker from a distribution package is too old | see the row above |
+| `publicUrl` is a private address, or stderr says `the address found ... is a private one` | The server is behind NAT, which most clouds are | get the public address from the person and pass `--public-url http://<it>` |
+| Installer exit 22 and the output names `10.255.77.0/29` | The private admin network clashes with another Docker network or route | choose a free `/29` prefix, three bytes, for example `10.254.99`, and run `sudo env ND_INSTALL_ADMIN_NET=10.254.99 sh "$CHECKOUT/install/install.sh" ...` with the other flags as before. Pass the same variable on every later run, or the installer puts the default back and the clash returns. Check what is in use first: `docker network ls` and `ip -4 route` |
+| Installer run a second time | Not a failure | it is safe. It keeps the database password and key, restarts only what changed, and prints a new setup link only if setup is not complete. Real output with nothing to change: `"changed":[]`. A new link replaces the old one |
+| The person lost the setup link | | `sudo nd-admin setup-link --json`, and give them the new `url`. The old one stops working |
+| The person finished setup but you did not see it | | `sudo nd-admin status --json`: `setupComplete` is `true` |
+| You lost your token | The secret is shown once and cannot be read again | run `sudo nd-admin token create --name "install-agent" --json` again. The old token still works until the owner revokes it (only the owner can, in a browser). Tell the person its name and id |
+| `nd` prints `not_signed_in`, `token_invalid` | The token was revoked, or the login file is gone | make a new token |
+| `nd` sits at "Using project ..." with several projects | Two projects exist | pass `--project <slug>` |
+| A deploy never ends, `nd deployments get` shows `starting` | The public address is a domain name or has a port (section 3) | not fixable today with this address: reinstall the address as a bare IPv4 (section 3) and deploy again |
+| Build log ends with a killed process, or `out_of_memory` | A 2 GB server runs out of memory while building | ask the person before changing the server. If they agree, add swap. UNVERIFIED: `sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile` |
+| `nd` stack trace with `EPIPE` | You piped `nd --help` into `head` | harmless; write to a file instead |
+| Setup page shows "Not secure" | The page is plain http today | expected until phase 2. Tell the person (section 5) |
+| An app address does not resolve | Your machine cannot resolve `sslip.io` | use `--resolve` (section 7) or another machine |
+| `nd deploy` exit 6, folder too big or empty | Over 50,000 files, 256 MB per file or 2 GB | deploy a smaller folder. `nd` leaves out `.git`, `node_modules` and `.env` files already |
+
+#### I need an elevated scope
+
+Deleting an app, domains and reading secrets need scopes a token from `nd-admin` cannot have. If a task needs one, ask the person. UNVERIFIED: the route is `nd login "$ND_SERVER" --json` (no token), which prints a link and a short code in its first output line. Give those to the person, who opens the link signed in as the owner, chooses the scopes and approves. It waits 10 minutes, then exits 3. Do not ask for a password.
+
+#### The encryption key
+
+The server keeps an encryption key in the file named by `keyFile` in the install result. On a normal server it is `/var/lib/nomad/secrets/secret.key`, in a directory only root can read. It is created the first time the server starts, never again, and the installer never overwrites it. If the file is lost, every secret the server has stored is lost with it, and nobody can recover them. A copy on the same server does not count: it has to leave the server. See section 11.
+
+## 10. What you must not do
+
+- Do not change firewall rules except to open TCP 80 and 443. Do not enable or reset a firewall.
+- Do not expose Postgres or Caddy's admin port. Neither is published today; do not publish them. Do not edit `compose.yml` or `/opt/nomad/.env`.
+- Do not set the proxy trust setting (`ND_TRUST_PROXY`) to `true`. It would let any visitor forge the address that sign-in limits and the audit log record. The installer sets it to Caddy's one address.
+- Do not open the setup link, choose the owner's password, or ask the person for it.
+- Do not print secrets: the setup link (except once to the person), the token, the contents of the key file, or `/opt/nomad/.env`. Do not put them in logs, files you leave behind, command lines or the chat. Do not run `echo "$ND_TOKEN"`.
+- Do not delete Docker volumes, containers, networks or the key file to "fix" an install. `docker compose down -v` deletes the database.
+- Do not run the installer with a different `ND_INSTALL_NAME`, `ND_INSTALL_DIR` or `--data-dir` on a server that already has an install. Those are for testing and make a second install beside the first.
+- Do not run the installer a second time while the first is still running.
+- Do not use `--token` on the command line.
+- Do not create more tokens than you need. Each one stays valid until the owner revokes it.
+
+## 11. Leaving it tidy
+
+Tell the person all of this, in plain words:
+
+1. The dashboard address (`publicUrl`) and the sample app's address (`$APP_URL`). Say the dashboard is plain http until a later version.
+2. The key file path (`keyFile`) and that **it needs a backup off this server**. Without it every stored secret is lost. Do not copy it anywhere without being told where. When they say where, copy it with `sudo cp -p "$KEY_FILE" <destination>`, or over SSH without printing it. The database is in the Docker volume `nomad_pgdata`; nothing in this version backs it up.
+3. Your token: its name (`install-agent`), its id, its scopes (`deploy`, `logs:read`, `rollback`), that it covers all projects, and that it never expires. Say that only the owner can revoke it.
+4. What you deployed: the project `sample`, the app `sample-app`, which version is live (v2, after the rollback), and the folder `$HOME/sample-app` with `.nd/link.json` in it.
+5. What did not work or was not checked.
+
+There is no uninstall command, and this guide does not add one. A person who wants to remove everything should know what exists, so they can remove it on purpose. These read-only commands list it:
+
+```sh
+# on the server
+docker ps -a --filter name=nomad --filter name=nd-
+docker network ls --filter name=nomad
+docker volume ls --filter name=nomad
+docker images --filter reference='nomad*' --filter reference='nomad/*'
+ls -la /opt/nomad /var/lib/nomad
+ls -l /usr/local/bin/nd-admin
+```
+
+On a server installed as in this guide the objects are:
+
+- Containers: `nomad-server`, `nomad-postgres`, `nomad-caddy`, one `nd-builder-<hash>` builder container, and one `nd-dep_<id>` container per running app version.
+- Networks: `nomad-apps`, `nomad_db`, `nomad_admin`.
+- Volumes: `nomad_pgdata` (the database), `nomad_caddy_data`, `nomad_caddy_config`, and one `nomad-buildcache-<app id>` per app.
+- Images: `nomad-server:local`, `nomad-builder:*`, `moby/buildkit:*`, `postgres:17.6-alpine`, `caddy:2.11.2-alpine`, and `nomad/<app id>:<deployment id>` for each kept app version.
+- Files: `/opt/nomad` (compose file and `.env`, which holds the database password), `/var/lib/nomad` (uploads, logs and the key), `/usr/local/bin/nd-admin`.
+- If the installer installed Docker: the packages `docker-ce`, `docker-ce-cli`, `containerd.io`, `docker-buildx-plugin` and `docker-compose-plugin`, `/etc/apt/sources.list.d/docker.list` and `/etc/apt/keyrings/docker.asc`.
+- The source copy you made at `/usr/local/src/nomad-deploy`, and the `nd` wrapper in `$HOME/.local/bin`.
+
+Removing the volumes or the key file is permanent.
+
+## Published install (not available yet)
+
+This is the one section to edit when publishing is decided. Nothing in it works today: there is no image, no install address and no package. Do not run it. Each command uses a placeholder from the table at the top.
+
+The server, on a fresh server:
+
+```sh-future
+curl -fsSL <INSTALL-URL> | sudo sh -s -- --json --image <IMAGE-REF> --public-url "$PUBLIC_URL"
+```
+
+The command line, on the CLI machine, in place of section 6.1:
+
+```sh-future
+npm install -g <NPM-PACKAGE>
+```
+
+When these exist: delete section 1.4 (getting the source onto the server), pass `--image <IMAGE-REF>` instead of `--build-from "$CHECKOUT"` in sections 1.5 and 2, replace section 6.1 with the line above, and take the sample app from the published release instead of `$CHECKOUT`. `install.sh` needs `compose.yml` and `nd-admin` next to it, so a one-file `curl | sh` needs those two files delivered with it (embedded, or from a release archive). That is part of Q-13.
+
+## What was run, and what was not
+
+Run for this guide, on Windows with Docker Desktop, in Linux containers:
+
+- The installer's `--help`, and dry runs in `ubuntu:24.04`: a pass, too little memory, several failures at once, not root, and no `--public-url`.
+- A real install (`--build-from`, `--public-url http://<IP>`) against Docker Desktop's daemon, from an `ubuntu:24.04` container; then a second install with a different `--public-url`, a third with nothing to change, and a fourth with `--json`.
+- `nd-admin status`, `setup-link` and `token create`, in text and `--json`, before and after setup, and with a bad flag.
+- The owner's setup was done by a script that stood in for the person (a `POST` to the setup API).
+- The command line in a Linux container (Node 24.23.0, pnpm 10.34.6): `pnpm install --frozen-lockfile --filter @nomad-deploy/cli...`, `nd login --token-stdin`, `whoami`, `version`, `projects create`, `deploy --create` (dry run and real), a second deploy, a failed deploy, the suggested fix, `rollback` (dry run and real), `deployments list` and `get`, `logs`, `apps list`, `apps get`, `apps set`, `tokens create` (refused), and project creation with a token limited to another project (refused).
+- The sample app, with plain `node`, and through the platform.
+
+Not run, marked UNVERIFIED above: a real server with systemd; the apt install of Docker; the apt lock; `ufw`; a cloud firewall; `scp` and `ssh` steps; the Node-in-a-container way to run `nd`; an install on a 2 GB server; the `nd login` browser path with elevated scopes; swap; fetching an app from a machine that cannot resolve `sslip.io`; and any install time on a real network. The first real server will be the 8 GB droplet in task 1.44.
