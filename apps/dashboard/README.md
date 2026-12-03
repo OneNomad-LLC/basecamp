@@ -13,5 +13,7 @@ node apps/server/test/dashboard-dev.ts             # a local server with made-up
 pnpm --filter @nomad-deploy/dashboard dev          # a reloading dashboard on :5173, its API proxied to :3000 (ND_DEV_API)
 ```
 
-Screens: sign-in (`/login`), projects (`/`), a project's apps, an app's overview, deployments, a deployment with its
-steps, live log and diagnosis, settings, and tokens. `/setup` and `/cli-login` stay the server's plain pages.
+Screens: sign-in (`/login`), projects (`/`), a project's apps and settings (rename, delete), an app's overview,
+deployments, a deployment with its steps, each step's own log, the diagnosis, redeploy and rollback, the running app's
+logs, app settings (and delete), and tokens. `/setup` and `/cli-login` stay the server's plain pages. Each screen is
+its own chunk, loaded when first opened.

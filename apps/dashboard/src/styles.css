@@ -544,3 +544,9 @@ button { cursor: pointer; }
   .menu button { height: 44px; }
 }
 @media (prefers-reduced-motion: reduce) { .skel { animation: none; } }
+
+/* destructive changes: the confirm button turns red once the typed name matches */
+.btn-danger-solid { background: var(--bad); border-color: var(--bad); color: oklch(1 0 0); }
+@media (hover: hover) { .btn-danger-solid:hover { background: color-mix(in oklab, var(--bad) 88%, black); border-color: transparent; } }
+.card-danger { border-color: var(--bad-line); }
+.card-danger .card-foot { border-top-color: var(--bad-line); }

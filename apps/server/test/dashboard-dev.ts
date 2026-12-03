@@ -8,7 +8,7 @@
 // nothing is deployed. Not a test: vitest only runs *.test.ts. Stop it with Ctrl+C; the Postgres container goes with it.
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -21,7 +21,10 @@ import { routes } from "@nomad-deploy/schema/routes/registry";
 import { hashPassword } from "../src/auth/password.ts";
 import { createSession } from "../src/auth/sessions.ts";
 import { createDb, migrateDb } from "../src/db/client.ts";
-import { deployment, environment, token } from "../src/db/schema.ts";
+import { uploadPath } from "../src/build/upload.ts";
+import { deployment, environment, sourceUpload, token } from "../src/db/schema.ts";
+import { containerName } from "../src/deploy/names.ts";
+import { dirname } from "node:path";
 import { diagnose } from "../src/deploy/diagnose.ts";
 import { cookieSettings } from "../src/http/cookie.ts";
 import type { Deps } from "../src/http/deps.ts";
@@ -111,7 +114,7 @@ async function writeLog(id: string, start: Date, lines: [LogStep, string, string
 }
 
 async function seedDeployment(a: { id: string; envId: string }, o: {
-  status: "live" | "superseded" | "failed" | "cancelled"; at: number; seconds: number; by?: string | null; failedStep?: DeploymentStepName; failure?: ReturnType<typeof diagnose>; rollbackOf?: string; id?: string;
+  status: "live" | "superseded" | "failed" | "cancelled"; at: number; seconds: number; by?: string | null; failedStep?: DeploymentStepName; failure?: ReturnType<typeof diagnose>; rollbackOf?: string; id?: string; keepSource?: boolean;
 }) {
   const id = o.id ?? newId(idPrefixes.deployment);
   const created = ago(o.at);
@@ -123,8 +126,16 @@ async function seedDeployment(a: { id: string; envId: string }, o: {
     startedAt: failedAt !== -1 && i > failedAt ? null : new Date(created.getTime() + (i === 0 ? 0 : o.seconds * 1000 * (0.8 + i * 0.05))).toISOString(),
     finishedAt: failedAt !== -1 && i > failedAt ? null : new Date(created.getTime() + o.seconds * 1000 * (i === 3 ? 1 : 0.8 + (i + 1) * 0.05)).toISOString(),
   }));
+  // A kept source (a row and an archive on disk) lets this deployment be redeployed; the others answer source_removed.
+  const uploadId = newId(idPrefixes.sourceUpload);
+  if (o.keepSource) {
+    const file = uploadPath(dataDir, uploadId);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, Buffer.from([0x1f, 0x8b]));
+    await db.insert(sourceUpload).values({ id: uploadId, organisationId: org.id, appId: a.id, storagePath: `uploads/${uploadId}.tar.gz`, sizeBytes: 2 });
+  }
   await db.insert(deployment).values({
-    id, organisationId: org.id, appId: a.id, environmentId: a.envId, ref: newId(idPrefixes.sourceUpload),
+    id, organisationId: org.id, appId: a.id, environmentId: a.envId, ref: uploadId, sourceUploadId: o.keepSource ? uploadId : null,
     image: o.status === "failed" && o.failedStep === "build" ? null : `nomad/${a.id}:${id}`, status: o.status, steps, failure: o.failure ?? null,
     configSnapshot: o.rollbackOf ? { rollback: { toDeploymentId: o.rollbackOf } } : null,
     actorType: o.by ? "token" : "user", actorUserId: owner.id, actorTokenId: o.by ?? null, createdAt: created, startedAt: created, finishedAt: end,
@@ -142,10 +153,15 @@ const webPrevious = await seedDeployment(web, { status: "superseded", at: 3 * 24
 const rollbackImage = `nomad/${web.id}:${webPrevious}`;
 execFileSync("docker", ["tag", "postgres:17.6-alpine", rollbackImage]);
 const webLive = await seedDeployment(web, { status: "live", at: 3 * 60 * MIN, seconds: 64 });
+// web's live version "runs": a tiny container under its name prints request lines, so the app's Logs screen has output.
+// Confirming a redeploy queues a build that stays queued: no job worker runs here.
+const runtimeContainer = containerName(webLive);
+execFileSync("docker", ["run", "-d", "--rm", "--name", runtimeContainer, "--memory", "16m", "--entrypoint", "sh", "postgres:17.6-alpine", "-c",
+  'echo "> tidewater-web@2.14.0 start"; echo "Ready on 0.0.0.0:3000"; while true; do for p in /api/bookings /api/slots /api/health /book; do echo "GET $p 200 $((RANDOM % 60 + 3))ms"; sleep 2; done; echo "WARN slow query: bookings by day took 812ms" >&2; done']);
 const wrongPortLines = ["> tidewater-web@2.14.0 start", "> next start -p 8080", "   ▲ Next.js 16.2.1", "   - Local: http://localhost:8080", " ✓ Ready in 412ms"];
 const webFailedId = newId(idPrefixes.deployment);
 await seedDeployment(web, {
-  id: webFailedId, status: "failed", at: 12 * MIN, seconds: 77, by: laptop, failedStep: "health_check",
+  id: webFailedId, status: "failed", at: 12 * MIN, seconds: 77, by: laptop, failedStep: "health_check", keepSource: true,
   failure: diagnose({
     step: "health_check", deploymentId: webFailedId, appSlug: "web", port: 3000, memoryLimitMb: 512, lastLines: wrongPortLines,
     container: { exited: false, exitCode: null, oomKilled: false }, check: { port: 3000, path: "/api/health", saw: "refused", waitedSeconds: 60 }, liveDeploymentId: webLive,
@@ -201,6 +217,6 @@ void liveCycle();
 
 await app.listen({ host: "127.0.0.1", port: PORT });
 console.log(`\nDashboard dev server: ${BASE}\nSign in as ${OWNER_EMAIL} / ${OWNER_PASSWORD}\n`);
-const stop = async () => { await app.close(); try { execFileSync("docker", ["rmi", rollbackImage]); } catch { /* already gone */ } await pg.stop(); process.exit(0); };
+const stop = async () => { await app.close(); try { execFileSync("docker", ["rm", "-f", runtimeContainer]); execFileSync("docker", ["rmi", rollbackImage]); } catch { /* already gone */ } await pg.stop(); process.exit(0); };
 process.on("SIGINT", () => void stop());
 process.on("SIGTERM", () => void stop());

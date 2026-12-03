@@ -122,7 +122,7 @@ function TokenRow({ t, projectName, showOwner, onRevoke }: { t: TokenListItem; p
 }
 
 export function Tokens() {
-  const { user, refreshTokens } = useSession();
+  const { user } = useSession();
   const { query } = useLocation();
   const [everyone, setEveryone] = useState(false);
   const [items, setItems] = useState<TokenListItem[] | null>(null);
@@ -145,7 +145,7 @@ export function Tokens() {
 
   const revoke = async () => {
     if (!revoking) return;
-    try { await api.tokensRevoke({ params: { token: revoking.id } }); if (created?.id === revoking.id) setCreated(null); toast(`${revoking.name} is revoked. Anything using it stops working now.`); setTick((n) => n + 1); refreshTokens(); }
+    try { await api.tokensRevoke({ params: { token: revoking.id } }); if (created?.id === revoking.id) setCreated(null); toast(`${revoking.name} is revoked. Anything using it stops working now.`); setTick((n) => n + 1); }
     catch (e) { setProblem(problemOf(e)); }
     setRevoking(null);
   };
@@ -153,7 +153,7 @@ export function Tokens() {
 
   return (
     <Shell nav="Tokens" title="Tokens" narrow>
-      {creating && <CreateTokenDialog projects={projects.data ?? []} onClose={close} onCreated={(t) => { setCreated(t); close(); setTick((n) => n + 1); refreshTokens(); }} />}
+      {creating && <CreateTokenDialog projects={projects.data ?? []} onClose={close} onCreated={(t) => { setCreated(t); close(); setTick((n) => n + 1); }} />}
       {revoking && (
         <Dialog title="Revoke Token" lede={<>Anything using <span className="mono">{revoking.name}</span> stops working at once. This cannot be undone.</>} onClose={() => setRevoking(null)} onSubmit={revoke}
           foot={<><button className="btn" type="button" onClick={() => setRevoking(null)}>Cancel</button><button className="btn btn-danger" type="submit">Revoke Token</button></>}>

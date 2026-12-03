@@ -1,22 +1,25 @@
-import { StrictMode } from "react";
+import { lazy, StrictMode, Suspense } from "react";
 import { createRoot } from "react-dom/client";
 import { api, useLoad } from "./api.ts";
-import { match, useLocation } from "./router.tsx";
-import { AppOverview } from "./screens/AppOverview.tsx";
-import { AppSettings } from "./screens/AppSettings.tsx";
-import { DeploymentDetail } from "./screens/DeploymentDetail.tsx";
-import { Deployments } from "./screens/Deployments.tsx";
-import { ProjectApps } from "./screens/ProjectApps.tsx";
-import { Projects } from "./screens/Projects.tsx";
-import { SignIn } from "./screens/SignIn.tsx";
-import { Tokens } from "./screens/Tokens.tsx";
+import { Link, match, useLocation } from "./router.tsx";
 import { SessionProvider } from "./session.tsx";
 import { Shell } from "./shell.tsx";
-import { Link } from "./router.tsx";
 import { ProblemNote, Toasts } from "./ui.tsx";
 import "./styles.css";
 
-// The server answers these paths with index.html (apps/server/src/http/pages/dashboard.ts): keep the two lists in step.
+// Each screen is its own chunk, fetched the first time it is opened.
+const SignIn = lazy(() => import("./screens/SignIn.tsx").then((m) => ({ default: m.SignIn })));
+const Projects = lazy(() => import("./screens/Projects.tsx").then((m) => ({ default: m.Projects })));
+const ProjectApps = lazy(() => import("./screens/ProjectApps.tsx").then((m) => ({ default: m.ProjectApps })));
+const ProjectSettings = lazy(() => import("./screens/ProjectSettings.tsx").then((m) => ({ default: m.ProjectSettings })));
+const AppOverview = lazy(() => import("./screens/AppOverview.tsx").then((m) => ({ default: m.AppOverview })));
+const AppLogs = lazy(() => import("./screens/AppLogs.tsx").then((m) => ({ default: m.AppLogs })));
+const AppSettings = lazy(() => import("./screens/AppSettings.tsx").then((m) => ({ default: m.AppSettings })));
+const Deployments = lazy(() => import("./screens/Deployments.tsx").then((m) => ({ default: m.Deployments })));
+const DeploymentDetail = lazy(() => import("./screens/DeploymentDetail.tsx").then((m) => ({ default: m.DeploymentDetail })));
+const Tokens = lazy(() => import("./screens/Tokens.tsx").then((m) => ({ default: m.Tokens })));
+
+// The server answers these paths with index.html (spaPaths in apps/server/src/http/pages/dashboard.ts): keep the two in step.
 const APP = "/projects/:project/apps/:app";
 
 function Screen({ path }: { path: string }) {
@@ -24,8 +27,10 @@ function Screen({ path }: { path: string }) {
   if (path === "/") return <Projects />;
   if (path === "/tokens") return <Tokens />;
   if ((m = match("/projects/:project", path))) return <ProjectApps projectRef={m.project!} />;
+  if ((m = match("/projects/:project/settings", path))) return <ProjectSettings projectRef={m.project!} />;
   if ((m = match(APP, path))) return <AppOverview projectRef={m.project!} appRef={m.app!} />;
   if ((m = match(`${APP}/deployments`, path))) return <Deployments projectRef={m.project!} appRef={m.app!} />;
+  if ((m = match(`${APP}/logs`, path))) return <AppLogs projectRef={m.project!} appRef={m.app!} />;
   if ((m = match(`${APP}/settings`, path))) return <AppSettings projectRef={m.project!} appRef={m.app!} />;
   if ((m = match(`${APP}/deployments/:deployment`, path))) return <DeploymentDetail key={m.deployment} projectRef={m.project!} appRef={m.app!} deploymentId={m.deployment!} tab="deployment" />;
   if ((m = match(`${APP}/deployments/:deployment/logs`, path))) return <DeploymentDetail key={m.deployment} projectRef={m.project!} appRef={m.app!} deploymentId={m.deployment!} tab="logs" />;
@@ -41,12 +46,12 @@ function SignedIn({ path }: { path: string }) {
   if (!me.data) {
     return me.error ? <main className="signin"><div className="signin-card"><ProblemNote problem={me.error} /></div></main> : <div className="boot" aria-busy="true" />;
   }
-  return <SessionProvider user={me.data.user}><Screen path={path} /></SessionProvider>;
+  return <SessionProvider session={{ user: me.data.user, organisation: me.data.organisation }}><Screen path={path} /></SessionProvider>;
 }
 
 function Root() {
   const { path } = useLocation();
-  return <>{path === "/login" ? <SignIn /> : <SignedIn path={path} />}<Toasts /></>;
+  return <><Suspense fallback={<div className="boot" aria-busy="true" />}>{path === "/login" ? <SignIn /> : <SignedIn path={path} />}</Suspense><Toasts /></>;
 }
 
 createRoot(document.getElementById("root")!).render(<StrictMode><Root /></StrictMode>);

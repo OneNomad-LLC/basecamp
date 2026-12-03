@@ -69,7 +69,7 @@ function ProjectSwitcher({ project, app }: { project?: Project; app?: App }) {
 }
 
 export function Shell({ nav, project, app, title, crumbs, subtabs, action, narrow, children }: ShellProps) {
-  const { user } = useSession();
+  const { user, organisation } = useSession();
   const { path } = useLocation();
   const [drawer, setDrawer] = useState(false);
   useEffect(() => setDrawer(false), [path]);
@@ -79,8 +79,11 @@ export function Shell({ nav, project, app, title, crumbs, subtabs, action, narro
   }, [crumbs, title, nav, app, project]);
 
   const items: ([string, string, string] | 0)[] = app && project
-    ? [["Overview", "house", appPath(project, app)], ["Deployments", "box", `${appPath(project, app)}/deployments`], 0, ["Settings", "settings", `${appPath(project, app)}/settings`]]
-    : [["Projects", "layout-grid", "/"], 0, ["Tokens", "key-round", "/tokens"]];
+    ? [["Overview", "house", appPath(project, app)], ["Deployments", "box", `${appPath(project, app)}/deployments`], ["Logs", "scroll-text", `${appPath(project, app)}/logs`], 0, ["Settings", "settings", `${appPath(project, app)}/settings`]]
+    : project
+      ? [["Apps", "layout-grid", projectPath(project)], 0, ["Settings", "settings", `${projectPath(project)}/settings`]]
+      : [["Projects", "layout-grid", "/"], 0, ["Tokens", "key-round", "/tokens"]];
+  const back = app && project ? { to: projectPath(project), label: project.name } : project ? { to: "/", label: "All Projects" } : null;
 
   const signOut = async () => {
     try { await api.authSignOut(); } finally { navigate("/login", { replace: true }); }
@@ -89,11 +92,11 @@ export function Shell({ nav, project, app, title, crumbs, subtabs, action, narro
   return (
     <div className={`app${drawer ? " nav-open" : ""}`} onClick={(e) => { if (drawer && !(e.target as Element).closest(".side, [data-menu]")) setDrawer(false); }}>
       <aside className="side" aria-label="Main">
-        <Link className="ws" to="/" aria-label={`${brand.productName} on ${location.hostname}`}>
-          <span className="ws-mark" /><span className="ws-name truncate">{location.hostname}</span>
+        <Link className="ws" to="/" aria-label={`${organisation.name}, ${brand.productName} on ${location.host}`} title={location.host}>
+          <span className="ws-mark" /><span className="ws-name truncate">{organisation.name}</span>
         </Link>
         <nav className="nav" aria-label="Sections">
-          {app && project && <><Link to={projectPath(project)}><Icon name="arrow-left" /><span className="truncate">{project.name}</span></Link><hr /></>}
+          {back && <><Link to={back.to}><Icon name="arrow-left" /><span className="truncate">{back.label}</span></Link><hr /></>}
           {items.map((n, i) => n === 0 ? <hr key={i} /> : (
             <Link key={n[0]} to={n[2]} aria-current={n[0] === nav ? "page" : undefined}><Icon name={n[1]} /><span>{n[0]}</span></Link>
           ))}

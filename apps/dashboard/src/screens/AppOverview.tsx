@@ -6,13 +6,14 @@ import { ago, failureTitle } from "../format.ts";
 import { Link } from "../router.tsx";
 import { appPath, projectPath, Shell } from "../shell.tsx";
 import { Actor, Cmd, Icon, ProblemNote, Skeleton, Status } from "../ui.tsx";
-import { afterRollback, DepRow, deploymentPath, RollbackDialog, Source, useAppScope } from "./parts.tsx";
+import { DepRow, RedeployDialog, deploymentPath, RollbackDialog, Source, useAppScope } from "./parts.tsx";
 
 // S6. Is it live, which version, and the way back. The live deployment is the one with status live (one per environment).
 
 export function AppOverview({ projectRef, appRef }: { projectRef: string; appRef: string }) {
   const scope = useAppScope(projectRef, appRef);
   const [rollback, setRollback] = useState<{ target?: Deployment } | null>(null);
+  const [redeploy, setRedeploy] = useState<Deployment | null>(null);
   const deps = useLoad(async (signal) => {
     const params = { project: projectRef, app: appRef };
     const [live, recent] = await Promise.all([
@@ -32,7 +33,8 @@ export function AppOverview({ projectRef, appRef }: { projectRef: string; appRef
       {deps.error && <ProblemNote problem={deps.error} className="mb-4" />}
       {!project || !app || !deps.data ? (scope.loading || deps.loading) && <Skeleton rows={4} /> : (
         <>
-          {rollback && <RollbackDialog project={project} app={app} target={rollback.target} onClose={() => setRollback(null)} onDone={(d, note) => afterRollback(project, app, d, note)} />}
+          {rollback && <RollbackDialog project={project} app={app} target={rollback.target} onClose={() => setRollback(null)} />}
+          {redeploy && <RedeployDialog project={project} app={app} from={redeploy} onClose={() => setRedeploy(null)} />}
           <section className="card" aria-labelledby="prod-title">
             <div className="card-head">
               <h1 className="card-title" id="prod-title">Production Deployment</h1>
@@ -102,7 +104,7 @@ export function AppOverview({ projectRef, appRef }: { projectRef: string; appRef
             </div>
             {deps.data.recent.length === 0
               ? <div className="empty">No deployments yet. They appear here as soon as one starts.</div>
-              : <div className="list">{deps.data.recent.map((d) => <DepRow key={d.id} d={d} project={project} app={app} onRollback={(t) => setRollback({ target: t })} />)}</div>}
+              : <div className="list">{deps.data.recent.map((d) => <DepRow key={d.id} d={d} project={project} app={app} onRollback={(t) => setRollback({ target: t })} onRedeploy={setRedeploy} />)}</div>}
           </section>
           <p className="foot-note"><span>In <Link className="ulink" to={projectPath(project)}>{project.name}</Link> · created {ago(app.createdAt).toLowerCase()}</span></p>
         </>

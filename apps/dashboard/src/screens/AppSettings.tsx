@@ -3,9 +3,11 @@ import { redeployCommand } from "@nomad-deploy/schema/brand";
 import { defaultBuildMemoryLimitMb, defaultBuildTimeoutMinutes, type App, type UpdateAppInput } from "@nomad-deploy/schema/entities/app";
 import { isNomadApiError } from "@nomad-deploy/sdk/errors";
 import { api, problemOf, type Problem } from "../api.ts";
-import { Shell } from "../shell.tsx";
+import { navigate } from "../router.tsx";
+import { projectPath, Shell } from "../shell.tsx";
 import { Icon, ProblemNote, Skeleton, toast } from "../ui.tsx";
-import { useAppScope } from "./parts.tsx";
+import { PlanDialog, useAppScope } from "./parts.tsx";
+import { DangerCard } from "./ProjectSettings.tsx";
 
 // An app's settings, one card per group, each saved on its own with appsUpdate (fields left out are kept). The server checks
 // every value; its validation issues are shown under the field they name. Settings apply on the next deploy, and the answer's
@@ -68,6 +70,7 @@ export function AppSettings({ projectRef, appRef }: { projectRef: string; appRef
   const [saving, setSaving] = useState<string | null>(null);
   const [problem, setProblem] = useState<{ group: string; problem: Problem } | null>(null);
   const [notes, setNotes] = useState<Record<string, string>>({});
+  const [deleting, setDeleting] = useState(false);
   useEffect(() => { if (scope.data) { setApp(scope.data.app); setDraft(fromApp(scope.data.app)); } }, [scope.data]);
 
   const project = scope.data?.project;
@@ -145,6 +148,13 @@ export function AppSettings({ projectRef, appRef }: { projectRef: string; appRef
               </form>
             );
           })}
+          {project && <DangerCard title="Delete App" body="Stops the app and removes it with its deployments, images, logs and build cache. Its address stops answering." action="Delete App" onClick={() => setDeleting(true)} />}
+          {deleting && project && (
+            <PlanDialog title="Delete App" danger confirmName={app.slug} submitLabel="Delete App" busyLabel="Deleting…" onClose={() => setDeleting(false)}
+              lede={<>Delete <b>{app.name}</b> from {project.name}: its container, deployments, images and logs.</>}
+              plan={(signal) => api.appsDelete({ params: { project: project.id, app: app.id }, dryRun: true, signal })}
+              run={async () => { await api.appsDelete({ params: { project: project.id, app: app.id }, timeoutMs: 120_000 }); toast(`${app.name} is deleted.`); navigate(projectPath(project), { replace: true }); }} />
+          )}
         </div>
       )}
     </Shell>
