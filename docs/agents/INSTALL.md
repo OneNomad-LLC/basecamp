@@ -30,7 +30,7 @@ You are an AI agent with a shell on a fresh Linux server, or SSH access to one. 
 | a `text` or `json` code block | output you should see. Numbers, ids and times differ on your run. |
 | a `sh-future` code block | a command that does not work yet. Do not run it. |
 | `UNVERIFIED:` | not run by the author. Run it, but do not rely on its output being exactly as shown. |
-| `<UPPER-CASE>` | a value that does not exist yet and is listed in the placeholder table below. |
+| an upper-case word in angle brackets | a value that does not exist yet and is listed in the placeholder table below. |
 | `$NAME` | a shell variable you set in a block above it. |
 
 Lines that start with `# on the server` run on the server. Lines that start with `# on the CLI machine` run where `nd` runs. They can be the same machine. If you reach the server over SSH, run the server blocks there, for example `ssh "$SSH_TARGET" 'sudo sh -s' < block.sh`, or one command at a time with `ssh "$SSH_TARGET" sudo ...`.
@@ -744,8 +744,8 @@ grep -n "const port\|const VERSION" server.js
 ```
 
 ```text
-4:const VERSION = "v3";
-5:const port = 4000;
+5:const VERSION = "v3";
+6:const port = 4000;
 ```
 
 ```sh
@@ -859,7 +859,7 @@ Run the command, read the exit code, find the row. Where a row says "stop", chan
 | 18 | `no_image` | no server image to use | add `--build-from "$CHECKOUT"` |
 | 19 | `no_address` | cannot work out the server's address | pass `--public-url` (section 3) |
 | 20 | `files_missing` | `compose.yml`, `nd-admin` or the Dockerfile not found | run `install.sh` from the checkout, and check section 1.4 |
-| 21 | `image_build`, `image_pull`, `image_missing` | the server image could not be built or pulled | read the build output in the log. Out of disk: `df -h /var/lib/docker`. Then run again |
+| 21 | `image_build`, `image_pull`, `image_missing` | the server image could not be built or pulled | read the build output in the log. Out of disk: `df -h /var/lib/docker`; the server clears unused image layers when it starts, so `sudo docker restart nomad-server` reclaims some space (not run). Then run again |
 | 22 | `start` | a container did not start | read the output in the log. A port conflict names the port. A clash with the private admin network `10.255.77.0/29` names that range: pick a free one and pass it on this and every later run, see below |
 | 23 | `not_ready` | the server was not healthy in 180 seconds | `sudo docker logs nomad-server --tail 50`. A bad setting or an unreachable database is the usual cause. Fix it and run again |
 | 24 | `builder` | the automatic builder image could not be prepared | it downloads from Docker Hub, ghcr.io and GitHub: check the server can reach them, then run again |
@@ -982,7 +982,7 @@ When these exist: delete section 1.4 (getting the source onto the server), pass 
 Run for this guide, on Windows with Docker Desktop, in Linux containers:
 
 - The installer's `--help`, and dry runs in `ubuntu:24.04`: a pass, too little memory, several failures at once, not root, and no `--public-url`.
-- A real install (`--build-from`, `--public-url http://<IP>`) against Docker Desktop's daemon, from an `ubuntu:24.04` container; then a second install with a different `--public-url`, a third with nothing to change, and a fourth with `--json`.
+- A real install (`--build-from`, `--public-url with an IP address`) against Docker Desktop's daemon, from an `ubuntu:24.04` container; then a second install with a different `--public-url`, a third with nothing to change, and a fourth with `--json`.
 - `nd-admin status`, `setup-link` and `token create`, in text and `--json`, before and after setup, and with a bad flag.
 - The owner's setup was done by a script that stood in for the person (a `POST` to the setup API).
 - The command line in a Linux container (Node 24.23.0, pnpm 10.34.6): `pnpm install --frozen-lockfile --filter @nomad-deploy/cli...`, `nd login --token-stdin`, `whoami`, `version`, `projects create`, `deploy --create` (dry run and real), a second deploy, a failed deploy, the suggested fix, `rollback` (dry run and real), `deployments list` and `get`, `logs`, `apps list`, `apps get`, `apps set`, `tokens create` (refused), and project creation with a token limited to another project (refused).

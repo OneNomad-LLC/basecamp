@@ -1,4 +1,5 @@
 import { createServer } from "node:http";
+import process from "node:process";
 
 // Change VERSION to tell two deployments apart. The guide (docs/agents/INSTALL.md) and its test rely on this line.
 const VERSION = "v1";
@@ -12,4 +13,4 @@ createServer((req, res) => {
   } else {
     res.writeHead(404).end();
   }
-}).listen(port, "0.0.0.0", () => console.log(`sample-app ${VERSION} listening on 0.0.0.0:${port}`));
+}).listen(port, "0.0.0.0", () => process.stdout.write(`sample-app ${VERSION} listening on 0.0.0.0:${port}\n`));
