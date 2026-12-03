@@ -11,14 +11,17 @@ const clean = (s: string): string =>
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "");
 
-// Slugs that are already valid pass through unchanged. Anything cleaned up or cut short gets a hash
-// of the original input, so "Web App" and "web-app" (or two long names with the same start) differ.
-// shortcut: ("a-b", "c") and ("a", "b-c") both give "a-b-c"; slugs are unique per project, so
-// revisit if two projects on one server can use these names.
-function hostLabel(parts: string[]): string {
+// Slugs that are already valid and hold no dash pass through unchanged. Anything cleaned up, cut short or
+// holding a dash gets a hash of the original parts, so "Web App" and "web-app" differ, and so do
+// ("a-b", "c") and ("a", "b-c"), which would otherwise both read "a-b-c". `slugParts` is how many leading
+// parts are slugs (app and project); a dash in the last part, a preview branch, is already told apart by its hash.
+// A production label without a hash has exactly two dash-separated groups; one with a hash has at least four.
+// The route switch also refuses to take over another app's route, so a hash collision cannot move traffic.
+function hostLabel(parts: string[], slugParts = 2): string {
   const cleaned = parts.map(clean);
   const joined = cleaned.filter(Boolean).join("-");
-  if (joined && joined.length <= MAX_LABEL && cleaned.every((c, i) => c === parts[i])) return joined;
+  const dashed = parts.slice(0, slugParts).some((p) => p.includes("-"));
+  if (joined && joined.length <= MAX_LABEL && !dashed && cleaned.every((c, i) => c === parts[i])) return joined;
   const hash = createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, HASH_LENGTH);
   const base = joined.slice(0, MAX_LABEL - HASH_LENGTH - 1).replace(/-+$/, "");
   return base ? `${base}-${hash}` : hash;

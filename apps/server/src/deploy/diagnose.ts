@@ -58,6 +58,8 @@ export interface DiagnoseFacts {
   interrupted?: boolean;
   /** The app's address could not be worked out (the server's address is not an IP, or a row is gone): what went wrong, in a sentence. */
   addressProblem?: string;
+  /** The switch found the address already routed to a different app: the address. Nothing was changed. */
+  addressConflict?: string;
   /** The deployment serving traffic now (a previous version, or null if none). */
   liveDeploymentId: string | null;
   /** Secret values to mask again in anything echoed. Belt and braces: lines are already redacted. */
@@ -209,6 +211,19 @@ const matchAddressUnavailable: Matcher = {
       ? {
           reason: `The server could not work out an address for this app: ${c.facts.addressProblem} Nothing is wrong with the app.`,
           nextAction: "This version gives apps an address built from the server's IP address, so the server has to be installed with its public IP address (for example --public-url http://203.0.113.5), not a domain name. Domains arrive in a later version. Install again with the IP address, then deploy again.",
+          command: null,
+        }
+      : null,
+};
+
+// The address the app would be served on is already routed to another app. Nothing was changed.
+const matchAddressConflict: Matcher = {
+  kind: "address_conflict",
+  match: (c) =>
+    c.facts.addressConflict
+      ? {
+          reason: `The address ${c.facts.addressConflict} is already served by a different app, so this version was not switched in and nothing was changed. Nothing is wrong with the app.`,
+          nextAction: "Rename this app or its project (the address is built from both names), then deploy again. If the other app was deleted, wait for the server's clean-up or restart the server, then deploy again.",
           command: null,
         }
       : null,
@@ -610,6 +625,7 @@ export const matchers: readonly Matcher[] = [
   matchCancelled,
   matchServerRestarted,
   matchAddressUnavailable,
+  matchAddressConflict,
   matchProxyUnavailable,
   matchImageMissing,
   matchBuildOutOfMemory,

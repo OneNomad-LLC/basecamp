@@ -616,7 +616,7 @@ describe("after a server restart", () => {
     expect(created.row.status).toBe("starting");
     expect(created.choice.target.id).toBe(v1);
 
-    const out = await recoverInterruptedWork({ db: t.db, dataDir: t.deps.config.dataDir, stopTimeoutSeconds: 2, retention: false });
+    const out = await recoverInterruptedWork({ db: t.db, dataDir: t.deps.config.dataDir, caddyAdminUrl: adminUrl, stopTimeoutSeconds: 2, retention: false });
     expect(out.requeued).toContain(created.row.id);
     const [queued] = await t.db.execute(sql`select type, payload from job where payload->>'deploymentId' = ${created.row.id} and status = 'queued'`).then((r) => r.rows as { type: string; payload: { deploymentId: string } }[]);
     expect(queued).toMatchObject({ type: "deploy", payload: { deploymentId: created.row.id } });

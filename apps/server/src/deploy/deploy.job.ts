@@ -18,6 +18,7 @@ import { appendLog, closeLog, lastLines, readRuntimeLogs, type LogStep, type Log
 import { reasonOf, type Logger } from "../logger.ts";
 import { autoAddress } from "../proxy/address.ts";
 import { getRoute, removeRoute, setRoute, type Route } from "../proxy/caddy.ts";
+import { appOfRoute, reapRoutes } from "./routes.ts";
 import { diagnose, type ContainerFacts, type Diagnosis, type HealthCheckFacts } from "./diagnose.ts";
 import { loadBaseFacts, settingsOf } from "./facts.ts";
 import { waitUntilHealthy, type HealthOptions } from "./health.ts";
@@ -120,6 +121,14 @@ class NewerLive extends Error {
     this.liveId = liveId;
   }
 }
+/** The address already belongs to a different app's deployment: the route is not ours to take. */
+class AddressConflict extends Error {
+  hostname: string;
+  constructor(hostname: string) {
+    super(`The address ${hostname} is already served by a different app.`);
+    this.hostname = hostname;
+  }
+}
 class HealthFailed extends Error {
   outcome: Awaited<ReturnType<typeof waitUntilHealthy>>;
   url: string | null;
@@ -170,7 +179,7 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 /** A sentence for the log and diagnosis, without internals: only errors we raised ourselves are quoted. */
 function messageOf(err: unknown): string {
   if (err instanceof ApiException) return err.error.message;
-  if (err instanceof DockerError) return err.message;
+  if (err instanceof DockerError || err instanceof AddressConflict) return err.message;
   return "The server hit an unexpected error while deploying. Check the server logs, then deploy again.";
 }
 
@@ -269,6 +278,12 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
             sql`${deployment.createdAt} > (select created_at from deployment where id = ${deploymentId})`));
         if (newer) throw new NewerLive(newer.id);
         undo.previous = await getRoute(hostname, caddy);
+        // Never take over an address that serves another app (names that run together, or a hash collision). A route
+        // whose deployment row is gone belongs to a deleted app and may be replaced.
+        if (undo.previous && undo.previous.deploymentId !== deploymentId) {
+          const owner = await appOfRoute(tx, undo.previous.deploymentId);
+          if (owner !== null && owner !== dep.appId) throw new AddressConflict(hostname);
+        }
         undo.changed = true;
         await setRoute(route, caddy);
         // setRoute replaces atomically; read it back rather than assume.
@@ -319,7 +334,7 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
     const runtime = (await lastLines(target, RUNTIME_TAIL, "runtime")).map((r) => r.text);
     const own = (await lastLines(target, RUNTIME_TAIL, step)).map((r) => r.text);
     const diagnosis = diagnose({
-      ...(await loadBaseFacts(db, dep, theApp)), step, secrets, container, check, ...(addressProblem ? { addressProblem } : {}),
+      ...(await loadBaseFacts(db, dep, theApp)), step, secrets, container, check, ...(addressProblem ? { addressProblem } : {}), ...(err instanceof AddressConflict ? { addressConflict: err.hostname } : {}),
       lastLines: step !== "switch traffic" && runtime.length > 0 ? runtime : own,
     });
     try {
@@ -428,6 +443,8 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
   }
 
   // Live. Nothing below can fail the deployment.
+  // An app whose address changed has its old address's route left behind; a route for a deleted app can be too.
+  await reapRoutes(db, caddy).catch((e) => ctx.log?.warn({ deploymentId, reason: reasonOf(e) }, "Stale routes could not be removed; they are removed after the next deploy or server start."));
   await log("switch traffic", "system", `Traffic for ${hostname} now goes to this version.${superseded.length ? " The previous version stops after a short grace period." : ""}`);
   await closeLog(target);
   if (superseded.length > 0) await sleep(ctx.graceMs ?? DEFAULT_GRACE_MS, signal);
@@ -454,7 +471,7 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
  * shortcut: assumes one server process; with several, step 1 would fail another process's running jobs. Upgrade by
  * keying it on the worker id when a second process can exist.
  */
-export async function recoverInterruptedWork(ctx: Pick<DeployContext, "db" | "dataDir" | "stopTimeoutSeconds" | "retention" | "log">): Promise<{ failed: string[]; requeued: string[] }> {
+export async function recoverInterruptedWork(ctx: Pick<DeployContext, "db" | "dataDir" | "caddyAdminUrl" | "stopTimeoutSeconds" | "retention" | "log">): Promise<{ failed: string[]; requeued: string[] }> {
   const { db } = ctx;
   await failStaleJobs(db, 0);
   const stuck = await db.select().from(deployment).where(inArray(deployment.status, ["building", "starting", "checking"]));
@@ -484,6 +501,7 @@ export async function recoverInterruptedWork(ctx: Pick<DeployContext, "db" | "da
     failed.push(d.id);
   }
   await retireContainers(db, { stopTimeoutSeconds: ctx.stopTimeoutSeconds }).catch((e) => warnCleanup(ctx, e));
+  await reapRoutes(db, { adminUrl: ctx.caddyAdminUrl }).catch((e) => ctx.log?.warn({ reason: reasonOf(e) }, "Stale routes could not be removed; the next start tries again."));
   if (ctx.retention !== false) await applyRetentionEverywhere(db, { log: ctx.log, ...ctx.retention });
   return { failed, requeued };
 }

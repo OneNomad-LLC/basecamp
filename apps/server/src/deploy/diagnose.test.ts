@@ -60,6 +60,14 @@ describe("result shape", () => {
     expect(d.nextAction).toContain(`${nd} deploy --prod`);
   });
 
+  it("address_conflict: names the address, says nothing changed, and does not blame the app", () => {
+    const d = diagnose(deploy({ step: "switch traffic", addressConflict: "a-b-c.203-0-113-5.sslip.io" }));
+    expect(d.kind).toBe("address_conflict");
+    expect(d.reason).toContain("a-b-c.203-0-113-5.sslip.io");
+    expect(d.reason).toContain("nothing was changed");
+    expect(d.nextAction).toContain("Rename");
+  });
+
   it("address_unavailable: says what was wrong and what to do, and does not blame the app", () => {
     const d = diagnose(deploy({ step: "start container", addressProblem: '"deploy.example.com" is not an IP address, so no automatic address can be made from it.' }));
     expect(d.kind).toBe("address_unavailable");

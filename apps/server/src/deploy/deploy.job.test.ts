@@ -18,7 +18,8 @@ import { buildImage, ensureImagePulled, removeImage } from "../docker/images.ts"
 import { ensureNetwork, removeNetwork } from "../docker/networks.ts";
 import { resetHandlers } from "../jobs/queue.ts";
 import { readLogs } from "../logs/store.ts";
-import { ensureBaseConfig, getRoute } from "../proxy/caddy.ts";
+import { autoAddress } from "../proxy/address.ts";
+import { ensureBaseConfig, getRoute, setRoute } from "../proxy/caddy.ts";
 import { wasLive } from "./retention.ts";
 import { DockerError } from "../docker/errors.ts";
 import registerDeployJob, { containerName, DeployFailedError, defaultReach, recoverInterruptedWork, routeHostname, runDeploy, type DeployContext } from "./deploy.job.ts";
@@ -85,14 +86,14 @@ const imageOwner = { appId: `app_imgs${sfx}` };
 // ---- seeding ---------------------------------------------------------------------------------------------------
 interface Seeded { orgId: string; userId: string; appId: string; envId: string; slug: string; dataDir: string }
 
-async function seedApp(): Promise<Seeded> {
+async function seedApp(names: { appSlug?: string; projectSlug?: string } = {}): Promise<Seeded> {
   const org = await seedOrganisation(t.db);
   const user = await seedUser(t.db, org.id, "x", { isOwner: true });
   const server = await seedServer(t.db, org.id);
   const proj = await seedProject(t.db, org.id);
-  await t.db.update(project).set({ slug: "proj" }).where(eq(project.id, proj.id));
+  await t.db.update(project).set({ slug: names.projectSlug ?? "proj" }).where(eq(project.id, proj.id));
   const appId = newId(idPrefixes.app);
-  const slug = `web${randomBytes(3).toString("hex")}`;
+  const slug = names.appSlug ?? `web${randomBytes(3).toString("hex")}`;
   await t.db.insert(app).values({
     id: appId, organisationId: org.id, projectId: proj.id, serverId: server.id, name: "Web", slug, port: 3000, healthCheckPath: "/",
     source: { type: "upload" }, buildSettings: { builder: "auto", rootDirectory: ".", installCommand: null, buildCommand: null, startCommand: null },
@@ -288,6 +289,77 @@ describe("a first deploy", () => {
     expect(() => registerDeployJob(deps)).toThrow(/already registered/);
     expect(DEPLOY_JOB_TYPE).toBe("deploy");
   });
+});
+
+describe("two apps whose names run together (B1)", () => {
+  it("app a-b in project c and app a in project b-c each keep their own address and their own traffic", async () => {
+    const one = await seedApp({ appSlug: "a-b", projectSlug: "c" });
+    const two = await seedApp({ appSlug: "a", projectSlug: "b-c" });
+    const first = await seedDeployment(one, images.a);
+    const second = await seedDeployment(two, images.b);
+    await run(one, first);
+    const hostOne = await hostOf(one, first);
+    expect(await answer(hostOne, "A")).toMatchObject({ status: 200 });
+    await run(two, second);
+    const hostTwo = await hostOf(two, second);
+    expect(hostTwo).not.toBe(hostOne);
+    expect(await getRoute(hostOne, { adminUrl })).toMatchObject({ deploymentId: first });
+    expect(await getRoute(hostTwo, { adminUrl })).toMatchObject({ deploymentId: second });
+    expect(await answer(hostOne, "A")).toMatchObject({ status: 200 });
+    expect(await answer(hostTwo, "B")).toMatchObject({ status: 200 });
+    expect((await row(first)).status).toBe("live");
+    expect(await containersOf(first, one.appId)).toHaveLength(1);
+  }, 120_000);
+});
+
+describe("the switch and routes that are not the app's own (B1)", () => {
+  it("refuses to replace a route that belongs to another app: failed as address_conflict, the other app keeps serving", async () => {
+    const { s: other, first, host: otherHost } = await liveA();
+    const s = await seedApp();
+    const id = await seedDeployment(s, images.b);
+    const host = await hostOf(s, id);
+    await setRoute({ hostname: host, upstream: `${containerName(first)}:3000`, deploymentId: first }, { adminUrl });
+    await expect(run(s, id)).rejects.toBeInstanceOf(DeployFailedError);
+    const r = await row(id);
+    expect(r.status).toBe("failed");
+    expect(r.failure).toMatchObject({ step: "switch traffic", kind: "address_conflict" });
+    expect(r.failure!.reason).toContain(host);
+    expect(r.steps.map((x) => x.status)).toEqual(["succeeded", "succeeded", "succeeded", "failed"]);
+    expectValidEntity(r);
+    expect(isClosed(s, id)).toBe(true);
+    expect(await getRoute(host, { adminUrl })).toMatchObject({ deploymentId: first });
+    expect(await containersOf(id, s.appId)).toHaveLength(0);
+    expect(await answer(otherHost, "A")).toMatchObject({ status: 200 });
+    expect((await row(first)).status).toBe("live");
+    expect(other.appId).not.toBe(s.appId);
+  }, 90_000);
+
+  it("takes over a route whose deployment no longer exists (its app was deleted)", async () => {
+    const s = await seedApp();
+    const id = await seedDeployment(s, images.b);
+    const host = await hostOf(s, id);
+    await setRoute({ hostname: host, upstream: "nd-gone:3000", deploymentId: "dep_gone" }, { adminUrl });
+    await run(s, id);
+    expect((await row(id)).status).toBe("live");
+    expect(await getRoute(host, { adminUrl })).toMatchObject({ deploymentId: id });
+  }, 60_000);
+
+  it("an app whose address changed: the old address's route is removed when the new one goes live", async () => {
+    const s = await seedApp({ appSlug: "my-app" });
+    const first = await seedDeployment(s, images.a);
+    await run(s, first);
+    const newHost = await hostOf(s, first);
+    // Before the fix such an app was served at <app>-<project>.<ip>.sslip.io; its route is still there after an upgrade.
+    const oldHost = autoAddress({ appSlug: "my-app", projectSlug: "proj", serverIp: "203.0.113.10" }).replace(/-[0-9a-f]{8}\./, ".");
+    expect(oldHost).not.toBe(newHost);
+    await setRoute({ hostname: oldHost, upstream: `${containerName(first)}:3000`, deploymentId: first }, { adminUrl });
+
+    const second = await seedDeployment(s, images.b);
+    await run(s, second);
+    expect(await getRoute(newHost, { adminUrl })).toMatchObject({ deploymentId: second });
+    expect(await getRoute(oldHost, { adminUrl })).toBeNull();
+    expect(await answer(newHost, "B")).toMatchObject({ status: 200 });
+  }, 90_000);
 });
 
 describe("a second deploy", () => {
@@ -616,7 +688,7 @@ describe("after a server restart", () => {
     await t.db.insert(job).values({ id: newId(idPrefixes.job), organisationId: s.orgId, type: "deploy", payload: { deploymentId: waiting }, status: "queued" });
     await t.db.insert(job).values({ id: newId(idPrefixes.job), organisationId: s.orgId, type: "deploy", payload: { deploymentId: starting }, status: "running", claimedBy: "dead-worker", claimedAt: sql`now()` });
 
-    const out = await recoverInterruptedWork({ db: t.db, dataDir: s.dataDir, retention: false });
+    const out = await recoverInterruptedWork({ db: t.db, dataDir: s.dataDir, caddyAdminUrl: adminUrl, retention: false });
     expect(out).toEqual({ failed: [building], requeued: [starting] });
 
     const b = await row(building);
@@ -641,7 +713,7 @@ describe("after a server restart", () => {
     const { s, first } = await liveA();
     await t.db.update(deployment).set({ status: "superseded" }).where(eq(deployment.id, first));
     expect(await containersOf(first, s.appId)).toHaveLength(1);
-    await recoverInterruptedWork({ db: t.db, dataDir: s.dataDir, stopTimeoutSeconds: 2, retention: false });
+    await recoverInterruptedWork({ db: t.db, dataDir: s.dataDir, caddyAdminUrl: adminUrl, stopTimeoutSeconds: 2, retention: false });
     expect(await containersOf(first, s.appId)).toHaveLength(0);
   }, 90_000);
 });
