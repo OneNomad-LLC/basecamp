@@ -1,5 +1,5 @@
 import { deploymentFailureSchema } from "@nomad-deploy/schema/entities/deployment";
-import { isNomadApiError } from "@nomad-deploy/sdk/errors";
+import { isNomadApiError, isNomadTimeoutError } from "@nomad-deploy/sdk/errors";
 import type { Command } from "commander";
 import { canPrompt, confirmByName } from "../confirm.ts";
 import { deploymentIdArg, describeFailure } from "../deployment-view.ts";
@@ -10,29 +10,6 @@ import { resolveAppOrOnly } from "../target-app.ts";
 
 /** The server waits up to 90 seconds for a rollback to end (start, health check, switch). Wait longer than that. */
 export const ROLLBACK_TIMEOUT_MS = 120_000;
-
-/** Run `call` with a signal that fires after `ms` as well as on Ctrl-C. A timeout says the outcome is not known. */
-async function within<T>(ctx: Context, ms: number, call: (signal: AbortSignal) => Promise<T>): Promise<T> {
-  const ac = new AbortController();
-  let timedOut = false;
-  const stop = () => ac.abort();
-  ctx.signal.addEventListener("abort", stop, { once: true });
-  const timer = setTimeout(() => ((timedOut = true), ac.abort()), ms);
-  try {
-    return await call(ac.signal);
-  } catch (e) {
-    if (timedOut && !ctx.signal.aborted) {
-      throw operationFailed(
-        `The server did not answer within ${Math.round(ms / 1000)} seconds, so it is not known whether the rollback happened.`,
-        `Do not start another rollback yet. Run \`${nd} deployments list\` to see what is live now.`,
-      );
-    }
-    throw e;
-  } finally {
-    clearTimeout(timer);
-    ctx.signal.removeEventListener("abort", stop);
-  }
-}
 
 /** For a target that did not start: what the server found, laid out like a failed deployment. Text mode only; JSON carries `detail`. */
 function didNotStart(ctx: Context, e: unknown): void {
@@ -77,8 +54,14 @@ export default function register(program: Command, ctx: Context): void {
 
       let live;
       try {
-        live = await within(ctx, ROLLBACK_TIMEOUT_MS, (signal) => client.rollback({ params, body, signal }));
+        live = await client.rollback({ params, body, signal: ctx.signal, timeoutMs: ROLLBACK_TIMEOUT_MS });
       } catch (e) {
+        if (isNomadTimeoutError(e)) {
+          throw operationFailed(
+            `The server did not answer within ${Math.round(ROLLBACK_TIMEOUT_MS / 1000)} seconds, so it is not known whether the rollback happened.`,
+            `Do not start another rollback yet. Run \`${nd} deployments list\` to see what is live now.`,
+          );
+        }
         didNotStart(ctx, e);
         throw e;
       }

@@ -7,6 +7,7 @@ import { deploymentStepNames } from "@nomad-deploy/schema/entities/deployment";
 import { apiError } from "@nomad-deploy/schema/errors";
 import { idPrefixes, newId } from "@nomad-deploy/schema/ids";
 import { diagnose, type DiagnoseFacts } from "../../../apps/server/src/deploy/diagnose.ts";
+import { NomadTimeoutError } from "@nomad-deploy/sdk/errors";
 import { exitCodes } from "../src/errors.ts";
 import { cleanTempDirs, runCli, sendJson, startFakeServer, type Result } from "../src/testing.ts";
 
@@ -624,19 +625,13 @@ describe("rollback", () => {
     expect((await s.cli(["rollback", "nothere"])).code).toBe(exitCodes.notFound);
   });
 
-  it("waits longer than the server's 90 seconds, then says the outcome is not known", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    let started = false;
+  it("asks the SDK to wait longer than the server's 90 seconds, then says the outcome is not known when it gives up", async () => {
+    let asked: { timeoutMs?: number } | undefined;
     const client = {
-      rollback: (o: { signal: AbortSignal }) => new Promise((_, reject) => { started = true; o.signal.addEventListener("abort", () => reject(o.signal.reason ?? new Error("aborted"))); }),
+      rollback: (o: { timeoutMs?: number }) => { asked = o; return Promise.reject(new NomadTimeoutError("http://x.test", o.timeoutMs ?? 0)); },
     };
-    let finished: Result | undefined;
-    const pending = runCli(["rollback", "web"], { client, env: { ND_SERVER: "http://x.test", ND_TOKEN: TOKEN, ND_PROJECT: "my-site" } }).then((r) => (finished = r));
-    await vi.waitFor(() => expect(started).toBe(true));
-    await vi.advanceTimersByTimeAsync(110_000);
-    expect(finished).toBeUndefined(); // 90 s is the server's bound: still waiting at 110
-    await vi.advanceTimersByTimeAsync(11_000);
-    const r = await pending;
+    const r = await runCli(["rollback", "web"], { client, env: { ND_SERVER: "http://x.test", ND_TOKEN: TOKEN, ND_PROJECT: "my-site" } });
+    expect(asked?.timeoutMs).toBe(120_000);
     expect(r.code).toBe(exitCodes.operationFailed);
     expect(r.stderr).toContain("did not answer within 120 seconds");
     expect(r.stderr).toContain(`${nd} deployments list`);

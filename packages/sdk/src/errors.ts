@@ -38,11 +38,21 @@ export class NomadUnexpectedResponseError extends NomadError {
 
 /** The request never got an answer: DNS, refused connection, TLS, a dropped socket. */
 export class NomadNetworkError extends NomadError {
-  override readonly name = "NomadNetworkError";
+  override readonly name: string = "NomadNetworkError";
   readonly url: string;
   constructor(url: string, cause: unknown) {
     super(`Could not reach ${url}: ${cause instanceof Error ? cause.message : String(cause)}`, { cause });
     this.url = url;
+  }
+}
+
+/** The server did not answer in time (the call's `timeoutMs`). Whether it acted on the request is not known. */
+export class NomadTimeoutError extends NomadNetworkError {
+  override readonly name = "NomadTimeoutError";
+  readonly timeoutMs: number;
+  constructor(url: string, timeoutMs: number) {
+    super(url, new Error(`no answer within ${Math.round(timeoutMs / 1000)} seconds, so it is not known whether the request was acted on`));
+    this.timeoutMs = timeoutMs;
   }
 }
 
@@ -64,4 +74,5 @@ export const isNomadError = (e: unknown): e is NomadError => e instanceof NomadE
 export const isNomadApiError = (e: unknown): e is NomadApiError => e instanceof NomadApiError;
 export const isNomadUnexpectedResponseError = (e: unknown): e is NomadUnexpectedResponseError => e instanceof NomadUnexpectedResponseError;
 export const isNomadNetworkError = (e: unknown): e is NomadNetworkError => e instanceof NomadNetworkError;
+export const isNomadTimeoutError = (e: unknown): e is NomadTimeoutError => e instanceof NomadTimeoutError;
 export const isNomadContractError = (e: unknown): e is NomadContractError => e instanceof NomadContractError;
