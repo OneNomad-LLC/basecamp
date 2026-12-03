@@ -8,6 +8,8 @@ export interface EnsureNetworkOptions {
    * Default false: a private bridge, isolated from other networks but able to reach out (apps need that).
    */
   internal?: boolean;
+  /** The host-side interface name, so a firewall rule can name it (Docker's own, br-<id>, changes on every creation). At most 15 characters. */
+  bridgeName?: string;
 }
 
 async function findNetwork(name: string) {
@@ -26,6 +28,7 @@ export async function ensureNetwork(name: string, options: EnsureNetworkOptions 
       Name: name,
       Driver: "bridge",
       Internal: options.internal ?? false,
+      ...(options.bridgeName ? { Options: { "com.docker.network.bridge.name": options.bridgeName } } : {}),
       Labels: { ...testRunLabels(), [LABEL_MANAGED]: "true" },
     });
     return created.id;

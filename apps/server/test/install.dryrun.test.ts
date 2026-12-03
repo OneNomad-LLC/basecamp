@@ -300,7 +300,7 @@ EOF
 chmod +x /fake/docker && export PATH=/fake:$PATH`;
 
   it("reports a registry failure as such, with its own exit code, and never as a container problem", () => {
-    const r = run("ubuntu:24.04", [], { env: { ND_INSTALL_DIR: "/tmp/t/opt" }, shell: `${fake}\nsh /install/install.sh --json --image example/x:1 --public-url http://203.0.113.7 --data-dir /tmp/t/data` });
+    const r = run("ubuntu:24.04", [], { env: { ND_INSTALL_DIR: "/tmp/t/opt", ND_INSTALL_BUILDER_HOST_RULES: "skip" }, shell: `${fake}\nsh /install/install.sh --json --image example/x:1 --public-url http://203.0.113.7 --data-dir /tmp/t/data` });
     expect(r.code).toBe(30);
     expect(r.json).toMatchObject({ ok: false, error: { code: "platform_pull" } });
     expect((r.json.error as { message: string }).message).toContain("postgres:17.6-alpine");

@@ -10,6 +10,7 @@ import { type DockerError, mapDockerError } from "../docker/errors.ts";
 import { buildImage, inspectImage, removeImage } from "../docker/images.ts";
 import { type Owner, ownerLabels } from "../docker/labels.ts";
 import { removeContainer } from "../docker/containers.ts";
+import { ensureNetwork } from "../docker/networks.ts";
 import { lineSplitter } from "../docker/lines.ts";
 import { buildCacheVolume } from "../docker/volumes.ts";
 import { dockerignore } from "./dockerignore.ts";
@@ -75,23 +76,55 @@ buildctl build --frontend gateway.v0 \\
 export const BUILDER_PIDS_LIMIT = 4096;
 
 /**
- * The builder container's host settings. Accepted risks, for phase 1 (everyone who can deploy is trusted; see the
- * security notes in the guide):
- *  - It is on Docker's default bridge network, because a build must reach package registries and base-image
- *    registries. From there a build step can also reach the cloud provider's metadata address and the host's own
- *    listening ports. A dedicated network would need an egress filter to be any better, which is more machinery
- *    than phase 1 carries.
- *  - Dockerfile builds (`buildImage` in docker/images.ts) run in the Docker daemon itself, not in this container:
- *    they get a CPU, memory and time limit, but no process limit and no network separation from the host.
+ * What the builder container is allowed (task 1.52; the reasoning is in docs/builder-confinement.md).
+ *  - seccomp: Docker's default profile plus the few calls rootless BuildKit needs (builder-seccomp.json). Not "unconfined".
+ *  - AppArmor: the installer loads a profile for the builder (install/builder.apparmor) and names it in
+ *    ND_BUILDER_APPARMOR. Unset (a host without AppArmor, a developer machine): Docker's own default applies.
+ *  - network: its own bridge, so a build step cannot reach the platform's containers (database, this server, Caddy's
+ *    admin address). The installer also adds firewall rules for that bridge that block the cloud metadata address and
+ *    the host's own ports (install/install.sh, "builder firewall"); no Docker network option does either.
+ * Not privileged, no Docker socket, no host mounts.
+ * Dockerfile builds (`buildImage` in docker/images.ts) run in the Docker daemon itself, not in this container: they get a
+ * CPU, memory and time limit, but no process limit and no network separation from the host.
  */
-export function builderHostConfig(limits: BuildLimits, cacheVolume: string) {
+export const DEFAULT_BUILDER_NETWORK = "nomad-build";
+
+/** The bridge's interface name on the host. The installer uses the same rule, so its firewall rules name an interface that exists. */
+export function builderBridgeName(network: string): string {
+  return `bb-${network.slice(0, 12)}`;
+}
+
+export interface BuilderConfinement {
+  /** The seccomp profile body (JSON text): the Docker API takes the profile itself, not a path. */
+  seccomp: string;
+  network: string;
+  /** Name of an AppArmor profile already loaded on the host. Undefined: Docker's default. */
+  apparmor?: string | undefined;
+}
+
+let seccompText: Promise<string> | undefined;
+/** builder-seccomp.json, read once and compacted. */
+export function builderSeccomp(): Promise<string> {
+  seccompText ??= readFile(new URL("./builder-seccomp.json", import.meta.url), "utf8").then((t) => JSON.stringify(JSON.parse(t)));
+  return seccompText;
+}
+
+export async function builderConfinement(): Promise<BuilderConfinement> {
+  return {
+    seccomp: await builderSeccomp(),
+    network: process.env.ND_BUILDER_NETWORK || DEFAULT_BUILDER_NETWORK,
+    apparmor: process.env.ND_BUILDER_APPARMOR || undefined,
+  };
+}
+
+export function builderHostConfig(limits: BuildLimits, cacheVolume: string, confinement: BuilderConfinement) {
   return {
     Memory: limits.memoryBytes,
     MemorySwap: limits.memoryBytes,
     NanoCpus: Math.round(limits.cpus * 1e9),
     PidsLimit: BUILDER_PIDS_LIMIT,
-    // Rootless BuildKit needs these two relaxed to create user namespaces. Not privileged, no socket, no host mounts.
-    SecurityOpt: ["seccomp=unconfined", "apparmor=unconfined"],
+    SecurityOpt: [`seccomp=${confinement.seccomp}`, ...(confinement.apparmor ? [`apparmor=${confinement.apparmor}`] : [])],
+    NetworkMode: confinement.network,
     Privileged: false,
     // Build cache (layers, pulled base images) survives between builds of the same app.
     Binds: [`${cacheVolume}:/home/user/.local/share/buildkit`],
@@ -216,6 +249,8 @@ export async function runRailpack(options: RailpackBuildOptions): Promise<string
 
     // Its own tag: two builds run at once, and a shared name would let one load, find or remove the other's image.
     const outTag = `out-${randomBytes(6).toString("hex")}`;
+    const confinement = await builderConfinement();
+    await ensureNetwork(confinement.network, { bridgeName: builderBridgeName(confinement.network) });
     const container = await d.createContainer({
       Image: BUILDER_TAG,
       name: `nd-builder-${randomBytes(6).toString("hex")}`,
@@ -227,7 +262,7 @@ export async function runRailpack(options: RailpackBuildOptions): Promise<string
         ...(commands.start ? [`RAILPACK_START_CMD=${commands.start}`] : []),
       ],
       Labels: ownerLabels(owner, { "dev.nomad-deploy.role": "builder" }),
-      HostConfig: builderHostConfig(limits, cacheVolume),
+      HostConfig: builderHostConfig(limits, cacheVolume, confinement),
       AttachStdout: true,
       AttachStderr: true,
     });

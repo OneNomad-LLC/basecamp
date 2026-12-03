@@ -211,8 +211,8 @@ describe("executePlan (real Docker)", () => {
   }, 240_000);
 
   it("B14: the builder container has a process limit, no privilege and no host mounts", () => {
-    expect(builderHostConfig(limits, "cache-vol")).toMatchObject({
-      PidsLimit: BUILDER_PIDS_LIMIT, Privileged: false, Memory: limits.memoryBytes, MemorySwap: limits.memoryBytes, Binds: ["cache-vol:/home/user/.local/share/buildkit"],
+    expect(builderHostConfig(limits, "cache-vol", { seccomp: "{}", network: "nomad-build" })).toMatchObject({
+      PidsLimit: BUILDER_PIDS_LIMIT, Privileged: false, NetworkMode: "nomad-build", Memory: limits.memoryBytes, MemorySwap: limits.memoryBytes, Binds: ["cache-vol:/home/user/.local/share/buildkit"],
     });
     expect(BUILDER_PIDS_LIMIT).toBeGreaterThan(0);
   });
