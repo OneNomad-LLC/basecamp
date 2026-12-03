@@ -247,6 +247,9 @@ slowDescribe("install.sh, a real install", () => {
     // D4: no lock is left behind, and D5: the install is marked as started.
     const left = docker(["run", "--rm", "-v", "/tmp:/t", "alpine", "sh", "-c", `test -e /t/${id}/opt.lock && echo lock-left || echo lock-gone; test -e /t/${id}/opt/.started && echo started`]).stdout;
     expect(left).toBe("lock-gone\nstarted\n");
+    // D15: the data folder, the uploads and logs folder and the key's folder are private to root.
+    const modes = docker(["run", "--rm", "-v", "/tmp:/t", "alpine", "stat", "-c", "%a %n", `/t/${id}/data`, `/t/${id}/data/data`, `/t/${id}/data/secrets`, `/t/${id}/opt/.env`]).stdout.trim().split("\n");
+    expect(modes.map((m) => m.split(" ")[0])).toEqual(["700", "700", "700", "600"]);
   }, 900_000);
 
   it("believes forwarded addresses from Caddy only, and an app container reaches the server's API but not Postgres or Caddy's admin API", () => {

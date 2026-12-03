@@ -580,7 +580,9 @@ compose() { docker compose -p "$NAME" --env-file "$ENV_FILE" -f "$INSTALL_DIR/co
 write_files() {
   step "Writing the install files in $INSTALL_DIR"
   mkdir -p "$INSTALL_DIR" "$DATA_DIR/data"
-  mkdir -p "$DATA_DIR/secrets" && chmod 700 "$DATA_DIR/secrets"
+  # Uploaded sources, build logs and the key's folder: root only (the server runs as root; nothing else reads them).
+  mkdir -p "$DATA_DIR/secrets"
+  chmod 700 "$DATA_DIR" "$DATA_DIR/data" "$DATA_DIR/secrets"
   chmod 755 "$INSTALL_DIR"
 
   PASSWORD="$(env_get ND_POSTGRES_PASSWORD)"
