@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -6,6 +7,7 @@ import { deploymentSchema, type DeploymentStatus } from "@nomad-deploy/schema/en
 import { idPrefixes, newId } from "@nomad-deploy/schema/ids";
 import { dryRunPlanSchema } from "@nomad-deploy/schema/routes/define";
 import { routes } from "@nomad-deploy/schema/routes/registry";
+import { uploadPath } from "../src/build/upload.ts";
 import { diagnose } from "../src/deploy/diagnose.ts";
 import { auditEvent, deployment, job, projectMember, server as serverTable, token, user as userTable } from "../src/db/schema.ts";
 import { appendLog } from "../src/logs/store.ts";
@@ -21,12 +23,13 @@ vi.mock("../src/build/build.job.ts", async (original) => {
 const t = withTestApp();
 beforeEach(async () => { queue.down = false; await t.reset(); });
 
-const create = (as: Credentials, s: Deployable, body: { uploadId: `upl_${string}`; environment?: string }, query: { dryRun?: true } = {}) =>
-  t.call(routes.deploymentsCreate, { as, params: { project: s.project.slug, app: s.app.slug }, body, query });
+const create = (as: Credentials, s: Deployable, body: { uploadId?: `upl_${string}`; fromDeploymentId?: string; environment?: string }, query: { dryRun?: true } = {}) =>
+  t.call(routes.deploymentsCreate, { as, params: { project: s.project.slug, app: s.app.slug }, body: body as never, query });
 const get = (as: Credentials, id: string) => t.call(routes.deploymentsGet, { as, params: { deployment: id as never } });
 const cancel = (as: Credentials, id: string, query: { dryRun?: true } = {}) => t.call(routes.deploymentsCancel, { as, params: { deployment: id as never }, query });
 const list = (as: Credentials, s: Deployable, query: Record<string, string | number> = {}) =>
   t.call(routes.deploymentsList, { as, params: { project: s.project.slug, app: s.app.slug }, query: query as never });
+const emailOf = async (userId: string) => (await t.db.select({ email: userTable.email }).from(userTable).where(eq(userTable.id, userId)))[0]!.email;
 const valid = (body: unknown) => { const r = deploymentSchema.safeParse(body); expect(r.error?.issues).toBeUndefined(); };
 
 async function setup() {
@@ -45,7 +48,7 @@ describe("create", () => {
     valid(body);
     expect(body).toMatchObject({
       status: "queued", image: null, failure: null, startedAt: null, finishedAt: null, ref: up.id, appId: s.app.id, environmentId: s.env.id, environmentKind: "production",
-      createdBy: { type: "user", userId: owner.userId },
+      createdBy: { type: "user", userId: owner.userId, label: await emailOf(owner.userId) },
     });
     expect(body.steps.map((x: { name: string; status: string }) => [x.name, x.status])).toEqual([
       ["build", "pending"], ["start_container", "pending"], ["health_check", "pending"], ["switch_traffic", "pending"],
@@ -59,13 +62,73 @@ describe("create", () => {
     expect(audit).toMatchObject({ action: "deployment.create", targetType: "deployment", targetId: body.id, projectId: s.project.id });
   });
 
+  describe("redeploy from an earlier deployment's source", () => {
+    const keepFile = async (uploadId: string) => {
+      await mkdir(join(t.deps.config.dataDir, "uploads"), { recursive: true });
+      await writeFile(uploadPath(t.deps.config.dataDir, uploadId), "archive");
+    };
+
+    it("builds the kept source again as a new deployment, and audits where it came from", async () => {
+      const { owner, s } = await setup();
+      const up = await seedUploadRow(t.db, s);
+      await keepFile(up.id);
+      const earlier = await seedDeployment(t.db, s, owner.userId, { status: "live", index: 0, sourceUploadId: up.id, ref: up.id });
+      const res = await create(owner, s, { fromDeploymentId: earlier.id });
+      expect(res.statusCode).toBe(202);
+      valid(res.json());
+      expect(res.json()).toMatchObject({ status: "queued", ref: up.id });
+      const [row] = await t.db.select().from(deployment).where(eq(deployment.id, res.json().id));
+      expect(row).toMatchObject({ sourceUploadId: up.id });
+      expect(await t.db.select().from(job)).toHaveLength(1);
+      const [audit] = await t.db.select().from(auditEvent).where(eq(auditEvent.targetId, res.json().id));
+      expect(audit!.detail).toMatchObject({ uploadId: up.id, fromDeploymentId: earlier.id });
+      const plan = await create(owner, s, { fromDeploymentId: earlier.id }, { dryRun: true });
+      expect(plan.statusCode).toBe(200);
+      expect(dryRunPlanSchema.parse(plan.json()).summary).toContain(earlier.id);
+      expect(await t.db.select().from(deployment)).toHaveLength(2); // the dry run added nothing
+    });
+
+    it("refuses with source_removed when retention took the source (the row, or the file)", async () => {
+      const { owner, s } = await setup();
+      const noRow = await seedDeployment(t.db, s, owner.userId, { status: "superseded", index: 0, sourceUploadId: null });
+      const up = await seedUploadRow(t.db, s); // a row, but no archive on disk
+      const noFile = await seedDeployment(t.db, s, owner.userId, { status: "superseded", index: 1, sourceUploadId: up.id });
+      for (const gone of [noRow, noFile]) {
+        const res = await create(owner, s, { fromDeploymentId: gone.id });
+        expect(res.statusCode).toBe(409);
+        expect(res.json()).toMatchObject({ code: "conflict", detail: { reason: "source_removed", deploymentId: gone.id } });
+        expect(res.json().hint).toContain("deploy --prod");
+      }
+      expect(await t.db.select().from(job)).toHaveLength(0);
+      expect(await t.db.select().from(deployment)).toHaveLength(2);
+    });
+
+    it("refuses another app's deployment as not found, and a body with both or neither id as invalid", async () => {
+      const { owner, s } = await setup();
+      const other = await seedDeployable(t.db, owner.organisationId, { projectSlug: "other", appSlug: "other" });
+      const up = await seedUploadRow(t.db, other);
+      await keepFile(up.id);
+      const theirs = await seedDeployment(t.db, other, owner.userId, { status: "live", index: 0, sourceUploadId: up.id });
+      expect((await create(owner, s, { fromDeploymentId: theirs.id })).statusCode).toBe(404);
+      const mine = await seedUploadRow(t.db, s);
+      for (const body of [{}, { uploadId: mine.id, fromDeploymentId: theirs.id }]) {
+        const res = await create(owner, s, body);
+        expect(res.statusCode).toBe(400);
+        expect(res.json().detail.reason).toBe("invalid_request");
+      }
+    });
+  });
+
   it("records a token as the creator", async () => {
     const { owner, s } = await setup();
     const up = await seedUploadRow(t.db, s);
-    const tok = await t.tokenFor(owner, { scopes: ["deploy"] });
+    const tok = await t.tokenFor(owner, { scopes: ["deploy"], name: "ci-deployer" });
     const res = await create(tok, s, { uploadId: up.id });
     expect(res.statusCode).toBe(202);
-    expect(res.json().createdBy).toEqual({ type: "token", tokenId: tok.tokenId, userId: owner.userId });
+    expect(res.json().createdBy).toEqual({ type: "token", tokenId: tok.tokenId, userId: owner.userId, label: "ci-deployer" });
+    // The list and the single read name the actor the same way.
+    expect((await list(owner, s)).json().items[0].createdBy.label).toBe("ci-deployer");
+    expect((await get(owner, res.json().id)).json().createdBy.label).toBe("ci-deployer");
     valid(res.json());
   });
 
@@ -347,10 +410,10 @@ describe("a creator who no longer exists", () => {
     const [tok] = await t.db.select().from(token).where(eq(token.userId, gone.userId));
     const viaToken = await seedDeployment(t.db, s, gone.userId, { status: "superseded", index: 1, actorType: "token", actorTokenId: tok!.id });
     expect(byToken).toBeTruthy();
-    expect((await get(owner, byUser.id)).json().createdBy).toEqual({ type: "user", userId: gone.userId });
+    expect((await get(owner, byUser.id)).json().createdBy).toEqual({ type: "user", userId: gone.userId, label: await emailOf(gone.userId) });
 
     await t.db.delete(userTable).where(eq(userTable.id, gone.userId));
-    for (const [row, createdBy] of [[byUser, { type: "user", userId: null }], [viaToken, { type: "token", tokenId: null, userId: null }]] as const) {
+    for (const [row, createdBy] of [[byUser, { type: "user", userId: null, label: null }], [viaToken, { type: "token", tokenId: null, userId: null, label: null }]] as const) {
       const res = await get(owner, row.id);
       expect(res.statusCode).toBe(200);
       valid(res.json());

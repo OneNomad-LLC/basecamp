@@ -141,8 +141,11 @@ export default (handle: Registrar) => {
     const p = ctx.principal!;
     const [row] = await ctx.deps.db.select().from(userTable).where(eq(userTable.id, p.userId));
     if (!row) throw new ApiException(apiError("auth_required"));
+    const [org] = await ctx.deps.db.select({ id: organisation.id, name: organisation.name }).from(organisation).where(eq(organisation.id, row.organisationId));
+    if (!org) throw new ApiException(apiError("auth_required"));
     return {
       user: toUser(row),
+      organisation: { id: org.id as Id<typeof idPrefixes.organisation>, name: org.name },
       token: p.kind === "token" ? { id: p.tokenId as Id<typeof idPrefixes.token>, scopes: [...p.scopes] } : null,
     };
   });

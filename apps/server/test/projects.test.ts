@@ -6,11 +6,13 @@ import { routes } from "@nomad-deploy/schema/routes/registry";
 import { app, auditEvent, deployment, environment, project, projectMember } from "../src/db/schema.ts";
 import { seedOrganisation, seedProject, seedServer } from "./db.ts";
 import { withTestApp, type Credentials, type SignedIn } from "./app.ts";
+import { seedDeployable, seedDeployment } from "./deploy-seed.ts";
 import { eq } from "drizzle-orm";
 import { idPrefixes, newId } from "@nomad-deploy/schema/ids";
 
 const t = withTestApp();
 const page = pageOf(projectSchema);
+const projectListPage = routes.projectsList.response;
 
 /** A person in the owner's organisation with this role on one project (no role: a person with no membership). */
 async function person(owner: SignedIn, projectId: string, role?: ProjectRole): Promise<SignedIn> {
@@ -97,6 +99,21 @@ describe("projectsList and projectsGet", () => {
     expect(second.items.map((p) => p.id)).toEqual([ids[0]]);
     expect(second.nextCursor).toBeNull();
     expect((await t.call(routes.projectsList, { as: owner, query: { cursor: "nonsense" } })).json().code).toBe("validation_failed");
+  });
+
+  it("carries each project's apps with their address and the status of the newest deployment", async () => {
+    const owner = await t.signedInOwner();
+    const one = await seedDeployable(t.db, owner.organisationId, { projectSlug: "alpha", appSlug: "web" });
+    const two = await seedDeployable(t.db, owner.organisationId, { projectSlug: "beta", appSlug: "api" });
+    await seedDeployment(t.db, one, owner.userId, { status: "superseded", index: 0 });
+    await seedDeployment(t.db, one, owner.userId, { status: "live", index: 1 });
+    await seedDeployment(t.db, one, owner.userId, { status: "building", index: 2 });
+    const items = projectListPage.parse((await t.call(routes.projectsList, { as: owner })).json()).items;
+    const alpha = items.find((p) => p.slug === "alpha")!;
+    const beta = items.find((p) => p.slug === "beta")!;
+    // The older one still serves, so there is an address, while the newest deployment is still building.
+    expect(alpha.apps).toEqual([{ id: one.app.id, slug: "web", name: "Web", url: expect.stringMatching(/^http:\/\/web-alpha\./), latestDeploymentStatus: "building" }]);
+    expect(beta.apps).toEqual([{ id: two.app.id, slug: "api", name: "Web", url: null, latestDeploymentStatus: null }]);
   });
 
   it("a member sees only their project; a token also only the projects on its list; another organisation sees none", async () => {

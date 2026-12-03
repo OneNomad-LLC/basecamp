@@ -23,10 +23,12 @@ const later = { appliesOnNextDeploy: true, note: "A change to the settings takes
 const stamp = "2026-01-01T00:00:00.000Z";
 
 const project = (name: string, slug: string) => ({ id: newId(idPrefixes.project), organisationId: org, name, slug, createdAt: stamp });
+// What the list answers: the project and its apps.
+const listed = (p: Record<string, unknown>) => ({ ...p, apps: [] });
 const appOf = (projectId: string, over: Record<string, unknown> = {}) => ({
   id: newId(idPrefixes.app), organisationId: org, projectId, serverId: newId(idPrefixes.server), name: "Web", slug: "web",
   source: { type: "upload" }, buildSettings: { builder: "auto", rootDirectory: ".", installCommand: null, buildCommand: null, startCommand: null, buildMemoryLimitMb: null, buildTimeoutMinutes: null },
-  port: 3000, healthCheckPath: "/", cpuLimit: 1, memoryLimitMb: 512, url: null, createdAt: stamp, ...over,
+  port: 3000, healthCheckPath: "/", cpuLimit: 1, memoryLimitMb: 512, url: null, rollbackVersionsKept: 10, createdAt: stamp, ...over,
 });
 const tokenOf = (over: Record<string, unknown> = {}) => ({
   id: newId(idPrefixes.token), organisationId: org, userId: newId(idPrefixes.user), name: "ci", scopes: ["deploy", "logs:read", "rollback"],
@@ -63,14 +65,14 @@ describe("projects", () => {
   const web = project("My site", "my-site");
 
   it("lists as an aligned table, and as the API's page in JSON", async () => {
-    const s = await fake({ "GET /v1/projects": () => page([web, project("Blog", "blog")], "next-1") });
+    const s = await fake({ "GET /v1/projects": () => page([listed(web), listed(project("Blog", "blog"))], "next-1") });
     const text = await s.cli(["projects", "list"]);
     expect(text.code).toBe(0);
     expect(text.stdout.split("\n")[0]).toMatch(/^NAME\s+SLUG\s+ID$/);
     expect(text.stdout).toMatch(/My site\s+my-site\s+prj_/);
     expect(text.stderr).toContain("--cursor next-1");
     const json = await s.cli(["projects", "list", "--json"]);
-    expect(json.json<{ items: unknown[]; nextCursor: string }>()).toEqual({ items: [web, expect.anything()], nextCursor: "next-1" });
+    expect(json.json<{ items: unknown[]; nextCursor: string }>()).toEqual({ items: [listed(web), expect.anything()], nextCursor: "next-1" });
   });
 
   it("says what to do when there are none", async () => {
@@ -80,7 +82,7 @@ describe("projects", () => {
   });
 
   it("--all follows the pages to the end, --limit and --cursor are passed on", async () => {
-    const a = project("A", "a"), b = project("B", "b"), c = project("C", "c");
+    const a = listed(project("A", "a")), b = listed(project("B", "b")), c = listed(project("C", "c"));
     const s = await fake({
       "GET /v1/projects": ({ query }) => (query.get("cursor") === "p2" ? page([c]) : query.get("cursor") === "p1" ? page([b], "p2") : page([a], "p1")),
     });
@@ -211,7 +213,7 @@ describe("apps and which project", () => {
   });
 
   it("with no choice and exactly one project, uses it and says so on stderr", async () => {
-    const s = await fake({ ...base(), "GET /v1/projects": () => page([site]), [`GET /v1/projects/${site.id}/apps`]: () => page([web]) });
+    const s = await fake({ ...base(), "GET /v1/projects": () => page([listed(site)]), [`GET /v1/projects/${site.id}/apps`]: () => page([web]) });
     const r = await s.cli(["apps", "list", "--json"]);
     expect(r.code).toBe(0);
     expect(r.stderr).toContain("Using project my-site, the only one you can see");
@@ -220,7 +222,7 @@ describe("apps and which project", () => {
   });
 
   it("with none or several projects fails with a usage error that says how to choose", async () => {
-    const many = await fake({ "GET /v1/projects": () => page([site, project("Blog", "blog")]) });
+    const many = await fake({ "GET /v1/projects": () => page([listed(site), listed(project("Blog", "blog"))]) });
     const r = await many.cli(["apps", "list"]);
     expect(r.code).toBe(2);
     expect(r.stderr).toContain("my-site, blog");
@@ -514,7 +516,7 @@ describe("the commands the failure diagnosis prints", () => {
 
   it("accepts each printed command (a <placeholder> filled in) and sends the right body", async () => {
     const site = project("My site", "my-site");
-    const s = await fake({ "GET /v1/projects": () => page([site]), [`GET /v1/projects/${site.id}/apps`]: () => page([]), [`PATCH /v1/projects/${site.id}/apps/web`]: (c) => [200, { ...appOf(site.id, c.body as Record<string, unknown>), ...later }] });
+    const s = await fake({ "GET /v1/projects": () => page([listed(site)]), [`GET /v1/projects/${site.id}/apps`]: () => page([]), [`PATCH /v1/projects/${site.id}/apps/web`]: (c) => [200, { ...appOf(site.id, c.body as Record<string, unknown>), ...later }] });
     const expected: Record<string, unknown> = { "--port": { port: 8080 }, "--memory": { memoryLimitMb: 1024 }, "--build-memory": { buildSettings: { buildMemoryLimitMb: 2048 } }, "--build-timeout": { buildSettings: { buildTimeoutMinutes: 60 } }, "--health-path": { healthCheckPath: "/" } };
     const commands = printed();
     expect(commands.length).toBeGreaterThanOrEqual(4);

@@ -122,8 +122,9 @@ describe("one naming scheme", () => {
     expect(routes.appsDelete.response.safeParse({ id: newId("prj"), deleted: true }).success).toBe(false);
     const me = routes.authMe.response;
     const user = { id: newId("usr"), organisationId: newId("org"), email: "a@b.co", isOwner: true, twoFactorEnabled: false, createdAt: "2026-12-03T10:00:00.000Z" };
-    expect(me.safeParse({ user, token: { id: "tok_nope", scopes: ["deploy"] } }).success).toBe(false);
-    expect(me.safeParse({ user, token: { id: newId("tok"), scopes: ["deploy"] } }).success).toBe(true);
+    const organisation = { id: newId("org"), name: "Acme" };
+    expect(me.safeParse({ user, organisation, token: { id: "tok_nope", scopes: ["deploy"] } }).success).toBe(false);
+    expect(me.safeParse({ user, organisation, token: { id: newId("tok"), scopes: ["deploy"] } }).success).toBe(true);
   });
 
   it("takes a boolean query as a boolean from callers and as a string from a query string", () => {
@@ -144,7 +145,11 @@ describe("route shapes", () => {
     // only production exists, so a deploy does not name an environment (it would be a field the server can only refuse)
     expect(routes.deploymentsCreate.body.safeParse({ uploadId: newId("upl"), environment: "preview" }).success).toBe(false); // refused, not ignored into a production deploy
     expect(routes.deploymentsCreate.body.safeParse({ uploadId: newId("upl") }).success).toBe(true);
-    expect(Object.keys(routes.deploymentsCreate.body.shape)).toEqual(["uploadId"]);
+    expect(Object.keys(routes.deploymentsCreate.body.shape)).toEqual(["uploadId", "fromDeploymentId"]);
+    // exactly one of them: a new upload, or the source of an earlier deployment
+    expect(routes.deploymentsCreate.body.safeParse({ fromDeploymentId: newId("dep") }).success).toBe(true);
+    expect(routes.deploymentsCreate.body.safeParse({}).success).toBe(false);
+    expect(routes.deploymentsCreate.body.safeParse({ uploadId: newId("upl"), fromDeploymentId: newId("dep") }).success).toBe(false);
     expect(routes.deploymentsCreate.body.safeParse({ uploadId: newId("dep") }).success).toBe(false);
     // an update applies no defaults: what is not sent stays not sent
     expect(routes.appsUpdate.body.parse({ buildSettings: { startCommand: "node x.js" } })).toEqual({ buildSettings: { startCommand: "node x.js" } });
@@ -163,7 +168,7 @@ describe("route shapes", () => {
       ref: "upl", image: null, status: "failed", url: null, rolledBackFrom: null,
       steps: [{ name: "build", status: "failed", startedAt: null, finishedAt: null }],
       failure: { step: "build", reason: "npm ci failed", lastLines: ["error"], nextAction: "Fix package-lock.json" },
-      createdBy: { type: "user", userId: newId("usr") },
+      createdBy: { type: "user", userId: newId("usr"), label: null },
       createdAt: "2026-12-03T10:00:00.000Z", startedAt: null, finishedAt: null,
     };
     // A failure stored before kind, command and servingDeploymentId existed reads with their defaults.

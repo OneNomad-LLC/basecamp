@@ -17,5 +17,8 @@ export const RETIRED = ["superseded", "failed", "cancelled"] as const satisfies 
 /** Ended, or serving: nothing more will be written to its log. */
 export const FINAL = ["live", ...RETIRED] as const satisfies readonly DeploymentStatus[];
 
+/** How many earlier deployments that went live keep their image (and source), on top of the one live now: what a rollback can reach. The API reports it as `app.rollbackVersionsKept`. */
+export const KEEP_PREVIOUS_LIVE_DEPLOYMENTS = 10;
+
 export const isFinal = (status: string): boolean => (FINAL as readonly string[]).includes(status);
 export const isInProgress = (status: string): boolean => (IN_PROGRESS as readonly string[]).includes(status);

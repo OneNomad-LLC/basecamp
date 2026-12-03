@@ -51,9 +51,9 @@ export function redact(text: string, secrets: readonly string[]): string {
   return usable.reduce((t, s) => t.replaceAll(s, MASK), text);
 }
 
-/** The API's log line shape. Lossless: timestamp, stream and text carry over; the step is dropped. */
+/** The API's log line shape. The running app's output belongs to no step (null); a line stored before the step names lost their spaces gets the new name. */
 export function toLogLine(r: LogRecord): LogLine {
-  return { timestamp: r.timestamp, stream: r.stream, line: r.text };
+  return { timestamp: r.timestamp, stream: r.stream, line: r.text, step: r.step === "runtime" ? null : r.step.replaceAll(" ", "_") };
 }
 
 // shortcut: one server process owns all log files, so per-file state and append ordering live in memory

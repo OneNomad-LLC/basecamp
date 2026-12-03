@@ -38,7 +38,7 @@ describe("responses accept values a newer server may add", () => {
       id: newId("dep"), organisationId: newId("org"), appId: newId("app"), environmentId: newId("env"), environmentKind: "teleport", ref: "r", image: null, status: "hibernating", url: null, rolledBackFrom: null,
       steps: [{ name: "teleport", status: "warming", startedAt: null, finishedAt: null }],
       failure: { step: "teleport", kind: "gremlins", reason: "r", lastLines: [], nextAction: "n" },
-      createdBy: { type: "user", userId: newId("usr") }, createdAt: "2026-12-03T10:00:00.000Z", startedAt: null, finishedAt: null,
+      createdBy: { type: "user", userId: newId("usr"), label: null }, createdAt: "2026-12-03T10:00:00.000Z", startedAt: null, finishedAt: null,
     };
     expect(deploymentStatuses).not.toContain("hibernating");
     expect(deploymentSchema.parse(dep)).toMatchObject({ status: "hibernating", steps: [{ name: "teleport" }], failure: { kind: "gremlins" } });

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createLogDedupe } from "../src/log-stream.ts";
 
-const l = (at: number, line: string, stream: "stdout" | "stderr" | "system" = "stdout") => ({ timestamp: `2026-01-01T00:00:0${at}.000Z`, stream, line });
+const l = (at: number, line: string, stream: "stdout" | "stderr" | "system" = "stdout") => ({ timestamp: `2026-01-01T00:00:0${at}.000Z`, stream, line, step: null });
 
 describe("the log dedupe shared by logs --follow and deploy", () => {
   it("drops the replay of the newest second after a reconnect, counting equal lines, and passes new ones", () => {

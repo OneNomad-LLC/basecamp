@@ -16,11 +16,11 @@ afterEach(async () => { await Promise.all(closers.splice(0).map((c) => c())); })
 const TOKEN = `${brand.tokenPrefix}openenumtesttokenxxxxxxxxxx1`;
 const org = newId(idPrefixes.organisation);
 const stamp = "2026-01-01T00:00:00.000Z";
-const project = { id: newId(idPrefixes.project), organisationId: org, name: "Site", slug: "site", createdAt: stamp };
+const project = { id: newId(idPrefixes.project), organisationId: org, name: "Site", slug: "site", createdAt: stamp, apps: [] };
 const app = {
   id: newId(idPrefixes.app), organisationId: org, projectId: project.id, serverId: newId(idPrefixes.server), name: "Web", slug: "web",
   source: { type: "upload" }, buildSettings: { builder: "auto", rootDirectory: ".", installCommand: null, buildCommand: null, startCommand: null },
-  port: 3000, healthCheckPath: "/", cpuLimit: 1, memoryLimitMb: 512, url: null, createdAt: stamp,
+  port: 3000, healthCheckPath: "/", cpuLimit: 1, memoryLimitMb: 512, url: null, rollbackVersionsKept: 10, createdAt: stamp,
 };
 const steps = [
   { name: "teleport", status: "warming", startedAt: null, finishedAt: null },
@@ -28,7 +28,7 @@ const steps = [
 ];
 const deployment = (id: string, status: string, over: Record<string, unknown> = {}) => ({
   id, organisationId: org, appId: app.id, environmentId: newId(idPrefixes.environment), environmentKind: "production", ref: newId(idPrefixes.sourceUpload), image: null, status,
-  url: null, rolledBackFrom: null, steps, failure: null, createdBy: { type: "user", userId: newId(idPrefixes.user) },
+  url: null, rolledBackFrom: null, steps, failure: null, createdBy: { type: "user", userId: newId(idPrefixes.user), label: null },
   createdAt: stamp, startedAt: null, finishedAt: null, ...over,
 });
 const failure = {
@@ -131,8 +131,8 @@ describe("other response enums", () => {
     const s = await server((req, res) => {
       const path = new URL(req.url ?? "/", "http://x").pathname;
       if (path === "/v1/health") return sendJson(res, 200, { status: "recovering", version: "9", checks: { database: "slow" } });
-      if (path === "/v1/auth/me") return sendJson(res, 200, { user: { id: newId(idPrefixes.user), organisationId: org, email: "a@b.co", isOwner: true, twoFactorEnabled: false, createdAt: stamp }, token: { id: newId(idPrefixes.token), scopes: ["deploy", "teleport"] } });
-      if (path.endsWith("/logs")) return sendJson(res, 200, { lines: [{ timestamp: stamp, stream: "audit", line: "x" }] });
+      if (path === "/v1/auth/me") return sendJson(res, 200, { user: { id: newId(idPrefixes.user), organisationId: org, email: "a@b.co", isOwner: true, twoFactorEnabled: false, createdAt: stamp }, organisation: { id: org, name: "Acme" }, token: { id: newId(idPrefixes.token), scopes: ["deploy", "teleport"] } });
+      if (path.endsWith("/logs")) return sendJson(res, 200, { lines: [{ timestamp: stamp, stream: "audit", line: "x", step: null }] });
       sendJson(res, 404, { code: "not_found", message: "no", hint: "no", status: 404 });
     });
     const client = createClient({ baseUrl: s.url, token: TOKEN });

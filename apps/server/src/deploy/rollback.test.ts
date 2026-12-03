@@ -429,7 +429,8 @@ describe("when the old image will not start", () => {
     expect(err.message).toContain(`traffic stays where it was (deployment ${good})`);
     expect(err.detail).toMatchObject({ reason: "did_not_start", targetDeploymentId: bad, servingDeploymentId: good, kind: "exited_early", step: "health_check" });
     expect(String(err.detail.failureReason)).toContain("exited with code 3");
-    expect(err.hint).toBe(err.detail.nextAction);
+    expect(err.hint).toContain(String(err.detail.nextAction));
+    expect(err.hint).toContain(String(err.detail.command));
     expect(err.detail.lastLines).toEqual(expect.arrayContaining([expect.stringContaining("cannot read config file")]));
 
     // Traffic: the whole time and after.

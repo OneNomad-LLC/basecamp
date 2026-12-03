@@ -2,6 +2,7 @@ import { and, desc, eq, type SQL } from "drizzle-orm";
 import { idPrefixes, newId } from "@nomad-deploy/schema/ids";
 import type { AuditEvent } from "@nomad-deploy/schema/entities/audit-event";
 import type { OperationId } from "@nomad-deploy/schema/routes/registry";
+import { loadActorLabels, toActor } from "./auth/actors.ts";
 import type { Principal } from "./auth/authorize.ts";
 import type { DbOrTx } from "./db/client.ts";
 import { afterCursor, pageOfRows } from "./db/paging.ts";
@@ -156,13 +157,12 @@ export async function listAudit(db: DbOrTx, q: ListAuditQuery): Promise<{ items:
   where.push(afterCursor(auditEvent.createdAt, auditEvent.id, q.cursor));
   const rows = await db.select().from(auditEvent).where(and(...where))
     .orderBy(desc(auditEvent.createdAt), desc(auditEvent.id)).limit(q.limit + 1);
+  const actors = await loadActorLabels(db, rows);
   return pageOfRows(rows, q.limit, (r): AuditEvent => ({
       id: r.id as AuditEvent["id"],
       organisationId: r.organisationId as AuditEvent["organisationId"],
       projectId: r.projectId as AuditEvent["projectId"],
-      actor: r.actorType === "token"
-        ? { type: "token" as const, tokenId: r.actorTokenId as `tok_${string}`, userId: r.actorUserId as `usr_${string}` | null }
-        : { type: "user" as const, userId: r.actorUserId as `usr_${string}` | null },
+      actor: toActor(r, actors),
       origin: r.origin,
       action: r.action,
       target: r.targetType && r.targetId ? { type: r.targetType, id: r.targetId } : null,

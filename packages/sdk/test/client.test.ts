@@ -230,7 +230,7 @@ describe("uploads", () => {
   it("sends an async iterable", () => run((async function* () { yield bytes.subarray(0, 1000); yield bytes.subarray(1000); })()));
 });
 
-const logLine = (line: string) => ({ timestamp: new Date().toISOString(), stream: "stdout", line });
+const logLine = (line: string) => ({ timestamp: new Date().toISOString(), stream: "stdout", line, step: null });
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 describe("streams", () => {
@@ -252,7 +252,7 @@ describe("streams", () => {
     const events = [];
     for await (const e of client.deploymentsLogsStream({ params: { deployment: newId(idPrefixes.deployment) }, query: { since: "2026-01-01T00:00:00.000Z" } })) events.push(e);
     expect(Date.now() - started).toBeLessThan(4000);
-    expect(events.map((e) => (e.event === "log" ? e.data.line : e.data.reason))).toEqual(["one", "two", "finished"]);
+    expect(events.map((e) => (e.event === "log" ? e.data.line : e.event === "end" ? e.data.reason : e.event))).toEqual(["one", "two", "finished"]);
     expect(wire.seen[0]?.headers.accept).toBe("text/event-stream");
     expect(wire.seen[0]?.url).toContain("/logs/stream?since=2026-01-01T00%3A00%3A00.000Z");
   });

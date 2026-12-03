@@ -2,8 +2,10 @@ import { z } from "zod";
 import { idPrefixes } from "../ids.ts";
 import { idSchema } from "./common.ts";
 
-export const userActorSchema = z.object({ type: z.literal("user"), userId: idSchema(idPrefixes.user).nullable() }).meta({ id: "UserActor" });
-export const tokenActorSchema = z.object({ type: z.literal("token"), tokenId: idSchema(idPrefixes.token).nullable(), userId: idSchema(idPrefixes.user).nullable() }).meta({ id: "TokenActor" });
+// `label` is what to show for the actor: the person's email, or the token's name. Null once that user or token has been deleted (the ids stay as they were).
+const label = z.string().nullable().describe("What to show for this actor: the user's email, or the token's name. Null when the user or token no longer exists.");
+export const userActorSchema = z.object({ type: z.literal("user"), userId: idSchema(idPrefixes.user).nullable(), label }).meta({ id: "UserActor" });
+export const tokenActorSchema = z.object({ type: z.literal("token"), tokenId: idSchema(idPrefixes.token).nullable(), userId: idSchema(idPrefixes.user).nullable(), label }).meta({ id: "TokenActor" });
 /** An actor of a kind a newer server has added. Keep it and show its `type`; do not fail. */
 // Not `user` or `token`: a malformed user or token actor is a contract error, not a new kind.
 export const otherActorSchema = z.looseObject({ type: z.string().min(1).refine((t) => t !== "user" && t !== "token") }).meta({ id: "OtherActor" });

@@ -225,7 +225,8 @@ export async function rollBack(ctx: RollbackContext, req: RollbackRequest): Prom
       step: f.step, failureReason: view.reason, nextAction: f.nextAction, kind: f.kind, command: f.command, lastLines: view.lastLines, logsHidden: view.logsHidden,
     }, {
       message: `Deployment ${choice.target.id} did not start healthy, so traffic stays where it was${serving ? ` (deployment ${serving})` : ""}. ${view.reason}`,
-      hint: f.nextAction,
+      // The next action refers to the command instead of repeating it, and a hint stands alone: so the command follows it.
+      hint: f.command ? `${f.nextAction} Command: ${f.command}` : f.nextAction,
     }));
   }
   if (!ended) {

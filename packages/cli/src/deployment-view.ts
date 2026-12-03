@@ -36,8 +36,8 @@ export function duration(from: string | null, to: string | null, now: Date): str
 /** Who made it. An id that is null belongs to someone or something since deleted. */
 export function actorLabel(actor: Actor): string {
   if (!isKnownActor(actor)) return `unknown actor (${actor.type})`; // a kind a newer server added
-  if (actor.type === "user") return actor.userId ?? "deleted user";
-  return actor.tokenId ? `token ${actor.tokenId}` : "deleted token";
+  if (actor.type === "user") return actor.label ?? actor.userId ?? "deleted user";
+  return actor.label ? `token ${actor.label}` : actor.tokenId ? `token ${actor.tokenId}` : "deleted token";
 }
 
 /** A rollback names the deployment whose image it reuses; a built deployment has none. */

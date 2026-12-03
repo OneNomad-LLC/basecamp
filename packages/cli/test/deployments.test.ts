@@ -33,7 +33,7 @@ const prj = { id: newId(idPrefixes.project), organisationId: org, name: "My site
 const appRow = (slug = "web") => ({
   id: newId(idPrefixes.app), organisationId: org, projectId: prj.id, serverId: newId(idPrefixes.server), name: slug, slug,
   source: { type: "upload" }, buildSettings: { builder: "auto", rootDirectory: ".", installCommand: null, buildCommand: null, startCommand: null },
-  port: 3000, healthCheckPath: "/", cpuLimit: 1, memoryLimitMb: 512, url: null, createdAt: stamp,
+  port: 3000, healthCheckPath: "/", cpuLimit: 1, memoryLimitMb: 512, url: null, rollbackVersionsKept: 10, createdAt: stamp,
 });
 const appId = newId(idPrefixes.app);
 const envId = newId(idPrefixes.environment);
@@ -49,7 +49,7 @@ const stepsOf = (states: [StepState, StepState, StepState, StepState], ago = 10)
   });
 const dep = (over: Record<string, unknown> = {}) => ({
   id: newId(idPrefixes.deployment), organisationId: org, appId, environmentId: envId, environmentKind: "production", ref: "abc1234", image: "nomad/app:img", status: "superseded",
-  url: null, rolledBackFrom: null, steps: stepsOf(["succeeded", "succeeded", "succeeded", "succeeded"]), failure: null, createdBy: { type: "user", userId },
+  url: null, rolledBackFrom: null, steps: stepsOf(["succeeded", "succeeded", "succeeded", "succeeded"]), failure: null, createdBy: { type: "user", userId, label: null },
   createdAt: minutesAgo(10), startedAt: minutesAgo(10), finishedAt: minutesAgo(9), ...over,
 });
 const live = (over: Record<string, unknown> = {}) => dep({ status: "live", url: "https://web.example.test", createdAt: minutesAgo(5), ...over });
@@ -111,13 +111,13 @@ const sse = (res: ServerResponse, events: Array<[string, unknown]>) => {
   res.writeHead(200, { "content-type": "text/event-stream" });
   for (const [name, data] of events) res.write(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`);
 };
-const logLine = (second: number, line: string, stream: "stdout" | "stderr" | "system" = "stdout") => ({ timestamp: `2026-01-01T00:00:${String(second).padStart(2, "0")}.000Z`, stream, line });
+const logLine = (second: number, line: string, stream: "stdout" | "stderr" | "system" = "stdout") => ({ timestamp: `2026-01-01T00:00:${String(second).padStart(2, "0")}.000Z`, stream, line, step: null });
 const log = (second: number, line: string, stream: "stdout" | "stderr" | "system" = "stdout"): [string, unknown] => ["log", logLine(second, line, stream)];
 
 describe("deployments list", () => {
-  const liveNow = live({ createdBy: { type: "user", userId: null } });
-  const rolled = rollbackDep({ status: "superseded", url: null, createdBy: { type: "token", tokenId: newId(idPrefixes.token), userId }, createdAt: minutesAgo(60) });
-  const old = dep({ createdAt: minutesAgo(3 * 24 * 60), createdBy: { type: "user", userId } });
+  const liveNow = live({ createdBy: { type: "user", userId: null, label: null } });
+  const rolled = rollbackDep({ status: "superseded", url: null, createdBy: { type: "token", tokenId: newId(idPrefixes.token), userId, label: null }, createdAt: minutesAgo(60) });
+  const old = dep({ createdAt: minutesAgo(3 * 24 * 60), createdBy: { type: "user", userId, label: null } });
 
   it("is a table with status, kind, age, who made it, ref and the address of the live one", async () => {
     const s = await fake({ [`GET ${appPath}/deployments`]: page([liveNow, rolled, old], "n1") });
@@ -248,13 +248,13 @@ describe("deployments get", () => {
   });
 
   it("marks a rollback, and prints a deleted token's creator without breaking", async () => {
-    const d = rollbackDep({ createdBy: { type: "token", tokenId: null, userId: null } });
+    const d = rollbackDep({ createdBy: { type: "token", tokenId: null, userId: null, label: null } });
     const s = await fake({ [`GET /v1/deployments/${d.id}`]: [200, d] });
     const r = await s.cli(["deployments", "get", d.id]);
     expect(r.stdout).toContain(`kind:     rollback to ${rollbackTarget} (no build`);
     expect(r.stdout).toContain("by:       deleted token");
     expect(r.stdout).toMatch(/build\s+skipped\s+-/);
-    const gone = dep({ createdBy: { type: "user", userId: null } });
+    const gone = dep({ createdBy: { type: "user", userId: null, label: null } });
     const s2 = await fake({ [`GET /v1/deployments/${gone.id}`]: [200, gone] });
     expect((await s2.cli(["deployments", "get", gone.id])).stdout).toContain("by:       deleted user");
   });
@@ -305,6 +305,42 @@ describe("deployments cancel", () => {
     expect(text.stderr).toContain(`next:  ${conflict.hint}`);
     const json = await s.cli(["deployments", "cancel", id, "--json"]);
     expect(json.json<{ error: { code: string; detail: { status: string } } }>().error).toMatchObject({ code: "conflict", detail: { status: "live" } });
+  });
+});
+
+describe("deployments redeploy", () => {
+  const earlier = live();
+  const app = { ...appRow("web"), id: appId };
+  const queued = dep({ status: "queued", ref: "upl_x", finishedAt: null, startedAt: null, url: null, steps: stepsOf(["pending", "pending", "pending", "pending"]) });
+  const table = () => ({
+    [`GET /v1/deployments/${earlier.id}`]: [200, earlier] as [number, unknown],
+    [`GET /v1/projects/my-site/apps/${appId}`]: [200, app] as [number, unknown],
+    [`POST /v1/projects/my-site/apps/${appId}/deployments`]: [202, queued] as [number, unknown],
+  });
+
+  it("asks the server to build the earlier deployment's source again, and with --no-wait says how to check on it", async () => {
+    const s = await fake(table());
+    const r = await s.cli(["deployments", "redeploy", earlier.id, "--no-wait", "--json"]);
+    expect(r.code).toBe(0);
+    expect(s.calls.find((c) => c.method === "POST")?.body).toEqual({ fromDeploymentId: earlier.id });
+    expect(r.json()).toMatchObject({ deployment: { id: queued.id, status: "queued" }, redeployedFrom: earlier.id, next: { state: `${nd} deployments get ${queued.id}` } });
+  });
+
+  it("--dry-run prints the plan and creates nothing", async () => {
+    const s = await fake({ ...table(), [`POST /v1/projects/my-site/apps/${appId}/deployments`]: [200, plan("Would build my-site/web from the source of an earlier deployment.")] });
+    const r = await s.cli(["deployments", "redeploy", earlier.id, "--dry-run"]);
+    expect(r.code).toBe(0);
+    expect(r.stdout).toContain("Would build my-site/web");
+    expect(s.calls.find((c) => c.method === "POST")?.query.get("dryRun")).toBe("true");
+  });
+
+  it("shows the server's refusal when the source is gone: exit 11, with how to deploy the folder instead", async () => {
+    const gone = apiError("conflict", { reason: "source_removed", deploymentId: earlier.id }, { message: `Deployment ${earlier.id} cannot be redeployed: its source was removed to save disk space.`, hint: `Deploy the folder again with \`${nd} deploy --prod\`.` });
+    const s = await fake({ ...table(), [`POST /v1/projects/my-site/apps/${appId}/deployments`]: failure(gone) });
+    const r = await s.cli(["deployments", "redeploy", earlier.id]);
+    expect(r.code).toBe(exitCodes.conflict);
+    expect(r.stderr).toContain("its source was removed");
+    expect(r.stderr).toContain(`${nd} deploy --prod`);
   });
 });
 
@@ -816,7 +852,7 @@ describe("the commands the server prints", () => {
       const argv = concrete(command).split(" ").slice(1); // drop `nd`
       const id = /dep_[0-9a-z]{26}/.exec(argv.join(" "))?.[0] ?? anId();
       const s = await fake({
-        "GET /v1/projects": page([prj]),
+        "GET /v1/projects": page([{ ...prj, apps: [] }]),
         [`GET /v1/projects/${prj.id}/apps`]: page([only]),
         [`GET /v1/projects/${prj.id}/apps/${slug}`]: [200, only],
         [`GET /v1/projects/${prj.id}/apps/${slug}/deployments`]: page([dep({ id, appId: only.id })]),

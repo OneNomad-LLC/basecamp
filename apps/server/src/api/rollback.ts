@@ -1,5 +1,6 @@
 import { eq } from "drizzle-orm";
 import { routes } from "@nomad-deploy/schema/routes/registry";
+import { loadActorLabels } from "../auth/actors.ts";
 import { canReadLogs } from "../auth/authorize.ts";
 import { app } from "../db/schema.ts";
 import { deployContextFor } from "../deploy/deploy.job.ts";
@@ -39,6 +40,6 @@ export default (handle: Registrar) => {
     // The saved settings are read again: they may have changed while the rollback was running.
     const [saved] = await db.select().from(app).where(eq(app.id, found.app.id));
     const kind = (await environmentKinds(db, found.app.id)).get(row.environmentId) ?? "production";
-    return { ...toDeployment(row, { url: await deploymentUrl(db, config, row), logs, environmentKind: kind }), note: saved ? savedSettingsNote(row.configSnapshot, saved) : null };
+    return { ...toDeployment(row, { url: await deploymentUrl(db, config, row), logs, environmentKind: kind, actors: await loadActorLabels(db, [row]) }), note: saved ? savedSettingsNote(row.configSnapshot, saved) : null };
   });
 };

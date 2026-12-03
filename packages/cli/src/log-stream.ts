@@ -124,6 +124,7 @@ export async function followLog(
           out().end(ev.data.reason, ev.data.reason === "finished" || options.raw ? undefined : `The log ended: ${ev.data.reason}.`);
           return ev.data.reason;
         }
+        if (ev.event !== "log") continue; // step and status changes: this command prints lines
         const l = ev.data;
         if (dedupe.isRepeat(l)) continue;
         reconnects = 0;

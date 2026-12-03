@@ -10,6 +10,7 @@ import { ensureNetwork, removeNetwork } from "../docker/networks.ts";
 import {
   FINAL_SYSTEM_LINES,
   type LogRecord,
+  type LogStep,
   type LogTarget,
   appendLog,
   closeLog,
@@ -65,7 +66,10 @@ describe("append and read", () => {
     const lines = await readLogs(target);
     expect(texts(lines)).toEqual(["one", "two"]);
     expect(lines[1]).toMatchObject({ stream: "stderr", step: "health_check" });
-    expect(toLogLine(lines[1]!)).toEqual({ timestamp: lines[1]!.timestamp, stream: "stderr", line: "two" });
+    expect(toLogLine(lines[1]!)).toEqual({ timestamp: lines[1]!.timestamp, stream: "stderr", line: "two", step: "health_check" });
+    // The running app's output belongs to no step; a line stored under an old step name gets the new one.
+    expect(toLogLine({ ...lines[1]!, step: "runtime" }).step).toBeNull();
+    expect(toLogLine({ ...lines[1]!, step: "start container" as LogStep }).step).toBe("start_container");
   });
 
   it("reads nothing for a deployment with no log", async () => {

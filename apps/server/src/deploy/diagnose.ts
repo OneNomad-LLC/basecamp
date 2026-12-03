@@ -710,6 +710,14 @@ function productionNote(facts: DiagnoseFacts): { sentence: string; serving: stri
   return { sentence: "", serving: null };
 }
 
+/**
+ * What stands in `nextAction` where the fix command would be. A client shows `command` on its own (a line to copy), so the sentence must
+ * not say it a second time. Only the exact command in backticks is replaced: another command in the sentence (one with the same words in it) stays.
+ */
+export const THE_COMMAND_BELOW = "the command below";
+const withoutCommand = (nextAction: string, command: string | null | undefined): string =>
+  command ? nextAction.replaceAll(`\`${command}\``, THE_COMMAND_BELOW) : nextAction;
+
 export function diagnose(facts: DiagnoseFacts): Diagnosis {
   const cmd = (...parts: string[]) => [brand.cliCommand, ...parts].join(" ");
   const secrets = facts.secrets ?? [];
@@ -745,7 +753,7 @@ export function diagnose(facts: DiagnoseFacts): Diagnosis {
     reason: sentence(found),
     reasonWithoutLog: sentence(without),
     lastLines,
-    nextAction: found.nextAction,
+    nextAction: withoutCommand(found.nextAction, found.command),
     kind,
     command: found.command ?? null,
     servingDeploymentId: prod.serving as Diagnosis["servingDeploymentId"], // an id the deploy job read from the database

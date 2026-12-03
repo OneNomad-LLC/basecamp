@@ -57,7 +57,8 @@ describe("result shape", () => {
     expect(d.kind).toBe("proxy_unavailable");
     expect(d.reason).toContain("Nothing is wrong with the app");
     expect(d.reason).toContain("Production is unaffected: dep_old");
-    expect(d.nextAction).toContain(`${nd} deploy --prod`);
+    expect(d.command).toBe(`${nd} deploy --prod`);
+    expect(d.nextAction).toContain("the command below");
   });
 
   it("address_conflict: names the address, says nothing changed, and does not blame the app", () => {
@@ -156,7 +157,8 @@ describe("deploy failures", () => {
     expect(d.reason).toContain("nothing answered on port 3000");
     expect(d.reason).toContain("listening on port 8080");
     expect(d.command).toBe(`${nd} apps set web --port 8080 && ${nd} deploy --prod`);
-    expect(d.nextAction).toContain(d.command!);
+    expect(d.nextAction).toContain("the command below"); // the command is its own field, not repeated in the sentence
+    expect(d.nextAction).not.toContain("--port 8080");
   });
 
   it("wrong_port: Next.js standalone output", () => {
@@ -214,7 +216,8 @@ describe("deploy failures", () => {
     expect(d.kind).toBe("exited_early");
     expect(d.reason).toContain("exited with code 1");
     expect(d.reason).toContain("Error: config is invalid");
-    expect(d.nextAction).toContain(`${nd} logs web --deployment dep_new`);
+    expect(d.command).toBe(`${nd} logs web --deployment dep_new`);
+    expect(d.nextAction).not.toContain(d.command!);
   });
 
   it("exited_early: exit code 0 says the app finished instead of staying up", () => {
@@ -478,12 +481,39 @@ describe("build failures", () => {
   });
 });
 
+describe("the next action does not repeat the command (task 1.53)", () => {
+  const cases: [string, DiagnoseFacts][] = [
+    ["cancelled", deploy({ step: "build", cancelled: true })],
+    ["server restarted", deploy({ step: "build", interrupted: true })],
+    ["certificate not issued", deploy({ step: "switch_traffic", certificateWait: { host: "web.example.test", waitedSeconds: 120 } })],
+    ["route not serving", deploy({ step: "switch_traffic", routeProbe: "a 502", container: running })],
+    ["proxy unavailable", deploy({ step: "switch_traffic", container: running, lastLines: ["The proxy could not update route a.test: connection refused"] })],
+    ["image missing", deploy({ step: "start_container", lastLines: ['image "nomad/app_1:dep_1" was not found.'] })],
+    ["build out of memory", build("out of memory", [])],
+    ["app out of memory", deploy({ container: exited(137, true), lastLines: ["Killed"] })],
+    ["build timeout", build("build: npm run build", ["still going"], { buildTimeout: { ranSeconds: 1800, limitSeconds: 1800 } })],
+    ["exited with 0", deploy({ container: exited(0), lastLines: ["done"] })],
+    ["exited with an error", deploy({ container: exited(1), lastLines: ["Error: boom"] })],
+    ["wrong port", deploy({ container: running, check: refused, lastLines: ["Example app listening on port 8080"] })],
+    ["health 500", deploy({ container: running, check: { port: 3000, path: "/", saw: { status: 500 } }, lastLines: ["oops"] })],
+    ["health timeout", deploy({ container: running, check: { port: 3000, path: "/", saw: "timeout", waitedSeconds: 60 }, lastLines: ["starting"] })],
+    ["health refused", deploy({ container: running, check: refused, lastLines: ["booting"] })],
+    ["unrecognised", build("build: npm run build", ["something odd happened"])],
+  ];
+  it.each(cases)("%s: the command is its own field and the sentence says \"the command below\" where it stood", (_name, facts) => {
+    const d = diagnose(facts);
+    expect(d.command, "this case has a command to check").toBeTruthy();
+    expect(d.nextAction).not.toContain(d.command!);
+    expect(d.nextAction).not.toContain("``"); // nothing is left of an emptied code span
+  });
+});
+
 describe("unrecognised", () => {
   it("says so, points at the log, and does not guess", () => {
     const d = diagnose(build("build: npm run build", ["something odd happened", "exit status 3"]));
     expect(d.kind).toBe("unrecognised");
     expect(d.reason).toContain("cause was not recognised");
-    expect(d.nextAction).toContain(`${nd} logs web --deployment dep_new`);
+    expect(d.nextAction).not.toContain(`${nd} logs`);
     expect(d.command).toBe(`${nd} logs web --deployment dep_new`);
     expect(d.lastLines).toEqual(["something odd happened", "exit status 3"]);
   });
@@ -491,7 +521,8 @@ describe("unrecognised", () => {
   it("an image that is no longer on the server is image_missing, with a way to see what can still be rolled back to", () => {
     const d = diagnose(deploy({ step: "start_container", lastLines: ['image "nomad/app_1:dep_1" was not found.'] }));
     expect(d.kind).toBe("image_missing");
-    expect(d.nextAction).toContain(`${nd} deployments list web`);
+    expect(d.command).toBe(`${nd} deployments list web`);
+    expect(d.nextAction).not.toContain(`${nd} deployments list`);
     expect(d.reason).toContain("Production is unaffected");
   });
 

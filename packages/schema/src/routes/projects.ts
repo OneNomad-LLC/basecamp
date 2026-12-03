@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { createProjectInputSchema, projectSchema, updateProjectInputSchema } from "../entities/project.ts";
+import { createProjectInputSchema, projectListItemSchema, projectSchema, updateProjectInputSchema } from "../entities/project.ts";
 import { idPrefixes } from "../ids.ts";
 import { access, defineRoute, deleted, pageOf, pageQueryShape } from "./define.ts";
 
@@ -22,10 +22,10 @@ export const list = defineRoute({
   operationId: "projectsList",
   method: "GET",
   path: "/v1/projects",
-  summary: "List the projects you can reach.",
+  summary: "List the projects you can reach, each with its apps (id, slug, name, url and the status of the newest deployment), so an overview needs no further requests.",
   access: access.authenticated,
   query: z.object(pageQueryShape),
-  response: pageOf(projectSchema, "ProjectPage"),
+  response: pageOf(projectListItemSchema, "ProjectPage"),
 });
 
 export const get = defineRoute({

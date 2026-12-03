@@ -13,7 +13,7 @@ const stamp = "2026-01-01T00:00:00.000Z";
 const id = newId(idPrefixes.deployment);
 const deployment = (failure: Record<string, unknown>) => ({
   id, organisationId: newId(idPrefixes.organisation), appId: newId(idPrefixes.app), environmentId: newId(idPrefixes.environment), environmentKind: "production", ref: "r", image: null, status: "failed", url: null,
-  rolledBackFrom: null, steps: [{ name: "build", status: "failed", startedAt: null, finishedAt: null }], createdBy: { type: "user", userId: newId(idPrefixes.user) },
+  rolledBackFrom: null, steps: [{ name: "build", status: "failed", startedAt: null, finishedAt: null }], createdBy: { type: "user", userId: newId(idPrefixes.user), label: null },
   createdAt: stamp, startedAt: null, finishedAt: null,
   failure: { step: "build", kind: "compile_error", reason: "The app's code did not build.", nextAction: "Fix it.", command: null, servingDeploymentId: null, ...failure },
 });

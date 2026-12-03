@@ -90,13 +90,18 @@ export class AddressNotFoundError extends Error {
 }
 
 /** The hostname an environment is served on. Production of an app: `<app>-<project>[-<hash>].<server ip>.sslip.io`, or `.<domain>` on a server with a domain (see hostLabel). */
+export const hostnameColumns = { appSlug: app.slug, projectSlug: project.slug, serverIp: server.address, domain: server.wildcardDomain, kind: environment.kind, branch: environment.branch };
+/** The hostname made from a row of `hostnameColumns`. Throws what `autoAddress` throws. */
+export const hostnameOf = (row: { appSlug: string; projectSlug: string; serverIp: string; domain: string | null; kind: string; branch: string | null }): string =>
+  autoAddress({ appSlug: row.appSlug, projectSlug: row.projectSlug, serverIp: row.serverIp, domain: row.domain, ...(row.kind === "preview" && row.branch ? { previewBranch: row.branch } : {}) });
+
 export async function routeHostname(db: DbOrTx, d: { appId: string; environmentId: string }): Promise<string> {
-  const [row] = await db.select({ appSlug: app.slug, projectSlug: project.slug, serverIp: server.address, domain: server.wildcardDomain, kind: environment.kind, branch: environment.branch })
+  const [row] = await db.select(hostnameColumns)
     .from(app)
     .innerJoin(project, eq(project.id, app.projectId))
     .innerJoin(server, eq(server.id, app.serverId))
     .innerJoin(environment, eq(environment.id, d.environmentId))
     .where(eq(app.id, d.appId));
   if (!row) throw new AddressNotFoundError();
-  return autoAddress({ appSlug: row.appSlug, projectSlug: row.projectSlug, serverIp: row.serverIp, domain: row.domain, ...(row.kind === "preview" && row.branch ? { previewBranch: row.branch } : {}) });
+  return hostnameOf(row);
 }
