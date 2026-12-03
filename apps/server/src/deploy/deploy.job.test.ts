@@ -11,7 +11,7 @@ import { deploymentSchema } from "@nomad-deploy/schema/entities/deployment";
 import { idPrefixes, newId } from "@nomad-deploy/schema/ids";
 import { seedOrganisation, seedProject, seedServer, seedUser, withTestDb } from "../../test/db.ts";
 import { DEPLOY_JOB_TYPE } from "../build/build.job.ts";
-import { app, deployment, environment, job, project } from "../db/schema.ts";
+import { app, deployment, environment, job, project, server } from "../db/schema.ts";
 import { docker } from "../docker/client.ts";
 import { inspectContainer, listContainers, removeContainer, runContainer } from "../docker/containers.ts";
 import { buildImage, ensureImagePulled, removeImage } from "../docker/images.ts";
@@ -428,6 +428,20 @@ describe("a deploy that fails before the switch leaves the old version serving",
     expect(r.failure!.reason).toMatch(/nothing is serving traffic/);
     expect(await getRoute(await hostOf(s, bad), { adminUrl })).toBeNull();
     expect(await containersOf(bad, s.appId)).toHaveLength(0);
+  }, 60_000);
+
+  it("a server address that is a domain name ends the deployment as failed with address_unavailable, not stuck in starting", async () => {
+    const s = await seedApp();
+    await t.db.update(server).set({ address: "deploy.example.com" }).where(eq(server.organisationId, s.orgId));
+    const id = await seedDeployment(s, images.a);
+    await expect(run(s, id)).rejects.toBeInstanceOf(DeployFailedError);
+    const r = await row(id);
+    expect(r.status).toBe("failed");
+    expect(r.failure).toMatchObject({ kind: "address_unavailable", step: "start container" });
+    expect(r.failure!.reason).toContain("deploy.example.com");
+    expect(isClosed(s, id)).toBe(true);
+    expect(await containersOf(id, s.appId)).toHaveLength(0);
+    expectValidEntity(r);
   }, 60_000);
 
   it("a missing image fails at start container with the reason in the log", async () => {

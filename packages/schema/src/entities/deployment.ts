@@ -33,6 +33,7 @@ export type DeploymentStep = z.infer<typeof deploymentStepSchema>;
 export const diagnosisKinds = [
   "cancelled",
   "server_restarted",
+  "address_unavailable",
   "proxy_unavailable",
   "image_missing",
   "out_of_memory",

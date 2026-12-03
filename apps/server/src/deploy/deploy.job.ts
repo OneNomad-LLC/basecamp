@@ -203,7 +203,8 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
 
   const image = dep.image;
   const settings = settingsOf(dep, theApp);
-  const hostname = await routeHostname(db, dep);
+  let hostname = ""; // set first thing in the try below: a failure to make it must end the deployment, not leave it starting
+  let addressProblem: string | undefined;
   const name = containerName(deploymentId);
   const target: LogTarget = { dataDir: ctx.dataDir, deploymentId };
   const caddy = { adminUrl: ctx.caddyAdminUrl };
@@ -309,7 +310,7 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
     const runtime = (await lastLines(target, RUNTIME_TAIL, "runtime")).map((r) => r.text);
     const own = (await lastLines(target, RUNTIME_TAIL, step)).map((r) => r.text);
     const diagnosis = diagnose({
-      ...(await loadBaseFacts(db, dep, theApp)), step, secrets, container, check,
+      ...(await loadBaseFacts(db, dep, theApp)), step, secrets, container, check, ...(addressProblem ? { addressProblem } : {}),
       lastLines: step !== "switch traffic" && runtime.length > 0 ? runtime : own,
     });
     try {
@@ -363,6 +364,12 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
   let superseded: string[];
   try {
     if (signal.aborted) throw new Cancelled();
+    try {
+      hostname = await routeHostname(db, dep);
+    } catch (e) {
+      addressProblem = e instanceof ApiException ? e.error.message : "The app, its project or its server could not be found.";
+      throw e;
+    }
     if (dep.status === "checking" && (await alreadySwitched())) {
       // The process died after the route switch and before the commit: finish the commit, nothing else.
       step = "switch traffic";

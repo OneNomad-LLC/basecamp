@@ -14,6 +14,7 @@ import { recordAudit } from "../audit.ts";
 import { user as userTable } from "../db/schema.ts";
 import { clearSessionCookie, setSessionCookie } from "../http/cookie.ts";
 import type { Registrar } from "../http/handle.ts";
+import { bareHost } from "../proxy/address.ts";
 
 // Rate limits (in memory, per server process; see http/ratelimit.ts). Counted per attempt, not per failure.
 const MIN = 60_000;
@@ -62,7 +63,7 @@ export default (handle: Registrar) => {
     const { config } = ctx.deps;
     const { user, sessionToken } = await completeSetup(ctx.deps.db, {
       rawToken: ctx.body.setupToken, email: ctx.body.email, password: ctx.body.password,
-      serverAddress: new URL(config.publicBaseUrl).host,
+      serverAddress: bareHost(new URL(config.publicBaseUrl).hostname),
     });
     setSessionCookie(ctx.reply, config, sessionToken, new Date(Date.now() + SESSION_ABSOLUTE_LIFETIME_MS));
     await recordAudit(ctx.deps.db, {

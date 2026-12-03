@@ -6,7 +6,7 @@ import type { Route } from "@nomad-deploy/schema/routes/define";
 import { CLI_LOGIN_LIFETIME_MS, CLI_LOGIN_MAX_PENDING } from "../src/auth/cli-login.ts";
 import { hashPassword } from "../src/auth/password.ts";
 import { createSetupLink, ensureOrganisation } from "../src/auth/setup.ts";
-import { auditEvent, session as sessionTable, token as tokenTable, user as userTable } from "../src/db/schema.ts";
+import { auditEvent, server as serverTable, session as sessionTable, token as tokenTable, user as userTable } from "../src/db/schema.ts";
 import { seedUser } from "./db.ts";
 import { TEST_BASE_URL, withTestApp } from "./app.ts";
 
@@ -54,6 +54,22 @@ describe("setup", () => {
     expect(json(me).user.id).toBe(body.user.id);
     const [audit] = await t.db.select().from(auditEvent).where(eq(auditEvent.action, "auth.setup"));
     expect(audit?.actorUserId).toBe(body.user.id);
+  });
+
+  it("stores the server's bare host: no port, no IPv6 brackets", async () => {
+    const original = t.deps.config.publicBaseUrl;
+    try {
+      for (const [url, host] of [["http://203.0.113.5:8080", "203.0.113.5"], ["http://[2001:db8::1]:3000", "2001:db8::1"], ["https://deploy.example.com", "deploy.example.com"]] as const) {
+        await t.reset();
+        t.deps.config.publicBaseUrl = url;
+        const org = await ensureOrganisation(t.db);
+        const link = await createSetupLink(t.db, { organisationId: org.id, createdFrom: "server" });
+        expect((await call(routes.authSetup, { setupToken: link.token, email: "o@example.test", password: PASSWORD })).statusCode).toBe(201);
+        expect((await t.db.select().from(serverTable))[0]?.address).toBe(host);
+      }
+    } finally {
+      t.deps.config.publicBaseUrl = original;
+    }
   });
 
   it("refuses a bad link with setup_link_invalid and creates nothing", async () => {

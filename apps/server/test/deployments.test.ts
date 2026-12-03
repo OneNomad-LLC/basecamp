@@ -7,7 +7,7 @@ import { idPrefixes, newId } from "@nomad-deploy/schema/ids";
 import { dryRunPlanSchema } from "@nomad-deploy/schema/routes/define";
 import { routes } from "@nomad-deploy/schema/routes/registry";
 import { diagnose } from "../src/deploy/diagnose.ts";
-import { auditEvent, deployment, job, projectMember, token, user as userTable } from "../src/db/schema.ts";
+import { auditEvent, deployment, job, projectMember, server as serverTable, token, user as userTable } from "../src/db/schema.ts";
 import { appendLog } from "../src/logs/store.ts";
 import { withTestApp, type Credentials } from "./app.ts";
 import { seedDeployable, seedDeployment, seedUploadRow, type Deployable } from "./deploy-seed.ts";
@@ -383,6 +383,16 @@ describe("live address", () => {
     expect((await t.call(routes.appsGet, { as: owner, params })).json().url).toBe(address);
     const apps = (await t.call(routes.appsList, { as: owner, params: { project: s.project.slug } })).json().items as { url: string | null }[];
     expect(apps.map((a) => a.url)).toEqual([address]);
+  });
+
+  it("is null, not an error, when the server's address cannot make one (a domain name)", async () => {
+    const { owner, s } = await setup();
+    await t.db.update(serverTable).set({ address: "deploy.example.com" }).where(eq(serverTable.organisationId, owner.organisationId));
+    const live = await seedDeployment(t.db, s, owner.userId, { status: "live" });
+    expect((await get(owner, live.id)).json().url).toBeNull();
+    const params = { project: s.project.slug, app: s.app.slug };
+    expect((await t.call(routes.appsGet, { as: owner, params })).json().url).toBeNull();
+    expect((await list(owner, s)).statusCode).toBe(200);
   });
 
   it("a dry-run deploy names the same address", async () => {

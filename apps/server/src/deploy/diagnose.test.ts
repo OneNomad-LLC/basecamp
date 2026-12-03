@@ -60,6 +60,14 @@ describe("result shape", () => {
     expect(d.nextAction).toContain(`${nd} deploy --prod`);
   });
 
+  it("address_unavailable: says what was wrong and what to do, and does not blame the app", () => {
+    const d = diagnose(deploy({ step: "start container", addressProblem: '"deploy.example.com" is not an IP address, so no automatic address can be made from it.' }));
+    expect(d.kind).toBe("address_unavailable");
+    expect(d.reason).toContain("deploy.example.com");
+    expect(d.reason).toContain("Nothing is wrong with the app.");
+    expect(d.nextAction).toContain("--public-url");
+  });
+
   it("every kind has a matcher except the fallback, and no matcher is listed twice", () => {
     const kinds = matchers.map((m) => m.kind);
     expect(new Set(kinds).size).toBe(kinds.length);

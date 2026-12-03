@@ -51,6 +51,8 @@ export interface DiagnoseFacts {
   cancelledBy?: string | null;
   /** The server stopped while this deployment was in progress, so nothing finished it. */
   interrupted?: boolean;
+  /** The app's address could not be worked out (the server's address is not an IP, or a row is gone): what went wrong, in a sentence. */
+  addressProblem?: string;
   /** The deployment serving traffic now (a previous version, or null if none). */
   liveDeploymentId: string | null;
   /** Secret values to mask again in anything echoed. Belt and braces: lines are already redacted. */
@@ -160,6 +162,19 @@ const matchServerRestarted: Matcher = {
           reason: "The server restarted while this deployment was in progress, so it was stopped before it finished. Nothing is wrong with the app.",
           nextAction: `Run \`${c.redeploy}\` to start it again.`,
           command: c.redeploy,
+        }
+      : null,
+};
+
+// No address for the app, so nothing was started. Nothing is wrong with the app.
+const matchAddressUnavailable: Matcher = {
+  kind: "address_unavailable",
+  match: (c) =>
+    c.facts.addressProblem
+      ? {
+          reason: `The server could not work out an address for this app: ${c.facts.addressProblem} Nothing is wrong with the app.`,
+          nextAction: "This version gives apps an address built from the server's IP address, so the server has to be installed with its public IP address (for example --public-url http://203.0.113.5), not a domain name. Domains arrive in a later version. Install again with the IP address, then deploy again.",
+          command: null,
         }
       : null,
 };
@@ -543,6 +558,7 @@ const unrecognised: Matcher = {
 export const matchers: readonly Matcher[] = [
   matchCancelled,
   matchServerRestarted,
+  matchAddressUnavailable,
   matchProxyUnavailable,
   matchImageMissing,
   matchOutOfMemory,
