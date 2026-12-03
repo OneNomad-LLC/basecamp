@@ -1,5 +1,6 @@
 import { errorCodes, type ErrorCode } from "@nomad-deploy/schema/errors";
 import { brand } from "@nomad-deploy/schema/brand";
+import { isNomadApiError, isNomadNetworkError, isNomadUnexpectedResponseError } from "@nomad-deploy/sdk/errors";
 
 // Exit codes: a small, stable table. Scripts and agents branch on these, so never renumber.
 // Shown in `--help`. Add new codes at the end only.
@@ -121,5 +122,12 @@ export const accessLost = (what: string) =>
     hint: `Your token may have been revoked or may have lost the scope or project it needed. Check it with \`${nd} whoami\`, sign in again if needed, then run the command again. Nothing was cancelled.`,
     exitCode: exitCodes.forbidden,
   });
+/**
+ * A failure of the connection rather than an answer: the network, a stream that closed, a proxy answering in its own way,
+ * a 5xx. Worth reopening a stream for. What the server says on purpose (a 4xx, a changed contract) is not, nor is anything unexpected.
+ */
+export const isTransient = (e: unknown): boolean =>
+  isNomadNetworkError(e) || ((isNomadApiError(e) || isNomadUnexpectedResponseError(e)) && e.status >= 500);
+
 export const operationFailed = (message: string, hint: string, detail?: Record<string, unknown>) =>
   new CliError({ code: "operation_failed", message, hint, exitCode: exitCodes.operationFailed, detail });

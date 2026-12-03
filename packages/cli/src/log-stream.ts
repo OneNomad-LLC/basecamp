@@ -2,8 +2,10 @@ import { brand } from "@nomad-deploy/schema/brand";
 import type { LogLine } from "@nomad-deploy/schema/routes/logs";
 import type { routes } from "@nomad-deploy/schema/routes/registry";
 import type { StreamEvent } from "@nomad-deploy/schema/routes/define";
-import { isNomadApiError, isNomadContractError, isNomadNetworkError, isNomadStreamClosedError, isNomadUnexpectedResponseError } from "@nomad-deploy/sdk/errors";
-import { accessLost, operationFailed, usageError } from "./errors.ts";
+import { isNomadNetworkError, isNomadStreamClosedError } from "@nomad-deploy/sdk/errors";
+import { parseDurationMs } from "./duration.ts";
+import { accessLost, isTransient, operationFailed, usageError } from "./errors.ts";
+import { sleep } from "./sleep.ts";
 import type { Context } from "./main.ts";
 import type { StreamWriter } from "./output.ts";
 
@@ -29,13 +31,11 @@ export function printLog(stream: StreamWriter, line: LogLine, source: LogSource,
   stream.event("log", line, formatLogLine(line, source, raw));
 }
 
-const units: Record<string, number> = { s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 };
-
 /** `--since`: a duration back from now ("90s", "10m", "2h", "1d") or a timestamp. Returns the timestamp the API wants. */
 export function parseSince(raw: string, now: Date): string {
   const text = raw.trim();
-  const d = /^(\d+)([smhd])$/.exec(text);
-  if (d) return new Date(now.getTime() - Number(d[1]) * units[d[2]!]!).toISOString();
+  const back = parseDurationMs(text, "smhd");
+  if (back !== null) return new Date(now.getTime() - back).toISOString();
   const t = Date.parse(text);
   if (/^\d{4}-\d{2}-\d{2}/.test(text) && Number.isFinite(t)) return new Date(t).toISOString();
   throw usageError(`--since must be a duration like 10m, 2h or 1d, or a timestamp like 2026-01-01T12:00:00Z, not "${raw}".`, `For example \`${nd} logs --since 10m\`.`);
@@ -53,13 +53,6 @@ export function parseTail(raw: string): number {
 /** How many times in a row a dropped stream is reopened before the command gives up, and the pause (times the attempt). */
 export const MAX_RECONNECTS = 5;
 const RECONNECT_PAUSE_MS = 250;
-
-const sleep = (ms: number, signal: AbortSignal) =>
-  new Promise<void>((resolve) => {
-    const timer = setTimeout(done, ms);
-    function done() { clearTimeout(timer); signal.removeEventListener("abort", done); resolve(); }
-    signal.addEventListener("abort", done, { once: true });
-  });
 
 const keyOf = (l: LogLine) => `${l.stream}\u0000${l.line}`;
 
@@ -139,7 +132,7 @@ export async function followLog(
       if (ctx.signal.aborted) break;
       if (isNomadStreamClosedError(e) && e.reason === "access_revoked") throw accessLost("this log"); // reopening would only be refused
       // The server's own refusals and answers this CLI cannot read are not drops. Neither is a server that was never reached.
-      if (isNomadApiError(e) || isNomadContractError(e) || isNomadUnexpectedResponseError(e)) throw e;
+      if (!isTransient(e)) throw e;
       if (isNomadNetworkError(e) && !connectedOnce && !isNomadStreamClosedError(e)) throw e; // a stream that opened and then closed was reached
       connectedOnce = true;
     }

@@ -57,8 +57,8 @@ export class NomadNetworkError extends NomadError {
 export class NomadStreamClosedError extends NomadNetworkError {
   override readonly name = "NomadStreamClosedError";
   readonly reason: "closed" | "silent" | "access_revoked";
-  constructor(url: string, reason: "closed" | "silent" | "access_revoked", silentMs?: number) {
-    super(url, new Error(reason), {
+  constructor(url: string, reason: "closed" | "silent" | "access_revoked", silentMs?: number, cause?: unknown) {
+    super(url, cause ?? new Error(reason), {
       closed: `The stream from ${url} closed before it ended.`,
       silent: `The stream from ${url} sent nothing, not even a heartbeat, for ${Math.round((silentMs ?? 0) / 1000)} seconds.`,
       access_revoked: `The server closed the stream from ${url} because access to it was withdrawn.`,

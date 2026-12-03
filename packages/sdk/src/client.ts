@@ -3,7 +3,7 @@ import { dryRunPlanSchema, fillPath, type DryRunPlan, type RouteBody, type Route
 import { routeList, type AnyRoute } from "@nomad-deploy/schema/routes/registry";
 import type { z } from "zod";
 import {
-  NomadApiError, NomadContractError, NomadInvalidTokenError, NomadInvalidUrlError, NomadNetworkError, NomadRedirectError, NomadStreamClosedError, NomadTimeoutError, NomadUnexpectedResponseError,
+  NomadApiError, NomadContractError, NomadError, NomadInvalidTokenError, NomadInvalidUrlError, NomadNetworkError, NomadRedirectError, NomadStreamClosedError, NomadTimeoutError, NomadUnexpectedResponseError,
 } from "./errors.ts";
 import { encodeUpload, type UploadFile } from "./multipart.ts";
 import { parseSse } from "./sse.ts";
@@ -249,6 +249,7 @@ export function createClient(options: ClientOptions): Client {
     } catch (e) {
       if (outer?.aborted) return; // the caller asked to stop
       if (silent) throw new NomadStreamClosedError(origin, "silent", idleMs);
+      if (!(e instanceof NomadError)) throw new NomadStreamClosedError(origin, "closed", undefined, e); // the body failed to read: the connection broke
       throw e;
     } finally {
       clearTimeout(timer);

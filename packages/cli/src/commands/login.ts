@@ -8,6 +8,7 @@ import { envNames } from "../config.ts";
 import { CliError, exitCodes, usageError } from "../errors.ts";
 import type { Context } from "../main.ts";
 import { parseServerInput, sendsTokenInClear } from "../server-url.ts";
+import { sleep } from "../sleep.ts";
 
 // `nd login`: two ways in.
 //   Browser: start a login on the server, show the link and code, wait for a person to approve, receive a token.
@@ -26,15 +27,6 @@ export function canOpenBrowser(env: Record<string, string | undefined>, platform
   if (platform === "linux" && !env["DISPLAY"] && !env["WAYLAND_DISPLAY"]) return false;
   return true;
 }
-
-const sleep = (ms: number, signal: AbortSignal) =>
-  new Promise<void>((resolve, reject) => {
-    if (signal.aborted) return reject(signal.reason ?? new Error("aborted"));
-    const done = () => { clearTimeout(timer); signal.removeEventListener("abort", onAbort); };
-    const onAbort = () => { done(); reject(signal.reason ?? new Error("aborted")); };
-    const timer = setTimeout(() => { done(); resolve(); }, ms);
-    signal.addEventListener("abort", onAbort, { once: true });
-  });
 
 const readAll = async (stream: NodeJS.ReadableStream): Promise<string> => {
   let text = "";
@@ -234,6 +226,7 @@ export default function register(program: Command, ctx: Context): void {
       const remaining = deadline - ctx.now().getTime();
       if (remaining <= 0) throw timedOut();
       await sleep(Math.min(wait, remaining), ctx.signal);
+      ctx.signal.throwIfAborted();
       if (ctx.now().getTime() >= deadline) throw timedOut();
       wait = interval;
       let result;

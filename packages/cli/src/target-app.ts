@@ -1,4 +1,4 @@
-import { brand } from "@nomad-deploy/schema/brand";
+import { brand, redeployCommand } from "@nomad-deploy/schema/brand";
 import { usageError } from "./errors.ts";
 import { linkApplies, usableLink } from "./folder-link.ts";
 import type { Context } from "./main.ts";
@@ -40,7 +40,7 @@ export async function resolveAppOrOnly(ctx: Context, appRef: string | undefined,
     return { project, app: only.id };
   }
   if (!only) {
-    throw usageError("This project has no apps yet.", `Create one with \`${nd} apps create <name>\`, deploy it with \`${nd} deploy --prod\`, then run this again.`);
+    throw usageError("This project has no apps yet.", `Create one with \`${nd} apps create <name>\`, deploy it with \`${redeployCommand}\`, then run this again.`);
   }
   const slugs = page.items.map((a) => a.slug);
   throw usageError(

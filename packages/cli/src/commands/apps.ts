@@ -1,3 +1,4 @@
+import { redeployCommand } from "@nomad-deploy/schema/brand";
 import {
   buildMemoryLimitBounds, buildTimeoutBounds, defaultBuildMemoryLimitMb, defaultBuildTimeoutMinutes,
   type App, type UpdateAppInput,
@@ -10,8 +11,7 @@ import { addPageFlags, loadPages, showPage, type PageFlags } from "../listing.ts
 import type { Context } from "../main.ts";
 import { resolveApp, resolveProject } from "../resolve.ts";
 
-// The command printed by a failed deploy's diagnosis (deploy/diagnose.ts `redeploy`). Keep the two the same.
-const deployCommand = `${nd} deploy --prod`;
+const deployCommand = redeployCommand; // the one string the server's diagnosis prints too
 
 const columns = [
   { header: "NAME", value: (a: App) => a.name },

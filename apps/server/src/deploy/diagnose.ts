@@ -1,4 +1,4 @@
-import { brand } from "@nomad-deploy/schema/brand";
+import { brand, redeployCommand } from "@nomad-deploy/schema/brand";
 import type { DeploymentFailure, DeploymentStepName, DiagnosisKind } from "@nomad-deploy/schema/entities/deployment";
 import { buildMemoryLimitBounds, defaultBuildMemoryLimitMb } from "@nomad-deploy/schema/entities/app";
 import { redact } from "../logs/store.ts";
@@ -661,7 +661,7 @@ export function diagnose(facts: DiagnoseFacts): Diagnosis {
     text: lastLines.join("\n"),
     buildStep: safe(facts.buildStep ?? ""),
     cmd,
-    redeploy: cmd("deploy", "--prod"),
+    redeploy: redeployCommand,
   };
   let kind: DiagnosisKind = "unrecognised";
   let found: Finding | null = null;

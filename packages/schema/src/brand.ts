@@ -11,3 +11,6 @@ export const brand = {
   // Environment variables the product reads start with this.
   envPrefix: "ND_",
 } as const;
+
+/** What a failed or cancelled deploy tells people to run to try again. The CLI and the server's diagnosis both print this one string. */
+export const redeployCommand = `${brand.cliCommand} deploy --prod`;
