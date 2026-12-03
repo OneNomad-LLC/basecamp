@@ -7,7 +7,7 @@ import type { DbOrTx } from "../db/client.ts";
 import { deployment } from "../db/schema.ts";
 import { inspectContainer } from "../docker/containers.ts";
 import type { Registrar } from "../http/handle.ts";
-import { closeLog, followLogs, followRuntimeLogs, readLogs, readRuntimeLogs, toLogLine, type LogTarget } from "../logs/store.ts";
+import { closeLog, followLogs, followRuntimeLogs, logExpired, readLogs, readRuntimeLogs, toLogLine, type LogTarget } from "../logs/store.ts";
 import { findProjectAndApp } from "../projects/lookup.ts";
 import { findDeployment } from "./deployments.ts";
 
@@ -37,12 +37,20 @@ const noRunningVersion = () =>
     hint: "Deploy it first, or read the log of a failed deployment with `nd logs --deployment <id>`.",
   }));
 
+/** Retention removes the log of an old deployment; the deployment, its status and its failure stay. Say so, rather than answer with an empty log. */
+const logRemoved = (id: string) =>
+  new ApiException(apiError("not_found", { reason: "log_removed" }, {
+    message: "The log of this deployment was removed to save disk space.",
+    hint: `Only the logs of recent deployments are kept. The deployment itself, its status and its failure are still there: \`nd deployments get ${id}\`.`,
+  }));
+
 export default (handle: Registrar) => {
   handle(routes.deploymentLogs, async (ctx) => {
     const { db, config } = ctx.deps;
     const { dep, app } = await findDeployment(db, ctx.principal!.organisationId, ctx.params.deploymentId);
     await ctx.authorize({ organisationId: dep.organisationId, projectId: app.projectId });
     const { tail, since } = ctx.query;
+    if (await logExpired({ dataDir: config.dataDir, deploymentId: dep.id })) throw logRemoved(dep.id);
     const records = await readLogs({ dataDir: config.dataDir, deploymentId: dep.id }, { tail, ...(since ? { since: new Date(since) } : {}) });
     return { lines: records.map(toLogLine) };
   });
@@ -52,6 +60,7 @@ export default (handle: Registrar) => {
     const { dep, app } = await findDeployment(db, ctx.principal!.organisationId, ctx.params.deploymentId);
     await ctx.authorize({ organisationId: dep.organisationId, projectId: app.projectId });
     const target: LogTarget = { dataDir: config.dataDir, deploymentId: dep.id };
+    if (await logExpired(target)) throw logRemoved(dep.id);
     const since = ctx.query.since ? new Date(ctx.query.since) : undefined;
     const statusOf = async () => (await db.select({ status: deployment.status }).from(deployment).where(eq(deployment.id, dep.id)))[0]?.status;
 

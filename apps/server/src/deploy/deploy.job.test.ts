@@ -948,6 +948,16 @@ describe("after a server restart", () => {
     expect((await recoverInterruptedWork({ db: t.db, dataDir: s.dataDir, caddyAdminUrl: adminUrl, retention: false })).requeued).toEqual([]);
   }, 60_000);
 
+  it("B13: removes the partial uploads and unpacked build folders a dead process left", async () => {
+    const s = await seedApp();
+    await mkdir(join(s.dataDir, "uploads"), { recursive: true });
+    await mkdir(join(s.dataDir, "builds", "dep_dead"), { recursive: true });
+    await writeFile(join(s.dataDir, "uploads", "upl_x.tar.gz.part"), "half");
+    await recoverInterruptedWork({ db: t.db, dataDir: s.dataDir, caddyAdminUrl: adminUrl, retention: false });
+    expect(existsSync(join(s.dataDir, "uploads", "upl_x.tar.gz.part"))).toBe(false);
+    expect(existsSync(join(s.dataDir, "builds"))).toBe(false);
+  }, 60_000);
+
   it("removes containers of superseded deployments", async () => {
     const { s, first } = await liveA();
     await t.db.update(deployment).set({ status: "superseded" }).where(eq(deployment.id, first));

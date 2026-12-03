@@ -220,6 +220,15 @@ export async function extractUpload(input: ExtractUploadInput): Promise<{ fileCo
   }
 }
 
+/** At start-up, when no upload can be in progress: removes the `.part` files that a crashed or cut-off upload left. */
+export async function sweepPartialUploads(dataDir: string): Promise<number> {
+  const dir = join(dataDir, "uploads");
+  const names = await readdir(dir).catch((e: NodeJS.ErrnoException) => (e.code === "ENOENT" ? [] : Promise.reject(e)));
+  const partial = names.filter((n) => n.endsWith(".part"));
+  await Promise.all(partial.map((n) => rm(join(dir, n), { force: true })));
+  return partial.length;
+}
+
 /** Removes the archive file and the row. A missing file is fine. */
 export async function deleteUpload(db: DbOrTx, dataDir: string, uploadId: string): Promise<void> {
   const file = uploadPath(dataDir, uploadId);

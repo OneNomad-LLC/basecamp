@@ -5,7 +5,7 @@ import { logLineSchema } from "@nomad-deploy/schema/routes/logs";
 import { routes } from "@nomad-deploy/schema/routes/registry";
 import { openLogFollowers } from "../src/api/logs.ts";
 import { deployment, projectMember } from "../src/db/schema.ts";
-import { appendLog, closeLog, type LogTarget } from "../src/logs/store.ts";
+import { appendLog, closeLog, expireLog, type LogTarget } from "../src/logs/store.ts";
 import { withTestApp, type Credentials } from "./app.ts";
 import { seedDeployable, seedDeployment } from "./deploy-seed.ts";
 import { readEvents } from "./sse.ts";
@@ -50,6 +50,20 @@ describe("read logs", () => {
     for (const l of all) expect(logLineSchema.safeParse(l).success).toBe(true);
     expect((await read(owner, row.id, { tail: 1 })).json().lines.map((l: { line: string }) => l.line)).toEqual(["three"]);
     expect((await read(owner, row.id, { since: mid })).json().lines.map((l: { line: string }) => l.line)).toEqual(["two", "three"]);
+  });
+
+  it("B13: says plainly that retention removed the log, on both the read and the stream, and keeps answering for the deployment itself", async () => {
+    const { owner, row } = await setup("failed");
+    await add(row.id, "one");
+    await expireLog(targetOf(row.id));
+    for (const route of [routes.deploymentLogs, routes.deploymentLogStream]) {
+      const res = await t.call(route, { as: owner, params: { deploymentId: row.id as never } });
+      expect(res.statusCode).toBe(404);
+      expect(res.json()).toMatchObject({ code: "not_found", detail: { reason: "log_removed" }, message: expect.stringMatching(/removed/) });
+      expect(res.json().hint).toContain("nd deployments get");
+    }
+    const dep = await t.call(routes.deploymentsGet, { as: owner, params: { deploymentId: row.id as never } });
+    expect(dep.statusCode).toBe(200);
   });
 
   it("returns no lines for a deployment that has not logged yet", async () => {

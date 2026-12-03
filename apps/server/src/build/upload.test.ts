@@ -11,7 +11,7 @@ import type { Principal } from "../auth/authorize.ts";
 import { app, sourceUpload } from "../db/schema.ts";
 import { seedOrganisation, seedProject, seedServer, seedUser, withTestDb } from "../../test/db.ts";
 import { rawTar, type RawEntry } from "../../test/tarfix.ts";
-import { deleteUpload, extractUpload, storeUpload, uploadPath, type UnpackLimits } from "./upload.ts";
+import { deleteUpload, extractUpload, storeUpload, sweepPartialUploads, uploadPath, type UnpackLimits } from "./upload.ts";
 
 const t = withTestDb();
 const roots: string[] = [];
@@ -91,6 +91,16 @@ describe("upload", () => {
     await expect(store(s, dataDir, whole.subarray(0, whole.length - 40))).rejects.toMatchObject({ error: { code: "upload_unsafe" } });
     expect(readdirSync(join(dataDir, "uploads"))).toEqual([]);
     expect(await t.db.select().from(sourceUpload)).toEqual([]);
+  });
+
+  it("B13: the start-up sweep removes the .part files a crashed upload left, and only those", async () => {
+    const dataDir = tmp();
+    await mkdir(join(dataDir, "uploads"));
+    await writeFile(join(dataDir, "uploads", "upl_a.tar.gz.part"), "half");
+    await writeFile(join(dataDir, "uploads", "upl_b.tar.gz"), "whole");
+    expect(await sweepPartialUploads(dataDir)).toBe(1);
+    expect(readdirSync(join(dataDir, "uploads"))).toEqual(["upl_b.tar.gz"]);
+    expect(await sweepPartialUploads(join(dataDir, "nowhere"))).toBe(0);
   });
 
   describe("extract refuses", () => {

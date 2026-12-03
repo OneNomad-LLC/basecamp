@@ -71,14 +71,14 @@ interface FileState {
 }
 const states = new Map<string, FileState>();
 
-function paths(target: LogTarget): { dir: string; file: string; marker: string } {
+function paths(target: LogTarget): { dir: string; file: string; marker: string; removed: string } {
   if (!isId(target.deploymentId, idPrefixes.deployment)) {
     throw new ApiException(
       apiError("validation_failed", { field: "deploymentId" }, { message: "That is not a deployment id.", hint: "Use an id that starts with dep_." }),
     );
   }
   const dir = join(target.dataDir, "logs");
-  return { dir, file: join(dir, `${target.deploymentId}.jsonl`), marker: join(dir, `${target.deploymentId}.closed`) };
+  return { dir, file: join(dir, `${target.deploymentId}.jsonl`), marker: join(dir, `${target.deploymentId}.closed`), removed: join(dir, `${target.deploymentId}.removed`) };
 }
 
 const exists = (p: string) =>
@@ -286,11 +286,28 @@ export async function followLogs(
 
 /** Remove a deployment's log (when the deployment is deleted). Followers end. */
 export async function deleteLogs(target: LogTarget): Promise<void> {
-  const { file, marker } = paths(target);
+  await removeLogFiles(target, false);
+}
+
+/**
+ * Remove a log of a deployment that still exists (retention) and leave a note that it was removed on purpose, so the
+ * log endpoints can say so instead of answering with an empty log.
+ */
+export async function expireLog(target: LogTarget): Promise<void> {
+  await removeLogFiles(target, true);
+}
+
+/** True when `expireLog` removed this deployment's log. */
+export async function logExpired(target: LogTarget): Promise<boolean> {
+  return exists(paths(target).removed);
+}
+
+async function removeLogFiles(target: LogTarget, leaveNote: boolean): Promise<void> {
+  const { file, marker, removed } = paths(target);
   const s = states.get(file);
   await s?.chain;
   states.delete(file);
-  await Promise.all([rm(file, { force: true }), rm(marker, { force: true })]);
+  await Promise.all([rm(file, { force: true }), rm(marker, { force: true }), leaveNote ? writeFile(removed, "") : rm(removed, { force: true })]);
   if (s) {
     s.closed = true;
     wake(s);

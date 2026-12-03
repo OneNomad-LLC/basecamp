@@ -6,6 +6,7 @@ import type { DeploymentStep, DeploymentStepName } from "@nomad-deploy/schema/en
 import { deploymentStepNames } from "@nomad-deploy/schema/entities/deployment";
 import { ApiException, apiError } from "@nomad-deploy/schema/errors";
 import { BUILD_JOB_TYPE, DEPLOY_JOB_TYPE, enqueueBuild } from "../build/build.job.ts";
+import { sweepPartialUploads } from "../build/upload.ts";
 import type { Db, DbOrTx } from "../db/client.ts";
 import { app, deployment, environment, job, project, server } from "../db/schema.ts";
 import { inspectContainer, listContainers, removeContainer, runContainer, setRestartPolicy, stopContainer } from "../docker/containers.ts";
@@ -429,7 +430,7 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
 
   /** Never fails: retention reports its own problems. */
   const sweep = async (): Promise<void> => {
-    if (ctx.retention !== false) await applyRetention(db, { environmentId: dep.environmentId }, { log: ctx.log, ...ctx.retention });
+    if (ctx.retention !== false) await applyRetention(db, { environmentId: dep.environmentId }, { log: ctx.log, dataDir: ctx.dataDir, ...ctx.retention });
   };
 
   /** A newer deployment is live: end this one as superseded (not failed), without ever having served. */
@@ -536,6 +537,7 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
  *  2. fails a `building` deployment with no queued job: a build cannot resume. Its log is closed;
  *  3. re-queues the deploy job of a `starting` or `checking` deployment with no queued job: the handler is safe to run again;
  *  4. removes containers of superseded, failed and cancelled deployments (a grace period cut short by the restart);
+ *  4b. removes what a dead process left on disk: partial uploads and unpacked build folders (nothing can be using them yet);
  *  5. sweeps image retention for every environment (never throws; see retention.ts). A rollback in progress is an
  *     ordinary `starting` or `checking` deployment, so step 3 covers it.
  * shortcut: assumes one server process; with several, step 1 would fail another process's running jobs. Upgrade by
@@ -544,6 +546,8 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
 export async function recoverInterruptedWork(ctx: Pick<DeployContext, "db" | "dataDir" | "caddyAdminUrl" | "stopTimeoutSeconds" | "retention" | "log">): Promise<{ failed: string[]; requeued: string[] }> {
   const { db } = ctx;
   await failStaleJobs(db, 0);
+  await sweepPartialUploads(ctx.dataDir).catch((e) => ctx.log?.warn({ reason: reasonOf(e) }, "Partial uploads could not be removed; the next start tries again."));
+  await rm(join(ctx.dataDir, "builds"), { recursive: true, force: true }).catch((e) => ctx.log?.warn({ reason: reasonOf(e) }, "Old build folders could not be removed; the next start tries again."));
   const stuck = await db.select().from(deployment).where(inArray(deployment.status, ["queued", "building", "starting", "checking"]));
   const failed: string[] = [];
   const requeued: string[] = [];
@@ -578,6 +582,6 @@ export async function recoverInterruptedWork(ctx: Pick<DeployContext, "db" | "da
   // Routes first: one left pointing at a failed switch's container goes back to the live version before that container is removed.
   await reapRoutes(db, { caddy: { adminUrl: ctx.caddyAdminUrl }, hostnameOf: routeHostname }).catch((e) => ctx.log?.warn({ reason: reasonOf(e) }, "Stale routes could not be repaired; the next start tries again."));
   await retireContainers(db, { stopTimeoutSeconds: ctx.stopTimeoutSeconds }).catch((e) => warnCleanup(ctx, e));
-  if (ctx.retention !== false) await applyRetentionEverywhere(db, { log: ctx.log, ...ctx.retention });
+  if (ctx.retention !== false) await applyRetentionEverywhere(db, { log: ctx.log, dataDir: ctx.dataDir, ...ctx.retention });
   return { failed, requeued };
 }

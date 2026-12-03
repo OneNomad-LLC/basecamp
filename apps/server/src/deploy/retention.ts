@@ -1,7 +1,9 @@
 import { and, eq, inArray, isNotNull } from "drizzle-orm";
+import { deleteUpload } from "../build/upload.ts";
 import type { DeploymentStep } from "@nomad-deploy/schema/entities/deployment";
 import type { Db } from "../db/client.ts";
 import { deployment, environment } from "../db/schema.ts";
+import { expireLog } from "../logs/store.ts";
 import { listContainers } from "../docker/containers.ts";
 import { removeImage } from "../docker/images.ts";
 import { reasonOf, silentLogger, type Logger } from "../logger.ts";
@@ -20,6 +22,11 @@ import { reasonOf, silentLogger, type Logger } from "../logger.ts";
 //  - "Already gone" counts as removed. Running it twice is the same as running it once.
 //  - It runs under the environment's row lock, the same lock the traffic switch and a rollback take, so a
 //    rollback cannot pick an image while it is being removed.
+//  - A deployment's log and source archive go with it: they are removed for every ended deployment that is not
+//    kept (the live one, one in progress, the kept ten that can be rolled back to) and is not among the newest
+//    ten ended ones that never went live (so the log of a recent failure is still there to read). The deployment's
+//    row, its status and its failure diagnosis stay; a note marks the log as removed (see `expireLog`).
+//    An archive that a deployment still queued or building will unpack is kept.
 //  - It never throws: a failure is passed to `warn` and the sweep carries on, so it cannot fail a deployment
 //    that is already live.
 
@@ -28,6 +35,8 @@ export const KEEP_PREVIOUS_LIVE_DEPLOYMENTS = 10;
 
 export interface RetentionOptions {
   keep?: number;
+  /** The server's data directory. Without it, logs and source archives are not touched. */
+  dataDir?: string;
   /** Test seam; defaults to the Docker module's `removeImage` (never forced). */
   removeImage?: (ref: string) => Promise<void>;
   /** The server's logger: where a retention failure goes unless `warn` is given. Without either, failures are not written anywhere. */
@@ -72,6 +81,44 @@ export function planRetention(rows: Row[], keep = KEEP_PREVIOUS_LIVE_DEPLOYMENTS
   return { keepIds, keepImages, removable: withImage.filter((r) => !keepIds.has(r.id)) };
 }
 
+type ArtifactRow = Pick<Row, "id" | "status" | "steps" | "createdAt" | "finishedAt"> & { sourceUploadId: string | null };
+const IN_PROGRESS = ["queued", "building", "starting", "checking"];
+
+/** Pure: the deployments whose log and source archive can go. Exported for the tests. */
+export function planArtifacts(rows: ArtifactRow[], keep = KEEP_PREVIOUS_LIVE_DEPLOYMENTS): ArtifactRow[] {
+  const ended = rows.filter((r) => !IN_PROGRESS.includes(r.status));
+  const rollbackable = ended.filter((r) => r.status === "superseded" && wasLive(r)).sort(byWentLive).slice(0, keep);
+  const others = ended.filter((r) => r.status !== "live" && !(r.status === "superseded" && wasLive(r)))
+    .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || (a.id < b.id ? 1 : -1)).slice(0, keep);
+  const kept = new Set([...ended.filter((r) => r.status === "live"), ...rollbackable, ...others].map((r) => r.id));
+  return ended.filter((r) => !kept.has(r.id));
+}
+
+/** Removes the log and source archive of what `planArtifacts` names. Never throws. */
+async function removeArtifacts(db: Db, scope: { environmentId: string }, dataDir: string, options: RetentionOptions, warn: NonNullable<RetentionOptions["warn"]>): Promise<void> {
+  try {
+    const rows = await db.select({
+      id: deployment.id, status: deployment.status, steps: deployment.steps, createdAt: deployment.createdAt,
+      finishedAt: deployment.finishedAt, sourceUploadId: deployment.sourceUploadId,
+    }).from(deployment).where(eq(deployment.environmentId, scope.environmentId));
+    for (const r of planArtifacts(rows, options.keep)) {
+      try {
+        await expireLog({ dataDir, deploymentId: r.id });
+        if (r.sourceUploadId) {
+          // The same archive can be deployed again while it is still queued or being built.
+          const [wanted] = await db.select({ id: deployment.id }).from(deployment)
+            .where(and(eq(deployment.sourceUploadId, r.sourceUploadId), inArray(deployment.status, ["queued", "building"]))).limit(1);
+          if (!wanted) await deleteUpload(db, dataDir, r.sourceUploadId);
+        }
+      } catch (e) {
+        warn("The log or source of an old deployment could not be removed; it will be tried again after the next deploy or server start.", { deploymentId: r.id, reason: reasonOf(e) });
+      }
+    }
+  } catch (e) {
+    warn("Retention of logs and sources could not run.", { environmentId: scope.environmentId, reason: reasonOf(e) });
+  }
+}
+
 /** Applies the rules to one environment. Never throws. */
 export async function applyRetention(db: Db, scope: { environmentId: string }, options: RetentionOptions = {}): Promise<RetentionResult> {
   const warn = warnOf(options);
@@ -110,14 +157,15 @@ export async function applyRetention(db: Db, scope: { environmentId: string }, o
   } catch (e) {
     warn("Image retention could not run; the deployments are unaffected.", { environmentId: scope.environmentId, reason: reasonOf(e) });
   }
+  if (options.dataDir) await removeArtifacts(db, scope, options.dataDir, options, warn);
   return result;
 }
 
-/** The start-up sweep: every environment that still has an image on a deployment. Never throws. */
+/** The start-up sweep: every environment that has a deployment (images, logs and sources are all looked at). Never throws. */
 export async function applyRetentionEverywhere(db: Db, options: RetentionOptions = {}): Promise<RetentionResult> {
   const total: RetentionResult = { removedImages: [], clearedDeployments: [], failures: [], inUse: [] };
   try {
-    const envs = await db.selectDistinct({ id: deployment.environmentId }).from(deployment).where(isNotNull(deployment.image));
+    const envs = await db.selectDistinct({ id: deployment.environmentId }).from(deployment);
     for (const { id } of envs) {
       const r = await applyRetention(db, { environmentId: id }, options);
       total.removedImages.push(...r.removedImages);
