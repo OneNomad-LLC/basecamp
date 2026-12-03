@@ -8,8 +8,8 @@ import { project, projectMember, token, user } from "../db/schema.ts";
 import type { Registrar } from "../http/handle.ts";
 import { afterCursor, pageOfRows } from "../db/paging.ts";
 
-// Token management is for signed-in people only (the contract says session access). A token never
-// exceeds the person it belongs to: create checks every scope and project against the creator.
+// Token management is for signed-in people, or a token holding `tokens:manage` (Q-8). Nothing created here
+// exceeds its creator: create checks every scope, project and the expiry against the person and, for a token, against the token.
 
 const elevated = new Set<string>(elevatedTokenScopes);
 
@@ -29,6 +29,24 @@ export default (handle: Registrar) => {
     }
     if (projectIds && projectIds.length === 0) {
       throw invalid("projectIds", "The project list is empty.", "List at least one project, or leave it out for every project you can reach.");
+    }
+    // A token with tokens:manage can hand on only what it holds: its scopes, its projects, and no longer a life than its own.
+    if (principal.kind === "token") {
+      const missing = body.scopes.find((s) => !principal.scopes.includes(s));
+      if (missing) throw new ApiException(apiError("missing_scope", { scope: missing }, {
+        message: `This token does not hold the scope ${missing}, so it cannot create a token with it.`,
+        hint: "Create the token with only the scopes this token holds, or ask the person to create it.",
+      }));
+      if (principal.projectIds && (!projectIds || projectIds.some((id) => !principal.projectIds!.includes(id)))) {
+        throw new ApiException(apiError("forbidden", { reason: "token_project_limit", needs: "project" }, {
+          message: "This token is limited to certain projects, so it can only create tokens limited to some of those projects.",
+          hint: "List projectIds that are all on this token's project list.",
+        }));
+      }
+      const [self] = await db.select({ expiresAt: token.expiresAt }).from(token).where(eq(token.id, principal.tokenId));
+      if (self?.expiresAt && (!body.expiresAt || new Date(body.expiresAt) > self.expiresAt)) {
+        throw invalid("expiresAt", "The new token would outlive this one.", `Set expiresAt no later than ${self.expiresAt.toISOString()}, when this token expires.`);
+      }
     }
     // A project the person cannot see answers like one that does not exist.
     const roles = new Map<string, string>();
@@ -87,6 +105,12 @@ export default (handle: Registrar) => {
     const principal = ctx.principal!;
     // Your own tokens, unless the owner asks for everyone's. Other roles asking get forbidden: nothing leaks by saying so.
     const everyone = ctx.query.everyone === true;
+    if (everyone && principal.kind === "token") {
+      throw new ApiException(apiError("forbidden", { reason: "person_only", needs: "person" }, {
+        message: "Only the owner, signed in to the dashboard, can list every token in the organisation.",
+        hint: "Leave `everyone` out to list your own user's tokens.",
+      }));
+    }
     if (everyone && !principal.isOwner) {
       throw new ApiException(apiError("forbidden", { reason: "owner_only", needs: "owner" }, {
         message: "Only the owner can list every token in the organisation.",
@@ -132,7 +156,8 @@ export default (handle: Registrar) => {
     const [row] = await db.select().from(token)
       .where(and(eq(token.id, ctx.params.token), eq(token.organisationId, caller.organisationId)));
     // Someone else's token is invisible to everyone but the owner.
-    if (!row || (row.userId !== caller.userId && !caller.isOwner)) throw new ApiException(apiError("not_found"));
+    // A token reaches only its own user's tokens, even for the owner's token.
+    if (!row || (row.userId !== caller.userId && (!caller.isOwner || caller.kind === "token"))) throw new ApiException(apiError("not_found"));
     const principal = await ctx.authorize({ organisationId: row.organisationId, projectId: null });
 
     if (ctx.dryRun) {

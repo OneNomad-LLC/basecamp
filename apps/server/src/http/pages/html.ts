@@ -100,6 +100,7 @@ const scopeWords: Record<TokenScope, { name: string; line: string }> = {
   delete: { name: "Delete", line: "Delete apps, projects and their data. This cannot be undone." },
   domains: { name: "Domains", line: "Add, change and remove domains and addresses." },
   "secrets:read": { name: "Read secret values", line: "See the values of secrets, such as passwords and keys." },
+  "tokens:manage": { name: "Manage tokens", line: "Create, list and revoke access tokens, never with more access than this one has." },
 };
 
 const defaultList = defaultTokenScopes

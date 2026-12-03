@@ -8,9 +8,9 @@ import { helpAfter, nd } from "../help.ts";
 import { addPageFlags, loadPages, showPage, type PageFlags } from "../listing.ts";
 import type { Context } from "../main.ts";
 
-// One honest sentence in every command's help: these routes need a browser session today (Q-8).
+// One honest sentence in every command's help: a token needs the elevated scope (Q-8).
 const sessionOnly =
-  "Today the server accepts this only from a signed-in browser session, so a CLI token gets a `forbidden` error that says what to do instead (use the dashboard, or the server's admin command); this command works as soon as the server allows tokens to manage tokens.";
+  "A browser session may always do this. A CLI token needs the elevated scope tokens:manage (off by default; the owner grants it when approving a login, or when creating the token in the dashboard); without it the server answers `missing_scope`. A token can create only tokens that hold no more than it does (its scopes, projects and expiry), and can list and revoke only its own user's tokens.";
 
 /** `30d`, `12h`, `2w` or `90m` counted from now, or a date such as 2027-03-01 or 2027-03-01T12:00:00Z. Returns an ISO timestamp. */
 export function parseExpiry(raw: string, now: Date): string {
@@ -96,7 +96,7 @@ export default function register(program: Command, ctx: Context): void {
 
   const list = addPageFlags(
     tokens.command("list").description("List your tokens, without their secrets")
-      .option("--everyone", "owner only: every token in the organisation, with whose it is (--all means every page, not every person)"),
+      .option("--everyone", "owner only, from a browser session (not a token): every token in the organisation, with whose it is (--all means every page, not every person)"),
   ).action(async (opts: PageFlags & { everyone?: boolean }) => {
     const client = ctx.client();
     const page = await loadPages(opts, (query) => client.tokensList({ query: { ...query, ...(opts.everyone && { everyone: true }) }, signal: ctx.signal }));

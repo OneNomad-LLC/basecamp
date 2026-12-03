@@ -15,7 +15,7 @@ const str = (v: unknown, fallback: string): string => (typeof v === "string" && 
 const forbiddenHints: Record<string, (d: Detail) => string> = {
   owner_only: () => "Only the owner can do this. Ask the owner to do it.",
   person_only: () =>
-    `This needs a person signed in to the dashboard. Tokens cannot do it. To make a token on the server itself, run "${brand.adminCommand} token create --name <name>".`,
+    `This needs a person signed in to the dashboard. Tokens cannot do it (to manage tokens with a token, the owner grants it the tokens:manage scope). To make a token on the server itself, run "${brand.adminCommand} token create --name <name>".`,
   token_only: () => `This ends the token that makes the request, so it needs a token and you are signed in with a browser session. To end the session, sign out: POST /v1/auth/sign-out, or Sign out in the dashboard.`,
   token_project_limit: () => "This token is limited to other projects. Create a token that includes this project.",
   // No project exists yet when one is being created, so "this project" would point at nothing.
