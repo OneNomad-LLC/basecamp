@@ -846,8 +846,9 @@ create_builder_network() {
 }
 
 # What a Docker network cannot do: a build step reaches the cloud provider's metadata address (169.254.169.254, which hands
-# out credentials) and the host's own listening ports through the bridge's gateway. Two rules for the builder's interface
-# only (other containers are not touched): drop traffic to the link-local range (DOCKER-USER, which Docker never flushes),
+# out credentials) and the host's own listening ports through the bridge's gateway. Rules for the builder's interface
+# only (other containers are not touched): drop traffic to the link-local range and to the private ranges 10/8, 172.16/12 and
+# 192.168/16 except the build network's own subnet (DOCKER-USER, which Docker never flushes; task 1.54),
 # and drop everything the builder sends to the host itself (INPUT). Replies to the builder's own connections are not INPUT.
 # CAMP_INSTALL_BUILDER_HOST_RULES=skip leaves them and the AppArmor profile out (the install tests, which run this script inside a container).
 install_builder_firewall() {
@@ -861,7 +862,15 @@ install_builder_firewall() {
 set -eu
 BR=${BUILD_BR}
 rule() { chain=\$1; shift; iptables -w -C "\$chain" "\$@" 2>/dev/null || iptables -w -I "\$chain" 1 "\$@"; }
+# The build network's own IPv4 subnet is the one private range a build may reach (task 1.54).
+NET=\$(docker network inspect ${BUILD_NET} -f '{{range .IPAM.Config}}{{println .Subnet}}{{end}}' | grep -m1 '\.') || NET=
+[ -n "\$NET" ] || { echo "cannot read the subnet of ${BUILD_NET}" >&2; exit 1; }
+# Each rule goes in at the top, so the last one added (the subnet's RETURN) ends up first.
 rule DOCKER-USER -i "\$BR" -d 169.254.0.0/16 -j DROP
+rule DOCKER-USER -i "\$BR" -d 192.168.0.0/16 -j DROP
+rule DOCKER-USER -i "\$BR" -d 172.16.0.0/12 -j DROP
+rule DOCKER-USER -i "\$BR" -d 10.0.0.0/8 -j DROP
+rule DOCKER-USER -i "\$BR" -d "\$NET" -j RETURN
 rule INPUT -i "\$BR" -j DROP
 EOF
   chmod 755 "$fw.new"; mv "$fw.new" "$fw"
@@ -1176,7 +1185,7 @@ main() {
       plan "write $ENV_FILE (mode 600, with a new random database password that is never printed) and $INSTALL_DIR/compose.yml"
     fi
     plan "create the Docker network ${APPS_NET} (Caddy, the server and the app containers join it; private networks and volumes are created by compose)"
-    plan "confine the automatic builder: create the Docker network ${BUILD_NET} (interface ${BUILD_BR}) for it alone; add two iptables rules for that interface only (drop its traffic to the cloud metadata range 169.254.0.0/16, and to this server's own ports) from ${INSTALL_DIR}/builder-firewall.sh, run again at boot by the systemd unit ${NAME}-builder-firewall.service; where AppArmor is active, load the profile ${NAME}-builder (Docker's default with mount and pivot_root allowed) in /etc/apparmor.d"
+    plan "confine the automatic builder: create the Docker network ${BUILD_NET} (interface ${BUILD_BR}) for it alone; add iptables rules for that interface only (drop its traffic to the cloud metadata range 169.254.0.0/16, to private addresses 10.0.0.0/8, 172.16.0.0/12 and 192.168.0.0/16 other than its own subnet, and to this server's own ports) from ${INSTALL_DIR}/builder-firewall.sh, run again at boot by the systemd unit ${NAME}-builder-firewall.service; where AppArmor is active, load the profile ${NAME}-builder (Docker's default with mount and pivot_root allowed) in /etc/apparmor.d"
     case "$IMAGE_MODE" in
       build) plan "build the server image $IMAGE from $BUILD_FROM/apps/server/Dockerfile" ;;
       pull) plan "pull the server image $IMAGE" ;;
