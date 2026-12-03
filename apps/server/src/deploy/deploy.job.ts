@@ -10,7 +10,6 @@ import type { Db, DbOrTx } from "../db/client.ts";
 import { app, deployment, environment, job, project, server } from "../db/schema.ts";
 import { inspectContainer, listContainers, removeContainer, runContainer, setRestartPolicy, stopContainer } from "../docker/containers.ts";
 import { DockerError } from "../docker/errors.ts";
-import { pruneDanglingLayers } from "../docker/images.ts";
 import { ensureNetwork } from "../docker/networks.ts";
 import type { Deps } from "../http/deps.ts";
 import { DEFAULT_APPS_NETWORK } from "../http/env.ts";
@@ -103,7 +102,7 @@ export default function registerDeployJob(deps: Pick<Deps, "db"> & { config: Pic
   };
   registerHandler(DEPLOY_JOB_TYPE, (j, signal) => runDeploy(ctx, j, signal));
   // Runs before the worker starts claiming jobs. A failure here must not stop the server; the next start tries again.
-  void recoverInterruptedWork(ctx).then(() => pruneDanglingLayers()).catch(() => undefined);
+  void recoverInterruptedWork(ctx).catch(() => undefined);
 }
 
 // ---- small pieces --------------------------------------------------------------------------------------------
