@@ -63,6 +63,35 @@ const sleep = (ms: number, signal: AbortSignal) =>
 
 const keyOf = (l: LogLine) => `${l.stream}\u0000${l.line}`;
 
+/**
+ * Drops the lines a reopened stream sends again. The server's `since` is inclusive, so a reconnect replays every line at
+ * the newest timestamp; two equal lines can share a millisecond, so how many of each were shown is counted. Shared by
+ * `logs --follow` and `deploy`: the one implementation of the dedupe.
+ */
+export function createLogDedupe(printed: readonly LogLine[] = []) {
+  let newest = "";
+  let shown = new Map<string, number>();
+  let replayed = new Map<string, number>();
+  const self = {
+    /** The newest timestamp shown, to pass as `since` when reopening; undefined before any line. */
+    get newest(): string | undefined { return newest || undefined; },
+    /** Call as each connection opens: its replay starts from the top. */
+    reopened(): void { replayed = new Map(); },
+    /** True for a line that was already shown (a replay); otherwise it is counted as shown and false is returned. */
+    isRepeat(l: LogLine): boolean {
+      if (l.timestamp > newest) { newest = l.timestamp; shown = new Map(); replayed = new Map(); }
+      if (l.timestamp !== newest) return false;
+      const n = (replayed.get(keyOf(l)) ?? 0) + 1;
+      replayed.set(keyOf(l), n);
+      if (n <= (shown.get(keyOf(l)) ?? 0)) return true;
+      shown.set(keyOf(l), n);
+      return false;
+    },
+  };
+  for (const l of printed) self.isRepeat(l);
+  return self;
+}
+
 export interface FollowOptions {
   source: LogSource;
   raw: boolean;
@@ -87,34 +116,22 @@ export async function followLog(
 ): Promise<"finished" | "failed" | "cancelled"> {
   let writer: StreamWriter | undefined = options.writer;
   const out = () => (writer ??= ctx.out.stream());
-  // The lines already printed at the newest timestamp, with how many of each (two equal lines can share a millisecond).
-  let newest: { at: string; seen: Map<string, number> } | undefined;
-  const note = (l: LogLine) => {
-    if (newest?.at !== l.timestamp) newest = { at: l.timestamp, seen: new Map() };
-    newest.seen.set(keyOf(l), (newest.seen.get(keyOf(l)) ?? 0) + 1);
-  };
-  for (const l of options.printed ?? []) note(l);
+  const dedupe = createLogDedupe(options.printed);
 
   let reconnects = 0;
   let connectedOnce = false;
   for (;;) {
-    const skip = new Map(newest?.seen);
-    const skipAt = newest?.at;
+    dedupe.reopened();
     try {
-      for await (const ev of open(newest?.at ?? options.since, ctx.signal)) {
+      for await (const ev of open(dedupe.newest ?? options.since, ctx.signal)) {
         connectedOnce = true;
         if (ev.event === "end") {
           out().end(ev.data.reason, ev.data.reason === "finished" || options.raw ? undefined : `The log ended: ${ev.data.reason}.`);
           return ev.data.reason;
         }
         const l = ev.data;
-        const repeats = l.timestamp === skipAt ? (skip.get(keyOf(l)) ?? 0) : 0;
-        if (repeats > 0) {
-          skip.set(keyOf(l), repeats - 1);
-          continue;
-        }
+        if (dedupe.isRepeat(l)) continue;
         reconnects = 0;
-        note(l);
         printLog(out(), l, options.source, options.raw);
       }
       connectedOnce = true;
@@ -130,11 +147,11 @@ export async function followLog(
     if (reconnects > MAX_RECONNECTS) {
       throw operationFailed(
         `The log stream dropped ${MAX_RECONNECTS} times in a row without ending, so following stopped.`,
-        `Check the server and your connection, then run the same command again${newest ? ` (add --since ${newest.at} to continue from the last line shown)` : ""}.`,
-        { lastTimestamp: newest?.at ?? null },
+        `Check the server and your connection, then run the same command again${dedupe.newest ? ` (add --since ${dedupe.newest} to continue from the last line shown)` : ""}.`,
+        { lastTimestamp: dedupe.newest ?? null },
       );
     }
-    ctx.out.info(`The log stream dropped. Reconnecting (${reconnects} of ${MAX_RECONNECTS}) from ${newest?.at ?? "the start"}.`);
+    ctx.out.info(`The log stream dropped. Reconnecting (${reconnects} of ${MAX_RECONNECTS}) from ${dedupe.newest ?? "the start"}.`);
     await sleep(RECONNECT_PAUSE_MS * reconnects, ctx.signal);
     if (ctx.signal.aborted) break;
   }

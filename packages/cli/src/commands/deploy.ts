@@ -10,6 +10,7 @@ import type { Command } from "commander";
 import { envNames, normalizeServerUrl } from "../config.ts";
 import { CliError, exitCodes, operationFailed, usageError } from "../errors.ts";
 import { followDeployment } from "../follow.ts";
+import { printLog } from "../log-stream.ts";
 import { linkApplies as linkAppliesTo, linkPath, readLink, usableLink, type Link } from "../folder-link.ts";
 import { helpAfter, nd } from "../help.ts";
 import { describeError, type Context } from "../main.ts";
@@ -312,7 +313,7 @@ export default function register(program: Command, ctx: Context): void {
     try {
       result = await followDeployment({
         client, deploymentId: deployment.id, signal: ctx.signal, timeoutMs,
-        onLine: (line) => stream.event("log", line, line.line),
+        onLine: (line) => printLog(stream, line, "build", true),
       });
     } catch (e) {
       // For example a token without `logs:read`: the deployment exists and carries on, so say how to reach it.

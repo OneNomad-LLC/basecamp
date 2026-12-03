@@ -2,6 +2,7 @@ import type { Deployment, DeploymentStatus } from "@nomad-deploy/schema/entities
 import type { LogLine } from "@nomad-deploy/schema/routes/logs";
 import type { Client } from "@nomad-deploy/sdk/client";
 import { isNomadApiError, isNomadContractError } from "@nomad-deploy/sdk/errors";
+import { createLogDedupe } from "./log-stream.ts";
 
 // Follow one deployment to its end. Not in `commands/`: the loader treats every file there as a command.
 // Used by `deploy`; any command that waits for a deployment (rollback, a "watch" command) can reuse it.
@@ -59,10 +60,8 @@ export async function followDeployment(opts: FollowOptions): Promise<FollowResul
   const stop = AbortSignal.any([opts.signal, timer]);
   const params = { deploymentId };
 
-  // Lines are told apart by time, stream and text. The server resends the lines at the `since` time, so remember how
-  // many of each were already shown at the newest time and skip that many on the replay.
-  let newest = "";
-  const shown = new Map<string, number>();
+  // The server resends the lines at the `since` time; the dedupe drops those already shown.
+  const dedupe = createLogDedupe();
 
   /** The deployment now, or null when it could not be read this time (a dropped connection, Ctrl-C). */
   const read = async (): Promise<Deployment | null> => {
@@ -78,20 +77,13 @@ export async function followDeployment(opts: FollowOptions): Promise<FollowResul
   for (;;) {
     let sawEnd = false;
     let gotAnything = false;
-    const replayed = new Map<string, number>();
+    dedupe.reopened();
     try {
-      for await (const ev of client.deploymentLogStream({ params, ...(newest && { query: { since: newest } }), signal: stop })) {
+      for await (const ev of client.deploymentLogStream({ params, ...(dedupe.newest && { query: { since: dedupe.newest } }), signal: stop })) {
         gotAnything = true;
         if (ev.event === "end") { sawEnd = true; break; }
         const line = ev.data;
-        const key = `${line.stream}\u0000${line.line}`;
-        if (line.timestamp > newest) { newest = line.timestamp; shown.clear(); replayed.clear(); }
-        if (line.timestamp === newest) {
-          const n = (replayed.get(key) ?? 0) + 1;
-          replayed.set(key, n);
-          if (n <= (shown.get(key) ?? 0)) continue; // shown before the connection dropped
-          shown.set(key, n);
-        }
+        if (dedupe.isRepeat(line)) continue; // shown before the connection dropped
         onLine(line);
       }
     } catch (e) {
