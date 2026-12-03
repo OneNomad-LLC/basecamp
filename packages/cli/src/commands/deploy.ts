@@ -1,4 +1,4 @@
-import { createReadStream, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { createReadStream, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -6,11 +6,11 @@ import type { App } from "@nomad-deploy/schema/entities/app";
 import type { Deployment, DeploymentFailure } from "@nomad-deploy/schema/entities/deployment";
 import type { DryRunPlan } from "@nomad-deploy/schema/routes/define";
 import { isNomadApiError } from "@nomad-deploy/sdk/errors";
-import { z } from "zod";
 import type { Command } from "commander";
 import { envNames, normalizeServerUrl } from "../config.ts";
 import { CliError, exitCodes, operationFailed, usageError } from "../errors.ts";
 import { followDeployment } from "../follow.ts";
+import { linkApplies as linkAppliesTo, linkPath, readLink, usableLink, type Link } from "../folder-link.ts";
 import { helpAfter, nd } from "../help.ts";
 import { describeError, type Context } from "../main.ts";
 import { assertFits, ignoreFileNames, planPack, size, toolFolder, writeArchive, type PackPlan } from "../pack.ts";
@@ -26,24 +26,6 @@ const cancelIt = (id: string) => `${nd} deployments cancel ${id}`;
 
 const DEFAULT_TIMEOUT = "15m";
 const LIST_FIRST = 20;
-
-// --- the link between a folder and an app -------------------------------------------------------------------------
-
-/** `<folder>/.nd/link.json`. Ids and the server address only: no token, nothing secret. Written once, after the first deploy. */
-const linkSchema = z.object({ version: z.literal(1), server: z.string(), project: z.string(), projectSlug: z.string(), app: z.string(), appSlug: z.string() });
-type Link = z.infer<typeof linkSchema>;
-const linkPath = (dir: string) => join(dir, toolFolder, "link.json");
-
-function readLink(dir: string): { state: "none" } | { state: "damaged" } | { state: "ok"; link: Link } {
-  const path = linkPath(dir);
-  if (!existsSync(path)) return { state: "none" };
-  try {
-    const parsed = linkSchema.safeParse(JSON.parse(readFileSync(path, "utf8")));
-    return parsed.success ? { state: "ok", link: parsed.data } : { state: "damaged" };
-  } catch {
-    return { state: "damaged" };
-  }
-}
 
 // --- small helpers -------------------------------------------------------------------------------------------------
 
@@ -83,7 +65,7 @@ type Target =
 async function resolveTarget(ctx: Context, dir: string, flags: Flags, link: Link | null): Promise<Target> {
   const client = ctx.client();
   const explicit = ctx.config.project;
-  const linkApplies = Boolean(link && (!explicit || explicit === link.project || explicit === link.projectSlug));
+  const linkApplies = Boolean(link && linkAppliesTo(ctx, link));
   const project = explicit ?? (linkApplies && link ? link.project : await resolveProject(ctx));
 
   const ref = flags.app ?? (linkApplies && link ? link.app : undefined);
@@ -254,12 +236,7 @@ export default function register(program: Command, ctx: Context): void {
     const timeoutMs = parseDuration(flags.timeout);
 
     const stored = readLink(dir);
-    if (stored.state === "damaged") ctx.out.warn(`${linkPath(dir)} could not be read, so it is ignored (and left as it is). Delete it to start again.`);
-    let link = stored.state === "ok" ? stored.link : null;
-    if (link && ctx.config.server && normalizeServerUrl(link.server) !== normalizeServerUrl(ctx.config.server)) {
-      ctx.out.info(`This folder's link is for ${link.server}, not ${ctx.config.server}, so it is ignored.`);
-      link = null;
-    }
+    const link = usableLink(ctx, dir, stored);
 
     const plan = await planPack(dir, { includeEnv: Boolean(flags.includeEnv) });
     if (ctx.dryRun) return dryRun(ctx, dir, flags, plan, link);

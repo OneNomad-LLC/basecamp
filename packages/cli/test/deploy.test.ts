@@ -39,7 +39,7 @@ const stepsOf = (state: "pending" | "done" | "failed") => ["build", "start conta
 }));
 const depOf = (appId: string, id: string, status: string, over: Record<string, unknown> = {}) => ({
   id, organisationId: org, appId, environmentId: newId(idPrefixes.environment), ref: newId(idPrefixes.sourceUpload), image: null, status,
-  url: status === "live" ? URL_OF : null, steps: stepsOf(status === "live" ? "done" : status === "failed" ? "failed" : "pending"), failure: null,
+  url: status === "live" ? URL_OF : null, rolledBackFrom: null, steps: stepsOf(status === "live" ? "done" : status === "failed" ? "failed" : "pending"), failure: null,
   createdBy: { type: "token", tokenId: newId(idPrefixes.token), userId: newId(idPrefixes.user) }, createdAt: stamp, startedAt: null, finishedAt: null, ...over,
 });
 const logLine = (n: number, line: string, stream = "stdout") => ({ timestamp: at(n), stream, line });
@@ -128,8 +128,8 @@ async function world(script: Script = {}) {
     sendJson(res, 404, apiError("not_found"));
   });
   closers.push(s.close);
-  const cli = (argv: string[], options: { env?: Record<string, string | undefined> } = {}): Promise<Result> =>
-    runCli(argv, { env: { ND_SERVER: s.url, ND_TOKEN: TOKEN, ...options.env } });
+  const cli = (argv: string[], options: { env?: Record<string, string | undefined>; cwd?: string } = {}): Promise<Result> =>
+    runCli(argv, { env: { ND_SERVER: s.url, ND_TOKEN: TOKEN, ...options.env }, ...(options.cwd && { cwd: options.cwd }) });
   const calls = (method: string, re: RegExp) => seen.filter((r) => r.method === method && re.test(r.path));
   return { cli, seen, uploads, created, calls, apps, url: s.url, connections: () => connections };
 }
@@ -152,6 +152,53 @@ const goodRun = ({ send }: { send: (e: string, d: unknown) => void }) => {
   send("end", { reason: "finished" });
 };
 const everything = (r: Result) => r.stdout + r.stderr;
+
+describe("the folder link, for the commands that may leave the app out", () => {
+  const web = appOf("Web");
+  const api = appOf("Api");
+  const ids = (w: Awaited<ReturnType<typeof world>>) => w.seen.map((s) => `${s.method} ${s.path}`);
+
+  it("after a deploy, logs, deployments list and rollback --dry-run in that folder use the linked app, with no app argument", async () => {
+    const w = await world({ stream: goodRun, apps: [web, api] });
+    const dir = site();
+    expect((await w.cli(["deploy", dir, "--app", "api"])).code).toBe(0);
+    for (const argv of [["logs"], ["deployments", "list"], ["rollback", "--dry-run"]]) {
+      w.seen.length = 0;
+      const r = await w.cli(argv, { cwd: dir });
+      expect(r.stderr, argv.join(" ")).toMatch(/Using app api, from the link in this folder/);
+      expect(r.stderr).not.toMatch(/No app was named/);
+      expect(ids(w).some((s) => s.includes(`/apps/${api.id}/`)), `${argv.join(" ")}: ${ids(w).join(", ")}`).toBe(true);
+      expect(ids(w).some((s) => s.includes(web.id))).toBe(false);
+      expect(w.seen.some((s) => s.method === "GET" && s.path.endsWith("/apps"))).toBe(false); // never listed the apps to guess
+    }
+  });
+
+  it("an app named on the command line still wins, and a link for another server is ignored (two apps: the command asks which)", async () => {
+    const w = await world({ stream: goodRun, apps: [web, api] });
+    const dir = site();
+    expect((await w.cli(["deploy", dir, "--app", "api"])).code).toBe(0);
+    w.seen.length = 0;
+    await w.cli(["deployments", "list", "web"], { cwd: dir });
+    expect(ids(w).some((s) => s.includes(`/apps/web/`))).toBe(true);
+
+    const link = JSON.parse(readFileSync(join(dir, ".nd", "link.json"), "utf8")) as Record<string, string>;
+    writeFileSync(join(dir, ".nd", "link.json"), JSON.stringify({ ...link, server: "https://elsewhere.example.test" }));
+    const r = await w.cli(["deployments", "list"], { cwd: dir });
+    expect(r.code).toBe(exitCodes.usage);
+    expect(r.stderr).toMatch(/link is for https:\/\/elsewhere\.example\.test, not .*, so it is ignored/);
+    expect(r.stderr).toMatch(/No app was named/);
+  });
+
+  it("applies only when --project or ND_PROJECT is absent or the link's project", async () => {
+    const w = await world({ stream: goodRun, apps: [web, api] });
+    const dir = site();
+    expect((await w.cli(["deploy", dir, "--app", "api"])).code).toBe(0);
+    const same = await w.cli(["deployments", "list"], { cwd: dir, env: { ND_PROJECT: "my-site" } });
+    expect(same.stderr).toMatch(/from the link in this folder/);
+    const other = await w.cli(["deployments", "list"], { cwd: dir, env: { ND_PROJECT: "someone-elses" } });
+    expect(other.stderr).not.toMatch(/from the link in this folder/);
+  });
+});
 
 describe("a good deploy", () => {
   it("packs, uploads, follows the build, prints the URL as the last line, and the server accepts the archive", async () => {

@@ -69,6 +69,8 @@ export interface Context {
   readonly out: Output;
   readonly io: Io;
   readonly cliVersion: string;
+  /** The folder commands treat as "here". */
+  readonly cwd: string;
   /** Aborted when the person presses Ctrl-C. Pass it to SDK calls and streams. */
   readonly signal: AbortSignal;
   now(): Date;
@@ -101,6 +103,8 @@ export interface RunDeps {
   platform?: NodeJS.Platform;
   homedir?: string;
   signal?: AbortSignal;
+  /** The folder commands treat as "here" (the folder link is read from it). Defaults to the process's. */
+  cwd?: string;
 }
 
 export const defaultCommandsDir = fileURLToPath(new URL("./commands/", import.meta.url));
@@ -265,6 +269,7 @@ export async function run(argv: readonly string[], deps: RunDeps = {}): Promise<
     out,
     io,
     cliVersion,
+    cwd: deps.cwd ?? process.cwd(),
     signal,
     now: io.now,
     client(options = {}) {
