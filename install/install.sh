@@ -758,6 +758,134 @@ resolve_data_dir() {
 # ----------------------------------------------------------------------------------------------------------
 compose() { docker compose -p "$NAME" --env-file "$ENV_FILE" -f "$INSTALL_DIR/compose.yml" "$@" </dev/null >&2; }
 
+# ---- The automatic builder's confinement (task 1.52; the reasoning is in docs/builder-confinement.md) ----
+# Three host-side parts the server cannot do for itself: an AppArmor profile for the builder container, its own Docker
+# network with a fixed interface name, and firewall rules for that interface. The seccomp profile needs nothing here:
+# the server passes it to Docker with each build.
+BUILDER_APPARMOR=""   # the profile's name once loaded; empty when this host has no AppArmor
+builder_apparmor_on() { [ "$(cat /sys/module/apparmor/parameters/enabled 2>/dev/null || true)" = Y ]; }
+# Docker's own default profile (docker-default) with one difference: `deny mount` becomes `mount` and `pivot_root`,
+# which rootless BuildKit needs inside the user namespace it creates. Everything else docker-default denies stays denied.
+install_builder_apparmor() {
+  [ "${ND_INSTALL_BUILDER_HOST_RULES:-}" != skip ] || return 0
+  builder_apparmor_on || { ok "AppArmor is not active on this server: the builder keeps Docker's default confinement"; return 0; }
+  have apparmor_parser || fail_now builder_apparmor $EX_START "AppArmor is active but apparmor_parser is not installed, so the builder's profile cannot be loaded." \
+    "Install it (apt-get install apparmor), then run this again."
+  profile="/etc/apparmor.d/${NAME}-builder"
+  sed "s/@NAME@/${NAME}-builder/" > "$profile.new" <<'EOF'
+abi <abi/3.0>,
+#include <tunables/global>
+
+profile @NAME@ flags=(attach_disconnected,mediate_deleted) {
+  #include <abstractions/base>
+
+  network,
+  deny network ax25,
+  deny network ipx,
+  deny network appletalk,
+  deny network netrom,
+  deny network rose,
+  deny network econet,
+  deny network atmsvc,
+  deny network irda,
+  deny network wanpipe,
+  deny network isdn,
+  deny network caif,
+  deny network alg,
+  deny network vsock,
+  capability,
+  file,
+  umount,
+
+  deny @{PROC}/* w,
+  deny @{PROC}/{[^1-9/],[^1-9/][^0-9/],[^1-9s/][^0-9y/][^0-9s/],[^1-9/][^0-9/][^0-9/][^0-9/]*}/** w,
+  deny @{PROC}/sys/[^k]** w,
+  deny @{PROC}/sys/kernel/{?,??,[^s][^h][^m]**} w,
+  deny @{PROC}/sysrq-trigger rwklx,
+  deny @{PROC}/kcore rwklx,
+
+  # The one change from docker-default (which has "deny mount,"): rootless BuildKit mounts inside its own user namespace.
+  mount,
+  pivot_root,
+
+  deny /sys/[^f]*/** wklx,
+  deny /sys/f[^s]*/** wklx,
+  deny /sys/fs/[^c]*/** wklx,
+  deny /sys/fs/c[^g]*/** wklx,
+  deny /sys/fs/cg[^r]*/** wklx,
+  deny /sys/firmware/** rwklx,
+  deny /sys/devices/virtual/powercap/** rwklx,
+  deny /sys/kernel/security/** rwklx,
+
+  signal (receive) peer=unconfined,
+  signal (receive) peer=runc,
+  signal (receive) peer=crun,
+  signal (send,receive) peer=@NAME@,
+  ptrace (trace,tracedby,read,readby) peer=@NAME@,
+}
+EOF
+  mv "$profile.new" "$profile"
+  run apparmor_parser -r -W "$profile" ||
+    fail_now builder_apparmor $EX_START "AppArmor refused the builder's profile ($profile)." "Read the output above, then run this again."
+  BUILDER_APPARMOR="${NAME}-builder"
+  ok "AppArmor profile ${BUILDER_APPARMOR} loaded"
+}
+
+# The builder's network: its own bridge, so a build step cannot reach the database, the server's API or Caddy's admin
+# address (Docker keeps separate bridges apart). The interface name must match builderBridgeName() in
+# apps/server/src/build/railpack.ts, because the firewall rules below name it.
+create_builder_network() {
+  if docker network inspect "$BUILD_NET" </dev/null >/dev/null 2>&1; then ok "network ${BUILD_NET} exists"; return 0; fi
+  run docker network create --label "com.nomad-deploy.managed=true" -o "com.docker.network.bridge.name=${BUILD_BR}" "$BUILD_NET" ||
+    fail_now start $EX_START "Could not create the Docker network ${BUILD_NET}." "Check 'docker network ls', then run this again."
+  ok "network ${BUILD_NET} created"
+}
+
+# What a Docker network cannot do: a build step reaches the cloud provider's metadata address (169.254.169.254, which hands
+# out credentials) and the host's own listening ports through the bridge's gateway. Two rules for the builder's interface
+# only (other containers are not touched): drop traffic to the link-local range (DOCKER-USER, which Docker never flushes),
+# and drop everything the builder sends to the host itself (INPUT). Replies to the builder's own connections are not INPUT.
+# ND_INSTALL_BUILDER_HOST_RULES=skip leaves them and the AppArmor profile out (the install tests, which run this script inside a container).
+install_builder_firewall() {
+  if [ "${ND_INSTALL_BUILDER_HOST_RULES:-}" = skip ]; then warn "ND_INSTALL_BUILDER_HOST_RULES=skip: builds on this server can reach the cloud metadata address and the server's own ports"; return 0; fi
+  have iptables || fail_now builder_firewall $EX_START "iptables is not installed, so the builder cannot be walled off from the cloud metadata address." \
+    "Install it (apt-get install iptables), then run this again."
+  fw="$INSTALL_DIR/builder-firewall.sh"
+  cat > "$fw.new" <<EOF
+#!/bin/sh
+# Written by install.sh, run again at every boot by ${NAME}-builder-firewall.service. Safe to run twice.
+set -eu
+BR=${BUILD_BR}
+rule() { chain=\$1; shift; iptables -w -C "\$chain" "\$@" 2>/dev/null || iptables -w -I "\$chain" 1 "\$@"; }
+rule DOCKER-USER -i "\$BR" -d 169.254.0.0/16 -j DROP
+rule INPUT -i "\$BR" -j DROP
+EOF
+  chmod 755 "$fw.new"; mv "$fw.new" "$fw"
+  run sh "$fw" || fail_now builder_firewall $EX_START "The builder's firewall rules could not be added." \
+    "Read the output above. Docker must be running with its iptables integration on (the DOCKER-USER chain must exist). Then run this again."
+  if have systemctl && [ -d /run/systemd/system ]; then
+    cat > "/etc/systemd/system/${NAME}-builder-firewall.service" <<EOF
+[Unit]
+Description=Firewall rules for the ${NAME} automatic builder's network
+After=docker.service
+Wants=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=$fw
+
+[Install]
+WantedBy=multi-user.target
+EOF
+    run systemctl daemon-reload && run systemctl enable "${NAME}-builder-firewall.service" ||
+      warn "could not enable ${NAME}-builder-firewall.service: the firewall rules are in place now but will not come back after a reboot"
+  else
+    warn "no systemd here: the builder's firewall rules are in place now; run $fw again after every reboot"
+  fi
+  ok "builder firewall rules in place for ${BUILD_BR}"
+}
+
 write_files() {
   step "Writing the install files in $INSTALL_DIR"
   mkdir -p "$INSTALL_DIR" "$DATA_DIR/data"
@@ -766,6 +894,7 @@ write_files() {
   chmod 700 "$DATA_DIR" "$DATA_DIR/data" "$DATA_DIR/secrets"
   chmod 755 "$INSTALL_DIR"
 
+  install_builder_apparmor
   PASSWORD="$(env_get ND_POSTGRES_PASSWORD)"
   [ -n "$PASSWORD" ] || PASSWORD="$(random_hex)"
   new="$INSTALL_DIR/.env.new"
@@ -784,6 +913,7 @@ ND_PRUNE_IMAGE_LAYERS=$PRUNE_LAYERS
 ND_TLS_ISSUER=$TLS_ISSUER
 ND_SERVER_IP=$SERVER_IP
 ND_ACME_EMAIL=$ACME_EMAIL
+ND_BUILDER_APPARMOR=$BUILDER_APPARMOR
 EOF
   )
   if [ -f "$ENV_FILE" ] && cmp -s "$new" "$ENV_FILE"; then rm -f "$new"; ok "env file unchanged"
@@ -1014,6 +1144,7 @@ main() {
   ENV_FILE="$INSTALL_DIR/.env"
   settle_saved_settings
   SERVER="${NAME}-server"; POSTGRES="${NAME}-postgres"; CADDY="${NAME}-caddy"; APPS_NET="${NAME}-apps"
+  BUILD_NET="${NAME}-build"; BUILD_BR="bb-$(printf '%s' "$BUILD_NET" | cut -c1-12)"
   if [ "$DRY_RUN" = 1 ]; then step "Dry run: checking this server, changing nothing"; else step "Checking this server"; fi
 
   resolve_data_dir
@@ -1041,6 +1172,7 @@ main() {
       plan "write $ENV_FILE (mode 600, with a new random database password that is never printed) and $INSTALL_DIR/compose.yml"
     fi
     plan "create the Docker network ${APPS_NET} (Caddy, the server and the app containers join it; private networks and volumes are created by compose)"
+    plan "confine the automatic builder: create the Docker network ${BUILD_NET} (interface ${BUILD_BR}) for it alone; add two iptables rules for that interface only (drop its traffic to the cloud metadata range 169.254.0.0/16, and to this server's own ports) from ${INSTALL_DIR}/builder-firewall.sh, run again at boot by the systemd unit ${NAME}-builder-firewall.service; where AppArmor is active, load the profile ${NAME}-builder (Docker's default with mount and pivot_root allowed) in /etc/apparmor.d"
     case "$IMAGE_MODE" in
       build) plan "build the server image $IMAGE from $BUILD_FROM/apps/server/Dockerfile" ;;
       pull) plan "pull the server image $IMAGE" ;;
@@ -1069,6 +1201,8 @@ main() {
       fail_now start $EX_START "Could not create the Docker network ${APPS_NET}." "Check 'docker network ls' and that Docker is running, then run this again."
     ok "network ${APPS_NET} created"
   fi
+  create_builder_network
+  install_builder_firewall
   get_image
   pull_platform_images
 

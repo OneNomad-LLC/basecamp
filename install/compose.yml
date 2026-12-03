@@ -72,6 +72,9 @@ services:
       ND_TRUST_PROXY: ${ND_ADMIN_NET:?}.2
       ND_CADDY_ADMIN_URL: http://${ND_ADMIN_NET:?}.2:2019
       ND_APPS_NETWORK: ${ND_NAME:?}-apps
+      # The automatic builder's own network and AppArmor profile, both made by install.sh (see docs/builder-confinement.md).
+      ND_BUILDER_NETWORK: ${ND_NAME:?}-build
+      ND_BUILDER_APPARMOR: ${ND_BUILDER_APPARMOR:-}
       ND_PRUNE_IMAGE_LAYERS: ${ND_PRUNE_IMAGE_LAYERS:-true}
       # Domain mode (an https ND_PUBLIC_BASE_URL): the server's IPv4 address, where certificates come from (acme is Let's
       # Encrypt, acme-staging its rehearsal directory, internal Caddy's own test authority) and a contact address for the

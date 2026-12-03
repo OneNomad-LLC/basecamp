@@ -15,6 +15,7 @@ const containerTests = [
   "apps/server/src/deploy/rollback.test.ts",
   "apps/server/test/apps.test.ts",
   "apps/server/test/build-limits.test.ts",
+  "apps/server/test/builder-confinement.test.ts",
   "apps/server/test/deployments.e2e.test.ts",
   "apps/server/test/docker/docker.test.ts",
   "apps/server/test/install.dryrun.test.ts",

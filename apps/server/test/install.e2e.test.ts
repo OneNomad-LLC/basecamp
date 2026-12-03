@@ -52,6 +52,8 @@ function install(extra: string[], net = adminNet, build = true) {
     "-e", `ND_INSTALL_HTTPS_PORT=${Number(httpPort) + 1}`, "-e", `ND_INSTALL_ADMIN_NET=${net}`,
     // The installed server would clear unused image layers on the whole daemon at each start, breaking builds of other tests (B19).
     "-e", "ND_PRUNE_IMAGE_LAYERS=false",
+    // The script runs in a container here, so iptables rules would land in the container, not on the host. The rules are tested in builder-confinement.test.ts.
+    "-e", "ND_INSTALL_BUILDER_HOST_RULES=skip",
     testImage, "sh", "/src/install/install.sh", "--json", ...(build ? ["--build-from", "/src"] : []), "--data-dir", `${hostDir}/data`, ...extra,
   ]);
   return { code: r.status, err: r.stderr, json: JSON.parse(r.stdout.trim().split("\n").at(-1) ?? "{}") as Record<string, unknown> };
