@@ -66,7 +66,7 @@ describe("route registry", () => {
       [
         "appsCreate", "appsDelete", "appsGet", "appsList", "appsUpdate",
         "authMe", "authSetup", "authSignIn", "authSignOut",
-        "cliLoginApprove", "cliLoginPoll", "cliLoginStart",
+        "cliLoginApprove", "cliLoginLookup", "cliLoginPoll", "cliLoginStart",
         "deploymentLogStream", "deploymentLogs",
         "deploymentsCancel", "deploymentsCreate", "deploymentsGet", "deploymentsList",
         "health",

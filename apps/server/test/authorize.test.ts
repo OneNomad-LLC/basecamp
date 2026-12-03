@@ -25,7 +25,7 @@ const token = (scopes: readonly TokenScope[], projectIds: readonly string[] | nu
 // or public, no project involved).
 const sow: Record<string, ProjectRole | "owner" | "none"> = {
   health: "none", authSetup: "none", authSignIn: "none", authSignOut: "none", authMe: "none",
-  cliLoginStart: "none", cliLoginApprove: "none", cliLoginPoll: "none",
+  cliLoginStart: "none", cliLoginLookup: "none", cliLoginApprove: "none", cliLoginPoll: "none",
   tokensCreate: "none", tokensList: "none", tokensRevoke: "none",
   projectsCreate: "owner", projectsList: "none", projectsGet: "viewer", projectsUpdate: "admin", projectsDelete: "admin",
   appsCreate: "admin", appsList: "viewer", appsGet: "viewer", appsUpdate: "developer", appsDelete: "admin",

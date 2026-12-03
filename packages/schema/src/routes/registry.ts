@@ -17,6 +17,7 @@ export const routeList = [
   auth.signOut,
   auth.me,
   auth.cliLoginStart,
+  auth.cliLoginLookup,
   auth.cliLoginApprove,
   auth.cliLoginPoll,
   tokens.create,

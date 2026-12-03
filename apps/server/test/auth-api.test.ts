@@ -315,6 +315,46 @@ describe("CLI login", () => {
     expect(last).toBe(429);
   });
 
+  describe("lookup", () => {
+    const lookup = (as: unknown, code: string, ip = freshIp()) =>
+      t.call(routes.cliLoginLookup, { as: as as never, query: { code }, headers: { "x-forwarded-for": ip } });
+
+    it("tells a signed-in person the client name and expiry of a pending login, and changes nothing", async () => {
+      const owner = await t.signedInOwner();
+      const s = await start(freshIp(), "my laptop");
+      const res = await lookup(owner, s.userCode.toLowerCase());
+      expect(res.statusCode).toBe(200);
+      expect(json(res)).toEqual({ clientName: "my laptop", expiresAt: expect.any(String) });
+      expect(Date.parse(json(res).expiresAt) - Date.now()).toBeGreaterThan(CLI_LOGIN_LIFETIME_MS - 5_000);
+      // still pending: it can still be approved
+      expect((await call(routes.cliLoginApprove, { userCode: s.userCode }, { as: owner })).statusCode).toBe(200);
+    });
+
+    it("is not found for an unknown, answered or expired code", async () => {
+      const owner = await t.signedInOwner();
+      const s = await start();
+      expect((await lookup(owner, "BCDF-GHJK")).statusCode).toBe(404);
+      expect((await lookup(owner, "not a code")).statusCode).toBe(404);
+      await call(routes.cliLoginApprove, { userCode: s.userCode, deny: true }, { as: owner });
+      expect((await lookup(owner, s.userCode)).statusCode).toBe(404);
+      const late = await start();
+      advance(CLI_LOGIN_LIFETIME_MS + 1);
+      const res = await lookup(owner, late.userCode);
+      expect(res.statusCode).toBe(404);
+      expect(json(res).hint).toContain("login");
+    });
+
+    it("needs a browser session, and is rate limited so a code cannot be guessed", async () => {
+      const owner = await t.signedInOwner();
+      const s = await start();
+      expect((await lookup(undefined, s.userCode)).statusCode).toBe(401);
+      expect((await lookup(await t.tokenFor(owner), s.userCode)).statusCode).toBeGreaterThanOrEqual(401);
+      let last = 0;
+      for (let i = 0; i < 11; i++) last = (await lookup(owner, "BCDF-GHJK")).statusCode;
+      expect(last).toBe(429);
+    });
+  });
+
   it("dry runs of approve and poll change nothing", async () => {
     const owner = await t.signedInOwner();
     const s = await start();

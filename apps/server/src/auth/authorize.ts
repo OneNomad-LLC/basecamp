@@ -55,6 +55,7 @@ export const routeRoles: Record<OperationId, NeededRole | null> = {
   authSignOut: null,
   authMe: null,
   cliLoginStart: null,
+  cliLoginLookup: null,
   cliLoginApprove: null,
   cliLoginPoll: null,
   tokensCreate: null, // own tokens only; the endpoint filters by user. The token itself is capped by its user.

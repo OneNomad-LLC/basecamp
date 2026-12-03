@@ -41,6 +41,12 @@ const asPrincipal = (u: { id: string; organisationId: string; isOwner: boolean }
 let dummyHash: Promise<string> | undefined;
 const getDummyHash = () => (dummyHash ??= hashPassword("not-a-real-password-for-timing"));
 
+const noLoginWaiting = () =>
+  new ApiException(apiError("not_found", undefined, {
+    message: "No login is waiting with that code. It may have expired or been answered already.",
+    hint: `Run \`${brand.cliCommand} login\` again and use the new code.`,
+  }));
+
 export default (handle: Registrar) => {
   // Pending CLI logins live in this server's memory (see auth/cli-login.ts for the limit).
   const cliLogins = createCliLoginStore();
@@ -137,6 +143,16 @@ export default (handle: Registrar) => {
     };
   });
 
+  handle(routes.cliLoginLookup, async (ctx) => {
+    const p = ctx.principal!;
+    // Its own budget, as large as approve's: a lookup tells a guesser as much as an approve does.
+    ctx.rateLimit({ key: `${p.userId}:cli_login.lookup`, ...limits.cliApproveUser });
+    ctx.rateLimit({ key: `${ctx.ip}:cli_login.lookup`, ...limits.cliApproveIp });
+    const found = cliLogins.peek(ctx.query.code, ctx.deps.clock());
+    if (!found) throw noLoginWaiting();
+    return { clientName: found.clientName, expiresAt: found.expiresAt.toISOString() };
+  });
+
   handle(routes.cliLoginApprove, async (ctx) => {
     const p = ctx.principal!;
     ctx.rateLimit({ key: `${p.userId}:cli_login.approve`, ...limits.cliApproveUser });
@@ -159,12 +175,7 @@ export default (handle: Registrar) => {
       });
     }
     const decided = cliLogins.decide(userCode, ctx.deps.clock(), p, deny ? { deny: true } : { deny: false, scopes });
-    if (!decided) {
-      throw new ApiException(apiError("not_found", undefined, {
-        message: "No login is waiting with that code. It may have expired or been answered already.",
-        hint: `Run \`${brand.cliCommand} login\` again and use the new code.`,
-      }));
-    }
+    if (!decided) throw noLoginWaiting();
     await recordAudit(ctx.deps.db, {
       by: p, action: "cli_login.approve", target: { type: "cli_login", id: decided.requestId },
       organisationId: p.organisationId, ip: ctx.ip,

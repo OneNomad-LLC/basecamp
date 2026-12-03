@@ -2,7 +2,7 @@
 import { normaliseCode } from "./lib.js";
 import { $, api, setBusy, setFormError, showOnly } from "./ui.js";
 
-const sections = ["no-code", "ask", "approved", "denied"];
+const sections = ["no-code", "gone", "ask", "approved", "denied"];
 const code = normaliseCode(new URLSearchParams(location.search).get("code") ?? "");
 const form = $("approve-form");
 const said = (e) => `${e.message} ${e.hint ?? ""}`.trim();
@@ -14,8 +14,17 @@ if (!code) {
 } else {
   $("code").textContent = code;
   const me = await api("GET", "/v1/auth/me");
-  if (me.ok) $("who").textContent = me.data.user.email;
-  else if (signedOut(me.error)) goToSignIn();
+  if (me.ok) {
+    $("who").textContent = me.data.user.email;
+    // textContent only: the name is whatever an unauthenticated caller sent when it started the login.
+    const pending = await api("GET", `/v1/auth/cli-login/pending?code=${encodeURIComponent(code)}`);
+    if (pending.ok) {
+      $("client").textContent = pending.data.clientName;
+      $("expires").textContent = new Date(pending.data.expiresAt).toLocaleTimeString();
+    } else if (signedOut(pending.error)) goToSignIn();
+    else if (pending.error.code === "not_found") showOnly(sections, "gone");
+    else setFormError(said(pending.error));
+  } else if (signedOut(me.error)) goToSignIn();
   else setFormError(said(me.error));
 }
 

@@ -122,6 +122,9 @@ describe("the pages", () => {
       expect(html).toMatch(new RegExp(`<input type="checkbox" id="scope-${s}" name="scope" value="${s}">`));
     }
     expect(html).not.toMatch(/checked/);
+    // the client's own name, labelled as its claim and filled in by the script as text
+    expect(html).toContain("The program says it is");
+    expect(html).toContain('id="client"');
     expect(html).toContain("Approve");
     expect(html).toContain("Deny");
   });

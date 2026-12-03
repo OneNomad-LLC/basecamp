@@ -33,6 +33,7 @@ export const routeAuditAction: Record<OperationId, AuditAction | null> = {
   authSignOut: "auth.sign_out",
   authMe: null,
   cliLoginStart: null,
+  cliLoginLookup: null,
   cliLoginApprove: "cli_login.approve",
   cliLoginPoll: null,
   tokensCreate: "token.create",
