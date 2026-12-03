@@ -1,16 +1,56 @@
 import { defineConfig } from "vitest/config";
 
+/**
+ * Test files that build images or run containers on the Docker daemon (builds, deploys, the proxy, installer runs,
+ * the end-to-end stack). They are slow and heavy, and a dozen at once starve each other: a tiny build took longer
+ * than its limit, a container did not start in time, a Postgres did not answer. They run in their own project with a
+ * few workers (below); every other file runs with the default parallelism. A new test that builds or runs
+ * containers beyond a throwaway Postgres belongs here.
+ */
+const containerTests = [
+  "apps/server/src/build/build.job.test.ts",
+  "apps/server/src/build/plan.test.ts",
+  "apps/server/src/deploy/deploy.job.test.ts",
+  "apps/server/src/deploy/retention.test.ts",
+  "apps/server/src/deploy/rollback.test.ts",
+  "apps/server/test/apps.test.ts",
+  "apps/server/test/build-limits.test.ts",
+  "apps/server/test/deployments.e2e.test.ts",
+  "apps/server/test/docker/docker.test.ts",
+  "apps/server/test/install.dryrun.test.ts",
+  "apps/server/test/install.e2e.test.ts",
+  "apps/server/test/measure-memory.test.ts",
+  "apps/server/test/projects.test.ts",
+  "apps/server/test/start-prune.test.ts",
+  "apps/server/test/teardown.test.ts",
+  "e2e/core-loop.test.ts",
+];
+
+/** How many container test files run at once. */
+const CONTAINER_WORKERS = 3;
+
 export default defineConfig({
   test: {
-    include: [
-      "packages/*/{src,test}/**/*.test.ts",
-      "apps/*/{src,test}/**/*.test.ts",
-      "e2e/**/*.test.ts",
-    ],
-    // Prints whether this is the default run or the full one (ND_SLOW_TESTS=1). The slow tests skip themselves: see apps/server/test/slow.ts.
+    // Prints whether this is the default run or the full one (ND_SLOW_TESTS=1), starts the one shared Postgres and
+    // removes containers an earlier, interrupted run left behind.
     globalSetup: ["./vitest.global-setup.ts"],
-    // Tests that start Postgres or Docker containers need room to pull and boot.
-    testTimeout: 60_000,
-    hookTimeout: 120_000,
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: "fast",
+          sequence: { groupOrder: 1 },
+          include: ["packages/*/{src,test}/**/*.test.ts", "apps/*/{src,test}/**/*.test.ts", "e2e/**/*.test.ts"],
+          exclude: ["**/node_modules/**", ...containerTests],
+        },
+      },
+      {
+        extends: true,
+        test: { name: "containers", include: containerTests, maxWorkers: CONTAINER_WORKERS, sequence: { groupOrder: 2 } },
+      },
+    ],
+    // A ceiling for a test that hangs, not an expectation of speed: a loaded machine takes many times longer.
+    testTimeout: 120_000,
+    hookTimeout: 180_000,
   },
 });
