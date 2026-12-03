@@ -16,9 +16,6 @@ async function main() {
   const db = createDb(s.databaseUrl);
   await migrateDb(db);
   const key = loadOrCreateKey(s.keyFile);
-  // Importing a *.job.ts file registers its job handler.
-  await loadJobFiles(fileURLToPath(new URL(".", import.meta.url)));
-
   // An unreachable Caddy is not fatal: the API still works, health says "degraded", and the check below
   // sets Caddy up as soon as it answers.
   const proxy = { adminUrl: s.caddyAdminUrl, ready: false };
@@ -43,6 +40,8 @@ async function main() {
       },
     },
   };
+  // Each *.job.ts default export receives the deps and registers its job handler.
+  await loadJobFiles(fileURLToPath(new URL(".", import.meta.url)), deps);
   const app = await createServer(deps, { logger: { level: s.logLevel } });
   if (!proxy.ready) app.log.warn(`Caddy is not reachable at ${s.caddyAdminUrl}. The server is starting anyway; health will say degraded until it answers.`);
 
