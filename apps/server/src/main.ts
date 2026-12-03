@@ -1,17 +1,25 @@
 import { readFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { fileURLToPath } from "node:url";
+import { BUILD_GROUP } from "./build/build.job.ts";
+import { pruneAuthRows } from "./auth/prune.ts";
 import { closeDb, createDb, migrateDb } from "./db/client.ts";
 import { loadOrCreateKey } from "./crypto.ts";
 import { pruneDanglingLayers } from "./docker/images.ts";
 import { runWorker } from "./jobs/queue.ts";
-import { reasonOf } from "./logger.ts";
+import { logError, reasonOf, serverLoggerOptions, type Logger } from "./logger.ts";
+import { createProxyReadiness } from "./proxy/readiness.ts";
 import { ensureBaseConfig, listRoutes } from "./proxy/caddy.ts";
 import { cookieSettings } from "./http/cookie.ts";
 import type { Deps } from "./http/deps.ts";
 import { readSettings, SettingsError } from "./http/env.ts";
 import { loadJobFiles } from "./http/load.ts";
 import { createServer } from "./http/server.ts";
+
+const SSE_HEARTBEAT_MS = 15_000; // under every proxy's idle timeout, and the interval at which an open stream is re-authorised
+const JOB_POLL_INTERVAL_MS = 1_000;
+const MAX_JOBS_AT_ONCE = 4;
+const MAX_BUILDS_AT_ONCE = 2; // a build is the heavy kind of job: memory and CPU (see docs/measurements.md)
 
 async function main() {
   const s = readSettings(process.env);
@@ -20,33 +28,32 @@ async function main() {
   const key = loadOrCreateKey(s.keyFile);
   // An unreachable Caddy is not fatal: the API still works, health says "degraded", and the check below
   // sets Caddy up as soon as it answers.
-  const proxy = { adminUrl: s.caddyAdminUrl, ready: false };
-  const setUpProxy = async () => {
-    try { await ensureBaseConfig({ adminUrl: proxy.adminUrl }); proxy.ready = true; } catch { proxy.ready = false; }
-  };
-  await setUpProxy();
+  const logRef: { current?: Logger } = {}; // the server's logger, once it exists
+  const proxy = createProxyReadiness({ ensure: () => ensureBaseConfig({ adminUrl: s.caddyAdminUrl }), log: () => logRef.current });
+  await proxy.setUp();
 
   const deps: Deps = {
     db, key, clock: () => new Date(),
     config: {
       dataDir: s.dataDir, publicBaseUrl: s.publicBaseUrl, caddyAdminUrl: s.caddyAdminUrl, appsNetwork: s.appsNetwork,
       cookie: cookieSettings(s.publicBaseUrl), maxUploadBytes: s.maxUploadBytes, trustProxy: s.trustProxy,
-      sseHeartbeatMs: 15_000,
+      sseHeartbeatMs: SSE_HEARTBEAT_MS,
       version: (JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string }).version,
     },
     healthChecks: {
       proxy: async () => {
-        if (!proxy.ready) await setUpProxy();
-        if (!proxy.ready) return "fail";
-        try { await listRoutes({ adminUrl: proxy.adminUrl }); return "ok"; } catch { return "fail"; }
+        if (!proxy.isReady()) await proxy.setUp();
+        if (!proxy.isReady()) return "fail";
+        try { await listRoutes({ adminUrl: s.caddyAdminUrl }); return "ok"; } catch { return "fail"; }
       },
     },
   };
-  const app = await createServer(deps, { logger: { level: s.logLevel } });
+  const app = await createServer(deps, { logger: serverLoggerOptions(s.logLevel) });
   // The jobs log through the same logger as requests. Each *.job.ts default export receives the deps and registers its handler.
   deps.log = app.log;
   await loadJobFiles(fileURLToPath(new URL(".", import.meta.url)), deps);
-  if (!proxy.ready) app.log.warn(`Caddy is not reachable at ${s.caddyAdminUrl}. The server is starting anyway; health will say degraded until it answers.`);
+  logRef.current = app.log;
+  if (!proxy.isReady()) app.log.warn({ reason: proxy.lastReason() }, `Caddy is not reachable at ${s.caddyAdminUrl}. The server is starting anyway; health will say degraded until it answers.`);
 
   // Before the worker claims any job, so no build of ours is running: removing an image keeps its untagged layers
   // (see removeImage), and this is where they are reclaimed. Only here, never from a job: a layer an old build left
@@ -55,7 +62,8 @@ async function main() {
 
   const stopWorker = new AbortController();
   const worker = runWorker({
-    db, workerId: `${hostname()}-${process.pid}`, pollIntervalMs: 1000, concurrency: 4, groupLimits: { build: 2 }, signal: stopWorker.signal,
+    db, workerId: `${hostname()}-${process.pid}`, pollIntervalMs: JOB_POLL_INTERVAL_MS, concurrency: MAX_JOBS_AT_ONCE, groupLimits: { [BUILD_GROUP]: MAX_BUILDS_AT_ONCE }, signal: stopWorker.signal, log: app.log,
+    housekeeping: async () => { await pruneAuthRows(db, deps.clock()); },
   });
 
   let stopping = false;
@@ -70,7 +78,7 @@ async function main() {
       await closeDb(db);
       process.exit(0);
     } catch (e) {
-      app.log.error({ err: e }, "shutdown failed");
+      logError(app.log, e, "shutdown failed");
       process.exit(1);
     }
   };

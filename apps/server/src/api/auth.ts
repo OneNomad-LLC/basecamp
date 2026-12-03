@@ -4,10 +4,10 @@ import { elevatedTokenScopes } from "@nomad-deploy/schema/entities/token";
 import { userSchema } from "@nomad-deploy/schema/entities/user";
 import { ApiException, apiError } from "@nomad-deploy/schema/errors";
 import { routes } from "@nomad-deploy/schema/routes/registry";
-import type { Principal } from "../auth/authorize.ts";
+import { sessionPrincipal } from "../auth/authorize.ts";
 import { CLI_LOGIN_LIFETIME_MS, CLI_LOGIN_POLL_INTERVAL_SECONDS, createCliLoginStore } from "../auth/cli-login.ts";
 import { hashPassword, verifyPassword } from "../auth/password.ts";
-import { SESSION_ABSOLUTE_LIFETIME_MS, createSession, revokeSession } from "../auth/sessions.ts";
+import { createSession, revokeSession } from "../auth/sessions.ts";
 import { completeSetup } from "../auth/setup.ts";
 import { createToken } from "../auth/tokens.ts";
 import { anonymous, recordAudit } from "../audit.ts";
@@ -15,6 +15,7 @@ import type { Db } from "../db/client.ts";
 import { organisation, user as userTable } from "../db/schema.ts";
 import { clearSessionCookie, setSessionCookie } from "../http/cookie.ts";
 import type { Registrar } from "../http/handle.ts";
+import { logError } from "../logger.ts";
 import { bareHost } from "../proxy/address.ts";
 
 // Rate limits (in memory, per server process; see http/ratelimit.ts). Counted per attempt, not per failure.
@@ -53,8 +54,6 @@ const toUser = (r: typeof userTable.$inferSelect) => userSchema.parse({
   twoFactorEnabled: r.twoFactorEnabled, createdAt: r.createdAt.toISOString(),
 });
 
-const asPrincipal = (u: { id: string; organisationId: string; isOwner: boolean }): Principal =>
-  ({ kind: "session", userId: u.id, organisationId: u.organisationId, isOwner: u.isOwner });
 
 // An unknown email still pays for one argon2 verification, so timing does not say which emails exist.
 let dummyHash: Promise<string> | undefined;
@@ -79,15 +78,11 @@ export default (handle: Registrar) => {
       });
     }
     const { config } = ctx.deps;
-    const { user, sessionToken } = await completeSetup(ctx.deps.db, {
+    const { user, sessionToken, expiresAt } = await completeSetup(ctx.deps.db, {
       rawToken: ctx.body.setupToken, email: ctx.body.email, password: ctx.body.password,
-      serverAddress: bareHost(new URL(config.publicBaseUrl).hostname), organisationName: ctx.body.organisationName,
+      serverAddress: bareHost(new URL(config.publicBaseUrl).hostname), organisationName: ctx.body.organisationName, ip: ctx.ip,
     });
-    setSessionCookie(ctx.reply, config, sessionToken, new Date(Date.now() + SESSION_ABSOLUTE_LIFETIME_MS));
-    await recordAudit(ctx.deps.db, {
-      by: asPrincipal(user), action: "auth.setup", target: { type: "user", id: user.id },
-      organisationId: user.organisationId, ip: ctx.ip,
-    });
+    setSessionCookie(ctx.reply, config, sessionToken, expiresAt);
     return { user: toUser(user) };
   });
 
@@ -106,7 +101,7 @@ export default (handle: Registrar) => {
     const [row] = await db.select().from(userTable).where(eq(userTable.email, email)).limit(1);
     const ok = await verifyPassword(ctx.body.password, row ? row.passwordHash : await getDummyHash());
     if (!row || !ok) {
-      await auditFailedSignIn(db, { email, account: row, ip: ctx.ip }).catch((e: unknown) => ctx.request.log.error({ err: e }, "could not record a failed sign-in"));
+      await auditFailedSignIn(db, { email, account: row, ip: ctx.ip }).catch((e: unknown) => logError(ctx.request.log, e, "could not record a failed sign-in"));
       throw new ApiException(apiError("invalid_credentials"));
     }
     // Two-factor sign-in is phase 7 (Q-7). Never let a user who has it on in without the code.
@@ -119,7 +114,7 @@ export default (handle: Registrar) => {
     const s = await db.transaction(async (tx) => {
       const created = await createSession(tx, { userId: row.id, organisationId: row.organisationId });
       await recordAudit(tx, {
-        by: asPrincipal(row), action: "auth.sign_in", target: { type: "user", id: row.id },
+        by: sessionPrincipal({ userId: row.id, organisationId: row.organisationId, isOwner: row.isOwner }), action: "auth.sign_in", target: { type: "user", id: row.id },
         organisationId: row.organisationId, ip: ctx.ip,
       });
       return created;
@@ -222,7 +217,7 @@ export default (handle: Registrar) => {
         scopes: g.scopes, projectIds: null, expiresAt: null, createdFrom: "api",
       });
       await recordAudit(tx, {
-        by: { kind: "session", userId: g.userId, organisationId: g.organisationId, isOwner: g.isOwner },
+        by: sessionPrincipal(g),
         action: "token.create", target: { type: "token", id: t.id }, organisationId: g.organisationId, ip: ctx.ip,
         detail: { via: "cli_login", scopes: g.scopes, tokenId: t.id },
       });

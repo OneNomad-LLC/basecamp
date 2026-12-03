@@ -1,11 +1,9 @@
-import { and, eq, or } from "drizzle-orm";
-import { ApiException, apiError } from "@nomad-deploy/schema/errors";
 import { idPrefixes, type Id } from "@nomad-deploy/schema/ids";
 import { routes } from "@nomad-deploy/schema/routes/registry";
-import { app, project } from "../db/schema.ts";
 import { storeUpload } from "../build/upload.ts";
 import { validationFailed } from "../http/errors.ts";
 import type { Registrar } from "../http/handle.ts";
+import { findProjectAndApp } from "../projects/lookup.ts";
 
 export default (handle: Registrar) => {
   handle(routes.uploadsCreate, async (ctx) => {
@@ -13,11 +11,7 @@ export default (handle: Registrar) => {
     const orgId = ctx.principal!.organisationId;
 
     // Rows first, scoped to the caller's organisation: a miss is not_found, same as another organisation's row.
-    const [proj] = await db.select().from(project)
-      .where(and(eq(project.organisationId, orgId), or(eq(project.id, ctx.params.project), eq(project.slug, ctx.params.project))));
-    const [row] = proj ? await db.select().from(app)
-      .where(and(eq(app.projectId, proj.id), or(eq(app.id, ctx.params.app), eq(app.slug, ctx.params.app)))) : [];
-    if (!proj || !row) throw new ApiException(apiError("not_found"));
+    const { project: proj, app: row } = await findProjectAndApp(db, orgId, ctx.params.project, ctx.params.app);
     await ctx.authorize({ organisationId: row.organisationId, projectId: proj.id });
 
     if (ctx.dryRun) {

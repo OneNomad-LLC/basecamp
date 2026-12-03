@@ -13,6 +13,13 @@ describe("readSettings", () => {
     expect(readSettings(base).keyFile.replaceAll("\\", "/")).toBe("/data/secret.key");
   });
 
+  it("accepts a public base URL with or without a trailing slash, and refuses one with a path, query or other scheme", () => {
+    expect(() => readSettings({ ...base, ND_PUBLIC_BASE_URL: "http://203.0.113.5:8080/" })).not.toThrow();
+    for (const bad of ["https://deploy.example.com/app", "https://deploy.example.com/?x=1", "https://deploy.example.com/#top", "ftp://deploy.example.com", "deploy.example.com"]) {
+      expect(() => readSettings({ ...base, ND_PUBLIC_BASE_URL: bad }), bad).toThrow(SettingsError);
+    }
+  });
+
   it("reads overrides", () => {
     const s = readSettings({ ...base, ND_PORT: "8080", ND_HOST: "0.0.0.0", ND_TRUST_PROXY: "true", ND_KEY_FILE: "/k", ND_CADDY_ADMIN_URL: "http://caddy:2019" });
     expect(s).toMatchObject({ port: 8080, host: "0.0.0.0", trustProxy: true, keyFile: "/k", caddyAdminUrl: "http://caddy:2019" });

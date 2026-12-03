@@ -1,6 +1,7 @@
 import type { FastifyError, FastifyReply, FastifyRequest } from "fastify";
 import { ZodError } from "zod";
 import { ApiException, apiError, toApiError, type ApiError } from "@nomad-deploy/schema/errors";
+import { logError } from "../logger.ts";
 
 export type Issue = { in: "params" | "query" | "body"; path: string; message: string };
 
@@ -26,6 +27,6 @@ export function mapError(thrown: unknown): ApiError {
 export function sendError(request: FastifyRequest, reply: FastifyReply, thrown: unknown): FastifyReply {
   const error = mapError(thrown);
   // Everything that is the server's fault is logged with the request id; the client sees only the model.
-  if (error.status >= 500) request.log.error({ err: thrown, requestId: request.id }, "request failed");
+  if (error.status >= 500) logError(request.log, thrown, "request failed", { requestId: request.id });
   return reply.code(error.status).header("x-request-id", request.id).send(error);
 }

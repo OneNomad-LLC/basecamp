@@ -116,6 +116,14 @@ describe("tokens", () => {
     await expect(createToken(t.db, { ...base, scopes: ["secrets:read"] })).resolves.toBeTruthy();
   });
 
+  it("stamps a revoke with the time it is given (the app's clock), not the database's", async () => {
+    const { org, u, base } = await setup();
+    const a = await createToken(t.db, base);
+    const when = new Date("2031-05-06T07:08:09.123Z");
+    const revoked = await revokeToken(t.db, { tokenId: a.id, userId: u.id, organisationId: org.id, now: when });
+    expect(revoked.revokedAt).toBe(when.toISOString());
+  });
+
   it("revokes twice safely, keeping the first time; wrong owner is not found", async () => {
     const { org, u, base } = await setup();
     const a = await createToken(t.db, base);

@@ -1,4 +1,4 @@
-import { and, eq, lt, or, type AnyColumn, type SQL } from "drizzle-orm";
+import { and, eq, or } from "drizzle-orm";
 import { ApiException, apiError } from "@nomad-deploy/schema/errors";
 import { buildSettingsSchema, type App } from "@nomad-deploy/schema/entities/app";
 import type { Project } from "@nomad-deploy/schema/entities/project";
@@ -52,24 +52,7 @@ export const toApp = (r: AppRow, url: string | null = null): App => ({
   createdAt: r.createdAt.toISOString(),
 });
 
-// Paging: newest first, the cursor is the last row's (createdAt, id). Rows must be inserted with a JS
-// timestamp (millisecond precision) so the cursor round-trips exactly.
-const encodeCursor = (r: { createdAt: Date; id: string }) => Buffer.from(JSON.stringify([r.createdAt.toISOString(), r.id])).toString("base64url");
+// The paging helpers moved to db/paging.ts. api/apps.ts (task 1.48's file) still imports them from here: point it at
+// db/paging.ts and delete this line once 1.48 has merged.
+export { afterCursor, pageOfRows } from "../db/paging.ts";
 
-/** The extra `where` condition for `cursor`, or undefined when there is none. Throws validation_failed for a bad cursor. */
-export function afterCursor(createdAtCol: AnyColumn, idCol: AnyColumn, cursor: string | undefined): SQL | undefined {
-  if (!cursor) return undefined;
-  try {
-    const [iso, id] = JSON.parse(Buffer.from(cursor, "base64url").toString()) as [string, string];
-    const at = new Date(iso);
-    if (typeof id === "string" && !Number.isNaN(at.getTime())) return or(lt(createdAtCol, at), and(eq(createdAtCol, at), lt(idCol, id)));
-  } catch { /* fall through */ }
-  throw new ApiException(apiError("validation_failed", { field: "cursor" }, { message: "The cursor is not valid.", hint: "Start again without a cursor." }));
-}
-
-/** Select `limit + 1` rows ordered by createdAt desc, id desc, then pass them here. */
-export function pageOfRows<R extends { createdAt: Date; id: string }, T>(rows: R[], limit: number, map: (r: R) => T): { items: T[]; nextCursor: string | null } {
-  const page = rows.slice(0, limit);
-  const last = page.at(-1);
-  return { items: page.map(map), nextCursor: rows.length > limit && last ? encodeCursor(last) : null };
-}

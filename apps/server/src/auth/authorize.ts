@@ -26,8 +26,12 @@ export type Principal =
   | { kind: "session"; userId: string; organisationId: string; isOwner: boolean }
   | { kind: "token"; userId: string; organisationId: string; isOwner: boolean; tokenId: string; scopes: readonly TokenScope[]; projectIds: readonly string[] | null };
 
+/** The one place a signed-in person's principal is built. */
+export const sessionPrincipal = (u: { userId: string; organisationId: string; isOwner: boolean }): Principal =>
+  ({ kind: "session", userId: u.userId, organisationId: u.organisationId, isOwner: u.isOwner });
+
 export const principalFromSession = (s: SessionWithUser): Principal =>
-  ({ kind: "session", userId: s.userId, organisationId: s.organisationId, isOwner: s.user.isOwner });
+  sessionPrincipal({ userId: s.userId, organisationId: s.organisationId, isOwner: s.user.isOwner });
 
 export const principalFromToken = (t: TokenPrincipal): Principal =>
   ({ kind: "token", userId: t.userId, organisationId: t.organisationId, isOwner: t.isOwner, tokenId: t.tokenId, scopes: t.scopes, projectIds: t.projectIds });
@@ -97,8 +101,12 @@ export type Decision = { ok: true } | { ok: false; denial: Denial };
 const ok: Decision = { ok: true };
 const deny = (denial: Denial): Decision => ({ ok: false, denial });
 
-const higher = (a: NeededRole | null, b: NeededRole | undefined): NeededRole | null =>
-  !b ? a : !a ? b : a === "owner" || b === "owner" ? "owner" : roleRank[a] >= roleRank[b] ? a : b;
+function higher(a: NeededRole | null, b: NeededRole | undefined): NeededRole | null {
+  if (!b) return a;
+  if (!a) return b;
+  if (a === "owner" || b === "owner") return "owner";
+  return roleRank[a] >= roleRank[b] ? a : b;
+}
 
 /**
  * The decision, as a pure function. `memberRole` is the person's role on `target.projectId`
@@ -152,11 +160,11 @@ export function denialToError(d: Denial): ApiError {
     case "auth_required": return apiError("auth_required");
     case "not_found": return apiError("not_found");
     case "missing_scope": return apiError("missing_scope", { scope: d.scope });
-    case "forbidden":
-      return apiError("forbidden", { needs: d.needs }, {
-        hint: d.needs === "owner" || d.needs === "person" || d.needs === "project" || d.needs === "unlimited_token" ? hints[d.needs]
-          : `This needs the ${d.needs} role on the project or higher. Ask a project admin or the owner to change your role.`,
-      });
+    case "forbidden": {
+      const hint = d.needs in hints ? hints[d.needs as keyof typeof hints]
+        : `This needs the ${d.needs} role on the project or higher. Ask a project admin or the owner to change your role.`;
+      return apiError("forbidden", { needs: d.needs }, { hint });
+    }
   }
 }
 
@@ -190,8 +198,9 @@ export async function loadMemberProjectIds(db: DbOrTx, principal: Principal): Pr
  * `target.organisationId` is the organisation of the thing the request names (its row's own organisationId).
  */
 export async function authorize(db: DbOrTx, principal: Principal | null, route: RouteAction, target: Target): Promise<void> {
-  const needsRole = principal && !principal.isOwner && target.projectId !== null && route.access.kind !== "public" && target.organisationId === principal.organisationId;
-  assertCan(principal, route, target, needsRole ? await loadMemberRole(db, principal, target.projectId!) : null);
+  const { projectId } = target;
+  const needsRole = principal && !principal.isOwner && projectId !== null && route.access.kind !== "public" && target.organisationId === principal.organisationId;
+  assertCan(principal, route, target, needsRole && projectId !== null ? await loadMemberRole(db, principal, projectId) : null);
 }
 
 /**

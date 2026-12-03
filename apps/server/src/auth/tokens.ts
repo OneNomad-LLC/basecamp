@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { and, desc, eq, gt, isNull, lt, or, sql } from "drizzle-orm";
 import { brand } from "@nomad-deploy/schema/brand";
 import { ApiException, apiError } from "@nomad-deploy/schema/errors";
@@ -6,13 +6,11 @@ import { defaultTokenScopes, tokenScopes } from "@nomad-deploy/schema/entities/t
 import type { Token, TokenScope } from "@nomad-deploy/schema/entities/token";
 import { idPrefixes, newId } from "@nomad-deploy/schema/ids";
 import type { DbOrTx } from "../db/client.ts";
+import { hashSecret } from "./hash.ts";
 import { token, user } from "../db/schema.ts";
 
 // An agent may use a token many times a second; last-used is only rewritten when older than this.
 export const TOKEN_LAST_USED_THROTTLE_MS = 60 * 1000;
-
-// 32 random bytes = 256 bits, so a fast hash is enough. Lookup is an indexed equality on the hash.
-const hashSecret = (raw: string) => createHash("sha256").update(raw).digest("hex");
 
 /** What authorisation needs about a verified token. `projectIds` null means every project the user can reach. */
 export interface TokenPrincipal {
@@ -38,8 +36,8 @@ export interface CreateTokenParams {
 
 type TokenRow = typeof token.$inferSelect;
 const iso = (d: Date | null) => (d ? d.toISOString() : null);
-// Never copies tokenHash.
-const toEntity = (r: TokenRow): Token => ({
+// The API shape of a token row (also used by api/tokens.ts). Never copies tokenHash.
+export const toTokenEntity = (r: TokenRow): Token => ({
   id: r.id as Token["id"], organisationId: r.organisationId as Token["organisationId"], userId: r.userId as Token["userId"], name: r.name, scopes: r.scopes,
   projectIds: r.projectIds as Token["projectIds"], createdFrom: r.createdFrom, createdAt: r.createdAt.toISOString(),
   lastUsedAt: iso(r.lastUsedAt), expiresAt: iso(r.expiresAt), revokedAt: iso(r.revokedAt),
@@ -70,7 +68,7 @@ export async function createToken(db: DbOrTx, input: CreateTokenParams): Promise
     createdFrom: input.createdFrom, expiresAt: input.expiresAt,
     ...(input.createdAt ? { createdAt: input.createdAt } : {}),
   }).returning();
-  return { ...toEntity(row!), secret };
+  return { ...toTokenEntity(row!), secret };
 }
 
 /** Null for any unknown, revoked or expired token. Refreshes last-used at most once a minute. */
@@ -101,18 +99,18 @@ export async function listTokens(db: DbOrTx, input: { organisationId: string; us
   const rows = await db.select().from(token)
     .where(and(eq(token.organisationId, input.organisationId), eq(token.userId, input.userId)))
     .orderBy(desc(token.createdAt), desc(token.id));
-  return rows.map(toEntity);
+  return rows.map(toTokenEntity);
 }
 
 /** Revoking again keeps the first revoked-at. Throws not_found when the token is not this user's. */
 export async function revokeToken(
-  db: DbOrTx, input: { tokenId: string; userId: string; organisationId: string },
+  db: DbOrTx, input: { tokenId: string; userId: string; organisationId: string; /** The app clock's now. */ now?: Date },
 ): Promise<Token> {
   const scope = and(eq(token.id, input.tokenId), eq(token.userId, input.userId), eq(token.organisationId, input.organisationId));
-  await db.update(token).set({ revokedAt: sql`coalesce(${token.revokedAt}, now())` }).where(scope);
+  await db.update(token).set({ revokedAt: sql`coalesce(${token.revokedAt}, ${input.now ?? new Date()})` }).where(scope);
   const [row] = await db.select().from(token).where(scope);
   if (!row) throw new ApiException(apiError("not_found"));
-  return toEntity(row);
+  return toTokenEntity(row);
 }
 
 export async function revokeTokensForUser(db: DbOrTx, userId: string): Promise<void> {

@@ -2,6 +2,7 @@ import { and, asc, eq, lt, lte, notInArray, sql } from "drizzle-orm";
 import { idPrefixes, newId } from "@nomad-deploy/schema/ids";
 import type { Db, DbOrTx } from "../db/client.ts";
 import { job } from "../db/schema.ts";
+import { logError, silentLogger, type Logger } from "../logger.ts";
 
 export interface JobInfo {
   id: string;
@@ -177,6 +178,12 @@ export interface WorkerOptions {
   signal: AbortSignal;
   staleAfterMs?: number;
   reapIntervalMs?: number;
+  /** Where the worker reports what it could not do. Without one it stays silent. */
+  log?: Logger;
+  /** Run on every reap tick (about once a minute), for upkeep that belongs to no request. A failure is logged and does not stop the worker. */
+  housekeeping?: () => Promise<void>;
+  /** The longest wait after consecutive database failures. Default 30 s. */
+  maxBackoffMs?: number;
 }
 
 export async function runWorker(o: WorkerOptions): Promise<void> {
@@ -189,23 +196,39 @@ export async function runWorker(o: WorkerOptions): Promise<void> {
     o.signal.addEventListener("abort", done, { once: true });
   });
 
-  const reap = () => failStaleJobs(o.db, o.staleAfterMs ?? DEFAULT_STALE_AFTER_MS).catch(() => 0);
+  const log = o.log ?? silentLogger;
+  const reap = () => failStaleJobs(o.db, o.staleAfterMs ?? DEFAULT_STALE_AFTER_MS)
+    .catch((e: unknown) => { logError(log, e, "Could not check for jobs whose worker went away; the next check tries again."); return 0; })
+    .then(() => o.housekeeping?.())
+    .catch((e: unknown) => logError(log, e, "Routine upkeep failed; the next tick tries again."));
   await reap();
   let lastReap = Date.now();
+  let failures = 0;
 
   while (!o.signal.aborted) {
-    let claimedAny = false;
-    while (!o.signal.aborted && inFlight.size < o.concurrency) {
-      const c = await claimOne(o.db, o.workerId, o.groupLimits);
-      if (!c) break;
-      claimedAny = true;
-      const p: Promise<void> = runClaimed(o.db, o.workerId, c)
-        .catch(() => undefined) // a failed status write must not kill the loop; the stale reaper covers it
-        .finally(() => { inFlight.delete(p); wake?.(); });
-      inFlight.add(p);
+    try {
+      let claimedAny = false;
+      while (!o.signal.aborted && inFlight.size < o.concurrency) {
+        const c = await claimOne(o.db, o.workerId, o.groupLimits);
+        if (!c) break;
+        claimedAny = true;
+        const p: Promise<void> = runClaimed(o.db, o.workerId, c)
+          // a failed status write must not kill the loop; the stale reaper covers it
+          .catch((e: unknown) => logError(log, e, "A job ended but its final status could not be saved; the stale-job check fails it later.", { jobId: c.id }))
+          .finally(() => { inFlight.delete(p); wake?.(); });
+        inFlight.add(p);
+      }
+      if (Date.now() - lastReap >= (o.reapIntervalMs ?? REAP_INTERVAL_MS)) { await reap(); lastReap = Date.now(); }
+      failures = 0;
+      if (!claimedAny) await sleep(o.pollIntervalMs);
+    } catch (e) {
+      // A database blip (a restart, a dropped connection) must not end the worker: running jobs finish on their own
+      // connections and the next poll picks up where this one stopped. Wait longer after each failure in a row.
+      failures++;
+      const retryInMs = Math.min(o.pollIntervalMs * 2 ** failures, o.maxBackoffMs ?? 30_000);
+      logError(log, e, "The job worker could not reach the database; it will try again.", { failures, retryInMs });
+      await sleep(retryInMs);
     }
-    if (Date.now() - lastReap >= (o.reapIntervalMs ?? REAP_INTERVAL_MS)) { await reap(); lastReap = Date.now(); }
-    if (!claimedAny) await sleep(o.pollIntervalMs);
   }
   await Promise.all(inFlight);
 }

@@ -25,7 +25,8 @@ import type { TokenScope } from "@nomad-deploy/schema/entities/token";
 // copy it from the parent. Upgrade when a second organisation can exist.
 // Organisation foreign keys use the default NO ACTION: an organisation is never deleted while it has data.
 
-const createdAt = () => timestamp("created_at", { withTimezone: true }).notNull().defaultNow();
+// Millisecond precision: list cursors carry milliseconds, so a microsecond default would let a row slip between pages.
+const createdAt = () => timestamp("created_at", { withTimezone: true, precision: 3 }).notNull().defaultNow();
 const tstz = (name: string) => timestamp(name, { withTimezone: true });
 const orgId = () => text("organisation_id").notNull().references(() => organisation.id);
 
@@ -226,7 +227,7 @@ export const job = pgTable("job", {
   concurrencyGroup: text("concurrency_group"), // jobs in one group share a limit, for example "build"
   attempts: integer("attempts").notNull().default(0),
   maxAttempts: integer("max_attempts").notNull().default(1),
-  runAfter: tstz("run_after").notNull().defaultNow(), // for retry backoff
+  runAfter: tstz("run_after").notNull().defaultNow(), // not before this time: a job enqueued for later (a retry requeues at once)
   claimedBy: text("claimed_by"), // worker id
   claimedAt: tstz("claimed_at"),
   lastError: text("last_error"),

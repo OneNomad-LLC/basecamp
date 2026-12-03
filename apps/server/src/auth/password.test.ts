@@ -31,7 +31,7 @@ describe("password policy", () => {
     expect(() => assertPasswordPolicy("aaaaaaaaaaaa")).not.toThrow();
   });
 
-  it.each(["", "short", "a".repeat(11), "a".repeat(257)])("rejects %j with validation_failed and a hint", (pw) => {
+  it.each(["", "short", "a".repeat(11), "a".repeat(201)])("rejects %j with validation_failed and a hint", (pw) => {
     try {
       assertPasswordPolicy(pw);
       expect.unreachable();

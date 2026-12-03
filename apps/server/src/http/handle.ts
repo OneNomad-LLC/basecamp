@@ -7,6 +7,7 @@ import { authorize, type Principal, type Target } from "../auth/authorize.ts";
 import { assertSameOrigin } from "./csrf.ts";
 import type { Deps } from "./deps.ts";
 import { issuesOf, validationFailed, type Issue } from "./errors.ts";
+import { logError } from "../logger.ts";
 import { resolvePrincipal } from "./principal.ts";
 import { createRateLimiter, type RateLimitOptions } from "./ratelimit.ts";
 import { openSse, type SseStream } from "./sse.ts";
@@ -34,7 +35,12 @@ export interface Ctx<R extends AnyRoute> {
   deps: Deps;
   /** True when the request had `?dryRun=true` on a state-changing route. Then you must return `ctx.plan(...)`. */
   dryRun: boolean;
-  /** Check the caller may act on this row, then return the principal. Call once you know the row's organisation and project. */
+  /**
+   * Check the caller may act on this row, then return the principal. Call once you know the row's organisation and project,
+   * and BEFORE any write, audit, enqueue or dry-run output: the shell can only notice a forgotten call after the handler has
+   * returned, when the change is already committed. `test/authorise-every-route.test.ts` walks every non-public route that
+   * has path parameters and fails for one that does not call this, or that changes anything for a caller with no access.
+   */
   authorize(target: Target): Promise<Principal>;
   /** The dry-run answer: validated, sent with status 200. Changes nothing. */
   plan(input: PlanInput): PlanResult;
@@ -54,6 +60,9 @@ export type Handler<R extends AnyRoute> = (ctx: Ctx<R>) => Promise<RouteResponse
 
 /** What an api file's default export receives. */
 export type Registrar = <R extends AnyRoute>(route: R, handler: Handler<R>) => void;
+
+const sameCaller = (a: Principal, b: Principal): boolean =>
+  a.kind === b.kind && a.userId === b.userId && (a.kind !== "token" || (b.kind === "token" && a.tokenId === b.tokenId));
 
 function bug(request: FastifyRequest, route: Route, what: string): never {
   request.log.error({ route: route.operationId, requestId: request.id }, `BUG in the handler for ${route.operationId}: ${what}`);
@@ -78,12 +87,27 @@ export function createRegistrar(app: FastifyInstance, deps: Deps, handled: Set<s
         if (!isPublic && !principal) throw new ApiException(apiError("auth_required"));
 
         let authorized = isPublic;
+        let authorizedTarget: Target | null = null;
         let stream: SseStream | null = null;
         const doAuthorize = async (target: Target): Promise<Principal> => {
           if (!principal) throw new ApiException(apiError("auth_required"));
           await authorize(deps.db, principal, anyRoute, target);
           authorized = true;
+          authorizedTarget = target;
           return principal;
+        };
+        // A stream outlives the request that was checked when it opened, so every heartbeat asks again: is it still the
+        // same caller, with a credential that still works, and may it still do this to this row?
+        const stillAllowed = async (): Promise<boolean> => {
+          const now = await resolvePrincipal(request, deps);
+          if (!now || !principal || !authorizedTarget || !sameCaller(now, principal)) return false;
+          try {
+            await authorize(deps.db, now, anyRoute, authorizedTarget);
+            return true;
+          } catch (e) {
+            if (e instanceof ApiException) return false;
+            throw e;
+          }
         };
 
         // Routes with no path parameters are not about one project, so the shell can decide now.
@@ -118,7 +142,7 @@ export function createRegistrar(app: FastifyInstance, deps: Deps, handled: Set<s
             if (!route.stream) bug(request, route, "ctx.stream() on a route that is not a stream route");
             if (!authorized) bug(request, route, "ctx.stream() before ctx.authorize()");
             if (stream) bug(request, route, "ctx.stream() called twice");
-            stream = openSse(request, reply, deps.config.sseHeartbeatMs);
+            stream = openSse(request, reply, deps.config.sseHeartbeatMs, route.access.kind === "public" ? undefined : stillAllowed);
             return stream;
           },
         } as Ctx<R>;
@@ -130,7 +154,7 @@ export function createRegistrar(app: FastifyInstance, deps: Deps, handled: Set<s
           const opened = stream as SseStream | null;
           if (!opened) throw e;
           // Headers are already sent, so there is no error body to give: log it and end the stream.
-          request.log.error({ err: e, requestId: request.id }, `stream ${route.operationId} failed`);
+          logError(request.log, e, `stream ${route.operationId} failed`, { requestId: request.id });
           opened.close();
           return reply;
         }

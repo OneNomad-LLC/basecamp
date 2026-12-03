@@ -2,14 +2,22 @@ import { ApiException, apiError } from "@nomad-deploy/schema/errors";
 
 // A small fixed-window limiter, one per server. In memory: it resets on restart and is per process,
 // which is right for one server and sign-in protection. Upgrade when the API runs as several processes.
+const SWEEP_INTERVAL_MS = 1_000;
+
 export interface RateLimitOptions { key: string; max: number; windowMs: number }
 
 export function createRateLimiter(clock: () => Date) {
   const windows = new Map<string, { resetAt: number; count: number }>();
+  let nextSweep = 0;
   return (o: RateLimitOptions): void => {
     const now = clock().getTime();
-    for (const [k, w] of windows) if (w.resetAt <= now) windows.delete(k);
-    const w = windows.get(o.key) ?? { resetAt: now + o.windowMs, count: 0 };
+    // Free ended windows at most once a second: walking every key on every call made each request cost the size of the map.
+    if (now >= nextSweep) {
+      nextSweep = now + SWEEP_INTERVAL_MS;
+      for (const [k, w] of windows) if (w.resetAt <= now) windows.delete(k);
+    }
+    const found = windows.get(o.key);
+    const w = found && found.resetAt > now ? found : { resetAt: now + o.windowMs, count: 0 }; // an ended window not yet swept starts over
     windows.set(o.key, w);
     if (++w.count > o.max) {
       throw new ApiException(apiError("rate_limited", { retryAfterSeconds: Math.max(1, Math.ceil((w.resetAt - now) / 1000)) }));

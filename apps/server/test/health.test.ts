@@ -32,6 +32,38 @@ describe("GET /v1/health", () => {
   });
 });
 
+// A15: the route is public and every call checks the database and the proxy, so one address may only ask so often.
+describe("GET /v1/health rate limit", () => {
+  const withProxyTrust = () => createServer({ ...t.deps, config: { ...t.deps.config, trustProxy: true } });
+  const askAs = (app: Awaited<ReturnType<typeof withProxyTrust>>, ip: string) => app.inject({ method: "GET", url: "/v1/health", headers: { "x-forwarded-for": ip } });
+
+  it("refuses an address that asks far more often than any monitor would, and only that address", async () => {
+    const app = await withProxyTrust();
+    let last = 0;
+    for (let i = 0; i < 130; i++) last = (await askAs(app, "203.0.113.9")).statusCode;
+    const other = await askAs(app, "203.0.113.10");
+    await app.close();
+    expect(last).toBe(429);
+    expect(other.statusCode).toBe(200);
+  });
+
+  it("never limits the machine itself: the container's own check runs every 10 seconds, and the installer waits on it", async () => {
+    const app = await withProxyTrust();
+    for (const ip of ["127.0.0.1", "::1", "::ffff:127.0.0.1"]) {
+      for (let i = 0; i < 200; i++) expect((await askAs(app, ip)).statusCode).toBe(200);
+    }
+    await app.close();
+  });
+
+  it("keeps the answer's shape and status for a caller inside the limit", async () => {
+    const app = await withProxyTrust();
+    const res = await askAs(app, "203.0.113.11");
+    await app.close();
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ status: "ok", version: "0.0.0-test", checks: { database: "ok" } });
+  });
+});
+
 describe("unknown routes", () => {
   it("get the error model", async () => {
     const res = await t.app.inject({ method: "DELETE", url: "/nowhere" });

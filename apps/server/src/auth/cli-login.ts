@@ -1,6 +1,7 @@
-import { createHash, randomBytes, randomInt } from "node:crypto";
+import { randomBytes, randomInt } from "node:crypto";
 import { ApiException, apiError } from "@nomad-deploy/schema/errors";
 import type { TokenScope } from "@nomad-deploy/schema/entities/token";
+import { hashSecret } from "./hash.ts";
 
 // Pending `nd login` requests (device-style flow), kept in memory.
 // shortcut: lost on restart and not shared between processes, so a login in flight when the server restarts
@@ -18,7 +19,6 @@ export const CLI_LOGIN_MAX_PENDING = 500;
 const ALPHABET = "BCDFGHJKLMNPQRSTVWXZ";
 const USER_CODE_LENGTH = 8;
 
-const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
 
 /** "bcdf ghjk" and "BCDF-GHJK" are the same code. Returns null when the text cannot be a code. */
 export function normaliseUserCode(text: string): string | null {
@@ -68,7 +68,7 @@ export function createCliLoginStore() {
       while (byUserCode.has(userCode));
       const deviceCode = randomBytes(32).toString("base64url");
       const entry: Entry = {
-        requestId: `clilogin_${randomBytes(6).toString("hex")}`, deviceHash: sha256(deviceCode), userCode, clientName,
+        requestId: `clilogin_${randomBytes(6).toString("hex")}`, deviceHash: hashSecret(deviceCode), userCode, clientName,
         expiresAt: t + CLI_LOGIN_LIFETIME_MS, lastPolledAt: 0, state: { kind: "pending" },
       };
       byDevice.set(entry.deviceHash, entry);
@@ -104,7 +104,7 @@ export function createCliLoginStore() {
     poll(deviceCode: string, now: Date): PollResult {
       const t = now.getTime();
       sweep(t);
-      const e = byDevice.get(sha256(deviceCode));
+      const e = byDevice.get(hashSecret(deviceCode));
       if (!e) return { status: "expired" };
       if (t - e.lastPolledAt < CLI_LOGIN_MIN_POLL_GAP_MS) {
         const retryAfterSeconds = Math.max(1, Math.ceil((CLI_LOGIN_MIN_POLL_GAP_MS - (t - e.lastPolledAt)) / 1000));

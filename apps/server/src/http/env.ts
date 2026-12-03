@@ -66,10 +66,13 @@ export function readSettings(env: Record<string, string | undefined>): Settings 
 
   const dataDir = required("DATA_DIR", "/var/lib/nomad");
   const publicBaseUrl = required("PUBLIC_BASE_URL", "https://deploy.example.com");
+  let parsed: URL | undefined;
   try {
-    new URL(publicBaseUrl);
-  } catch {
-    throw new SettingsError(`${name("PUBLIC_BASE_URL")} must be a full URL such as https://deploy.example.com, but it is "${publicBaseUrl}".`);
+    parsed = new URL(publicBaseUrl);
+  } catch { /* said below */ }
+  // Addresses are built as `<scheme>://<host>` and `new URL("/path", base)`, which drop a path: refuse one rather than half-honour it.
+  if (!parsed || !/^https?:$/.test(parsed.protocol) || parsed.pathname !== "/" || parsed.search || parsed.hash) {
+    throw new SettingsError(`${name("PUBLIC_BASE_URL")} must be a full URL (http or https) with no path, such as https://deploy.example.com, but it is "${publicBaseUrl}".`);
   }
   return {
     databaseUrl: required("DATABASE_URL", "postgres://user:password@localhost:5432/nomad"),

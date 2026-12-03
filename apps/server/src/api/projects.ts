@@ -6,7 +6,8 @@ import { filterVisibleProjectIds, loadMemberProjectIds } from "../auth/authorize
 import type { Db } from "../db/client.ts";
 import { app, deployment, project, projectMember } from "../db/schema.ts";
 import type { Registrar } from "../http/handle.ts";
-import { afterCursor, findProject, pageOfRows, toProject } from "../projects/lookup.ts";
+import { afterCursor, pageOfRows } from "../db/paging.ts";
+import { findProject, toProject } from "../projects/lookup.ts";
 import { freeSlug, isUniqueViolation, slugConflict, slugify } from "../projects/slug.ts";
 import { removeAppOutsideDatabase } from "../projects/teardown.ts";
 
@@ -40,7 +41,7 @@ export default (handle: Registrar) => {
       const row = await db.transaction(async (tx) => {
         const [created] = await tx.insert(project).values({ id, organisationId: orgId, name: ctx.body.name, slug, createdAt: clock() }).returning();
         await tx.insert(projectMember).values({ organisationId: orgId, projectId: id, userId: principal.userId, role: "admin" });
-        await recordAudit(tx, { by: principal, action: routeAuditAction.projectsCreate!, target: { type: "project", id }, organisationId: orgId, projectId: id, detail: { name: ctx.body.name, slug }, ip: ctx.ip });
+        await recordAudit(tx, { by: principal, action: routeAuditAction.projectsCreate, target: { type: "project", id }, organisationId: orgId, projectId: id, detail: { name: ctx.body.name, slug }, ip: ctx.ip });
         return created!;
       });
       return toProject(row);
@@ -84,7 +85,7 @@ export default (handle: Registrar) => {
     if (!rename) return toProject(row);
     return toProject(await db.transaction(async (tx) => {
       const [updated] = await tx.update(project).set({ name: ctx.body.name! }).where(eq(project.id, row.id)).returning();
-      await recordAudit(tx, { by: principal, action: routeAuditAction.projectsUpdate!, target: { type: "project", id: row.id }, organisationId: row.organisationId, projectId: row.id, detail: { name: { from: row.name, to: ctx.body.name } }, ip: ctx.ip });
+      await recordAudit(tx, { by: principal, action: routeAuditAction.projectsUpdate, target: { type: "project", id: row.id }, organisationId: row.organisationId, projectId: row.id, detail: { name: { from: row.name, to: ctx.body.name } }, ip: ctx.ip });
       return updated!;
     }));
   });
@@ -117,7 +118,7 @@ export default (handle: Registrar) => {
     await db.transaction(async (tx) => {
       await tx.delete(project).where(eq(project.id, row.id)); // apps, environments, deployments, uploads and members cascade
       // The audit row cannot point at the project any more (and the foreign key would null it): the id is in `target`.
-      await recordAudit(tx, { by: principal, action: routeAuditAction.projectsDelete!, target: { type: "project", id: row.id }, organisationId: row.organisationId, projectId: null, detail: { name: row.name, slug: row.slug, apps: apps.map((a) => a.slug) }, ip: ctx.ip });
+      await recordAudit(tx, { by: principal, action: routeAuditAction.projectsDelete, target: { type: "project", id: row.id }, organisationId: row.organisationId, projectId: null, detail: { name: row.name, slug: row.slug, apps: apps.map((a) => a.slug) }, ip: ctx.ip });
     });
     return { id: row.id, deleted: true as const };
   });

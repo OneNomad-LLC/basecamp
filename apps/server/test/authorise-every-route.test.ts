@@ -1,0 +1,112 @@
+import { beforeAll, describe, expect, it, vi } from "vitest";
+import { sql } from "drizzle-orm";
+import type { Route, RouteBody, RouteParams, RouteQuery } from "@nomad-deploy/schema/routes/define";
+import { routeList, routes } from "@nomad-deploy/schema/routes/registry";
+import type { Target } from "../src/auth/authorize.ts";
+import { seedDeployable, seedDeployment, type Deployable } from "./deploy-seed.ts";
+import { withTestApp, type SignedIn } from "./app.ts";
+
+// A9. Every route that is not public and has path parameters is authorised by its handler, once it has found the row
+// (the shell cannot know the row's project before then). A handler that forgets is caught by the shell only after it
+// returns, which is too late for a change it already committed. So this walks every such route:
+//   1. as the owner, with `?dryRun=true` on changing routes: the handler must have called `authorize` for this route,
+//      with the row's own organisation and project;
+//   2. as a person with no access to the project, for real: refused, and nothing in the database changed.
+// A new route with path parameters fails here until it has an entry in `requests`.
+
+const authorizeCalls = vi.hoisted(() => [] as Array<{ operationId: string; target: Target }>);
+vi.mock("../src/auth/authorize.ts", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../src/auth/authorize.ts")>();
+  return {
+    ...real,
+    authorize: (...args: Parameters<typeof real.authorize>) => {
+      authorizeCalls.push({ operationId: args[2].operationId, target: args[3] });
+      return real.authorize(...args);
+    },
+  };
+});
+
+const t = withTestApp();
+
+interface Seeded { owner: SignedIn; stranger: SignedIn; s: Deployable; deploymentId: string; tokenId: string }
+type Req = { params: Record<string, string>; query?: Record<string, string>; body?: unknown };
+const appParams = (x: Seeded) => ({ project: x.s.project.slug, app: x.s.app.slug });
+
+// One entry per route with path parameters. Typed over the registry so a stale key does not compile.
+const requests: Partial<Record<keyof typeof routes, (x: Seeded) => Req>> = {
+  appsCreate: (x) => ({ params: { project: x.s.project.slug }, body: { name: "Second" } satisfies Partial<RouteBody<typeof routes.appsCreate>> }),
+  appsList: (x) => ({ params: { project: x.s.project.slug } }),
+  appsGet: (x) => ({ params: appParams(x) }),
+  appsUpdate: (x) => ({ params: appParams(x), body: { name: "Renamed" } satisfies Partial<RouteBody<typeof routes.appsUpdate>> }),
+  appsDelete: (x) => ({ params: appParams(x) }),
+  deploymentsCreate: (x) => ({ params: appParams(x), body: { uploadId: "upl_aaaaaaaaaaaaaaaaaaaaaaaaaa" } satisfies RouteBody<typeof routes.deploymentsCreate> }),
+  deploymentsList: (x) => ({ params: appParams(x) }),
+  deploymentsGet: (x) => ({ params: { deploymentId: x.deploymentId } }),
+  deploymentsCancel: (x) => ({ params: { deploymentId: x.deploymentId } }),
+  deploymentLogs: (x) => ({ params: { deploymentId: x.deploymentId } }),
+  deploymentLogStream: (x) => ({ params: { deploymentId: x.deploymentId } }),
+  runtimeLogs: (x) => ({ params: appParams(x) }),
+  runtimeLogStream: (x) => ({ params: appParams(x) }),
+  projectsGet: (x) => ({ params: { project: x.s.project.slug } }),
+  projectsUpdate: (x) => ({ params: { project: x.s.project.slug }, body: { name: "Renamed" } satisfies Partial<RouteBody<typeof routes.projectsUpdate>> }),
+  projectsDelete: (x) => ({ params: { project: x.s.project.slug } }),
+  rollback: (x) => ({ params: appParams(x), body: {} }),
+  uploadsCreate: (x) => ({ params: appParams(x) }),
+  tokensRevoke: (x) => ({ params: { tokenId: x.tokenId } }),
+};
+void ({} as RouteParams<Route> & RouteQuery<Route>);
+
+const needsAuthorising = routeList.filter((r) => r.access.kind !== "public" && Object.keys(r.params.shape).length > 0);
+
+let seeded: Seeded;
+beforeAll(async () => {
+  await t.reset();
+  const owner = await t.signedInOwner();
+  const stranger = await t.signedIn({ organisationId: owner.organisationId, isOwner: false });
+  const s = await seedDeployable(t.db, owner.organisationId);
+  const d = await seedDeployment(t.db, s, owner.userId, { status: "failed", finishedAt: new Date() });
+  const tok = await t.tokenFor(owner);
+  seeded = { owner, stranger, s, deploymentId: d.id, tokenId: tok.tokenId };
+});
+
+const call = (route: Route, as: SignedIn, req: Req, dryRun: boolean) => t.call(route as never, {
+  as, params: req.params as never, body: req.body as never,
+  query: { ...req.query, ...(dryRun && route.method !== "GET" ? { dryRun: "true" } : {}) } as never,
+});
+
+const watched = ["project", "app", "environment", "deployment", "token", "audit_event", "job", "source_upload", "project_member"];
+async function snapshot(): Promise<string> {
+  const out: Record<string, unknown> = {};
+  for (const table of watched) out[table] = (await t.db.execute(sql.raw(`select * from "${table}" t order by to_jsonb(t)::text`))).rows;
+  return JSON.stringify(out);
+}
+
+describe("every non-public route with path parameters", () => {
+  it("is covered by this test", () => {
+    const missing = needsAuthorising.map((r) => r.operationId).filter((id) => !(id in requests));
+    expect(missing, `add a request for these routes: ${missing.join(", ")}`).toEqual([]);
+    const stale = Object.keys(requests).filter((id) => !needsAuthorising.some((r) => r.operationId === id));
+    expect(stale).toEqual([]);
+  });
+
+  describe.each(needsAuthorising.map((r) => [r.operationId, r] as const))("%s", (operationId, route) => {
+    it("calls authorize with the row's own organisation and project (dry run on changing routes)", async () => {
+      const make = requests[operationId as keyof typeof routes]!;
+      authorizeCalls.length = 0;
+      const res = await call(route as Route, seeded.owner, make(seeded), true);
+      expect(res.statusCode, res.body).not.toBe(500);
+      const mine = authorizeCalls.filter((c) => c.operationId === operationId);
+      expect(mine.length, `${operationId} answered ${res.statusCode} without authorising`).toBeGreaterThan(0);
+      const projectScoped = operationId !== "tokensRevoke";
+      expect(mine.at(-1)!.target).toEqual({ organisationId: seeded.owner.organisationId, projectId: projectScoped ? seeded.s.project.id : null });
+    });
+
+    it("refuses a person with no access to the project and changes nothing", async () => {
+      const make = requests[operationId as keyof typeof routes]!;
+      const before = await snapshot();
+      const res = await call(route as Route, seeded.stranger, make(seeded), false);
+      expect([403, 404], res.body).toContain(res.statusCode);
+      expect(await snapshot()).toBe(before);
+    });
+  });
+});

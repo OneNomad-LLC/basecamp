@@ -1,5 +1,4 @@
 import type { FastifyRequest } from "fastify";
-import { brand } from "@nomad-deploy/schema/brand";
 import { principalFromSession, principalFromToken, type Principal } from "../auth/authorize.ts";
 import { getSession } from "../auth/sessions.ts";
 import { verifyToken } from "../auth/tokens.ts";
@@ -7,10 +6,9 @@ import type { Deps } from "./deps.ts";
 
 const bearerPattern = /^Bearer\s+(\S+)\s*$/i;
 
-/** The raw bearer value the request carries, if it looks like one of our tokens. */
+/** The raw bearer value the request carries, whatever it looks like: a Bearer header is the caller's credential. */
 export function bearerToken(request: FastifyRequest): string | null {
-  const value = bearerPattern.exec(request.headers.authorization ?? "")?.[1];
-  return value?.startsWith(brand.tokenPrefix) ? value : null;
+  return bearerPattern.exec(request.headers.authorization ?? "")?.[1] ?? null;
 }
 
 /**

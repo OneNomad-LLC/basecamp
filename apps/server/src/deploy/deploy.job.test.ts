@@ -21,7 +21,8 @@ import { readLogs } from "../logs/store.ts";
 import { ensureBaseConfig, getRoute } from "../proxy/caddy.ts";
 import { wasLive } from "./retention.ts";
 import { DockerError } from "../docker/errors.ts";
-import registerDeployJob, { containerName, DeployFailedError, defaultReach, recoverInterruptedWork, routeHostname, runDeploy, type DeployContext } from "./deploy.job.ts";
+import { routeHostname } from "../proxy/address.ts";
+import registerDeployJob, { containerName, DeployFailedError, defaultReach, recoverInterruptedWork, runDeploy, type DeployContext } from "./deploy.job.ts";
 
 // Lets one test make the Docker listing (which clean-up after a switch uses) fail; every other call passes through.
 const listing = vi.hoisted(() => ({ failWith: null as Error | null }));

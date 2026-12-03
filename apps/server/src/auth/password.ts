@@ -1,5 +1,8 @@
 import { hash, verify } from "@node-rs/argon2";
 import { ApiException, apiError } from "@nomad-deploy/schema/errors";
+import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH } from "@nomad-deploy/schema/routes/auth";
+
+export { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH };
 
 // Argon2id with the OWASP Password Storage Cheat Sheet's first-listed minimum:
 // m=19456 KiB (19 MiB), t=2 iterations, p=1. @node-rs/argon2 defaults to Argon2id, and the
@@ -8,8 +11,6 @@ const ARGON2_OPTIONS = { memoryCost: 19456, timeCost: 2, parallelism: 1 };
 
 // NIST SP 800-63B: length matters, composition rules do not. The upper bound stops a huge
 // body being fed to the hasher.
-export const PASSWORD_MIN_LENGTH = 12;
-export const PASSWORD_MAX_LENGTH = 256;
 
 /** Throws a validation_failed ApiException when the password is too short or too long. */
 export function assertPasswordPolicy(plain: string): void {

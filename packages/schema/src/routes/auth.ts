@@ -4,8 +4,13 @@ import { userSchema } from "../entities/user.ts";
 import { timestamp } from "../entities/common.ts";
 import { access, defineRoute } from "./define.ts";
 
-const password = z.string().min(12).max(200);
-const email = z.email();
+// The one source of these limits: the server's password policy (apps/server/src/auth/password.ts) reads them from here.
+export const PASSWORD_MIN_LENGTH = 12;
+export const PASSWORD_MAX_LENGTH = 200;
+/** The longest address that can exist (RFC 5321). Also stops a huge email being used as a rate-limit key. */
+export const EMAIL_MAX_LENGTH = 254;
+const password = z.string().min(PASSWORD_MIN_LENGTH).max(PASSWORD_MAX_LENGTH);
+const email = z.email().max(EMAIL_MAX_LENGTH);
 
 export const userResultSchema = z.object({ user: userSchema });
 
@@ -32,7 +37,7 @@ export const signIn = defineRoute({
   path: "/v1/auth/sign-in",
   summary: "Sign in with email and password. Sets the session cookie.",
   access: access.public,
-  body: z.object({ email, password: z.string().min(1).max(200), totpCode: z.string().regex(/^\d{6}$/).optional() }),
+  body: z.object({ email, password: z.string().min(1).max(PASSWORD_MAX_LENGTH), totpCode: z.string().regex(/^\d{6}$/).optional() }),
   response: userResultSchema,
   errors: ["invalid_credentials"],
 });

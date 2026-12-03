@@ -8,13 +8,14 @@ import type { DbOrTx } from "../db/client.ts";
 import { app, deployment, environment, job, sourceUpload, user } from "../db/schema.ts";
 import { enqueueBuild, BUILD_JOB_TYPE, DEPLOY_JOB_TYPE } from "../build/build.job.ts";
 import { diagnose } from "../deploy/diagnose.ts";
-import { routeHostname } from "../deploy/deploy.job.ts";
+import { routeHostname } from "../proxy/address.ts";
 import { deploymentUrl, urlFor } from "../projects/address.ts";
 import { loadBaseFacts } from "../deploy/facts.ts";
 import type { Registrar } from "../http/handle.ts";
 import { cancelJob } from "../jobs/queue.ts";
 import { appendLog, closeLog } from "../logs/store.ts";
-import { afterCursor, findProjectAndApp, pageOfRows, type AppRow } from "../projects/lookup.ts";
+import { afterCursor, pageOfRows } from "../db/paging.ts";
+import { findProjectAndApp, type AppRow } from "../projects/lookup.ts";
 
 export type DeploymentRow = typeof deployment.$inferSelect;
 
@@ -119,7 +120,7 @@ export default (handle: Registrar) => {
         actorTokenId: principal.kind === "token" ? principal.tokenId : null, createdAt: clock(),
       }).returning();
       await recordAudit(tx, {
-        by: principal, action: routeAuditAction.deploymentsCreate!, target: { type: "deployment", id }, organisationId: theApp.organisationId,
+        by: principal, action: routeAuditAction.deploymentsCreate, target: { type: "deployment", id }, organisationId: theApp.organisationId,
         projectId: proj.id, detail: { app: theApp.slug, project: proj.slug, uploadId: upload.id, environment: kind }, ip: ctx.ip,
       });
       await enqueueBuild(tx, { id, organisationId: theApp.organisationId });
@@ -178,7 +179,7 @@ export default (handle: Registrar) => {
       }).where(and(eq(deployment.id, dep.id), inArray(deployment.status, [...CANCELLABLE]))).returning({ id: deployment.id });
       if (rows.length === 0) return false;
       await recordAudit(tx, {
-        by: principal, action: routeAuditAction.deploymentsCancel!, target: { type: "deployment", id: dep.id }, organisationId: dep.organisationId,
+        by: principal, action: routeAuditAction.deploymentsCancel, target: { type: "deployment", id: dep.id }, organisationId: dep.organisationId,
         projectId: theApp.projectId, detail: { app: theApp.slug, from: dep.status }, ip: ctx.ip,
       });
       return true;

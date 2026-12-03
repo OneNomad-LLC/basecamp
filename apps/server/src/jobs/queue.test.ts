@@ -1,8 +1,9 @@
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { idPrefixes, newId } from "@nomad-deploy/schema/ids";
 import { closeDb, createDb, type Db } from "../db/client.ts";
 import { job } from "../db/schema.ts";
+import type { Logger } from "../logger.ts";
 import { seedOrganisation, withTestDb } from "../../test/db.ts";
 import {
   cancelJob, enqueue, failStaleJobs, registerHandler, resetHandlers, runWorker, type JobHandler,
@@ -37,12 +38,12 @@ async function until(fn: () => boolean | Promise<boolean>, ms = 20_000) {
 
 function startWorker(
   workerId: string,
-  opts: { db?: Db; concurrency?: number; groupLimits?: Record<string, number>; staleAfterMs?: number } = {},
+  opts: { db?: Db; concurrency?: number; groupLimits?: Record<string, number>; staleAfterMs?: number; log?: Logger; housekeeping?: () => Promise<void>; reapIntervalMs?: number } = {},
 ) {
   const ctl = new AbortController();
   const done = runWorker({
     db: opts.db ?? t.db, workerId, pollIntervalMs: 20, concurrency: opts.concurrency ?? 4,
-    groupLimits: opts.groupLimits ?? {}, signal: ctl.signal, staleAfterMs: opts.staleAfterMs,
+    groupLimits: opts.groupLimits ?? {}, signal: ctl.signal, staleAfterMs: opts.staleAfterMs, log: opts.log, housekeeping: opts.housekeeping, reapIntervalMs: opts.reapIntervalMs,
   });
   const stop = async () => { ctl.abort(); await done; };
   stops.push(stop);
@@ -198,5 +199,68 @@ describe("job queue", () => {
     const later = await add("slow");
     await sleep(100);
     expect((await row(later)).status).toBe("queued");
+  });
+
+  // A4: upkeep rides the reap tick, and a failing one is logged, not fatal.
+  it("runs housekeeping on the reap tick, and survives it failing", async () => {
+    let calls = 0;
+    const errors: string[] = [];
+    const log: Logger = { warn: () => undefined, error: (_o, msg) => { errors.push(msg); } };
+    const w = startWorker("upkeep", { reapIntervalMs: 30, log, housekeeping: async () => { calls++; if (calls === 2) throw new Error("upkeep broke"); } });
+    await until(() => calls >= 4);
+    expect(errors).toEqual(["Routine upkeep failed; the next tick tries again."]);
+    await w.stop();
+  });
+
+  // A2: a database error that comes and goes must not take the server down.
+  describe("when the database fails", () => {
+    /** A handle whose next `failures` transactions (the claim) fail the way a lost connection does. */
+    const flaky = (failures: number) => {
+      const state = { left: failures };
+      const db = new Proxy(t.db, {
+        get(target, prop) {
+          if (prop === "transaction" && state.left > 0) return () => { state.left--; return Promise.reject(new Error("Connection terminated unexpectedly")); };
+          const v = (target as unknown as Record<string | symbol, unknown>)[prop];
+          return typeof v === "function" ? v.bind(target) : v;
+        },
+      });
+      return { db, state };
+    };
+    const capture = () => {
+      const lines: Array<{ level: string; obj: Record<string, unknown>; msg: string }> = [];
+      const log: Logger = {
+        warn: (obj, msg) => { lines.push({ level: "warn", obj, msg }); },
+        error: (obj, msg) => { lines.push({ level: "error", obj, msg }); },
+      };
+      return { lines, log };
+    };
+
+    it("logs a failed claim, backs off and carries on instead of rejecting", async () => {
+      const { db, state } = flaky(2);
+      const { lines, log } = capture();
+      let ran = false;
+      registerHandler("after-blip", async () => { ran = true; });
+      const id = await add("after-blip");
+      const w = startWorker("blip", { db: db as Db, log });
+      await until(async () => (await row(id)).status === "succeeded");
+      expect(ran).toBe(true);
+      expect(state.left).toBe(0);
+      const failed = lines.filter((l) => l.level === "error");
+      expect(failed.length).toBeGreaterThanOrEqual(2);
+      expect(failed[0]!.obj).toMatchObject({ reason: "unexpected error" });
+      await w.stop(); // resolves: the worker never rejected
+    });
+
+    it("fails the job whose own query fails, not the worker", async () => {
+      registerHandler("bad-query", async () => { await t.db.execute(sql`select * from no_such_table`); });
+      registerHandler("fine", async () => undefined);
+      const bad = await add("bad-query");
+      const w = startWorker("inflight");
+      await until(async () => (await row(bad)).status === "failed");
+      expect((await row(bad)).lastError).toMatch(/Failed query/);
+      const fine = await add("fine");
+      await until(async () => (await row(fine)).status === "succeeded");
+      await w.stop();
+    });
   });
 });

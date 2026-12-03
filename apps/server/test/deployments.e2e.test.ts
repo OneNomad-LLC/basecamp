@@ -9,7 +9,7 @@ import * as tar from "tar";
 import { deploymentSchema } from "@nomad-deploy/schema/entities/deployment";
 import { fillPath } from "@nomad-deploy/schema/routes/define";
 import { routes } from "@nomad-deploy/schema/routes/registry";
-import { routeHostname } from "../src/deploy/deploy.job.ts";
+import { routeHostname } from "../src/proxy/address.ts";
 import registerBuildJob from "../src/build/build.job.ts";
 import registerDeployJob from "../src/deploy/deploy.job.ts";
 import { docker } from "../src/docker/client.ts";

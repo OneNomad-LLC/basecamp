@@ -177,7 +177,7 @@ export async function createRollbackRow(db: Db, req: RollbackRequest): Promise<{
       createdAt: req.now, startedAt: req.now,
     }).returning();
     await recordAudit(tx, {
-      by: principal, action: routeAuditAction.rollback!, target: { type: "deployment", id: row!.id },
+      by: principal, action: routeAuditAction.rollback, target: { type: "deployment", id: row!.id },
       organisationId: theApp.organisationId, projectId: proj.id, ip: req.ip,
       detail: { fromDeploymentId: current?.id ?? null, toDeploymentId: target.id, ref: target.ref, startedAt: at },
     });

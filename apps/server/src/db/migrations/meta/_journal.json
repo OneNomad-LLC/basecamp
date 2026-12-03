@@ -22,6 +22,13 @@
       "when": 1796292031100,
       "tag": "0002_audit_actor_nullable",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796299783110,
+      "tag": "0003_created_at_milliseconds",
+      "breakpoints": true
     }
   ]
 }

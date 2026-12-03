@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { constants, copyFileSync, linkSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { ApiException, apiError } from "@nomad-deploy/schema/errors";
 
@@ -21,9 +21,18 @@ const keyHint = (path: string) =>
 
 export function loadOrCreateKey(path: string): Buffer {
   mkdirSync(dirname(path), { recursive: true });
+  // Written whole to a file of its own, then linked to its name: a crash cannot leave an empty or short key under the real
+  // name (which the next start would refuse), and linking fails if the file exists, so an existing key is never replaced, even in a race.
+  const aside = `${path}.${randomBytes(4).toString("hex")}.tmp`;
   try {
-    // "wx" fails if the file exists, so an existing key is never overwritten, even in a race.
-    writeFileSync(path, randomBytes(KEY_BYTES), { flag: "wx", mode: 0o600 }); // mode is ignored on Windows
+    writeFileSync(aside, randomBytes(KEY_BYTES), { flag: "wx", mode: 0o600 }); // mode is ignored on Windows
+    try {
+      linkSync(aside, path);
+    } catch (e) {
+      // A file system with no hard links: copy instead (still refuses to replace a file, but a crash could leave it short).
+      if (!["EPERM", "ENOTSUP", "ENOSYS"].includes((e as NodeJS.ErrnoException).code ?? "")) throw e;
+      copyFileSync(aside, path, constants.COPYFILE_EXCL);
+    }
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== "EEXIST") {
       throw fail(
@@ -31,6 +40,8 @@ export function loadOrCreateKey(path: string): Buffer {
         `Check that the server can write to that folder. ${keyHint(path)}`,
       );
     }
+  } finally {
+    rmSync(aside, { force: true });
   }
   let key: Buffer;
   try {
