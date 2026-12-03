@@ -248,6 +248,10 @@ From the build machine over the internet: four workers requesting the sample app
 
 No wrong answers, no 502s, and every answer came from a running version. The resets come in one burst within 25 ms, about 1.5 s after Caddy loads the new config (Caddy's log: "servers shutting down with eternal grace period" at the switch, 23:23:52.7; resets at 23:23:54.21 to .24). They are not from stopping the old version, which happens 30 s later. Per deploy that is 1 to 3 brand-new connections, about 0.1 to 0.2% of this load's requests over the window, in line with the development machine's 0.4%. Kept-alive connections were not measured here. A switch that never reloads the proxy (a stable upstream name moved between containers) would remove it; noted for phase 2.
 
+### The builder's firewall rules after a restart of their unit (2026-12-03)
+
+All six builder rules deleted by hand, then `systemctl restart nomad-builder-firewall` (the unit boot runs: oneshot, `After=docker.service`, enabled for `multi-user.target`): the unit went active and all six came back in the same order (RETURN for the build subnet, DROP 10/8, 172.16/12, 192.168/16, 169.254/16, and the INPUT drop). This is the boot path short of the reboot itself; nothing else on the server was touched.
+
 ### Still to measure on the droplet
 
-Behaviour across `docker restart nomad-caddy` and a full reboot (including the builder's firewall rules coming back); the CLI approval page in a real browser; platform container log sizes after some hours.
+Behaviour across `docker restart nomad-caddy` and a full reboot (the unit restoring the rules is checked above; a real boot is not); the CLI approval page in a real browser; platform container log sizes after some hours.
