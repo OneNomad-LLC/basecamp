@@ -1,0 +1,2841 @@
+# camp command reference
+
+<!-- Generated from the commands by `pnpm --filter @onenomad/cli reference`. Do not edit by hand: a test fails when this file is out of date. -->
+
+Nomad Basecamp: deploy and operate apps from the terminal. Every command accepts --json; commands that change something accept --dry-run.
+
+## Contents
+
+- [Global options and environment](#global-options-and-environment)
+- [Getting started](#getting-started): `camp login`, `camp logout`, `camp whoami`, `camp version`, `camp agent-guide`
+- [Deploying](#deploying): `camp deploy`, `camp deployments`, `camp rollback`, `camp logs`, `camp previews`
+- [Projects and apps](#projects-and-apps): `camp projects`, `camp apps`, `camp env`, `camp domains`, `camp cron`
+- [Data](#data): `camp db`, `camp buckets`, `camp backups`
+- [People and access](#people-and-access): `camp users`, `camp members`, `camp invites`, `camp tokens`, `camp audit`
+- [Integrations](#integrations): `camp github`, `camp mcp`, `camp notify`
+- [Operations](#operations): `camp usage`, `camp server`
+
+## Global options and environment
+
+Options before or after any command:
+
+- `--version`: print the CLI version
+- `--json`: machine output: one JSON document on stdout, nothing else
+- `--dry-run`: for commands that change something: print what would happen and change nothing
+- `--server <url>`: server URL (env CAMP_SERVER)
+- `--token <token>`: access token (env CAMP_TOKEN; prefer the variable)
+- `--project <id-or-slug>`: project to act on (env CAMP_PROJECT)
+- `--no-color`: no colour (also off when NO_COLOR is set or stdout is not a terminal)
+- `--quiet`: hide progress and hints on stderr
+
+````text
+Environment variables:
+  CAMP_SERVER        server URL (overridden by --server)
+  CAMP_TOKEN         access token; what an agent uses (overridden by --token)
+  CAMP_PROJECT       default project id or slug (overridden by --project)
+  CAMP_CONFIG_DIR   where saved logins are kept (default: the per-user config folder)
+  CAMP_DEBUG         set to 1 to print request lines and stack traces to stderr (tokens are redacted)
+  NO_COLOR              set to disable colour
+
+Precedence for server and token: flag, then environment variable, then the saved login.
+Prefer the environment variable to --token: command lines show up in process lists.
+
+Output:
+  --json prints exactly one JSON document on stdout. Commands that stream print one JSON object per line,
+  the last one {"event":"end",...}. Errors in --json mode: {"error":{"code","message","hint","status","detail","requestId"}}.
+  Progress, hints and warnings always go to stderr.
+
+Exit codes:
+  0  success
+  1  unexpected error (including a server that answers in a way this CLI does not understand)
+  2  usage error: unknown command, missing argument or bad flag
+  3  not signed in, or the token or session is not accepted
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+  6  validation: the request is not valid; fix the input and run it again
+  7  the operation failed: a build, deploy or rollback did not succeed. A deploy that failed, was cancelled or was replaced all exit 7; the final event or `failure` tells which
+  8  the server could not be reached
+  9  rate limited: wait, then try again
+  10  timed out: no answer in time, or a deploy that did not finish in time. The outcome is unknown, the work was not cancelled and may still be running: look at the state before repeating it
+  11  conflict: the request clashes with the current state (already live, a newer deployment won, nothing running). Read the state, then decide; repeating it unchanged will not help
+````
+
+## Getting started
+
+### `camp login`
+
+Sign in to a server and save the login on this machine
+
+Usage: `camp login [options] [server-url]`
+
+Arguments:
+
+- `[server-url]`: the server, for example https://deploy.example.com (a bare IP address or localhost means http)
+
+Options:
+
+- `--no-browser`: do not try to open a browser; print the link and code instead
+- `--token-stdin`: read an access token from standard input and sign in with it (recommended for agents and CI)
+
+````text
+Which server: the argument, else --server, else the CAMP_SERVER variable, else the server last signed in to.
+
+Two ways to sign in:
+  Browser (a person is there):
+    camp login https://deploy.example.com
+    Prints a link and a short code, opens the browser when it can (not when --no-browser is given, there is no display,
+    or output is not a terminal), then waits for someone signed in to the server to approve. The link works on any
+    machine. Waits as long as the server allows (10 minutes), then exits 3. Denied exits 4. Ctrl-C exits 130 and saves nothing.
+  Token (an agent, CI, or no browser anywhere): signs in with a token that already exists, with no person involved.
+    camp login https://deploy.example.com --token-stdin < token-file       (recommended: the token never shows in a process list)
+    CAMP_TOKEN=... camp login https://deploy.example.com                     (the environment variable is the next best)
+    camp login https://deploy.example.com --token <token>                  (the token shows in process lists and shell history; avoid)
+    Make a token on the server itself with `camp-admin token create --name <name>`.
+
+--json: success is one JSON document on stdout with the server, the user and the token's scopes (never the token).
+In the browser path, stdout is JSON lines instead, so the link can reach whoever is watching before the wait ends:
+  {"event":"verification","data":{"verificationUrl","userCode","expiresInSeconds","intervalSeconds"}}   first, pass this to a person
+  {"event":"signed_in","data":{"server","user","scopes"}}, then {"event":"end","data":{"reason":"finished","ok":true}}
+On failure the last line is an end event carrying the error. Exit codes: 0 signed in; 2 bad arguments; 3 expired, timed out or token not
+accepted; 4 denied by the person; 8 server not reachable or not this product; 9 rate limited; 130 interrupted.
+````
+
+### `camp logout`
+
+Revoke the saved token on the server, then forget it on this machine. If the server cannot be reached the token is still forgotten, and you are told it was NOT revoked
+
+Usage: `camp logout [options] [server-url]`
+
+Arguments:
+
+- `[server-url]`: the server to sign out of (default: the current one)
+
+### `camp whoami`
+
+Show the server, the user and how this CLI is signed in (never the token)
+
+Usage: `camp whoami [options]`
+
+### `camp version`
+
+Print the CLI version and, if a server is configured, the server's version
+
+Usage: `camp version [options]`
+
+### `camp agent-guide`
+
+Print a short guide written for an AI agent: sign in, the deploy loop, output and exit codes, scopes, and where the full guides are
+
+Usage: `camp agent-guide [options]`
+
+````text
+Examples:
+  camp agent-guide
+  camp agent-guide --json
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+## Deploying
+
+### `camp deploy`
+
+Deploy a folder: pack it, upload it, build it, and print the live URL
+
+Usage: `camp deploy [options] [dir]`
+
+Arguments:
+
+- `[dir]`: the folder to deploy (default: the current folder)
+
+Options:
+
+- `--app <app>`: the app to deploy to, by slug or id (default: the folder's saved link, else the project's only app)
+- `--create`: with --app: create the app if it does not exist (never created otherwise)
+- `--prod`: deploy to production: the default (accepted so the command printed after a failure works as written)
+- `--preview <branch>`: deploy to this branch's preview instead of production: its own address, the preview variables, production untouched (made on the first deploy)
+- `--no-wait`: return as soon as the deployment is created; print its id and how to check on it
+- `--timeout <duration>`: stop waiting for the deployment after this long: 90s, 15m, 2h; the deployment itself carries on (default: `15m`)
+- `--include-secrets`: also upload the files that may hold secrets: .env files, .npmrc with a login, private keys and the like (left out by default; --dry-run lists them)
+- `--verbose`: with --dry-run: list every file that was left out and the rule that left it out
+
+````text
+Examples:
+  camp deploy                        # deploy the current folder (the app is remembered after the first time)
+  camp deploy ./site --app web       # deploy another folder to the app "web"
+  camp deploy --app web --create     # create the app "web" if it is missing, then deploy
+  camp deploy --dry-run              # list what would be sent and what the server would do; send nothing
+  camp deploy --preview feature/x    # deploy the folder to the preview of a branch; prints that preview's URL
+  camp deploy --no-wait --json       # start it and return the deployment id at once
+  # An agent with no person present (token in CAMP_TOKEN, server in CAMP_SERVER):
+  camp deploy ./site --app web --create --json   # exit 0: the last line is {"event":"end","data":{"ok":true}}
+
+WHAT IT DOES
+  Packs the folder into a .tar.gz, uploads it, creates a deployment, follows the build log to the end, and prints the URL.
+  Text mode: the RESULT is the URL, alone on stdout, so `url=$(camp deploy)` works. The build log (one line each, as it arrives), "Deployed <id> ...",
+  progress and hints all go to stderr. A deploy that fails, is cancelled or times out prints no URL: stdout stays empty.
+  (`camp logs` is the other way round: there the log IS the result and is on stdout.)
+  Needs a token with the `deploy` scope (and `logs:read` to follow the build; without it use --no-wait).
+
+WHICH APP
+  1. --app <slug or id>.  2. The link saved in <folder>/.camp/link.json by an earlier deploy.  3. The project's only app.
+  Otherwise exit 2 with the apps listed. The project comes from --project, CAMP_PROJECT, the link, or the only project you can see.
+  An app that does not exist is NEVER created unless you pass --create together with --app <name>; with --create an existing app is just used.
+  The link is written once, after the first deploy: {"version":1,"server","project","projectSlug","app","appSlug"} (ids and the server address, no secrets).
+  It is ignored when it is for another server. Add .camp/ to .gitignore if you do not want it in git.
+
+WHAT IS SENT
+  Every regular file in the folder except: .git, node_modules and .camp at any depth; files that may hold secrets unless --include-secrets (below);
+  this tool's own saved login, never (the config folder wherever it is, and any small .json file shaped like the config file); anything matched by .gitignore or .campignore files in the folder and its
+  sub-folders (git's rules: deeper files override, .campignore overrides .gitignore, `!pattern` re-includes; .git/info/exclude and the
+  global git ignore are not read). Symbolic links, sockets and devices are skipped with a warning (links are never followed out of the folder).
+  Inside a repository, the ignore files of the folders above (up to the repository root) apply too, as in git: deploying ./apps/web honours the root .gitignore.
+  Patterns are case-sensitive on Linux and not on Windows and macOS, as in git. An ignore file that cannot be read (a symbolic link, say) stops the deploy (exit 6).
+  Files sent from Windows have no executable bit (Windows has none): start the app with a command that does not rely on it, for example `sh ./start.sh`.
+  Possible secrets, left out by default because an uploaded secret is a leaked secret (the dry run and the deploy list which ones and why): .env and .env.* (but .env.example, .env.sample,
+  .env.template, .env.dist are sent), .envrc, .pypirc, .netrc, .pgpass, .git-credentials, .dockercfg, .htpasswd, *.key, *.p12, *.pfx, *.jks, *.keystore, *.ppk,
+  id_rsa*, id_dsa*, id_ecdsa*, id_ed25519* (not *.pub), credentials.json, secrets.json/.yml/.yaml, service-account*.json, client_secret*.json, terraform.tfstate,
+  the folders .aws, .ssh, .gnupg, .kube, .docker and .azure, a .npmrc that holds a registry login (one with only settings is sent), and a .pem unless it is a plain certificate.
+  --include-secrets sends all of them: a build that needs a private registry login in .npmrc needs it. Environment variables and secrets management arrive in a later version.
+  Limits the server enforces, checked here first (exit 6): 50,000 files, 256 MB per file, 2 GB unpacked. The upload size limit is a server
+  setting; if it is exceeded the server's own error is shown.
+
+ENVIRONMENTS
+  Production by default (--prod says so). --preview <branch> deploys to that branch's preview: an environment of its own, made on the first deploy,
+  with its own stable address, the preview variables (`env set --preview`) and no effect on production. The last line of stdout is the preview's URL.
+  `camp previews list` shows them and `camp previews rm <branch>` removes one. A preview is deployed again rather than rolled back. There is no --message: the deployment record has no place for one.
+
+WAITING
+  Follows until the deployment is live, failed, cancelled or replaced, for at most --timeout (default 15m: enough for an install and
+  build of most apps, short enough that a stuck CI job ends). A dropped log connection is resumed. Ctrl-C stops watching only: the
+  deployment is NOT cancelled (`camp deployments cancel <id>` does that). After a timeout (exit 10) it is not cancelled either.
+
+WHEN IT FAILS
+  Exit 7. Text: the reason, the last log lines, the next action and which deployment is still serving, on stderr. The old version keeps serving.
+  A cancelled deployment is reported as cancelled (exit 7, not an error to fix). A replaced one is reported as superseded (exit 7).
+
+--json: build lines and results are JSON lines on stdout, one object per line, the last one {"event":"end","data":{"reason","ok"}}:
+  {"event":"created","data":{deployment:{id,status,url},app:{id,slug,createdByThisCommand},project,upload:{id,fileCount,sizeBytes,uncompressedBytes},link:{path,written},next:{state,cancel}}}
+  {"event":"log","data":{timestamp,stream:"stdout|stderr|system",line}}   once per build line
+  then exactly one of:
+  {"event":"deployed","data":{deployment:<the whole deployment>,url}}                  end: finished, ok true, exit 0
+  {"event":"failed","data":{deployment,failure:<the whole failure>,servingDeploymentId}}  end: failed, with `error` whose detail repeats it, exit 7
+  {"event":"cancelled","data":{deployment,failure,servingDeploymentId}}               end: cancelled, exit 7
+  {"event":"superseded","data":{deployment,wasLive,newer}}                          end: failed, exit 7
+  {"event":"timeout","data":{deployment,why:"time|connection",cancelled:false,next}}   end: failed, exit 10
+  {"event":"interrupted",...}  after Ctrl-C, no end line, exit 130
+  --no-wait prints ONE document (the `created` data). --dry-run prints ONE document: {dryRun,summary,wouldDo,warnings,files:{count,totalBytes,list,
+  leftOutCount,leftOut (with --verbose),skipped,ignoreFilesRead,problems},server:{checked,app,plans,note}}; if the server could not be asked,
+  the client-side part is still printed and the exit code is that of the server error.
+
+Exit codes here: 0 live; 2 bad folder, flag or app choice; 4 token lacks a scope; 5 app not found; 6 folder too big for the server or empty;
+  7 failed, cancelled or superseded; 10 stopped waiting (not cancelled); 130 Ctrl-C.
+Environment: CAMP_SERVER, CAMP_TOKEN, CAMP_PROJECT.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+  6  validation: the request is not valid; fix the input and run it again
+  7  the operation failed: a build, deploy or rollback did not succeed. A deploy that failed, was cancelled or was replaced all exit 7; the final event or `failure` tells which
+  10  timed out: no answer in time, or a deploy that did not finish in time. The outcome is unknown, the work was not cancelled and may still be running: look at the state before repeating it
+  11  conflict: the request clashes with the current state (already live, a newer deployment won, nothing running). Read the state, then decide; repeating it unchanged will not help
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+### `camp deployments`
+
+List deployments, show one (with why it failed), build one again, or cancel one that is still running
+
+Usage: `camp deployments [options] [command]`
+
+#### `camp deployments list`
+
+List an app's deployments, newest first: status, age, who made it, ref and the address of the live one
+
+Usage: `camp deployments list [options] [app]`
+
+Arguments:
+
+- `[app]`: app slug or id (or give --app)
+
+Options:
+
+- `--app <app>`: app slug or id
+- `--status <status>`: only deployments in this state: queued, building, starting, checking, live, failed, superseded, cancelled
+- `--limit <n>`: how many to show per page (1 to 100, default 50)
+- `--cursor <cursor>`: continue after the `nextCursor` of an earlier page
+- `--all`: follow the pages to the end and show everything
+
+````text
+Examples:
+  camp deployments list
+  camp deployments list web --status failed
+  camp deployments list --app web --all --json
+
+KIND is "rollback" for a deployment made by `camp rollback` (its build was skipped) and "build" otherwise. The one marked "live (serving)" is what visitors get now.
+--json prints the API's page: { "items": [...], "nextCursor": ... }.
+The project comes from --project, then CAMP_PROJECT; with neither, the only project you can see is used. With no app named, the only app in the project is used.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  5  not found
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp deployments get`
+
+Show one deployment: status, the four steps and how long each took, its address, who made it and, if it failed, why and what to do
+
+Usage: `camp deployments get [options] <id>`
+
+Arguments:
+
+- `<id>`: deployment id (dep_...)
+
+````text
+Examples:
+  camp deployments get dep_...
+  camp deployments get dep_... --json
+
+A failed deployment carries its diagnosis: the failing step, a stable `kind`, the reason, the last lines of output, the next action, one command that fixes it when there is one, and which deployment is still serving. In --json it is the API's `failure` object.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  5  not found
+  6  validation: the request is not valid; fix the input and run it again
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp deployments redeploy`
+
+Build an earlier deployment's source again with the app's current settings, without uploading anything
+
+Usage: `camp deployments redeploy [options] <id>`
+
+Arguments:
+
+- `<id>`: the earlier deployment (dep_...), whose source the server still keeps
+
+Options:
+
+- `--no-wait`: return as soon as the deployment is created; print its id and how to check on it
+- `--timeout <duration>`: stop waiting for the deployment after this long: 90s, 15m, 2h; the deployment itself carries on (default: `15m`)
+
+````text
+Examples:
+  camp deployments redeploy dep_...
+  camp deployments redeploy dep_... --no-wait --json
+  camp deployments redeploy dep_... --dry-run
+
+Needs the `deploy` scope. It builds the source the server kept for that deployment (the live version, the ones that can be rolled back to and recent failures) again, so a changed setting or a fixed environment takes effect without sending the folder. The old image is not reused: for that, `camp rollback`. When the source has been removed the server answers 409 and the command exits 11: deploy the folder again with `camp deploy --prod`. Follows the build as `camp deploy` does and prints the same events with --json.
+The project comes from --project, then CAMP_PROJECT; with neither, the only project you can see is used. With no app named, the only app in the project is used.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+  6  validation: the request is not valid; fix the input and run it again
+  7  the operation failed: a build, deploy or rollback did not succeed. A deploy that failed, was cancelled or was replaced all exit 7; the final event or `failure` tells which
+  10  timed out: no answer in time, or a deploy that did not finish in time. The outcome is unknown, the work was not cancelled and may still be running: look at the state before repeating it
+  11  conflict: the request clashes with the current state (already live, a newer deployment won, nothing running). Read the state, then decide; repeating it unchanged will not help
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp deployments cancel`
+
+Cancel a deployment that is still queued, building or starting. Traffic stays on the current version
+
+Usage: `camp deployments cancel [options] <id>`
+
+Arguments:
+
+- `<id>`: deployment id (dep_...)
+
+````text
+Examples:
+  camp deployments cancel dep_...
+  camp deployments cancel dep_... --dry-run
+
+Needs the `deploy` scope. A deployment that already ended (live, failed, superseded or cancelled) cannot be cancelled: the server answers with its state and the command exits 11.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+  6  validation: the request is not valid; fix the input and run it again
+  11  conflict: the request clashes with the current state (already live, a newer deployment won, nothing running). Read the state, then decide; repeating it unchanged will not help
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+### `camp rollback`
+
+Make the previous version live again, without rebuilding. Traffic switches once the old version passes its health check
+
+Usage: `camp rollback [options] [app]`
+
+Arguments:
+
+- `[app]`: app slug or id
+
+Options:
+
+- `--to <deployment-id>`: roll back to this deployment instead of the one that was live before the current one (see `deployments list`)
+- `--yes`: do not ask first (a terminal asks; with no terminal it never asks)
+
+````text
+Examples:
+  camp rollback
+  camp rollback web --to dep_... --yes
+  camp rollback web --dry-run
+
+Goes back to the deployment that was live before the current one, or to --to <id>. Which app: the one named, else the one linked to this folder by `deploy`; at a terminal, else the project's only app (it says so). With no terminal, or with --json, it never guesses: with no app named and no link it is a usage error (exit 2) that lists the apps. Only a deployment that went live and still has its image can be chosen (the last 10 are kept); `deployments list` shows them.
+Asking: at a terminal it shows the target's id, ref and age and asks you to type yes; --yes skips that. With no terminal, or with --json, it never asks and does not need --yes: an agent with the default `rollback` scope can do it on its own. --dry-run prints the plan and changes nothing.
+On success it prints the deployment now live, its ref and its address. Nothing is rebuilt; it normally takes about a second, and the command waits up to 120 seconds (the server's own limit is 90).
+Outcomes and exit codes:
+  11  conflict, the server's message and hint are shown as they come: the target is already live or runs the image that is, a newer deployment went live first, or the rollback was cancelled. "Still running" (the answer carries the deployment and its status) means do not retry: it carries on by itself, check it with `deployments get <id>`.
+  7  rollback_target_unusable, with `detail.reason`: not_in_this_app (the id is not this app's), never_live (it never served traffic), image_removed (retention deleted its image), image_missing (the image is gone from the server), no_previous (nothing earlier to go back to), no_environment (the app was never deployed), did_not_start (the old version failed its health check: traffic did not move, and the reason, last lines, next action and the deployment still serving are shown).   10  the server does not answer in 120 seconds: the outcome is unknown, so run `deployments list` before trying again.
+  4  the token lacks the `rollback` scope; 5  app or deployment not found.
+Press Ctrl-C to stop waiting (exit 130); a rollback that has started still finishes on the server.
+The project comes from --project, then CAMP_PROJECT; with neither, the only project you can see is used.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+  6  validation: the request is not valid; fix the input and run it again
+  7  the operation failed: a build, deploy or rollback did not succeed. A deploy that failed, was cancelled or was replaced all exit 7; the final event or `failure` tells which
+  11  conflict: the request clashes with the current state (already live, a newer deployment won, nothing running). Read the state, then decide; repeating it unchanged will not help
+  10  timed out: no answer in time, or a deploy that did not finish in time. The outcome is unknown, the work was not cancelled and may still be running: look at the state before repeating it
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+### `camp logs`
+
+Read an app's logs. With --deployment: the build and deploy log of that deployment. Without: the running app's output
+
+Usage: `camp logs [options] [app]`
+
+Arguments:
+
+- `[app]`: app slug or id; not needed with --deployment
+
+Options:
+
+- `--deployment <id>`: read the build and deploy log of this deployment (dep_...), for example the one that failed
+- `--follow`: keep reading as lines arrive: a deployment until it ends, the running app until you press Ctrl-C
+- `--since <time>`: only lines from then on: a duration back from now (90s, 10m, 2h, 1d) or a timestamp (2026-01-01T12:00:00Z; with no zone it is UTC)
+- `--tail <n>`: how many of the most recent lines to start with (1 to 1000; 200 when not following)
+- `--raw`: print the lines only, with no time and source in front (text mode)
+
+````text
+Examples:
+  camp logs web --deployment dep_...
+  camp logs --deployment dep_... --follow
+  camp logs web --follow --since 10m
+  camp logs web --tail 50 --json
+
+The log IS the result here, so the lines are on stdout (pipe them into `grep` or a file); progress and hints are on stderr. `deploy` is the other way round: its result is the URL on stdout and its build log goes to stderr.
+Each line shows its time and source: build (a deployment's log), runtime (the running app), or system (the platform's own, such as why a deployment failed). --raw prints the lines alone.
+--deployment reads that deployment's log whether or not the app is running, so it works on a deployment that failed. Without it you get the app's live version; with nothing running the server answers 409 (exit 11) and says what to do.
+--follow on a deployment ends by itself with the deployment: exit 0 if it did not fail, exit 7 if it failed or was cancelled. Following the running app ends on Ctrl-C (exit 130) or when the app is replaced or stops (exit 0). A stream that drops is reopened from the last line seen, up to 5 times in a row.
+--json prints one JSON object per line: {"event":"log","data":{"timestamp","stream","line"}} for each line, then a last {"event":"end","data":{"reason","ok"}}.
+Needs the `logs:read` scope. The project comes from --project, then CAMP_PROJECT; with neither, the only project you can see is used. With no app named, the only app in the project is used.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+  6  validation: the request is not valid; fix the input and run it again
+  7  the operation failed: a build, deploy or rollback did not succeed. A deploy that failed, was cancelled or was replaced all exit 7; the final event or `failure` tells which
+  11  conflict: the request clashes with the current state (already live, a newer deployment won, nothing running). Read the state, then decide; repeating it unchanged will not help
+  10  timed out: no answer in time, or a deploy that did not finish in time. The outcome is unknown, the work was not cancelled and may still be running: look at the state before repeating it
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+### `camp previews`
+
+Previews of an app: one environment per branch, each with its own address
+
+Usage: `camp previews [options] [command]`
+
+#### `camp previews list`
+
+List the app's previews with their address and live deployment
+
+Usage: `camp previews list [options]`
+
+Options:
+
+- `--app <app>`: app slug or id (default: the app linked to this folder)
+
+````text
+Examples:
+  camp previews list
+  camp previews list --app web --json
+
+One row per branch that was deployed: its address while a deployment is live, that deployment, and when the environment last changed. Production is not listed (see `apps get`). --json: {items:[{id,kind,branch,url,liveDeploymentId,updatedAt,createdAt,...}]}.
+Which app: --app <slug>, else the one linked to this folder by `deploy`; at a terminal, else the project's only app (it says so). With no terminal it never guesses for a change. The project comes from --project, then CAMP_PROJECT.
+A developer may list and remove previews; a token needs the `deploy` scope to remove one.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp previews rm`
+
+Remove a preview: it stops answering at once
+
+Usage: `camp previews rm [options] <branch>`
+
+Arguments:
+
+- `<branch>`: the branch, as it was given to `deploy --preview`
+
+Options:
+
+- `--app <app>`: app slug or id (default: the app linked to this folder)
+- `--yes`: do not ask first (a terminal asks you to type the branch; with no terminal it never asks)
+
+````text
+Examples:
+  camp previews rm feature/login
+  camp previews rm feature/login --yes
+  camp previews rm feature/login --dry-run
+
+Stops the preview's containers and removes its route, images, logs, sources and deployments. Its variables are shared by every preview and stay. A terminal asks you to type the branch; with no terminal, or with --json, it never asks and needs --yes (without it: usage error, exit 2). Removing is the same as never having deployed that branch: deploy it again and it comes back at the same address.
+Which app: --app <slug>, else the one linked to this folder by `deploy`; at a terminal, else the project's only app (it says so). With no terminal it never guesses for a change. The project comes from --project, then CAMP_PROJECT.
+A developer may list and remove previews; a token needs the `deploy` scope to remove one.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+## Projects and apps
+
+### `camp projects`
+
+Create, list, rename and delete projects (a project holds apps)
+
+Usage: `camp projects [options] [command]`
+
+#### `camp projects list`
+
+List the projects you can reach
+
+Usage: `camp projects list [options]`
+
+Options:
+
+- `--limit <n>`: how many to show per page (1 to 100, default 50)
+- `--cursor <cursor>`: continue after the `nextCursor` of an earlier page
+- `--all`: follow the pages to the end and show everything
+
+````text
+Examples:
+  camp projects list
+  camp projects list --all --json
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp projects create`
+
+Create a project; its slug comes from the name unless you give one
+
+Usage: `camp projects create [options] <name>`
+
+Arguments:
+
+- `<name>`: the project's name
+
+Options:
+
+- `--slug <slug>`: the short name used in addresses and commands (lowercase letters, digits, dashes)
+
+````text
+Examples:
+  camp projects create "My site" --slug my-site
+
+A slug that is taken is a conflict (exit 11): pick another with --slug.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  4  refused: the token lacks a scope or your role does not allow it
+  6  validation: the request is not valid; fix the input and run it again
+  11  conflict: the request clashes with the current state (already live, a newer deployment won, nothing running). Read the state, then decide; repeating it unchanged will not help
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp projects get`
+
+Show one project (default: the project --project, CAMP_PROJECT or the only one chooses)
+
+Usage: `camp projects get [options] [project]`
+
+Arguments:
+
+- `[project]`: project slug or id
+
+````text
+Examples:
+  camp projects get my-site --json
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  5  not found
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp projects update`
+
+Rename a project (its slug does not change)
+
+Usage: `camp projects update [options] <project>`
+
+Arguments:
+
+- `<project>`: project slug or id
+
+Options:
+
+- `--name <name>`: the new name (required)
+
+````text
+Examples:
+  camp projects update my-site --name "My new site" --dry-run
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+  6  validation: the request is not valid; fix the input and run it again
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp projects delete`
+
+Delete a project and everything in it: its apps, deployments and logs. Cannot be undone
+
+Usage: `camp projects delete [options] <project>`
+
+Arguments:
+
+- `<project>`: project slug or id
+
+Options:
+
+- `--yes`: do not ask; required when there is no terminal (an agent, CI)
+
+````text
+Examples:
+  camp projects delete my-site --dry-run
+  camp projects delete my-site --yes
+
+Needs the `delete` scope. Without a terminal it refuses unless --yes is given (exit 2); --dry-run lists what would be removed and never asks.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+### `camp apps`
+
+Create, list, configure and delete the apps in a project
+
+Usage: `camp apps [options] [command]`
+
+#### `camp apps list`
+
+List the apps in a project
+
+Usage: `camp apps list [options]`
+
+Options:
+
+- `--limit <n>`: how many to show per page (1 to 100, default 50)
+- `--cursor <cursor>`: continue after the `nextCursor` of an earlier page
+- `--all`: follow the pages to the end and show everything
+
+````text
+Examples:
+  camp apps list
+  camp apps list --project my-site --all --json
+
+The project comes from --project, then CAMP_PROJECT; with neither, the only project you can see is used.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  5  not found
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp apps create`
+
+Create an app in a project; its slug comes from the name and never changes
+
+Usage: `camp apps create [options] <name>`
+
+Arguments:
+
+- `<name>`: the app's name
+
+Options:
+
+- `--port <n>`: the port the app listens on (1 to 65535, default 3000). The app is given it as PORT
+- `--health-path <path>`: the path the health check requests; it must answer 200 (starts with /, at most 2048 characters, default /)
+- `--cpu <cores>`: CPU limit in cores, for example 0.5 or 2 (0.01 to 256, default 1)
+- `--memory <mb>`: memory limit in MB (64 to 1048576, default 512)
+- `--builder <auto|dockerfile>`: how to build: detect the project, or use its Dockerfile
+- `--root-dir <path>`: the folder, inside what you deploy, that holds the app: relative, with / between folders, no .. (default .)
+- `--install-command <cmd>`: install command, at most 4096 characters; an empty string goes back to the detected one
+- `--build-command <cmd>`: build command, at most 4096 characters; an empty string goes back to the detected one
+- `--start-command <cmd>`: start command, at most 4096 characters; an empty string goes back to the detected one
+- `--build-memory <mb>`: memory limit for building, in MB (256 to 65536, default 1024); separate from --memory. An empty string goes back to the default
+- `--build-timeout <minutes>`: a build still running after this many minutes is stopped (1 to 360, default 30). An empty string goes back to the default
+
+````text
+Examples:
+  camp apps create web --port 8080
+  camp apps create api --project my-site --memory 1024 --dry-run
+
+The project comes from --project, then CAMP_PROJECT; with neither, the only project you can see is used.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+  6  validation: the request is not valid; fix the input and run it again
+  11  conflict: the request clashes with the current state (already live, a newer deployment won, nothing running). Read the state, then decide; repeating it unchanged will not help
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp apps get`
+
+Show one app and its settings
+
+Usage: `camp apps get [options] <app>`
+
+Arguments:
+
+- `<app>`: app slug or id
+
+````text
+Examples:
+  camp apps get web --json
+
+The project comes from --project, then CAMP_PROJECT; with neither, the only project you can see is used.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  5  not found
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp apps set`
+
+Change an app's settings: port, health check path, CPU, memory and build settings. Takes effect on the next deploy
+
+Usage: `camp apps set [options] <app>`
+
+Arguments:
+
+- `<app>`: app slug or id
+
+Options:
+
+- `--name <name>`: rename the app (its slug does not change)
+- `--skew-window <minutes>`: Next.js apps: keep the previous version running this long after a deploy so open browser tabs keep working (0 to 1440, default 60; 0 turns it off)
+- `--fork-previews <on|off>`: whether a pull request from a fork gets a preview (default off: a fork's code is built with the preview variables, so only a project admin can turn it on). Applies at once
+- `--port <n>`: the port the app listens on (1 to 65535, default 3000). The app is given it as PORT
+- `--health-path <path>`: the path the health check requests; it must answer 200 (starts with /, at most 2048 characters, default /)
+- `--cpu <cores>`: CPU limit in cores, for example 0.5 or 2 (0.01 to 256, default 1)
+- `--memory <mb>`: memory limit in MB (64 to 1048576, default 512)
+- `--builder <auto|dockerfile>`: how to build: detect the project, or use its Dockerfile
+- `--root-dir <path>`: the folder, inside what you deploy, that holds the app: relative, with / between folders, no .. (default .)
+- `--install-command <cmd>`: install command, at most 4096 characters; an empty string goes back to the detected one
+- `--build-command <cmd>`: build command, at most 4096 characters; an empty string goes back to the detected one
+- `--start-command <cmd>`: start command, at most 4096 characters; an empty string goes back to the detected one
+- `--build-memory <mb>`: memory limit for building, in MB (256 to 65536, default 1024); separate from --memory. An empty string goes back to the default
+- `--build-timeout <minutes>`: a build still running after this many minutes is stopped (1 to 360, default 30). An empty string goes back to the default
+
+````text
+Examples:
+  camp apps set web --port 8080
+  camp apps set web --memory 1024
+  camp apps set web --build-memory 2048 --build-timeout 45
+  camp apps set web --health-path /health --dry-run
+
+Only the settings you give are sent; the rest are kept. A change does not touch the running app: it applies on the next deploy.
+The project comes from --project, then CAMP_PROJECT; with neither, the only project you can see is used.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+  6  validation: the request is not valid; fix the input and run it again
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp apps import`
+
+Create an app from a GitHub repository the server's GitHub app can see, and deploy its production branch
+
+Usage: `camp apps import [options] <repository>`
+
+Arguments:
+
+- `<repository>`: owner/name, or GitHub's numeric repository id
+
+Options:
+
+- `--app <name>`: the app's name (default: the repository's name); its slug comes from it
+- `--branch <branch>`: the production branch (default: the repository's default branch)
+- `--root <dir>`: the folder of the repository to build: relative, with / between folders, no .. (default .)
+- `--port <n>`: the port the app listens on (1 to 65535, default 3000)
+- `--install-command <cmd>`: install command (default: what the automatic build detects)
+- `--build-command <cmd>`: build command (default: what the automatic build detects)
+- `--start-command <cmd>`: start command (default: what the automatic build detects)
+- `--env-file <file>`: a .env file: its variables are set for production and preview before the first build, so the build uses them
+- `--secret`: with --env-file: mark every variable secret
+- `--no-wait`: return as soon as the deployment is created; print its id and how to check on it
+- `--timeout <duration>`: stop waiting for the deployment after this long: 90s, 15m, 2h; the deployment itself carries on (default: `15m`)
+
+````text
+Examples:
+  camp apps import acme/web
+  camp apps import acme/monorepo --app admin --root apps/admin --branch release --no-wait --json
+  camp apps import acme/web --env-file .env.production --secret --dry-run
+  camp apps import acme/web --build-command "npm run build:prod"
+
+Needs a project admin (or the owner) and the `deploy` scope. The repository must be one the server's GitHub app can see (`camp github repos` lists them); one it cannot see is exit 5 (not found), with the reason in --json. `camp github status` says whether GitHub is connected.
+It creates the app and deploys the latest commit of the production branch to production, then follows the build as `deploy` does. The deployment records the commit (see `deployments get`). Later, `apps sync` deploys the branch's newest commit.
+--env-file sets the file's variables (production and preview) in the same step, before the first build is queued, so the first build uses them; values are read from the file and never printed. Without --secret they are plain.
+The project comes from --project, then CAMP_PROJECT; with neither, the only project you can see is used.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+  6  validation: the request is not valid; fix the input and run it again
+  7  the operation failed: a build, deploy or rollback did not succeed. A deploy that failed, was cancelled or was replaced all exit 7; the final event or `failure` tells which
+  10  timed out: no answer in time, or a deploy that did not finish in time. The outcome is unknown, the work was not cancelled and may still be running: look at the state before repeating it
+  11  conflict: the request clashes with the current state (already live, a newer deployment won, nothing running). Read the state, then decide; repeating it unchanged will not help
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp apps sync`
+
+Deploy the latest commit of an app's production branch from GitHub
+
+Usage: `camp apps sync [options]`
+
+Options:
+
+- `--app <app>`: app slug or id (default: the app linked to this folder)
+- `--force`: deploy even when that commit is already live
+- `--no-wait`: return as soon as the deployment is created; print its id and how to check on it
+- `--timeout <duration>`: stop waiting for the deployment after this long: 90s, 15m, 2h; the deployment itself carries on (default: `15m`)
+
+````text
+Examples:
+  camp apps sync
+  camp apps sync --app web --force
+  camp apps sync --app web --dry-run --json
+
+For an app made with `apps import`. Needs the `deploy` scope. Asks GitHub for the newest commit of the production branch and deploys it. When that commit is already live it exits 11 (conflict, reason already_live) and changes nothing; --force deploys it again.
+An app of uploaded folders is exit 11 too (reason not_github_source): use `deploy`. Which app: --app, else the one linked to this folder; at a terminal, else the project's only app.
+The project comes from --project, then CAMP_PROJECT; with neither, the only project you can see is used.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+  6  validation: the request is not valid; fix the input and run it again
+  7  the operation failed: a build, deploy or rollback did not succeed. A deploy that failed, was cancelled or was replaced all exit 7; the final event or `failure` tells which
+  10  timed out: no answer in time, or a deploy that did not finish in time. The outcome is unknown, the work was not cancelled and may still be running: look at the state before repeating it
+  11  conflict: the request clashes with the current state (already live, a newer deployment won, nothing running). Read the state, then decide; repeating it unchanged will not help
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp apps delete`
+
+Delete an app: stop it and remove its deployments and logs. Cannot be undone
+
+Usage: `camp apps delete [options] <app>`
+
+Arguments:
+
+- `<app>`: app slug or id
+
+Options:
+
+- `--yes`: do not ask; required when there is no terminal (an agent, CI)
+
+````text
+Examples:
+  camp apps delete web --dry-run
+  camp apps delete web --yes
+
+Needs the `delete` scope. Without a terminal it refuses unless --yes is given (exit 2); --dry-run lists what would be removed and never asks.
+The project comes from --project, then CAMP_PROJECT; with neither, the only project you can see is used.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+### `camp env`
+
+Environment variables of an app: list, set, import from a .env file, remove
+
+Usage: `camp env [options] [command]`
+
+#### `camp env list`
+
+List the app's variables, by name
+
+Usage: `camp env list [options]`
+
+Options:
+
+- `--app <app>`: app slug or id (default: the app linked to this folder)
+- `--preview`: the preview environment (shared by all previews) instead of production
+
+````text
+Examples:
+  camp env list
+  camp env list --preview --json
+
+Which app: --app <slug>, else the one linked to this folder by `deploy`; at a terminal, else the project's only app (it says so). With no terminal it never guesses for a change. The project comes from --project, then CAMP_PROJECT.
+Which environment: production, or --preview (every preview of the app shares one set).
+A change takes effect on the next deploy; the running version is not touched.
+Needs at least the developer role. A plain value is shown. A secret shows `(secret, hidden)` unless the caller is an owner, a project admin, or holds the `secrets:read` scope, in which case its value is shown (and is in --json as `value`; hidden is `null`). Treat that output as secret.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp env set`
+
+Set one variable: create it, or replace the one with that name. The value comes from standard input or --from-file
+
+Usage: `camp env set [options] <key> [extra...]`
+
+Arguments:
+
+- `<key>`: the variable's name, for example DATABASE_URL
+- `[extra...]`: not accepted: a value is never given on the command line
+
+Options:
+
+- `--app <app>`: app slug or id (default: the app linked to this folder)
+- `--preview`: the preview environment (shared by all previews) instead of production
+- `--secret`: mark it secret: encrypted at rest, and its value shown only to those who may read secrets
+- `--from-file <path>`: read the value from this file instead of standard input
+
+````text
+Examples:
+  printf %s "$VALUE" | camp env set KEY --secret
+  printf %s "$VALUE" | camp env set LOG_LEVEL --preview
+  camp env set TLS_KEY --secret --from-file ./key.pem --dry-run
+
+Values come in one way for every variable, secret or not: from standard input or from --from-file, never from the command line (a value on the command line lands in shell history and in the logs of anything that copies the command). Example: `printf %s "$VALUE" | camp env set KEY --secret`. Values are never printed back, and are hidden from errors and --debug output.
+One line break at the end of the input is dropped (so `echo` works); use `printf %s` to be exact. `KEY=value` or a second argument is refused with a usage error (exit 2).
+Leave --secret out to keep what the variable is now (a new one is plain). Changing an existing secret needs a project admin, the owner, or a token with `secrets:read`. Needs the `deploy` scope.
+Which app: --app <slug>, else the one linked to this folder by `deploy`; at a terminal, else the project's only app (it says so). With no terminal it never guesses for a change. The project comes from --project, then CAMP_PROJECT.
+Which environment: production, or --preview (every preview of the app shares one set).
+A change takes effect on the next deploy; the running version is not touched.
+--dry-run checks the value and shows what would change; nothing is saved.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+  6  validation: the request is not valid; fix the input and run it again
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp env import`
+
+Set every variable in a .env file in one call: all are set, or none
+
+Usage: `camp env import [options] <file>`
+
+Arguments:
+
+- `<file>`: a .env file: KEY=value lines, # comments, an `export ` prefix, quoted values
+
+Options:
+
+- `--app <app>`: app slug or id (default: the app linked to this folder)
+- `--preview`: the preview environment (shared by all previews) instead of production
+- `--secret`: mark every variable in the file secret
+
+````text
+Examples:
+  camp env import .env.production
+  camp env import .env --secret --preview --dry-run
+
+Reads KEY=value lines, blank lines, # comments, an `export ` prefix, "double quoted" values (with \n \" \\ escapes, possibly over several lines), 'single quoted' values (literal), and a trailing ` # comment` on an unquoted value. A name that appears twice keeps its last value. Sent as one call: if any variable is refused, none is set. Variables not in the file are kept. At most 500.
+Without --secret the variables are plain, or keep what they are now if they exist. With --secret every one is a secret. Changing an existing secret needs a project admin, the owner, or a token with `secrets:read`. Needs the `deploy` scope.
+The file's values are never printed, and a bad line is reported by its number only.
+Which app: --app <slug>, else the one linked to this folder by `deploy`; at a terminal, else the project's only app (it says so). With no terminal it never guesses for a change. The project comes from --project, then CAMP_PROJECT.
+Which environment: production, or --preview (every preview of the app shares one set).
+A change takes effect on the next deploy; the running version is not touched.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+  6  validation: the request is not valid; fix the input and run it again
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp env rm`
+
+Remove a variable (one that does not exist is not found, exit 5)
+
+Usage: `camp env rm [options] <key>`
+
+Arguments:
+
+- `<key>`: the variable's name
+
+Options:
+
+- `--app <app>`: app slug or id (default: the app linked to this folder)
+- `--preview`: the preview environment (shared by all previews) instead of production
+- `--yes`: do not ask first (a terminal asks you to type the name; with no terminal it never asks)
+
+````text
+Examples:
+  camp env rm OLD_KEY
+  camp env rm OLD_KEY --preview --yes
+  camp env rm OLD_KEY --dry-run
+
+Removing a variable cannot be undone (its value is gone). A terminal asks you to type the name; with no terminal, or with --json, it never asks and needs --yes (without it: usage error, exit 2). Removing a secret needs a project admin, the owner, or a token with `secrets:read`. Needs the `deploy` scope.
+Which app: --app <slug>, else the one linked to this folder by `deploy`; at a terminal, else the project's only app (it says so). With no terminal it never guesses for a change. The project comes from --project, then CAMP_PROJECT.
+Which environment: production, or --preview (every preview of the app shares one set).
+A change takes effect on the next deploy; the running version is not touched.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+### `camp domains`
+
+Custom domains of an app: add one and see the DNS record to create, verify it, list, remove
+
+Usage: `camp domains [options] [command]`
+
+#### `camp domains add`
+
+Add a custom domain to the app: shows the DNS record to create
+
+Usage: `camp domains add [options] <name>`
+
+Arguments:
+
+- `<name>`: the domain, for example shop.example.com
+
+Options:
+
+- `--app <app>`: app slug or id (default: the app linked to this folder)
+
+````text
+Examples:
+  camp domains add shop.example.com
+  camp domains add shop.example.com --app web --dry-run
+
+Adds the name to the app's production environment, as `pending`, and prints the DNS record to create at your DNS provider (an A record to the server's IPv4 address; for a subdomain on a server with a domain, a CNAME to the app's automatic address also works). Nothing is routed until `domains verify` finds the record.
+A name serves one app on this server: adding one that another app has is refused (exit 11). A wildcard, an IP address and the server's own names are refused (exit 6).
+Which app: --app <slug>, else the one linked to this folder by `deploy`; at a terminal, else the project's only app (it says so). With no terminal it never guesses for a change. The project comes from --project, then CAMP_PROJECT.
+Needs a project admin (or the owner) and, for a token, the `domains` scope.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+  6  validation: the request is not valid; fix the input and run it again
+  11  conflict: the request clashes with the current state (already live, a newer deployment won, nothing running). Read the state, then decide; repeating it unchanged will not help
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp domains verify`
+
+Check from the server that the name points at it, and start serving it
+
+Usage: `camp domains verify [options] <name>`
+
+Arguments:
+
+- `<name>`: the domain
+
+Options:
+
+- `--app <app>`: app slug or id (default: the app linked to this folder)
+
+````text
+Examples:
+  camp domains verify shop.example.com
+  camp domains verify shop.example.com --json
+
+Looks the name up from the server. If it points at the server, the domain becomes `verified`, serves the app's live version (and follows each deploy and rollback), and, on a server with a domain, gets its own certificate. If not, it stays pending and the answer says what DNS returned and what was expected: exit 0 either way, so look at `check.passed` in --json. Safe to repeat.
+Which app: --app <slug>, else the one linked to this folder by `deploy`; at a terminal, else the project's only app (it says so). With no terminal it never guesses for a change. The project comes from --project, then CAMP_PROJECT.
+Needs a project admin (or the owner) and, for a token, the `domains` scope.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp domains list`
+
+List the app's custom domains with their status
+
+Usage: `camp domains list [options]`
+
+Options:
+
+- `--app <app>`: app slug or id (default: the app linked to this folder)
+
+````text
+Examples:
+  camp domains list
+  camp domains list --app web --json
+
+Which app: --app <slug>, else the one linked to this folder by `deploy`; at a terminal, else the project's only app (it says so). With no terminal it never guesses for a change. The project comes from --project, then CAMP_PROJECT.
+Needs a project admin (or the owner) and, for a token, the `domains` scope.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp domains rm`
+
+Remove a custom domain: it stops answering at once
+
+Usage: `camp domains rm [options] <name>`
+
+Arguments:
+
+- `<name>`: the domain
+
+Options:
+
+- `--app <app>`: app slug or id (default: the app linked to this folder)
+- `--yes`: do not ask first (a terminal asks you to type the name; with no terminal it never asks)
+
+````text
+Examples:
+  camp domains rm shop.example.com
+  camp domains rm shop.example.com --yes
+  camp domains rm shop.example.com --dry-run
+
+Drops the route and the record of the domain. A terminal asks you to type the name; with no terminal, or with --json, it never asks and needs --yes (without it: usage error, exit 2). The certificate stays in the proxy's storage; that is harmless.
+Which app: --app <slug>, else the one linked to this folder by `deploy`; at a terminal, else the project's only app (it says so). With no terminal it never guesses for a change. The project comes from --project, then CAMP_PROJECT.
+Needs a project admin (or the owner) and, for a token, the `domains` scope.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+### `camp cron`
+
+Cron jobs of an app: the server calls a path of the live app on a schedule
+
+Usage: `camp cron [options] [command]`
+
+#### `camp cron list`
+
+List the app's cron jobs with the next run and the latest outcome
+
+Usage: `camp cron list [options]`
+
+Options:
+
+- `--app <app>`: app slug or id (default: the app linked to this folder)
+
+````text
+Examples:
+  camp cron list
+  camp cron list --app web --json
+
+Which app: --app <slug>, else the one linked to this folder by `deploy`; at a terminal, else the project's only app (it says so). With no terminal it never guesses for a change. The project comes from --project, then CAMP_PROJECT.
+Changing jobs needs the developer role and, for a token, the `deploy` scope.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp cron add`
+
+Add a cron job: the schedule, then the path to call
+
+Usage: `camp cron add [options] <schedule> <path>`
+
+Arguments:
+
+- `<schedule>`: five fields: minute hour day-of-month month day-of-week, for example "*/15 * * * *"
+- `<path>`: the path to call with GET, for example /api/cron/cleanup
+
+Options:
+
+- `--app <app>`: app slug or id (default: the app linked to this folder)
+- `--tz <zone>`: IANA time zone the schedule is read in (default UTC)
+- `--timeout <seconds>`: how long a call may take, 1 to 300 (default 60)
+- `--disabled`: create it turned off
+
+````text
+Examples:
+  camp cron add "*/15 * * * *" /api/cron/cleanup
+  camp cron add "0 9 * * 1-5" /api/report --tz Europe/London --timeout 120
+  camp cron add "@daily" /api/daily --dry-run
+
+On the schedule the server calls the path with GET on the app's live production version, with `Authorization: Bearer <CRON_SECRET>`. The app's first job makes its secret; it reaches the app with the next deploy. At most 20 jobs per app (exit 11 past that); a schedule or zone that cannot work is exit 6.
+Which app: --app <slug>, else the one linked to this folder by `deploy`; at a terminal, else the project's only app (it says so). With no terminal it never guesses for a change. The project comes from --project, then CAMP_PROJECT.
+Changing jobs needs the developer role and, for a token, the `deploy` scope.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+  6  validation: the request is not valid; fix the input and run it again
+  11  conflict: the request clashes with the current state (already live, a newer deployment won, nothing running). Read the state, then decide; repeating it unchanged will not help
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp cron update`
+
+Change a cron job's schedule, time zone, path or timeout, or turn it on or off
+
+Usage: `camp cron update [options] <id>`
+
+Arguments:
+
+- `<id>`: the job id, crn_...
+
+Options:
+
+- `--app <app>`: app slug or id (default: the app linked to this folder)
+- `--schedule <schedule>`: new schedule
+- `--path <path>`: new path
+- `--tz <zone>`: new time zone
+- `--timeout <seconds>`: new timeout, 1 to 300
+- `--enable`: turn it on
+- `--disable`: turn it off
+
+````text
+Examples:
+  camp cron update crn_... --schedule "0 * * * *"
+  camp cron update crn_... --disable
+
+Fields not given are kept. Changing the timing works out the next run from now. A job that comes from `vercel.json` is put back in step with the file by the next production deploy.
+Which app: --app <slug>, else the one linked to this folder by `deploy`; at a terminal, else the project's only app (it says so). With no terminal it never guesses for a change. The project comes from --project, then CAMP_PROJECT.
+Changing jobs needs the developer role and, for a token, the `deploy` scope.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+  6  validation: the request is not valid; fix the input and run it again
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp cron rm`
+
+Delete a cron job and its run history
+
+Usage: `camp cron rm [options] <id>`
+
+Arguments:
+
+- `<id>`: the job id, crn_...
+
+Options:
+
+- `--app <app>`: app slug or id (default: the app linked to this folder)
+- `--yes`: do not ask first (a terminal asks you to type the id; with no terminal it never asks)
+
+````text
+Examples:
+  camp cron rm crn_...
+  camp cron rm crn_... --yes
+  camp cron rm crn_... --dry-run
+
+A terminal asks you to type the id; with no terminal, or with --json, it never asks and needs --yes (without it: usage error, exit 2).
+Which app: --app <slug>, else the one linked to this folder by `deploy`; at a terminal, else the project's only app (it says so). With no terminal it never guesses for a change. The project comes from --project, then CAMP_PROJECT.
+Changing jobs needs the developer role and, for a token, the `deploy` scope.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp cron run`
+
+Call the job's path now, once, whether or not it is on
+
+Usage: `camp cron run [options] <id>`
+
+Arguments:
+
+- `<id>`: the job id, crn_...
+
+Options:
+
+- `--app <app>`: app slug or id (default: the app linked to this folder)
+
+````text
+Examples:
+  camp cron run crn_...
+  camp cron run crn_... --dry-run
+
+Answers at once with the run, `running` until the app answers. If the previous run is still going or the app has no live version, the run is recorded as `skipped` and says why.
+Which app: --app <slug>, else the one linked to this folder by `deploy`; at a terminal, else the project's only app (it says so). With no terminal it never guesses for a change. The project comes from --project, then CAMP_PROJECT.
+Changing jobs needs the developer role and, for a token, the `deploy` scope.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp cron runs`
+
+A job's runs, newest first: time, outcome, status, duration
+
+Usage: `camp cron runs [options] <id>`
+
+Arguments:
+
+- `<id>`: the job id, crn_...
+
+Options:
+
+- `--app <app>`: app slug or id (default: the app linked to this folder)
+- `--limit <n>`: how many to show per page (1 to 100, default 50)
+- `--cursor <cursor>`: continue after the `nextCursor` of an earlier page
+- `--all`: follow the pages to the end and show everything
+
+````text
+Examples:
+  camp cron runs crn_...
+  camp cron runs crn_... --all --json
+
+Runs are kept 30 days. `missed` means the server was not running when it was due; nothing is made up afterwards.
+Which app: --app <slug>, else the one linked to this folder by `deploy`; at a terminal, else the project's only app (it says so). With no terminal it never guesses for a change. The project comes from --project, then CAMP_PROJECT.
+Changing jobs needs the developer role and, for a token, the `deploy` scope.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp cron secret`
+
+The app's CRON_SECRET: how it is used, and its value with --reveal
+
+Usage: `camp cron secret [options]`
+
+Options:
+
+- `--app <app>`: app slug or id (default: the app linked to this folder)
+- `--reveal`: print the value (needs a project admin, the owner, or a token with `secrets:read`; the view is recorded in the audit log)
+- `--rotate`: make a new secret; it reaches the app with the next deploy
+
+````text
+Examples:
+  camp cron secret
+  camp cron secret --reveal
+  camp cron secret --rotate --dry-run
+
+Without --reveal the value is not printed. It is the same value the app reads from `CRON_SECRET`; a new one reaches the app with its next deploy, and until then the platform keeps sending the old one. Not found until the app has had a cron job. Needs a project admin, the owner, or `secrets:read`.
+Which app: --app <slug>, else the one linked to this folder by `deploy`; at a terminal, else the project's only app (it says so). With no terminal it never guesses for a change. The project comes from --project, then CAMP_PROJECT.
+Changing jobs needs the developer role and, for a token, the `deploy` scope.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+## Data
+
+### `camp db`
+
+Databases of a project: create a Postgres or a Redis, attach it to an app, see how to connect
+
+Usage: `camp db [options] [command]`
+
+#### `camp db list`
+
+List the project's databases with their status and the apps they are attached to
+
+Usage: `camp db list [options]`
+
+````text
+Examples:
+  camp db list
+  camp db list --json
+
+The project comes from --project, then CAMP_PROJECT.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp db create`
+
+Create a database: its own container and volume on a private network, not reachable from the internet
+
+Usage: `camp db create [options] <name>`
+
+Arguments:
+
+- `<name>`: what to call it; the slug made from it is also the host name apps use
+
+Options:
+
+- `--kind <kind>`: postgres or redis (default: `postgres`)
+- `--major <n>`: the major: Postgres 16, 17, 18 (default 18), Redis 9 (default 9, runs Valkey)
+- `--memory <mib>`: memory limit in MiB, 128 to 16384 (default 256, Redis 128)
+
+````text
+Examples:
+  camp db create main
+  camp db create analytics --major 17 --memory 512
+  camp db create sessions --kind redis
+  camp db create main --dry-run
+
+It is created in the background (`creating`, then `running`; `failed` says why). Nothing can reach it from outside the server unless the owner turns on public access.
+The project comes from --project, then CAMP_PROJECT. Creating, changing, restarting and deleting need a project admin (or the owner); attaching and detaching need a developer. For a token: the `deploy` scope, and `delete` to delete.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+  6  validation: the request is not valid; fix the input and run it again
+  11  conflict: the request clashes with the current state (already live, a newer deployment won, nothing running). Read the state, then decide; repeating it unchanged will not help
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp db get`
+
+One database: status, the apps it is attached to and, if you may read secrets, the connection string
+
+Usage: `camp db get [options] <name>`
+
+Arguments:
+
+- `<name>`: the database's slug or id
+
+````text
+Examples:
+  camp db get main
+  camp db get main --json
+
+Without the right to read secrets, `connection` is null. The project comes from --project, then CAMP_PROJECT.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp db update`
+
+Change a database's memory limit (it restarts)
+
+Usage: `camp db update [options] <name>`
+
+Arguments:
+
+- `<name>`: the database's slug or id
+
+Options:
+
+- `--memory <mib>`: the new limit in MiB (required)
+
+````text
+Examples:
+  camp db update main --memory 512
+
+The project comes from --project, then CAMP_PROJECT. Creating, changing, restarting and deleting need a project admin (or the owner); attaching and detaching need a developer. For a token: the `deploy` scope, and `delete` to delete.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+  11  conflict: the request clashes with the current state (already live, a newer deployment won, nothing running). Read the state, then decide; repeating it unchanged will not help
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp db restart`
+
+Restart a database: its container is recreated on the same volume
+
+Usage: `camp db restart [options] <name>`
+
+Arguments:
+
+- `<name>`: the database's slug or id
+
+````text
+Examples:
+  camp db restart main
+
+Also takes a database that `failed` back to creating. The project comes from --project, then CAMP_PROJECT. Creating, changing, restarting and deleting need a project admin (or the owner); attaching and detaching need a developer. For a token: the `deploy` scope, and `delete` to delete.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+  11  conflict: the request clashes with the current state (already live, a newer deployment won, nothing running). Read the state, then decide; repeating it unchanged will not help
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp db rm`
+
+Delete a database and all its data
+
+Usage: `camp db rm [options] <name>`
+
+Arguments:
+
+- `<name>`: the database's slug or id
+
+Options:
+
+- `--yes`: do not ask first (a terminal asks you to type the name; with no terminal it never asks)
+
+````text
+Examples:
+  camp db rm main
+  camp db rm main --yes
+  camp db rm main --dry-run
+
+Cannot be undone, and there is no backup unless one was made. A terminal asks you to type the name; with no terminal, or with --json, it never asks and needs --yes (without it: usage error, exit 2). The dry run names what would be lost.
+The project comes from --project, then CAMP_PROJECT. Creating, changing, restarting and deleting need a project admin (or the owner); attaching and detaching need a developer. For a token: the `deploy` scope, and `delete` to delete.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+  11  conflict: the request clashes with the current state (already live, a newer deployment won, nothing running). Read the state, then decide; repeating it unchanged will not help
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp db attach`
+
+Give an app the database's connection string (as DATABASE_URL, or --as), from its next deploy
+
+Usage: `camp db attach [options] <name>`
+
+Arguments:
+
+- `<name>`: the database's slug or id
+
+Options:
+
+- `--app <app>`: the app's slug or id, in the same project (required)
+- `--as <variable>`: the variable to inject (default DATABASE_URL)
+
+````text
+Examples:
+  camp db attach main --app web
+  camp db attach analytics --app web --as ANALYTICS_URL
+
+The connection string is a secret variable of the app: production and previews both get it (they share the database), the app's builds do not. A variable you set yourself with the same name wins. One database may be attached to several apps, and an app may have several databases under different names.
+The project comes from --project, then CAMP_PROJECT. Creating, changing, restarting and deleting need a project admin (or the owner); attaching and detaching need a developer. For a token: the `deploy` scope, and `delete` to delete.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+  6  validation: the request is not valid; fix the input and run it again
+  11  conflict: the request clashes with the current state (already live, a newer deployment won, nothing running). Read the state, then decide; repeating it unchanged will not help
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp db detach`
+
+Take the connection string away from an app, from its next deploy; the data stays
+
+Usage: `camp db detach [options] <name>`
+
+Arguments:
+
+- `<name>`: the database's slug or id
+
+Options:
+
+- `--app <app>`: the app's slug or id (required)
+
+````text
+Examples:
+  camp db detach main --app web
+
+The project comes from --project, then CAMP_PROJECT. Creating, changing, restarting and deleting need a project admin (or the owner); attaching and detaching need a developer. For a token: the `deploy` scope, and `delete` to delete.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp db public`
+
+Turn public access on or off (owner only): publish the port on the server, TLS required
+
+Usage: `camp db public [options] <name>`
+
+Arguments:
+
+- `<name>`: the database's slug or id
+
+Options:
+
+- `--on`: publish the port
+- `--off`: unpublish it
+
+````text
+Examples:
+  camp db public main --on
+  camp db public main --off
+
+On: the port is published at a random high port of the server; from outside only TLS connections are accepted (the string says sslmode=require, the certificate is self-signed). Only the owner may turn it on (a token needs `secrets:read` too).
+The project comes from --project, then CAMP_PROJECT.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+  11  conflict: the request clashes with the current state (already live, a newer deployment won, nothing running). Read the state, then decide; repeating it unchanged will not help
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp db restore`
+
+Restore a database from one of its backups: the dump replaces what the database holds (one transaction)
+
+Usage: `camp db restore [options] <name>`
+
+Arguments:
+
+- `<name>`: the database's slug or id
+
+Options:
+
+- `--backup <id>`: the backup to restore (bak_...): `camp backups list --service <svc_id>` lists a database's own (required)
+- `--yes`: do not ask first (with no terminal it never asks)
+
+````text
+Examples:
+  camp db restore main --backup bak_...
+  camp db restore main --backup bak_... --dry-run
+  camp db restore main --backup bak_... --yes
+
+Data written since the backup is lost for the tables the backup has; the dry run says so. If the restore fails, nothing changes. Attached apps keep running. A terminal asks you to type the name; with no terminal it needs --yes. Needs a project admin or the owner (a token: the `deploy` scope).
+The project comes from --project, then CAMP_PROJECT.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+  11  conflict: the request clashes with the current state (already live, a newer deployment won, nothing running). Read the state, then decide; repeating it unchanged will not help
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp db psql`
+
+How to open a psql session on a Postgres database from your machine (not for Redis)
+
+Usage: `camp db psql [options] <name>`
+
+Arguments:
+
+- `<name>`: the database's slug or id
+
+````text
+Examples:
+  camp db psql main
+
+Prints the command; it does not run it, because the server has no way to open a session for you. Only a database with public access on has an address outside the server.
+The project comes from --project, then CAMP_PROJECT.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+### `camp buckets`
+
+Buckets of a project: file storage with an S3 API, attached to apps
+
+Usage: `camp buckets [options] [command]`
+
+#### `camp buckets list`
+
+List the project's buckets with their status and the apps they are attached to
+
+Usage: `camp buckets list [options]`
+
+````text
+Examples:
+  camp buckets list
+  camp buckets list --json
+
+The project comes from --project, then CAMP_PROJECT.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp buckets create`
+
+Create a bucket: private unless --public, reachable with access keys or signed URLs
+
+Usage: `camp buckets create [options] <name>`
+
+Arguments:
+
+- `<name>`: lowercase letters, digits and dashes; unique in the project
+
+Options:
+
+- `--public`: make every object readable by anyone at its public address
+- `--max-size <mib>`: the most it may hold, in MiB (default: no limit)
+
+````text
+Examples:
+  camp buckets create uploads
+  camp buckets create assets --public --max-size 500
+  camp buckets create uploads --dry-run
+
+It is created in the background (`creating`, then `running`; `failed` says why). A public bucket's objects can be read by anyone who knows their address.
+The project comes from --project, then CAMP_PROJECT. Creating, changing and deleting need a project admin (or the owner); attaching and detaching need a developer. For a token: the `deploy` scope, and `delete` to delete.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+  6  validation: the request is not valid; fix the input and run it again
+  11  conflict: the request clashes with the current state (already live, a newer deployment won, nothing running). Read the state, then decide; repeating it unchanged will not help
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp buckets get`
+
+One bucket: status, endpoint, region, what it holds, the apps it is attached to and, if you may read secrets, their access keys
+
+Usage: `camp buckets get [options] <name>`
+
+Arguments:
+
+- `<name>`: the bucket's name or id
+
+````text
+Examples:
+  camp buckets get uploads
+  camp buckets get uploads --json
+
+Without the right to read secrets, `credentials` is null. The project comes from --project, then CAMP_PROJECT.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp buckets update`
+
+Make a bucket public or private, or change its size limit
+
+Usage: `camp buckets update [options] <name>`
+
+Arguments:
+
+- `<name>`: the bucket's name or id
+
+Options:
+
+- `--public`: make every object readable by anyone
+- `--private`: close it again
+- `--max-size <mib>`: the new limit in MiB
+- `--no-limit`: remove the size limit
+
+````text
+Examples:
+  camp buckets update uploads --public
+  camp buckets update uploads --max-size 2000
+  camp buckets update uploads --no-limit
+
+Public is all or nothing for the whole bucket, there is no listing, and private again closes it at once.
+The project comes from --project, then CAMP_PROJECT. Creating, changing and deleting need a project admin (or the owner); attaching and detaching need a developer. For a token: the `deploy` scope, and `delete` to delete.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+  11  conflict: the request clashes with the current state (already live, a newer deployment won, nothing running). Read the state, then decide; repeating it unchanged will not help
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp buckets rm`
+
+Delete a bucket and every object in it
+
+Usage: `camp buckets rm [options] <name>`
+
+Arguments:
+
+- `<name>`: the bucket's name or id
+
+Options:
+
+- `--force`: delete even though apps are attached (their keys stop working at once)
+- `--yes`: do not ask first (a terminal asks you to type the name; with no terminal it never asks)
+
+````text
+Examples:
+  camp buckets rm uploads
+  camp buckets rm uploads --force --yes
+  camp buckets rm uploads --dry-run
+
+Cannot be undone, and there is no copy unless a backup was made. Refused while apps are attached unless --force. A terminal asks you to type the name; with no terminal, or with --json, it never asks and needs --yes (without it: usage error, exit 2). The dry run names how many objects and how much data would be lost.
+The project comes from --project, then CAMP_PROJECT. Creating, changing and deleting need a project admin (or the owner); attaching and detaching need a developer. For a token: the `deploy` scope, and `delete` to delete.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+  11  conflict: the request clashes with the current state (already live, a newer deployment won, nothing running). Read the state, then decide; repeating it unchanged will not help
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp buckets attach`
+
+Give an app an access key and the S3_* variables for a bucket, from its next deploy
+
+Usage: `camp buckets attach [options] <name>`
+
+Arguments:
+
+- `<name>`: the bucket's name or id
+
+Options:
+
+- `--app <app>`: the app's slug or id, in the same project (required)
+- `--as <prefix>`: what the variables start with (default S3, giving S3_ENDPOINT, S3_BUCKET, ...)
+
+````text
+Examples:
+  camp buckets attach uploads --app web
+  camp buckets attach media --app web --as MEDIA
+
+The endpoint is the public one (https://s3.<your domain>), path style, region garage, so a URL the app signs works in a browser too. The `AWS_*` variables are added only with the default prefix and only when the app sets none of its own. A variable you set yourself wins. The bucket's CORS rule is set to the app's addresses. An app may have several buckets under different prefixes.
+The project comes from --project, then CAMP_PROJECT. Creating, changing and deleting need a project admin (or the owner); attaching and detaching need a developer. For a token: the `deploy` scope, and `delete` to delete.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+  6  validation: the request is not valid; fix the input and run it again
+  11  conflict: the request clashes with the current state (already live, a newer deployment won, nothing running). Read the state, then decide; repeating it unchanged will not help
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp buckets detach`
+
+Delete the app's access key and take the variables away from its next deploy; the objects stay
+
+Usage: `camp buckets detach [options] <name>`
+
+Arguments:
+
+- `<name>`: the bucket's name or id
+
+Options:
+
+- `--app <app>`: the app's slug or id (required)
+
+````text
+Examples:
+  camp buckets detach uploads --app web
+
+The running version of the app loses access at once, because its key is deleted. The project comes from --project, then CAMP_PROJECT. Creating, changing and deleting need a project admin (or the owner); attaching and detaching need a developer. For a token: the `deploy` scope, and `delete` to delete.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+### `camp backups`
+
+Backups of the platform's database and every Postgres database: list, run, delete, schedule, off-server copy (owner only)
+
+Usage: `camp backups [options] [command]`
+
+#### `camp backups list`
+
+List backups, newest first
+
+Usage: `camp backups list [options]`
+
+Options:
+
+- `--kind <kind>`: platform, service, buckets or sources
+- `--service <id>`: only this database's (svc_...)
+- `--status <status>`: running, succeeded or failed
+- `--limit <n>`: how many to show per page (1 to 100, default 50)
+- `--cursor <cursor>`: continue after the `nextCursor` of an earlier page
+- `--all`: follow the pages to the end and show everything
+
+````text
+Examples:
+  camp backups list
+  camp backups list --kind service --status failed
+
+Only the owner may use backups. For a token: the `deploy` scope, and `delete` to delete a backup.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  4  refused: the token lacks a scope or your role does not allow it
+  6  validation: the request is not valid; fix the input and run it again
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp backups run`
+
+Back up now: the platform's database and every Postgres database, or one
+
+Usage: `camp backups run [options] [target]`
+
+Arguments:
+
+- `[target]`: `platform`, `buckets`, `sources`, or a database as project/database; leave out for all
+
+````text
+Examples:
+  camp backups run
+  camp backups run platform
+  camp backups run shop/main
+
+The platform's database and each Postgres database are also backed up every day at the time in `backups settings` (03:00 by default), without being asked. Redis services are not backed up.
+Only the owner may use backups. For a token: the `deploy` scope, and `delete` to delete a backup.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp backups get`
+
+One backup: when, how big, where the file is, and whether the off-server copy worked
+
+Usage: `camp backups get [options] <id>`
+
+Arguments:
+
+- `<id>`: the backup's id (bak_...)
+
+````text
+Examples:
+  camp backups get bak_...
+
+Only the owner may use backups. For a token: the `deploy` scope, and `delete` to delete a backup.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp backups rm`
+
+Delete a backup's file and record (the off-server copy stays)
+
+Usage: `camp backups rm [options] <id>`
+
+Arguments:
+
+- `<id>`: the backup's id (bak_...)
+
+Options:
+
+- `--yes`: do not ask first (with no terminal it never asks)
+
+````text
+Examples:
+  camp backups rm bak_... --yes
+  camp backups rm bak_... --dry-run
+
+Only the owner may use backups. For a token: the `deploy` scope, and `delete` to delete a backup.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+  11  conflict: the request clashes with the current state (already live, a newer deployment won, nothing running). Read the state, then decide; repeating it unchanged will not help
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp backups settings`
+
+Show or change when backups run, how many are kept, and the off-server S3 copy
+
+Usage: `camp backups settings [options]`
+
+Options:
+
+- `--daily-at <HH:MM>`: time of day, server time (default 03:00)
+- `--keep-daily <n>`: daily backups kept per target (default 7)
+- `--keep-weekly <n>`: weekly backups kept per target, from the ones older than the dailies (default 4)
+- `--s3-endpoint <url>`: an S3-compatible endpoint, for example https://s3.eu-central-1.amazonaws.com
+- `--s3-region <region>`: its region (default us-east-1)
+- `--s3-bucket <name>`: the bucket
+- `--s3-access-key <id>`: the access key id
+- `--s3-secret-stdin`: read the secret access key from standard input (it is never a flag, so it stays out of shell history and process lists)
+- `--s3-prefix <prefix>`: put every object under this prefix, for example nomad/server-one
+- `--no-s3`: remove the off-server copy
+
+````text
+Examples:
+  camp backups settings
+  camp backups settings --daily-at 04:30 --keep-daily 14
+  printf '%s' "$SECRET" | camp backups settings --s3-endpoint https://s3.example.com --s3-bucket my-backups --s3-access-key AKIA... --s3-secret-stdin
+  camp backups settings --no-s3
+
+With no flags it shows the settings. The secret key is saved encrypted and never shown again; leave --s3-secret-stdin out to keep the saved one.
+Only the owner may use backups. For a token: the `deploy` scope, and `delete` to delete a backup.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  6  validation: the request is not valid; fix the input and run it again
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp backups test-target`
+
+Write a small object to the off-server bucket and delete it again, to check the settings work
+
+Usage: `camp backups test-target [options]`
+
+````text
+Examples:
+  camp backups test-target
+
+Only the owner may use backups. For a token: the `deploy` scope, and `delete` to delete a backup.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  4  refused: the token lacks a scope or your role does not allow it
+  11  conflict: the request clashes with the current state (already live, a newer deployment won, nothing running). Read the state, then decide; repeating it unchanged will not help
+  7  the operation failed: a build, deploy or rollback did not succeed. A deploy that failed, was cancelled or was replaced all exit 7; the final event or `failure` tells which
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+## People and access
+
+### `camp users`
+
+Everyone with a login (owner only): list them, remove one
+
+Usage: `camp users [options] [command]`
+
+#### `camp users list`
+
+List everyone with a login, with their projects and roles
+
+Usage: `camp users list [options]`
+
+````text
+Examples:
+  camp users list
+  camp users list --json
+
+Owner only. A token needs the elevated scope members:manage and must not be limited to projects.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  4  refused: the token lacks a scope or your role does not allow it
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp users rm`
+
+Remove a user: their sessions and tokens stop working at once and their memberships go
+
+Usage: `camp users rm [options] <user>`
+
+Arguments:
+
+- `<user>`: their email or user id
+
+Options:
+
+- `--yes`: do not ask first (a terminal asks you to type the email; with no terminal it never asks)
+
+````text
+Examples:
+  camp users rm alice@example.com --yes
+  camp users rm alice@example.com --dry-run
+
+The owner cannot be removed (exit 11). With no terminal, or with --json, it never asks and needs --yes.
+Owner only. A token needs the elevated scope members:manage and must not be limited to projects.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  11  conflict: the request clashes with the current state (already live, a newer deployment won, nothing running). Read the state, then decide; repeating it unchanged will not help
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+### `camp members`
+
+A project's members: list who is in it, change a role, remove someone
+
+Usage: `camp members [options] [command]`
+
+#### `camp members list`
+
+List the project's members with their role
+
+Usage: `camp members list [options]`
+
+````text
+Examples:
+  camp members list --project shop
+  camp members list --json
+
+Any member may list. Changing a role or removing someone needs a project admin or the owner, and an admin manages developers and viewers only (making, changing or removing an admin is the owner's). A token needs the elevated scope members:manage. The change applies from the person's next request; their sessions and other projects are not touched.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  5  not found
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp members set`
+
+Change a member's role on the project
+
+Usage: `camp members set [options] <user> <role>`
+
+Arguments:
+
+- `<user>`: the member's email or user id
+- `<role>`: admin, developer, viewer
+
+````text
+Examples:
+  camp members set alice@example.com viewer --project shop
+  camp members set alice@example.com admin --project shop --dry-run
+
+Any member may list. Changing a role or removing someone needs a project admin or the owner, and an admin manages developers and viewers only (making, changing or removing an admin is the owner's). A token needs the elevated scope members:manage. The change applies from the person's next request; their sessions and other projects are not touched.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp members rm`
+
+Remove a member from the project: they lose it from their next request
+
+Usage: `camp members rm [options] <user>`
+
+Arguments:
+
+- `<user>`: the member's email or user id
+
+Options:
+
+- `--yes`: do not ask first (a terminal asks you to type the email; with no terminal it never asks)
+
+````text
+Examples:
+  camp members rm alice@example.com --project shop --yes
+  camp members rm alice@example.com --project shop --dry-run
+
+With no terminal, or with --json, it never asks and needs --yes (without it: usage error, exit 2).
+Any member may list. Changing a role or removing someone needs a project admin or the owner, and an admin manages developers and viewers only (making, changing or removing an admin is the owner's). A token needs the elevated scope members:manage. The change applies from the person's next request; their sessions and other projects are not touched.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+### `camp invites`
+
+Invite people: make an invite link, list the ones waiting, revoke one
+
+Usage: `camp invites [options] [command]`
+
+#### `camp invites create`
+
+Invite someone by email, with a role on one or more projects. Prints the link once
+
+Usage: `camp invites create [options] <email>`
+
+Arguments:
+
+- `<email>`: who to invite
+
+Options:
+
+- `--role <role>`: their role on the --project project: admin, developer, viewer
+- `--on <project=role>`: a project and the role on it, for example shop=developer; repeat for several projects
+
+````text
+Examples:
+  camp invites create alice@example.com --project shop --role developer
+  camp invites create bob@example.com --on shop=viewer --on blog=developer --json
+
+The owner may invite to any project as any role; a project admin only to their own projects, as developer or viewer. A token needs the elevated scope members:manage (off by default). A link works once and expires in 7 days.
+The link is in the output once (in --json, the `link` field). If the email already has a login here, opening the link asks for that login's password and adds the projects to it.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+  6  validation: the request is not valid; fix the input and run it again
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp invites list`
+
+List the invites still waiting that you may manage. Their links are not shown again
+
+Usage: `camp invites list [options]`
+
+````text
+Examples:
+  camp invites list
+  camp invites list --json
+
+The owner sees every invite; a project admin sees those that name only projects they administer. The owner may invite to any project as any role; a project admin only to their own projects, as developer or viewer. A token needs the elevated scope members:manage (off by default). A link works once and expires in 7 days.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  4  refused: the token lacks a scope or your role does not allow it
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp invites revoke`
+
+Revoke an invite that has not been used: its link stops working at once
+
+Usage: `camp invites revoke [options] <invite-id>`
+
+Arguments:
+
+- `<invite-id>`: the invite's id (starts with inv_); `camp invites list` shows them
+
+````text
+Examples:
+  camp invites revoke inv_0123456789abcdefghjkmnpqrs --dry-run
+
+The owner may invite to any project as any role; a project admin only to their own projects, as developer or viewer. A token needs the elevated scope members:manage (off by default). A link works once and expires in 7 days.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+### `camp tokens`
+
+Create, list and revoke access tokens for agents and scripts
+
+Usage: `camp tokens [options] [command]`
+
+#### `camp tokens create`
+
+Create an access token. Its secret is printed once and cannot be shown again
+
+Usage: `camp tokens create [options]`
+
+Options:
+
+- `--name <name>`: what the token is for, for example ci or my-agent (required)
+- `--scope <scope>`: a scope to grant; repeat it or separate with commas (default: deploy, logs:read, rollback)
+- `--for-project <id>`: limit the token to this project; repeat for several (the global --project flag also works, once)
+- `--expires <when>`: when it stops working: a duration such as 30d, or a date such as 2027-03-01 (default: never)
+
+````text
+Examples:
+  camp tokens create --name ci --scope deploy --scope logs:read --expires 30d
+  camp tokens create --name agent --for-project my-site --json
+
+A browser session may always do this. A CLI token needs the elevated scope tokens:manage (off by default; the owner grants it when approving a login, or when creating the token in the dashboard); without it the server answers `missing_scope`. A token can create only tokens that hold no more than it does (its scopes, projects and expiry), and can list and revoke only its own user's tokens.
+The secret is in the output once (in --json, the `secret` field of the one document). Nothing else ever prints it.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  6  validation: the request is not valid; fix the input and run it again
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp tokens list`
+
+List your tokens, without their secrets
+
+Usage: `camp tokens list [options]`
+
+Options:
+
+- `--everyone`: owner only, from a browser session (not a token): every token in the organisation, with whose it is (--all means every page, not every person)
+- `--limit <n>`: how many to show per page (1 to 100, default 50)
+- `--cursor <cursor>`: continue after the `nextCursor` of an earlier page
+- `--all`: follow the pages to the end and show everything
+
+````text
+Examples:
+  camp tokens list
+  camp tokens list --all --json
+  camp tokens list --everyone
+
+A browser session may always do this. A CLI token needs the elevated scope tokens:manage (off by default; the owner grants it when approving a login, or when creating the token in the dashboard); without it the server answers `missing_scope`. A token can create only tokens that hold no more than it does (its scopes, projects and expiry), and can list and revoke only its own user's tokens.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  4  refused: the token lacks a scope or your role does not allow it
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp tokens revoke`
+
+Revoke a token: it stops working at once. Safe to repeat
+
+Usage: `camp tokens revoke [options] <token-id>`
+
+Arguments:
+
+- `<token-id>`: the token's id (starts with tok_); `camp tokens list` shows them
+
+````text
+Examples:
+  camp tokens revoke tok_0123456789abcdefghjkmnpqrs --dry-run
+
+A browser session may always do this. A CLI token needs the elevated scope tokens:manage (off by default; the owner grants it when approving a login, or when creating the token in the dashboard); without it the server answers `missing_scope`. A token can create only tokens that hold no more than it does (its scopes, projects and expiry), and can list and revoke only its own user's tokens.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+### `camp audit`
+
+Show the audit log: who changed what, and when, newest first
+
+Usage: `camp audit [options]`
+
+Options:
+
+- `--action <action>`: one action such as deployment.create, or a prefix ending in a dot such as deployment.
+- `--actor-type <type>`: who acted: user, token or server
+- `--actor-user <id>`: only this person (usr_...), including through their tokens
+- `--actor-token <id>`: only this token (tok_...)
+- `--target-type <type>`: only events about this kind of thing, for example app
+- `--target-id <id>`: only events about this id
+- `--since <when>`: only events from then on: 2d, 12h, 90m (that long ago) or a date
+- `--until <when>`: only events before then, in the same forms
+- `--limit <n>`: how many to show per page (1 to 100, default 50)
+- `--cursor <cursor>`: continue after the `nextCursor` of an earlier page
+- `--all`: follow the pages to the end and show everything
+
+````text
+Examples:
+  camp audit
+  camp audit --project my-site --action deployment. --since 7d
+  camp audit --actor-type token --all --json
+
+The owner sees every event, with the caller's address (in --json); a project admin sees the events of their projects. Anyone else is refused. A token needs the elevated scope audit:read, and sees no more than its person and its project list allow.
+--project (or CAMP_PROJECT) limits the log to one project. Events about no project (setup, tokens, GitHub) are the owner's alone.
+The log cannot be changed: there is no command to edit or remove an event.
+--json prints the API's page: { "items": [...], "nextCursor": ... }.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  5  not found
+  6  validation: the request is not valid; fix the input and run it again
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+## Integrations
+
+### `camp github`
+
+See whether GitHub is connected and which repositories this server can import
+
+Usage: `camp github [options] [command]`
+
+#### `camp github status`
+
+Whether GitHub is connected, and where its app is installed
+
+Usage: `camp github status [options]`
+
+````text
+Examples:
+  camp github status
+  camp github status --json
+
+Never shows a key or secret. Any signed-in person or token can read it.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp github repos`
+
+List the repositories this server's GitHub app can see, newest push first: the ones `apps import` accepts
+
+Usage: `camp github repos [options]`
+
+Options:
+
+- `--limit <n>`: how many to show per page (1 to 100, default 50)
+- `--cursor <cursor>`: continue after the `nextCursor` of an earlier page
+- `--all`: follow the pages to the end and show everything
+- `--search <text>`: only repositories whose name contains this text (any case)
+- `--account <login>`: only the repositories of this GitHub account (see `github status`)
+
+````text
+Examples:
+  camp github repos
+  camp github repos --search shop --account acme
+  camp github repos --all --json
+
+Needs the owner or a project admin (exit 4 otherwise), and a GitHub connection (exit 5 when there is none). The newest push is first. --json is the API's page: `items` (each with `owner`, `pushedAt`, `installationId`) and `nextCursor`.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+### `camp mcp`
+
+Run an MCP server on stdio so an agent on this machine (Claude Code, Claude Desktop, Cursor, VS Code) can deploy and operate apps
+
+Usage: `camp mcp [options]`
+
+````text
+Examples:
+  camp mcp                          # what an MCP client runs; it speaks the protocol on stdin and stdout
+  camp --server https://camp.example.com mcp   # use the saved login for that server
+
+WHAT IT IS FOR
+  An agent client starts this command itself and talks MCP to it. It has the same tools as the server's own /mcp endpoint (status, deploy,
+  logs, settings, env vars, domains, previews, audit) and one more: deploy_folder, which packs a folder on THIS machine and deploys it, as
+  `camp deploy` does (no .env files or other possible secrets, no saved login, .gitignore and .campignore honoured). Use it when the server
+  is not reachable from the internet (Claude Desktop cannot use a remote connector then) or you would rather not paste a token into a client.
+
+LOGIN
+  The saved login (`camp login`), or CAMP_SERVER and CAMP_TOKEN (a token made on the server, with the scopes the agent needs).
+  --server picks which saved server. Nothing is asked: with no login it exits with the CLI's "not signed in" error (exit 3) and serves nothing.
+
+OUTPUT
+  stdout is the protocol and nothing else. Logs go to stderr, never the token. deploy_folder's `path` is relative to the folder the client started
+  this command in; its `dry_run` packs nothing and uploads nothing: it lists the files that would be sent and what the server would do (.camp is never sent).
+
+CLIENT CONFIGURATION (command `camp`, args ["mcp"]; the env block is optional when you are logged in)
+  Claude Code:     claude mcp add basecamp -- camp mcp
+                   claude mcp add basecamp -e CAMP_SERVER=https://camp.example.com -e CAMP_TOKEN=... -- camp mcp
+  Claude Desktop (claude_desktop_config.json), Cursor (.cursor/mcp.json):
+                   { "mcpServers": { "basecamp": { "command": "camp", "args": ["mcp"],
+                       "env": { "CAMP_SERVER": "https://camp.example.com", "CAMP_TOKEN": "..." } } } }
+  VS Code (.vscode/mcp.json):
+                   { "servers": { "basecamp": { "type": "stdio", "command": "camp", "args": ["mcp"],
+                       "env": { "CAMP_SERVER": "https://camp.example.com", "CAMP_TOKEN": "..." } } } }
+  Leave "env" out to use the login saved by `camp login`.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+### `camp notify`
+
+Notifications: where deploy failures, apps going down, failed cron jobs and failed backups are sent (webhooks and email)
+
+Usage: `camp notify [options] [command]`
+
+#### `camp notify channels`
+
+The channels of a project (or of the server): list, add, change, remove, test
+
+Usage: `camp notify channels [options] [command]`
+
+##### `camp notify channels list`
+
+List channels with the events each hears about (a webhook's address is shown masked)
+
+Usage: `camp notify channels list [options]`
+
+Options:
+
+- `--platform`: the server's own channels (for events that belong to no project, such as a platform backup failure; owner only)
+
+````text
+Examples:
+  camp notify channels list
+  camp notify channels list --platform --json
+
+The project comes from --project, then CAMP_PROJECT; with --platform it is the server's own channels (owner only). Needs a project admin (or the owner) and, for a token, the `deploy` scope.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+##### `camp notify channels add`
+
+Add a channel: a webhook (Slack, Discord or plain JSON) or an email list
+
+Usage: `camp notify channels add [options] <name>`
+
+Arguments:
+
+- `<name>`: a name for the channel, unique in the project
+
+Options:
+
+- `--platform`: the server's own channels (for events that belong to no project, such as a platform backup failure; owner only)
+- `--webhook <url>`: the webhook's address (it carries a token: prefer --webhook-stdin)
+- `--webhook-stdin`: read the webhook's address from standard input, so it stays out of shell history
+- `--format <format>`: slack, discord or json (default json)
+- `--email <addresses>`: email these addresses (comma separated); needs the owner's SMTP settings
+- `--events <events>`: only these events, comma separated (default all four)
+
+````text
+Examples:
+  camp notify channels add ops --webhook https://hooks.slack.com/services/... --format slack
+  printf '%s' "$URL" | camp notify channels add chat --webhook-stdin --format discord --events deploy.failed,app.down
+  camp notify channels add team --email dev@example.com,ops@example.com
+
+Events: deploy.failed, app.down, cron.failed, backup.failed. `app.down` also sends the recovery message. Each channel hears about all four unless --events says otherwise.
+At most 20 channels per project. Email is refused (exit 11) until the owner has saved SMTP settings.
+The project comes from --project, then CAMP_PROJECT; with --platform it is the server's own channels (owner only). Needs a project admin (or the owner) and, for a token, the `deploy` scope.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+  6  validation: the request is not valid; fix the input and run it again
+  11  conflict: the request clashes with the current state (already live, a newer deployment won, nothing running). Read the state, then decide; repeating it unchanged will not help
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+##### `camp notify channels update`
+
+Change a channel's name, address, format, recipients or events
+
+Usage: `camp notify channels update [options] <name>`
+
+Arguments:
+
+- `<name>`: the channel's name or id
+
+Options:
+
+- `--platform`: the server's own channels (for events that belong to no project, such as a platform backup failure; owner only)
+- `--rename <name>`: a new name
+- `--webhook <url>`: a new webhook address
+- `--webhook-stdin`: read the new address from standard input
+- `--format <format>`: slack, discord or json
+- `--email <addresses>`: new recipients (comma separated)
+- `--events <events>`: the events it hears about, comma separated; replaces the list (an empty list silences it)
+
+````text
+Examples:
+  camp notify channels update ops --events deploy.failed
+  camp notify channels update ops --events ""
+  camp notify channels update ops --rename pager
+
+Events: deploy.failed, app.down, cron.failed, backup.failed. `app.down` also sends the recovery message. Each channel hears about all four unless --events says otherwise.
+The project comes from --project, then CAMP_PROJECT; with --platform it is the server's own channels (owner only). Needs a project admin (or the owner) and, for a token, the `deploy` scope.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+  6  validation: the request is not valid; fix the input and run it again
+  11  conflict: the request clashes with the current state (already live, a newer deployment won, nothing running). Read the state, then decide; repeating it unchanged will not help
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+##### `camp notify channels rm`
+
+Delete a channel and its delivery history
+
+Usage: `camp notify channels rm [options] <name>`
+
+Arguments:
+
+- `<name>`: the channel's name or id
+
+Options:
+
+- `--platform`: the server's own channels (for events that belong to no project, such as a platform backup failure; owner only)
+- `--yes`: do not ask first (with no terminal it never asks)
+
+````text
+Examples:
+  camp notify channels rm ops --yes
+  camp notify channels rm ops --dry-run
+
+The project comes from --project, then CAMP_PROJECT; with --platform it is the server's own channels (owner only). Needs a project admin (or the owner) and, for a token, the `deploy` scope.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+##### `camp notify channels test`
+
+Send a test message to a channel now and say whether it arrived
+
+Usage: `camp notify channels test [options] <name>`
+
+Arguments:
+
+- `<name>`: the channel's name or id
+
+Options:
+
+- `--platform`: the server's own channels (for events that belong to no project, such as a platform backup failure; owner only)
+
+````text
+Examples:
+  camp notify channels test ops
+
+The project comes from --project, then CAMP_PROJECT; with --platform it is the server's own channels (owner only). Needs a project admin (or the owner) and, for a token, the `deploy` scope.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+  7  the operation failed: a build, deploy or rollback did not succeed. A deploy that failed, was cancelled or was replaced all exit 7; the final event or `failure` tells which
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp notify deliveries`
+
+The most recent deliveries: which event went to which channel, whether it arrived and why not
+
+Usage: `camp notify deliveries [options]`
+
+Options:
+
+- `--platform`: the server's own channels (for events that belong to no project, such as a platform backup failure; owner only)
+
+````text
+Examples:
+  camp notify deliveries
+  camp notify deliveries --platform
+
+A failed send is tried again after 30 seconds and after 5 minutes; `failed` means all three tries failed. The project comes from --project, then CAMP_PROJECT; with --platform it is the server's own channels (owner only). Needs a project admin (or the owner) and, for a token, the `deploy` scope.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp notify settings`
+
+Whether webhooks may go to private network addresses (owner only; default no)
+
+Usage: `camp notify settings [options]`
+
+Options:
+
+- `--allow-private-targets`: allow webhooks to private, loopback and link-local addresses (a receiver on your own network)
+- `--refuse-private-targets`: refuse them again (the default)
+
+````text
+Examples:
+  camp notify settings
+  camp notify settings --allow-private-targets
+
+Without this, a webhook to a loopback, private (10.x, 172.16-31.x, 192.168.x), link-local or CGNAT address is refused when it is saved and again when it is sent, so a project admin cannot aim one at the server's internal services.
+Owner only; for a token, the `deploy` scope.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp notify smtp`
+
+The SMTP settings email channels send through: show or change (owner only)
+
+Usage: `camp notify smtp [options] [command]`
+
+Options:
+
+- `--host <host>`: the mail server
+- `--port <port>`: its port (465 for tls, 587 for starttls, 25 for none)
+- `--tls <mode>`: tls (encrypted from the start), starttls (upgraded after hello) or none (plain text)
+- `--user <name>`: sign in as this user
+- `--no-user`: do not sign in
+- `--password-stdin`: read the password from standard input (it is never a flag)
+- `--from <address>`: the sender address of every email
+
+````text
+Examples:
+  camp notify smtp
+  printf '%s' "$PW" | camp notify smtp --host mail.example.com --port 587 --tls starttls --user me --password-stdin --from basecamp@example.com
+
+With no flags it shows the settings. The password is saved encrypted and never shown again; leave --password-stdin out to keep it.
+Owner only; for a token, the `deploy` scope.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  6  validation: the request is not valid; fix the input and run it again
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+##### `camp notify smtp test`
+
+Send a test email through the saved settings
+
+Usage: `camp notify smtp test [options]`
+
+Options:
+
+- `--to <address>`: where to send it (default: your own address)
+
+````text
+Examples:
+  camp notify smtp test
+  camp notify smtp test --to me@example.com
+
+Owner only; for a token, the `deploy` scope.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  4  refused: the token lacks a scope or your role does not allow it
+  11  conflict: the request clashes with the current state (already live, a newer deployment won, nothing running). Read the state, then decide; repeating it unchanged will not help
+  7  the operation failed: a build, deploy or rollback did not succeed. A deploy that failed, was cancelled or was replaced all exit 7; the final event or `failure` tells which
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+##### `camp notify smtp rm`
+
+Remove the SMTP settings (email channels stay but cannot send)
+
+Usage: `camp notify smtp rm [options]`
+
+````text
+Examples:
+  camp notify smtp rm
+
+Owner only; for a token, the `deploy` scope.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  4  refused: the token lacks a scope or your role does not allow it
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+## Operations
+
+### `camp usage`
+
+An app's CPU, memory, network and disk: now and the peak over the last hour, day or 7 days
+
+Usage: `camp usage [options]`
+
+Options:
+
+- `--app <app>`: app slug or id (default: the app linked to this folder)
+- `--range <range>`: how far back: 1h, 24h, 7d (default 1h) (default: `1h`)
+- `--environment <environment>`: production (the default), all (previews and kept older versions too) or an environment id
+
+````text
+Examples:
+  camp usage
+  camp usage --range 24h --app web
+  camp usage --range 7d --json
+
+Sampled once a minute, kept by the minute for a day and by the hour for 7 days. The default is production's containers; --environment all adds previews and the older version kept for skew protection. --json: the whole series ({points, latest, peak, ...}).
+Which app: --app <slug>, else the one linked to this folder by `deploy`; at a terminal, else the project's only app (it says so). The project comes from --project, then CAMP_PROJECT. A viewer may read.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+  2  usage error: unknown command, missing argument or bad flag
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+### `camp server`
+
+The server itself: check its health (owner only)
+
+Usage: `camp server [options] [command]`
+
+#### `camp server doctor`
+
+Check disk, memory, Docker, the builder image, certificates, the latest backup and its off-server copy, the version, migrations, databases and object storage
+
+Usage: `camp server doctor [options]`
+
+````text
+Examples:
+  camp server doctor
+  camp server doctor --json
+
+Each check is ok, warn or fail, with what was found and what to do. Exits 7 when any check failed (warnings do not). Only the owner may run it. When the API is down, run `camp-admin doctor` on the server.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  4  refused: the token lacks a scope or your role does not allow it
+  7  the operation failed: a build, deploy or rollback did not succeed. A deploy that failed, was cancelled or was replaced all exit 7; the final event or `failure` tells which
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````

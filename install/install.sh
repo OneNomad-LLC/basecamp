@@ -1367,7 +1367,10 @@ upgrade_fail() { # name exit message hint rolled_back  (the JSON carries what ha
 # Put the old version back: the database from the backup, the old image under its old name, the old compose file, then the old server.
 roll_back() { # why
   step "The new server did not start: putting the old version back"
-  compose stop server || true
+  # The new server container goes first, for good: no restart policy may start it again against a database that is being replaced
+  # (its start-up would reconcile routes with what it sees there).
+  docker update --restart=no "$SERVER" </dev/null >/dev/null 2>&1 || true
+  docker rm -f "$SERVER" </dev/null >/dev/null 2>&1 || true
   if ! restore_database "$BACKUP_FILE"; then
     upgrade_fail upgrade_rollback_failed $EX_ROLLBACK_FAILED "The new server did not start ($1), and the database could not be put back from the backup." \
       "The server is stopped; the apps still run. The backup is $BACKUP_FILE. Put it back by hand: docker cp $BACKUP_FILE ${POSTGRES}:/tmp/b.dump, then in ${POSTGRES} drop the schemas public and drizzle and run pg_restore --no-owner on it (docs/agents/INSTALL.md, section on upgrades). Then set CAMP_IMAGE=$UP_OLD_REF in $ENV_FILE and run docker compose -p $NAME --env-file $ENV_FILE -f $INSTALL_DIR/compose.yml up -d --no-deps server." false

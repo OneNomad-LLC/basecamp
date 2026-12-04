@@ -24,7 +24,9 @@ import { createSession } from "../src/auth/sessions.ts";
 import { createDb, migrateDb } from "../src/db/client.ts";
 import { uploadPath } from "../src/build/upload.ts";
 import type { GarageOps } from "../src/buckets/garage-ops.ts";
-import { backup as backupTable, bucket as bucketTable, deployment, environment, service as serviceTable, sourceUpload, token } from "../src/db/schema.ts";
+import { backup as backupTable, bucket as bucketTable, deployment, environment, hostSample, service as serviceTable, sourceUpload, token, usageHourly, usageSample } from "../src/db/schema.ts";
+import { HOUR_MS } from "../src/usage/maths.ts";
+import { rollUp } from "../src/usage/store.ts";
 import { containerName } from "../src/deploy/names.ts";
 import { dirname, resolve } from "node:path";
 import { diagnose } from "../src/deploy/diagnose.ts";
@@ -189,6 +191,35 @@ await seedDeployment(ledgerApp, {
 });
 await seedDeployment(ledgerApp, { status: "cancelled", at: 2 * 60 * MIN, seconds: 14, failure: diagnose({ step: "build", deploymentId: "dep_x", appSlug: "app", port: 3000, memoryLimitMb: 512, lastLines: [], cancelled: true, cancelledBy: OWNER_EMAIL, liveDeploymentId: null }) });
 await seedDeployment(statusApp, { status: "live", at: 20 * 24 * 60 * MIN, seconds: 48 });
+
+// Usage (task 7.4): web's live version and the server, a minute at a time for a day and an hour at a time for a week, as the sampler and its roll-up leave them.
+// The app was stopped for 25 minutes about 3 hours ago, so the charts show a gap.
+{
+  const MB = 1024 * 1024;
+  const now = Math.floor(Date.now() / MIN) * MIN;
+  const wave = (i: number, period: number, lo: number, hi: number) => lo + ((Math.sin((i / period) * Math.PI * 2) + 1) / 2) * (hi - lo);
+  const samples = Array.from({ length: 24 * 60 }, (_, k) => k).filter((k) => k < 180 - 25 || k > 180).map((k) => {
+    const i = 24 * 60 - k;
+    return {
+      deploymentId: webLive, at: new Date(now - k * MIN), appId: web.id, environmentId: web.envId, cpu: wave(i, 90, 3, 38) + (i % 7), mem: Math.round(wave(i, 400, 140, 260) * MB), memLimit: 512 * MB,
+      netRx: Math.round(wave(i, 60, 2, 90) * 1024), netTx: Math.round(wave(i, 60, 40, 900) * 1024), blkR: 0, blkW: i % 10 === 0 ? 256 * 1024 : 0, disk: Math.round((180 + i / 400) * MB),
+    };
+  });
+  await db.insert(usageSample).values(samples);
+  await rollUp(db, new Date(now - 24 * HOUR_MS + 2 * HOUR_MS));
+  const week = Array.from({ length: 7 * 24 }, (_, h) => ({ h, at: new Date(Math.floor(now / HOUR_MS) * HOUR_MS - (h + 25) * HOUR_MS) })).map(({ h, at }) => {
+    const i = 7 * 24 - h;
+    return {
+      deploymentId: webLive, hour: at, appId: web.id, environmentId: web.envId, samples: 60, cpuAvg: wave(i, 30, 4, 30), cpuMax: wave(i, 30, 20, 70), memAvg: wave(i, 50, 150, 240) * MB, memMax: Math.round(wave(i, 50, 200, 300) * MB), memLimit: 512 * MB,
+      netRxAvg: wave(i, 24, 2, 60) * 1024, netTxAvg: wave(i, 24, 30, 600) * 1024, blkRAvg: 0, blkWAvg: 8 * 1024, diskAvg: (170 + i / 40) * MB,
+    };
+  });
+  await db.insert(usageHourly).values(week);
+  await db.insert(hostSample).values(Array.from({ length: 7 * 24 * 60 }, (_, k) => ({
+    at: new Date(now - k * MIN), cpu: wave(7 * 24 * 60 - k, 120, 6, 52), memUsed: Math.round(wave(7 * 24 * 60 - k, 900, 2.1, 3.4) * 1024 * MB), memTotal: 8 * 1024 * MB,
+    diskFree: Math.round((52 - (7 * 24 * 60 - k) / 6000) * 1024 * MB), diskTotal: 80 * 1024 * MB,
+  })));
+}
 
 // One deployment of "api" that builds, goes live, and starts again, written the way the build and deploy jobs write it.
 async function liveCycle(): Promise<void> {

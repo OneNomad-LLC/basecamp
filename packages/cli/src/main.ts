@@ -109,6 +109,8 @@ export interface RunDeps {
   cwd?: string;
   /** Request limits, for tests. Defaults: `requestTimeoutMs` 30 s for an ordinary call; `uploadIdleMs` 120 s without a byte moving for an upload. */
   limits?: { requestTimeoutMs?: number; uploadIdleMs?: number };
+  /** Called with the program once every command is registered; `run` then returns 0 without parsing `argv`. The reference generator reads the real program this way. */
+  inspect?: (program: Command) => void;
 }
 
 /** An ordinary call gets 30 seconds; an upload is limited by how long nothing moves, never by its total time (a slow link with a big folder). */
@@ -383,6 +385,7 @@ export async function run(argv: readonly string[], deps: RunDeps = {}): Promise<
       if (typeof mod.default !== "function") throw new Error(`${file} must export a function as its default export: (program, ctx) => void`);
       (mod.default as CommandRegistrar)(program, ctx);
     }
+    if (deps.inspect) return deps.inspect(program), exitCodes.ok;
     await program.parseAsync([...argv], { from: "user" });
     const outcome = out.streamOutcome();
     return outcome && outcome !== "finished" ? exitCodes.operationFailed : exitCodes.ok;

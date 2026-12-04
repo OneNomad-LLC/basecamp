@@ -21,6 +21,7 @@ import * as services from "./services.ts";
 import { rollback } from "./rollback.ts";
 import * as tokens from "./tokens.ts";
 import * as uploads from "./uploads.ts";
+import * as usage from "./usage.ts";
 import * as users from "./users.ts";
 
 // The one list of routes. The server registers each, the SDK has a method for each, openapi.ts documents each.
@@ -149,6 +150,9 @@ export const routeList = [
   account.passwordChange,
   account.sessionsList,
   account.sessionsRevokeOthers,
+  usage.app,
+  usage.project,
+  usage.host,
   account.twoFactorStart,
   account.twoFactorConfirm,
   account.twoFactorDisable,

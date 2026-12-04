@@ -10,6 +10,7 @@ import * as account from "@onenomad/schema/routes/account";
 import * as invites from "@onenomad/schema/routes/invites";
 import * as members from "@onenomad/schema/routes/members";
 import * as users from "@onenomad/schema/routes/users";
+import * as usage from "@onenomad/schema/routes/usage";
 import * as backups from "@onenomad/schema/routes/backups";
 import * as server from "@onenomad/schema/routes/server";
 import * as cron from "@onenomad/schema/routes/cron";
@@ -99,13 +100,14 @@ describe("route registry", () => {
         "invitesAccept", "invitesCreate", "invitesList", "invitesPreview", "invitesRevoke",
         "membersList", "membersRemove", "membersSet", "usersList", "usersRemove", "usersTwoFactorReset",
         "accountPasswordChange", "accountSessionsList", "accountSessionsRevokeOthers", "accountTwoFactorStart", "accountTwoFactorConfirm", "accountTwoFactorDisable", "accountTwoFactorRecoveryCodes",
+        "usageApp", "usageHost", "usageProject",
         "uploadsCreate",
       ].sort(),
     );
   });
 
   it("registers every route defined in a routes file", () => {
-    const modules: Record<string, unknown>[] = [account, invites, members, users, audit, auth, cron, apps, backups, server, deployments, domains, environments, env, github, health, logs, projects, services, buckets, notifications, rollback, tokens, uploads];
+    const modules: Record<string, unknown>[] = [usage, account, invites, members, users, audit, auth, cron, apps, backups, server, deployments, domains, environments, env, github, health, logs, projects, services, buckets, notifications, rollback, tokens, uploads];
     let found = 0;
     for (const mod of modules) {
       for (const v of Object.values(mod)) {
@@ -124,7 +126,7 @@ describe("route registry", () => {
 });
 
 describe("one naming scheme", () => {
-  const resources = ["health", "server", "auth", "cli", "tokens", "projects", "apps", "uploads", "deployments", "env", "github", "domains", "environments", "audit", "cron", "services", "backups", "buckets", "notifications", "invites", "members", "users", "account"];
+  const resources = ["health", "server", "auth", "cli", "tokens", "projects", "apps", "uploads", "deployments", "env", "github", "domains", "environments", "audit", "cron", "services", "backups", "buckets", "notifications", "invites", "members", "users", "account", "usage"];
 
   it("names operations <resource><Action> in camelCase, from a resource the path is about", () => {
     for (const r of routeList) {

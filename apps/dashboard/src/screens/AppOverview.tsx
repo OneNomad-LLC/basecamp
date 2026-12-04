@@ -7,6 +7,7 @@ import { Link } from "../router.tsx";
 import { appPath, projectPath, Shell } from "../shell.tsx";
 import { Actor, Cmd, Icon, ProblemNote, Skeleton, Status } from "../ui.tsx";
 import { SyncDialog } from "./github.tsx";
+import { UsageSection } from "./UsageCharts.tsx";
 import { branchOf, DepRow, RedeployDialog, deploymentPath, RollbackDialog, Source, useAppScope, useEnvironments } from "./parts.tsx";
 
 // S6. Is it live, which version, and the way back. The live deployment is the one with status live (one per environment).
@@ -118,6 +119,8 @@ export function AppOverview({ projectRef, appRef }: { projectRef: string; appRef
               </div>
             </div>
           )}
+
+          <UsageSection project={projectRef} app={appRef} />
 
           <section className="section" aria-labelledby="recent-title">
             <div className="section-head">
