@@ -18,7 +18,7 @@ const areas: ReadonlyArray<readonly [string, readonly string[]]> = [
   ["Data", ["db", "buckets", "backups"]],
   ["People and access", ["users", "members", "invites", "tokens", "audit"]],
   ["Integrations", ["github", "mcp", "notify"]],
-  ["Operations", ["usage"]],
+  ["Operations", ["usage", "server"]],
 ];
 
 const anchor = (text: string): string => text.toLowerCase().replace(/[^a-z0-9 -]/g, "").trim().replace(/ /g, "-");

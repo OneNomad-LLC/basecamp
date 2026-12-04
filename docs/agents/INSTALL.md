@@ -290,6 +290,8 @@ exit 13
 | `--image` | use a published server image. Not available today |
 | `--build-from` | build the server image from a checkout. Use this today |
 | `--data-dir` | where uploads, logs and the key live. Do not change it |
+| `--version` | upgrade the installed server to this version instead of installing (section 13). `camp-admin upgrade` runs it |
+| `--force` | with `--version`: allow a version older than the running one. Never without the person's say |
 | `--help` | print the flags and exit codes |
 
 ## 2. Install
@@ -573,7 +575,7 @@ sudo camp-admin status --json
 
 Healthy right after an install: `ok` true, `setupComplete` false, `hasLiveSetupLink` true, `database` `reachable`, exit code 0.
 
-`camp-admin` takes `status`, `setup-link`, `token create` and `user reset-two-factor <email>`, each with `--json`, and exits with these codes. The wrapper `camp-admin` adds 126 and 127 before the command runs.
+`camp-admin` takes `status`, `setup-link`, `token create`, `user reset-two-factor <email>`, `backup` (a platform backup now, waited for) and `doctor` (section 13.1), each with `--json`, and exits with these codes. The wrapper `camp-admin` adds 126 and 127 before the command runs, and runs `upgrade` itself (section 13.2: it is the installer, so its exit codes are the installer's).
 
 If the owner loses their authenticator app and their recovery codes, `sudo camp-admin user reset-two-factor <email>` turns two-factor sign-in off for that account (any user, the owner included), ends its browser sessions and keeps its tokens. It is audited with origin server and prints a warning: until two-factor is turned on again on the Account screen, the password alone signs in. Exit 5 for an unknown email or an account without two-factor.
 
@@ -586,7 +588,8 @@ If the owner loses their authenticator app and their recovery codes, `sudo camp-
 | 2 | bad usage, or the server's environment is incomplete | fix the command; the message names the problem |
 | 3 | setup is not complete | `token create` before the person has finished setup: wait for the person (section 5) |
 | 4 | cannot reach the database | `docker ps` must list `nomad-postgres` as healthy; run the installer again |
-| 5 | refused, for example an unknown project or a date in the past | read the message |
+| 5 | refused, for example an unknown project or a date in the past, or a backup that failed | read the message |
+| 6 | `doctor`: at least one check failed | read the report: each failed check says what to do (section 13.1) |
 | 126 | the server container is not running | `docker ps -a`; run the installer again |
 | 127 | Docker is not installed or not on PATH | run it with `sudo`; check `command -v docker` |
 
@@ -1283,6 +1286,9 @@ Run the command, read the exit code, find the row. Where a row says "stop", chan
 | 30 | `platform_pull` | the Postgres or Caddy image could not be pulled: a registry or network problem, not a container problem | check the server can reach Docker Hub (`curl -sS -o /dev/null -w '%{http_code}\n' https://registry-1.docker.io/v2/` prints `401`, which means reachable), then run again: it is safe to repeat |
 | 31 | `dns` | domain mode: the domain does not resolve to this server's IPv4 address. Nothing was changed | read `error.message`: it says which of the two names is missing or wrong (`<domain>`, and `nd-dns-check.<domain>` for the wildcard `*.<domain>`) and what each resolves to. Do not install. Ask the person to create or fix the two A records at their DNS provider, DNS only (not proxied), pointing at the `--server-ip` address (section 3.2), wait until `getent ahostsv4 <name>` on the server shows the address, and run the dry run again |
 | 32 | `certificate` | domain mode: the server is running, but no certificate for the domain was issued within 120 seconds | section 9, "Certificates". Nothing else is wrong with the install, and running it again is safe: it only retries the certificate |
+| 33 | `downgrade` | an upgrade (`--version`) to a version older than the running one. Nothing was changed | stop and tell the person: a newer version's database changes cannot be undone by an older server. Do not add `--force` yourself (section 13.2) |
+| 34 | `upgrade_rolled_back` | an upgrade: the new server did not become healthy, so the database was put back from the backup taken first and the old server runs again. The apps kept answering | read `upgrade.serverLog` in the JSON (the new server's last log lines) and tell the person. Check with `camp server doctor` that the old version is back. Do not run the same upgrade again until the cause is fixed (section 13.3) |
+| 35 | `upgrade_rollback_failed` | an upgrade: the new server did not start and putting the old one back failed too. The apps still run | stop. Read `error.message` and `error.hint`: they name the backup file and the commands to finish by hand. Tell the person before running any of them (section 13.3) |
 
 ### CLI exit codes
 
@@ -1364,7 +1370,7 @@ A deployment from GitHub that fails before it builds ends with a `failure.kind`:
 
 #### Updating
 
-To move to a newer version, put the newer source in the checkout (section 1.4) and run the installer again with the same flags (section 2). It keeps the database password and the key. A server installed by IP address before IP mode had HTTPS moves to HTTPS on this run (section 3.1). When the new server image differs from the running one, the installer first saves the database to `<data dir>/backups/nomad-<date>-<time>.dump` (`/var/lib/nomad/backups` on a normal server; a folder only root can read, files mode 600; the newest 5 are kept), says `Updating the server: <old image> -> <new image>`, and only then replaces the server, whose start runs database migrations forward with no way back. A run with nothing to change dumps nothing. If the dump fails it stops with exit 29 and the old server is still running. If the new version would change Postgres to another major version, which cannot read the old data, it stops before changing anything, with exit 28: do not work around that, tell the person. A dump holds every value in the database: never print it, and move it off the server only to where the person says. This guide does not script a restore.
+To move to a newer version, put the newer source in the checkout (section 1.4) and run the installer again with the same flags (section 2). It keeps the database password and the key. A server installed by IP address before IP mode had HTTPS moves to HTTPS on this run (section 3.1). When the new server image differs from the running one, the installer first saves the database to `<data dir>/backups/nomad-<date>-<time>.dump` (`/var/lib/nomad/backups` on a normal server; a folder only root can read, files mode 600; the newest 5 are kept), says `Updating the server: <old image> -> <new image>`, and only then replaces the server, whose start runs database migrations forward with no way back. A run with nothing to change dumps nothing. If the dump fails it stops with exit 29 and the old server is still running. If the new version would change Postgres to another major version, which cannot read the old data, it stops before changing anything, with exit 28: do not work around that, tell the person. A dump holds every value in the database: never print it, and move it off the server only to where the person says. This guide does not script a restore. To move to a named version with a rollback built in, use `camp-admin upgrade` (section 13) instead of running the installer again.
 
 #### Certificates
 
@@ -1596,6 +1602,97 @@ What still needs a person afterwards (the report names the ones that apply):
 If the restore stops part way after the database was replaced, its error says what failed. Fix that, and run it again with `--force`: it is safe to repeat.
 
 `UNVERIFIED:` Everything in 12.5 was run only in automated tests, on one machine with Docker Desktop, with two platform databases, two data folders and the same Docker daemon standing in for two servers. It has not been run between two real servers, over `rsync` and `scp`, through the `camp-admin` wrapper's restart, or with the apps' builds finishing; the first real restore is task 6.8's. The copy to a real S3 provider other than Garage, and the passphrase flow of `camp-admin key offsite enable` against a real bucket, were not run either.
+
+## 13. Check the server's health, and upgrade it
+
+Two things the owner asks for over the life of a server: "is it healthy?" and "move it to version X". The first changes nothing. The second replaces the server, so the person says go first.
+
+### 13.1 The doctor
+
+```sh
+# on the CLI machine, with the owner's rights
+camp server doctor
+camp server doctor --json
+```
+
+```sh
+# on the server: the same checks, for when the API does not answer
+sudo camp-admin doctor
+sudo camp-admin doctor --json
+```
+
+Each check is `ok`, `warn` or `fail`, with what was found and, for anything not `ok`, what to do (`fix`). `camp server doctor` exits 7 when any check failed and `camp-admin doctor` exits 6; warnings do not change the exit code. With the server container stopped, `camp-admin doctor` still answers with what the host can see (Docker, the three containers, the disk) and exits 6.
+
+| Check | `warn` | `fail` |
+|---|---|---|
+| `disk` | under 15% of the data folder's disk free | under 5% free |
+| `memory` | under 10% of the machine's memory available | under 3% available |
+| `docker` | | Docker does not answer the server |
+| `builder_image` | | the automatic builder image is missing |
+| `certificates` | a name with under 14 days left, or an app's name with no certificate yet | under 3 days left, or no certificate for the server's own name. Plain-http servers have none and are `ok` |
+| `backup` | no platform backup yet, or the latest succeeded over 26 hours ago | the latest failed, or has been running for hours |
+| `off_server` | | the latest copy off the server failed. `ok` when no target is set (the message says backups are only on this disk) |
+| `version` | | |
+| `migrations` | | a database change in this version's files has not been applied |
+| `services` | a database is not running | a database failed |
+| `storage` | | buckets exist and Garage is stopped or missing |
+
+Read the `fix` of each failed check and do only what it says. Free space and a stuck certificate are the usual ones. Anything that needs a decision (deleting data, giving the server more memory or disk) is the person's.
+
+### 13.2 Upgrade to a named version
+
+Ask the person first. An upgrade replaces the server container: the dashboard and the API are down for a few seconds to a minute while the new server starts. Apps are not touched: Caddy, Postgres and the app containers keep running, and every app keeps answering. A failed upgrade puts the old version back by itself (13.3).
+
+What it does, in this order: refuses a version older than the running one (database changes only go forward); saves the platform database with the server's own backup, and waits for it; builds the new image from the checkout (or pulls it) before touching anything; keeps the running image as `nomad-server:previous`; replaces only the server container; waits up to 180 seconds for it to be healthy (the new server applies its database changes as it starts); and, if it does not become healthy, puts the database back from the backup and starts the old image again.
+
+Get the source of the new version into the checkout (section 1.4), then:
+
+```sh
+# on the server
+export NEW_VERSION=0.2.0
+sudo camp-admin upgrade --version "$NEW_VERSION" --build-from "$CHECKOUT" --dry-run --json
+```
+
+The dry run changes nothing and prints the plan in `plan`, and `upgrade` says from which version to which. Read it, tell the person, then:
+
+```sh
+# on the server
+sudo camp-admin upgrade --version "$NEW_VERSION" --build-from "$CHECKOUT" --json > "$RUN_DIR/upgrade.json"
+```
+
+It is slow when the image builds. Run it the way section 2 runs the installer: in the background, with the output in a file, and poll its exit code. It takes the installer's one-run-at-a-time lock (exit 26 when one is going). `camp-admin upgrade` runs `install.sh --version`; with `--build-from` it is the checkout's own installer, so the new version's installer does its own upgrade.
+
+```json
+{"ok":true,"upgraded":true,"fromVersion":"0.1.0","version":"0.2.0","image":"nomad-server:0.2.0","previousImage":"nomad-server:previous","backup":"/var/lib/nomad/data/backups/platform/bak_xxxxxxxx.dump","changed":["server"],"rolledBack":false}
+```
+
+`backup` is a platform backup the restore path understands (section 12.5), kept; do not delete it until the person says. Then check:
+
+```sh
+# on the CLI machine
+camp version --json
+camp server doctor
+```
+
+`version` must be the new one. A published image is pulled when you give `--version` alone (it pulls `ghcr.io/onenomad/basecamp-server:$NEW_VERSION`) or `--image`; nothing is published there yet, so it fails with exit 21 today: use `--build-from`.
+
+The exit codes are the installer's (section 9, "Installer exit codes"): 0 success; 2 a version that is not three numbers, or no installed server; 21 the image could not be built or pulled (nothing changed); 26 another run is going; 29 the database could not be saved first (nothing changed); 33 a downgrade (below); 34 the new server failed and the old one is back; 35 the new server failed and the old one could not be put back.
+
+A version older than the running one exits 33 and changes nothing. Do not add `--force`: it exists for the person who understands that the older server may refuse to start on a database a newer one changed (the upgrade then rolls back, as in 13.3).
+
+### 13.3 When an upgrade fails
+
+Exit 34: the new server did not become healthy (it crashed, or its database changes failed). The installer put the database back from the backup it took first, started the old image again, and checked it. Nothing is lost and no app stopped. The JSON carries the new server's last log lines:
+
+```json
+{"ok":false,"error":{"code":"upgrade_rolled_back","message":"...","hint":"..."},"upgrade":{"from":"0.1.0","to":"0.2.0","rolledBack":true,"backup":"/var/lib/nomad/data/backups/platform/bak_xxxxxxxx.dump","serverLog":"..."}}
+```
+
+Tell the person what `serverLog` says and that the old version is running (`camp server doctor`). Do not run the same upgrade again until the cause is fixed. What was written to the database between the backup and the rollback (a few seconds, mostly deploy and audit rows) is not in it.
+
+Exit 35: stop. The message names the backup file and the commands to finish by hand: put the database back, set the image back in `/opt/nomad/.env`, start the server. Those commands change the database, so tell the person before running them. The apps run the whole time.
+
+`UNVERIFIED:` the upgrade and its rollback were run on a containerised install under Docker Desktop with an app answering throughout, from an image built from the checkout and from an image pulled from a registry on the same machine. They were not run on a real server, from `ghcr.io` (nothing is published there), with a new version that changes the compose file's Postgres or Caddy, or with a database of real size (the backup and the restore take longer, and the apps are not touched while they run).
 
 ## Published install (not available yet)
 

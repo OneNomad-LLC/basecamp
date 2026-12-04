@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { fileURLToPath } from "node:url";
 import { BUILD_GROUP } from "./build/build.job.ts";
@@ -25,6 +24,7 @@ import type { Deps } from "./http/deps.ts";
 import { readSettings, SettingsError } from "./http/env.ts";
 import { loadJobFiles } from "./http/load.ts";
 import { createServer } from "./http/server.ts";
+import { serverVersion } from "./version.ts";
 
 const SSE_HEARTBEAT_MS = 15_000; // under every proxy's idle timeout, and the interval at which an open stream is re-authorised
 const JOB_POLL_INTERVAL_MS = 1_000;
@@ -55,7 +55,7 @@ async function main() {
       cookie: cookieSettings(s.publicBaseUrl), maxUploadBytes: s.maxUploadBytes, trustProxy: s.trustProxy,
       sseHeartbeatMs: SSE_HEARTBEAT_MS, dashboardDir: s.dashboardDir,
       githubWebUrl: s.githubWebUrl, githubApiUrl: s.githubApiUrl,
-      version: (JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string }).version,
+      version: serverVersion(),
     },
     healthChecks: {
       proxy: async () => {

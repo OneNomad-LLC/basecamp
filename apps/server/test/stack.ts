@@ -34,7 +34,7 @@ export interface Stack {
   adminNet: string;
   names: { server: string; postgres: string; caddy: string; apps: string; client: string };
   /** Runs install.sh from `root` the way the guide runs it, plus the test-only overrides. `extra` is the guide's flags; `env` more settings for this run (CAMP_TLS_ISSUER, CAMP_INSTALL_HOSTS). */
-  install(extra: string[], env?: Record<string, string>): { code: number | null; stderr: string; json: Record<string, unknown> };
+  install(extra: string[], env?: Record<string, string>, o?: { noBuild?: boolean }): { code: number | null; stderr: string; json: Record<string, unknown> };
   prepare(): void;
   /** Removes the three containers, the networks, the volumes and the install directory of this stack, nothing else. */
   removeStack(): void;
@@ -68,9 +68,9 @@ export function newStack(root: string, onHost: boolean): Stack {
       // hostDir is a path on the Docker VM, mounted at the same path in the installer container, so the daemon and the script agree on it.
       docker(["run", "--rm", "-v", "/tmp:/t", "alpine", "mkdir", "-p", `/t/${id}`]);
     },
-    install(extra, env = {}) {
+    install(extra, env = {}, o = {}) {
       const src = onHost ? root : "/src";
-      const args = ["sh", `${src}/install/install.sh`, "--json", "--build-from", src, "--data-dir", `${hostDir}/data`, ...extra];
+      const args = ["sh", `${src}/install/install.sh`, "--json", ...(o.noBuild ? [] : ["--build-from", src]), "--data-dir", `${hostDir}/data`, ...extra];
       const all = { ...overrides, ...env };
       const r = onHost
         ? spawnSync("sudo", ["env", ...Object.entries(all).map(([k, v]) => `${k}=${v}`), ...args], { encoding: "utf8" })

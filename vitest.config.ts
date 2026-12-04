@@ -24,6 +24,8 @@ const containerTests = [
   "apps/server/test/docker/docker.test.ts",
   "apps/server/test/install.dryrun.test.ts",
   "apps/server/test/install.e2e.test.ts",
+  "apps/server/test/install.upgrade.test.ts",
+  "apps/server/test/upgrade.e2e.test.ts",
   "apps/server/test/measure-memory.test.ts",
   "apps/server/test/next-caches.e2e.test.ts",
   "apps/server/test/notify.monitor.test.ts",

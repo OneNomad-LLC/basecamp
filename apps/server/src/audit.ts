@@ -130,6 +130,7 @@ export const routeAuditAction = {
   backupsTestTarget: "backup.settings",
   backupsGet: null,
   backupsDelete: "backup.delete",
+  serverDoctor: null,
   notificationsList: null,
   notificationsCreate: "notification.create",
   notificationsUpdate: "notification.update",

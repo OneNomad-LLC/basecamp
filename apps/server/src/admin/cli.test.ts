@@ -277,3 +277,44 @@ describe("user reset-two-factor", () => {
     expect((await t.db.select().from(user))[0]!.twoFactorEnabled).toBe(true);
   });
 });
+
+describe("doctor", () => {
+  const dir = () => mkdtemp(join(tmpdir(), "nd-doctor-"));
+
+  it("prints the report as one JSON document with every check, and its exit code is 6 exactly when one failed", async () => {
+    const d = await dir();
+    try {
+      const r = await run(["doctor", "--json"], { CAMP_DATA_DIR: d });
+      const j = one(r.out);
+      expect(j.checks.map((c: { name: string }) => c.name)).toContain("migrations");
+      expect(j.checks.find((c: { name: string }) => c.name === "migrations").status).toBe("ok");
+      expect(r.code).toBe(j.ok ? exitCodes.ok : exitCodes.doctorFailed);
+    } finally { await rm(d, { recursive: true, force: true }); }
+  });
+
+  it("fails the disk check, and so exits 6, when the data folder is not there; the text says what to do", async () => {
+    const r = await run(["doctor"], { CAMP_DATA_DIR: "/nonexistent/nd-data" });
+    expect(r.code).toBe(exitCodes.doctorFailed);
+    expect(r.out).toMatch(/FAIL\s+disk: Could not check this/);
+    expect(r.out).toMatch(/fix: /);
+  });
+
+  it("still reports when the database is down: the checks that need it fail and say why", async () => {
+    const d = await dir();
+    try {
+      const r = await run(["doctor", "--json"], { CAMP_DATA_DIR: d, CAMP_DATABASE_URL: "postgres://nomad:x@127.0.0.1:1/nomad" });
+      const j = one(r.out);
+      expect(r.code).toBe(exitCodes.doctorFailed);
+      for (const name of ["migrations", "backup", "services"]) {
+        const c = j.checks.find((x: { name: string }) => x.name === name);
+        expect(c.status, name).toBe("fail");
+        expect(c.message).toContain("database is not reachable");
+      }
+      expect(j.checks.find((x: { name: string }) => x.name === "version").status).toBe("ok");
+    } finally { await rm(d, { recursive: true, force: true }); }
+  });
+
+  it("takes no options", async () => {
+    expect((await run(["doctor", "--name", "x"])).code).toBe(exitCodes.usage);
+  });
+});

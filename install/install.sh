@@ -17,6 +17,10 @@ set -eu
 # question), so this is empty and the script says so. Once one exists, put the pinned reference here,
 # for example ghcr.io/example/nomad-server:0.1.0.
 DEFAULT_IMAGE=""
+# Where `--version <v>` pulls version <v> from when neither --image nor --build-from is given. Nothing is published there yet (open
+# question), so the pull fails with exit 21 until a release exists; building from a checkout (--build-from) is the way until then.
+PUBLISHED_IMAGE="ghcr.io/onenomad/basecamp-server"
+LOCAL_IMAGE="nomad-server"   # the name a built image gets: nomad-server:<version>, and nomad-server:previous for the one before an upgrade
 MIN_MEM_MB=3500        # "4 GB" servers report 3.7 to 3.9 GB of usable memory (about 3,800 MB); "2 GB" ones about 1,950 and "3 GB" ones about 2,900: both refused
 MIN_DISK_MB=10240      # free space where Docker keeps its images
 MIN_DATA_DISK_MB=1024  # free space where the data directory goes
@@ -66,6 +70,9 @@ EX_BACKUP=29
 EX_PULL=30
 EX_DNS=31
 EX_CERT=32
+EX_DOWNGRADE=33
+EX_ROLLED_BACK=34
+EX_ROLLBACK_FAILED=35
 
 # ----------------------------------------------------------------------------------------------------------
 # Output
@@ -123,6 +130,15 @@ Options:
   --build-from <path>  Build the server image here from a checkout of the source (needs <path>/apps/server/Dockerfile).
                        One of --image or --build-from is required the first time; later runs reuse the last.
   --data-dir <path>    Where uploads, logs and the encryption key live on this host. Default /var/lib/nomad.
+  --version <v>        UPGRADE this server to version <v> (for example 0.2.0) instead of installing. camp-admin upgrade runs this.
+                       Needs an installed server and one of --image or --build-from (given alone, <v> is pulled from
+                       ghcr.io/onenomad/basecamp-server:<v>). It saves the database first, builds or pulls the image, keeps the
+                       old image as nomad-server:previous, replaces only the server container, and waits for it to be healthy.
+                       Postgres, Caddy and every app keep running, so apps keep answering. If the new server does not start, the
+                       database is put back from the backup, the old server is started again, and it exits 34 with the new
+                       server's last log lines. A version lower than the running one is refused (a migration cannot be undone)
+                       unless --force. Cannot be combined with --public-url, --server-ip or --acme-email.
+  --force              With --version: allow an older version than the one running.
   -h, --help           Show this help.
 
 Setting (environment variable, saved in /opt/nomad/.env, may change on any run):
@@ -146,6 +162,11 @@ JSON output on success (stdout):
 On failure:
   {"ok":false,"error":{"code":"...","message":"...","hint":"..."}}   and the exit code below.
 A dry run reports every failing check (the first one is "error", the rest are in "otherFailures").
+An upgrade (--version) answers on success
+  {"ok":true,"upgraded":true,"fromVersion":"...or null","version":"...","image":"...","previousImage":"nomad-server:previous",
+   "backup":"<file on this host>","changed":["server"],"rolledBack":false}
+and on failure the error object above plus "upgrade":{"from":...,"to":"...","rolledBack":true|false,"backup":"...or null","serverLog":"the new
+server's last log lines, joined with |"}. A dry run adds "dryRun":true and "plan".
 
 Exit codes:
    0  success (or a dry run where every check passed)
@@ -177,6 +198,12 @@ Exit codes:
       create or fix; nothing was changed)
   32  domain mode: everything started, but no certificate for the domain was issued in time (ports 80 and 443,
       DNS or the authority's rate limit; the message says what to check; running again is safe)
+  33  upgrade: that version is older than the one running (migrations cannot be undone); nothing was changed.
+      Pass --force only if you mean it, and read the backup note in the guide first
+  34  upgrade: the new server did not become healthy. The database was put back from the backup taken first and
+      the old server is running again (the JSON error carries the new server's last log lines). Nothing is lost
+  35  upgrade: the new server did not become healthy AND putting the old one back failed. The message names the
+      backup file and the commands to finish by hand; the apps themselves were never stopped
 
 What it does, in order: checks the machine; installs Docker from Docker's official apt repository if it is
 missing; creates the private networks and volumes; writes /opt/nomad/.env (readable by root only) and
@@ -269,7 +296,9 @@ on_exit() {
     say "  Read the messages above it, fix the cause, and run it again: it is safe to repeat. Nothing it had finished is undone, and it keeps the database password and the key."
     exit 1
   fi
-  if [ "$rc" -ne 0 ] && [ "$DRY_RUN" = 0 ] && [ -f "${ENV_FILE:-/nonexistent}" ]; then
+  if [ "$rc" -ne 0 ] && [ "$UPGRADING" = 1 ] && [ "$DRY_RUN" = 0 ]; then
+    say "The upgrade stopped before it finished. Check 'docker ps' and the server's health, and the backup it took (named above if it got that far). Running the same upgrade again is safe."
+  elif [ "$rc" -ne 0 ] && [ "$DRY_RUN" = 0 ] && [ -f "${ENV_FILE:-/nonexistent}" ]; then
     say "The install stopped part way. Run it again with the same flags: it keeps what was made and does the rest."
   fi
 }
@@ -345,6 +374,9 @@ BUILD_FROM=""
 DATA_DIR_FLAG=""
 SERVER_IP_FLAG=""
 ACME_EMAIL_FLAG=""
+VERSION_FLAG=""   # --version: an upgrade
+FORCE=0
+UPGRADING=0
 
 parse_args() {
   while [ $# -gt 0 ]; do
@@ -352,7 +384,7 @@ parse_args() {
       --dry-run) DRY_RUN=1 ;;
       --json) JSON=1 ;;
       -h|--help) usage; exit 0 ;;
-      --public-url|--image|--build-from|--data-dir|--server-ip|--acme-email)
+      --public-url|--image|--build-from|--data-dir|--server-ip|--acme-email|--version)
         [ $# -ge 2 ] || fail_now usage $EX_USAGE "$1 needs a value." "Run install.sh --help."
         case "$1" in
           --public-url) PUBLIC_URL_FLAG="$2" ;;
@@ -361,6 +393,7 @@ parse_args() {
           --data-dir) DATA_DIR_FLAG="$2" ;;
           --server-ip) SERVER_IP_FLAG="$2" ;;
           --acme-email) ACME_EMAIL_FLAG="$2" ;;
+          --version) VERSION_FLAG="$2" ;;
         esac
         shift ;;
       --public-url=*) PUBLIC_URL_FLAG="${1#*=}" ;;
@@ -369,6 +402,8 @@ parse_args() {
       --data-dir=*) DATA_DIR_FLAG="${1#*=}" ;;
       --server-ip=*) SERVER_IP_FLAG="${1#*=}" ;;
       --acme-email=*) ACME_EMAIL_FLAG="${1#*=}" ;;
+      --version=*) VERSION_FLAG="${1#*=}" ;;
+      --force) FORCE=1 ;;
       *) fail_now usage $EX_USAGE "Unknown option \"$1\"." "Run install.sh --help for the list of options." ;;
     esac
     shift
@@ -377,6 +412,16 @@ parse_args() {
     fail_now usage $EX_USAGE "--image and --build-from cannot be used together." "Pick one: a published image, or a local build."
   fi
   if [ -n "$BUILD_FROM" ] && [ -d "$BUILD_FROM" ]; then BUILD_FROM="$(cd "$BUILD_FROM" && pwd)"; fi
+  if [ "$FORCE" = 1 ] && [ -z "$VERSION_FLAG" ]; then
+    fail_now usage $EX_USAGE "--force only goes with --version." "It allows an upgrade to an older version. Run install.sh --help."
+  fi
+  if [ -n "$VERSION_FLAG" ]; then
+    UPGRADING=1
+    if [ -n "$PUBLIC_URL_FLAG$SERVER_IP_FLAG$ACME_EMAIL_FLAG" ]; then
+      fail_now usage $EX_USAGE "--version upgrades the server that is installed and cannot also change its address." \
+        "Leave out --public-url, --server-ip and --acme-email, or run the installer without --version to change them."
+    fi
+  fi
 }
 
 # ----------------------------------------------------------------------------------------------------------
@@ -1009,8 +1054,13 @@ get_image() {
   case "$IMAGE_MODE" in
     build)
       step "Building the server image from $BUILD_FROM"
-      run docker build -f "$BUILD_FROM/apps/server/Dockerfile" -t "$IMAGE" "$BUILD_FROM" ||
-        fail_now image_build $EX_IMAGE "Building the server image failed." "Read the build output above, fix the cause, and run this again."
+      # The image carries the product version (the root package.json's) as the server's version and as a second tag, nomad-server:<version>.
+      bv="$(checkout_version)"
+      if [ -n "$bv" ]; then
+        run docker build --build-arg "CAMP_VERSION=$bv" -f "$BUILD_FROM/apps/server/Dockerfile" -t "$IMAGE" -t "$LOCAL_IMAGE:$bv" "$BUILD_FROM"
+      else
+        run docker build -f "$BUILD_FROM/apps/server/Dockerfile" -t "$IMAGE" "$BUILD_FROM"
+      fi || fail_now image_build $EX_IMAGE "Building the server image failed." "Read the build output above, fix the cause, and run this again."
       ;;
     pull)
       step "Pulling $IMAGE"
@@ -1191,6 +1241,263 @@ dry_run_report() {
   exit 0
 }
 
+# ----------------------------------------------------------------------------------------------------------
+# Upgrading to a named version (F26): install.sh --version <v>, which is what camp-admin upgrade runs
+# ----------------------------------------------------------------------------------------------------------
+# Why it is the installer and not a command in the server container: replacing the server container cannot be done by the process
+# running inside it, and the installer already owns the lock, the exit codes, the image build and pull, and the compose helpers.
+# camp-admin upgrade is a thin wrapper that runs the copy of this script kept in the install directory.
+#
+# The order, and why: (1) refuse a downgrade, because migrations only run forward; (2) save the database, and wait for it, because a
+# failed start may have run migrations; (3) get the new image BEFORE touching anything, so a failed build or pull changes nothing;
+# (4) keep the image now running as nomad-server:previous; (5) recreate only the server container (--no-deps: Postgres and Caddy are not
+# touched, and the app containers are not Compose's, so apps keep serving, Caddy sends them requests directly); (6) wait for health,
+# which means the new server applied its migrations; (7) on failure, put the database back from (2), start the old image, check it.
+
+version_ok() { # a plain x.y.z, optionally with a -suffix (docker tags cannot hold a +)
+  case "$1" in ''|*[!0-9A-Za-z.-]*) return 1 ;; esac
+  v_core="${1%%-*}"
+  case "$v_core" in *[!0-9.]*|.*|*.|*..*) return 1 ;; esac
+  [ "$(printf '%s' "$v_core" | tr -cd . | wc -c | tr -d ' ')" = 2 ]
+}
+# Prints -1, 0 or 1 for a < b, a = b, a > b. The numbers compare as numbers; a suffix (0.2.0-rc1) sorts below the same number without
+# one. shortcut: two suffixes compare as text (rc10 sorts below rc9), fine while releases are 0.x.y or x.y.z-rcN with one digit; use a real
+# prerelease comparison when a project publishes more than nine candidates.
+version_cmp() {
+  c_a="${1%%-*}"; c_b="${2%%-*}"; p_a="${1#"$c_a"}"; p_b="${2#"$c_b"}"
+  n=1
+  while [ "$n" -le 3 ]; do
+    x="$(printf '%s' "$c_a" | cut -d. -f"$n")"; y="$(printf '%s' "$c_b" | cut -d. -f"$n")"
+    case "$x" in ''|*[!0-9]*) x=0 ;; esac
+    case "$y" in ''|*[!0-9]*) y=0 ;; esac
+    if [ "$x" -gt "$y" ]; then printf '1\n'; return 0; fi
+    if [ "$x" -lt "$y" ]; then printf -- '-1\n'; return 0; fi
+    n=$((n + 1))
+  done
+  if [ "$p_a" = "$p_b" ]; then printf '0\n'
+  elif [ -z "$p_a" ]; then printf '1\n'
+  elif [ -z "$p_b" ]; then printf -- '-1\n'
+  elif [ "$(expr "$p_a" \> "$p_b")" = 1 ]; then printf '1\n'
+  else printf -- '-1\n'; fi
+}
+
+checkout_version() { sed -n 's/^  "version": "\([^"]*\)".*/\1/p' "$BUILD_FROM/package.json" 2>/dev/null | head -n 1; }
+server_version() { # the running server's own answer; empty when it does not answer
+  docker exec "$SERVER" node -e 'fetch("http://127.0.0.1:"+(process.env.CAMP_PORT||3000)+"/v1/health").then((r)=>r.text()).then(console.log)' </dev/null 2>/dev/null | sed -n 's/.*"version":"\([^"]*\)".*/\1/p'
+}
+env_set() { # key value: change one line of the saved env file (mode 600 kept)
+  new="$INSTALL_DIR/.env.new"
+  ( umask 077; { grep -v "^$1=" "$ENV_FILE" || true; printf '%s=%s\n' "$1" "$2"; } > "$new" )
+  mv "$new" "$ENV_FILE"; chmod 600 "$ENV_FILE"
+}
+keep_installer() { # a copy of this script in the install directory, for camp-admin upgrade (not when it was piped from curl)
+  [ -f "$0" ] || return 0
+  [ "$(cd "$(dirname "$0")" && pwd)/$(basename "$0")" != "$INSTALL_DIR/install.sh" ] || return 0
+  cmp -s "$0" "$INSTALL_DIR/install.sh" 2>/dev/null || { cp "$0" "$INSTALL_DIR/install.sh" && chmod 755 "$INSTALL_DIR/install.sh"; } || true
+}
+
+# The platform backup the restore path understands (the server's own job: <data dir>/backups/platform/<id>.dump, copied off the server
+# too when a target is set), waited for. When the server cannot do it (it is not healthy), a plain pg_dump of the same database to
+# <data dir>/backups/nomad-<time>.dump, as an update has always done. Sets BACKUP_FILE (a path on this host).
+take_backup() {
+  BACKUP_FILE=""; ROLLBACK_FILE=""
+  if [ "$(docker inspect -f '{{.State.Health.Status}}' "$SERVER" 2>/dev/null || true)" = healthy ]; then
+    out="$(docker exec "$SERVER" node src/admin/cli.ts backup --json </dev/null 2>/dev/null || true)"
+    f="$(json_field "$out" file)"
+    case "$f" in /var/lib/nomad/*) [ -s "$DATA_DIR/data/${f#/var/lib/nomad/}" ] && BACKUP_FILE="$DATA_DIR/data/${f#/var/lib/nomad/}" ;; esac
+    [ -n "$BACKUP_FILE" ] || warn "The server could not make the backup itself."
+  fi
+  # The file a rollback restores is always the installer's own pg_dump of THIS install's Postgres container, found by its name: it never
+  # depends on the server finding the right container (two installs on one Docker), and it is taken just before the switch.
+  wait_healthy "$POSTGRES" || fail_now backup $EX_BACKUP "Postgres is not healthy, so the database cannot be saved before the upgrade." "Nothing was changed. Read the log above (docker logs ${POSTGRES}), then run this again."
+  mkdir -p "$DATA_DIR/backups" && chmod 700 "$DATA_DIR/backups"
+  ROLLBACK_FILE="$DATA_DIR/backups/nomad-$(date +%Y%m%d-%H%M%S).dump"
+  if ! ( umask 077; docker exec "$POSTGRES" pg_dump -U nomad -d nomad -Fc </dev/null > "$ROLLBACK_FILE" ) || [ ! -s "$ROLLBACK_FILE" ]; then
+    rm -f "$ROLLBACK_FILE"
+    fail_now backup $EX_BACKUP "The database could not be saved before the upgrade." "Nothing was changed: the old server is still running. Check free disk space in $DATA_DIR and 'docker logs ${POSTGRES}', then run this again."
+  fi
+  [ -n "$BACKUP_FILE" ] || BACKUP_FILE="$ROLLBACK_FILE"
+  ok "database saved to $BACKUP_FILE (and, for a rollback, to $ROLLBACK_FILE)"
+}
+
+# Puts the database back from `$1`, in one transaction: the new version's schema changes are dropped with the rest, then the dump's own
+# objects are created (a plain pg_restore --clean would leave the tables the new migrations added, and a second try at the same
+# upgrade would fail on them). A failure changes nothing.
+restore_database() {
+  docker cp "$1" "$POSTGRES:/tmp/upgrade.dump" </dev/null >/dev/null 2>&1 || return 1
+  rc=0
+  # The SQL is written out whole first: a pg_restore that dies half way must not feed a part of it to a psql that would commit it.
+  docker exec "$POSTGRES" sh -c "set -e; { printf 'DROP SCHEMA IF EXISTS public CASCADE;\nDROP SCHEMA IF EXISTS drizzle CASCADE;\nCREATE SCHEMA public;\n'; pg_restore --no-owner -f - /tmp/upgrade.dump; } > /tmp/upgrade.sql; psql -U nomad -d nomad -1 -q -v ON_ERROR_STOP=1 -f /tmp/upgrade.sql >/dev/null" </dev/null >&2 || rc=$?
+  docker exec "$POSTGRES" rm -f /tmp/upgrade.dump /tmp/upgrade.sql </dev/null >/dev/null 2>&1 || true
+  return $rc
+}
+
+# Healthy, or not: the container is healthy; or it exited, or Docker has restarted it twice (a server that dies at start is restarted by
+# the restart policy, so "exited" alone is seen too late). On failure the log's last lines are kept in LOG_TAIL and shown.
+LOG_TAIL=""
+wait_upgraded() { # container
+  i=0
+  while [ "$i" -lt "$READY_WAIT_SECONDS" ]; do
+    st="$(docker inspect -f '{{.State.Health.Status}} {{.State.Status}} {{.RestartCount}}' "$1" 2>/dev/null || echo "missing missing 0")"
+    hs="${st%% *}"; rest="${st#* }"; ss="${rest%% *}"; rcount="${rest#* }"
+    [ "$hs" = healthy ] && return 0
+    case "$ss" in exited|dead|missing) break ;; esac
+    [ "$rcount" -lt 2 ] || break
+    i=$((i + 2)); sleep 2
+  done
+  LOG_TAIL="$(docker logs --tail 30 "$1" 2>&1 </dev/null || true)"
+  say "--- last log lines of $1"
+  say "$LOG_TAIL"
+  return 1
+}
+
+upgrade_fail() { # name exit message hint rolled_back  (the JSON carries what happened to the database and the old server)
+  REPORTED=1
+  if [ "$JSON" = 1 ]; then
+    printf '{"ok":false,"error":{"code":"%s","message":"%s","hint":"%s"},"upgrade":{"from":%s,"to":"%s","rolledBack":%s,"backup":%s,"serverLog":"%s"}}\n' \
+      "$(json_str "$1")" "$(json_str "$3")" "$(json_str "$4")" "$(json_or_null "$UP_FROM")" "$(json_str "$VERSION_FLAG")" "$5" "$(json_or_null "${BACKUP_FILE:-}")" \
+      "$(printf '%s' "$LOG_TAIL" | tr '\n' '|' | cut -c1-2000 | tr -d '\r\t' | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')"
+  fi
+  say "error: $3"
+  say "  $4"
+  exit "$2"
+}
+
+# Put the old version back: the database from the backup, the old image under its old name, the old compose file, then the old server.
+roll_back() { # why
+  step "The new server did not start: putting the old version back"
+  # The new server container goes first, for good: no restart policy may start it again against a database that is being replaced
+  # (its start-up would reconcile routes with what it sees there).
+  docker update --restart=no "$SERVER" </dev/null >/dev/null 2>&1 || true
+  docker rm -f "$SERVER" </dev/null >/dev/null 2>&1 || true
+  if ! restore_database "$ROLLBACK_FILE"; then
+    upgrade_fail upgrade_rollback_failed $EX_ROLLBACK_FAILED "The new server did not start ($1), and the database could not be put back from the backup." \
+      "The server is stopped; the apps still run. The saved copy is $ROLLBACK_FILE. Put it back by hand: docker cp $ROLLBACK_FILE ${POSTGRES}:/tmp/b.dump, then in ${POSTGRES} drop the schemas public and drizzle and run pg_restore --no-owner on it (docs/agents/INSTALL.md, section on upgrades). Then set CAMP_IMAGE=$UP_OLD_REF in $ENV_FILE and run docker compose -p $NAME --env-file $ENV_FILE -f $INSTALL_DIR/compose.yml up -d --no-deps server." false
+  fi
+  ok "database put back from $ROLLBACK_FILE"
+  docker tag "$LOCAL_IMAGE:previous" "$UP_OLD_REF" </dev/null >/dev/null 2>&1 || true
+  env_set CAMP_IMAGE "$UP_OLD_REF"
+  [ ! -f "$INSTALL_DIR/compose.yml.pre-upgrade" ] || cp "$INSTALL_DIR/compose.yml.pre-upgrade" "$INSTALL_DIR/compose.yml"
+  compose up -d --no-deps server || true
+  if wait_healthy "$SERVER"; then
+    ok "the old server (version ${UP_FROM:-unknown}) is running again"
+    upgrade_fail upgrade_rolled_back $EX_ROLLED_BACK "Version $VERSION_FLAG did not start ($1), so the old version ${UP_FROM:-} is running again with its database as it was." \
+      "Nothing is lost and the apps kept answering. The new server's last log lines are above (and in the JSON). Fix the cause, or ask for a fixed release, then run the upgrade again. The backup is kept: $BACKUP_FILE." true
+  fi
+  upgrade_fail upgrade_rollback_failed $EX_ROLLBACK_FAILED "The new server did not start ($1), the database was put back, but the old server did not come up either." \
+    "The apps still run. Read 'docker logs ${SERVER}'. The old image is $LOCAL_IMAGE:previous; the database is back to $ROLLBACK_FILE's state. Run docker compose -p $NAME --env-file $ENV_FILE -f $INSTALL_DIR/compose.yml up -d --no-deps server after fixing the cause." false
+}
+
+upgrade_main() {
+  version_ok "$VERSION_FLAG" || fail_now usage $EX_USAGE "\"$VERSION_FLAG\" is not a version." "Use three numbers, for example --version 0.2.0 (a suffix such as -rc1 is allowed)."
+  [ -f "$ENV_FILE" ] && install_started || fail_now usage $EX_USAGE "There is no installed server here to upgrade (no $ENV_FILE)." "Install first, without --version: docs/agents/INSTALL.md, section 2."
+  resolve_data_dir
+  if [ "$DRY_RUN" = 1 ]; then step "Dry run: checking the upgrade, changing nothing"; else step "Checking the server before the upgrade"; fi
+  check_root
+  if [ "$DRY_RUN" = 1 ]; then note_running_install; else take_lock; fi
+  have docker && docker info </dev/null >/dev/null 2>&1 || check_fail docker_not_running $EX_DOCKER_INSTALL "Docker is not answering." "Start it (systemctl start docker), then run this again."
+
+  UP_OLD_REF="$(env_get CAMP_IMAGE)"
+  container_running "$SERVER" || check_fail not_ready $EX_NOT_READY "The server container ${SERVER} is not running, so its version and its health are unknown." \
+    "Start it first (docker compose -p ${NAME} --env-file ${ENV_FILE} -f ${INSTALL_DIR}/compose.yml up -d), look at 'docker logs ${SERVER}', then run this again."
+  UP_FROM="$(server_version)"
+  [ -n "$UP_FROM" ] || UP_FROM="$(docker inspect -f '{{index .Config.Labels "com.nomad-deploy.version"}}' "$SERVER" 2>/dev/null || true)"
+  if [ -n "$UP_FROM" ]; then
+    c="$(version_cmp "$VERSION_FLAG" "$UP_FROM")"
+    if [ "$c" = -1 ] && [ "$FORCE" = 0 ]; then
+      check_fail downgrade $EX_DOWNGRADE "Version $VERSION_FLAG is older than the running $UP_FROM. A newer version's database changes cannot be undone by an older server." \
+        "Nothing was changed. If you really mean it, add --force: the database is saved first, and the older server may refuse to start on a newer database (then the upgrade is rolled back)."
+    elif [ "$c" = 0 ]; then ok "version $VERSION_FLAG is already running: the server is rebuilt and replaced all the same"
+    else ok "upgrading from $UP_FROM to $VERSION_FLAG"; fi
+  else warn "the running version is unknown (an image from before versions); upgrading anyway."; fi
+
+  # Where the new image comes from, and the files that go with it.
+  if [ -n "$BUILD_FROM" ]; then
+    UP_MODE=build; UP_IMAGE="$LOCAL_IMAGE:$VERSION_FLAG"
+    [ -f "$BUILD_FROM/apps/server/Dockerfile" ] || check_fail files_missing $EX_FILES "$BUILD_FROM/apps/server/Dockerfile does not exist." "--build-from must point at a checkout of the Nomad Basecamp source."
+    bv="$(checkout_version)"
+    [ -z "$bv" ] || [ "$bv" = "$VERSION_FLAG" ] || warn "the checkout's package.json says version $bv; the image is built and named $VERSION_FLAG as asked."
+  else
+    UP_MODE=pull; UP_IMAGE="${IMAGE_FLAG:-$PUBLISHED_IMAGE:$VERSION_FLAG}"
+    plain_value "$UP_IMAGE" || check_fail usage $EX_USAGE "The image name \"$UP_IMAGE\" has a space, a quote, a backslash or a dollar sign." "Give the image as one plain reference."
+  fi
+
+  if [ "$DRY_RUN" = 1 ]; then
+    plan "save the platform database first (camp-admin backup: the server's own backup job, waited for; pg_dump into $DATA_DIR/backups if the server cannot)"
+    if [ "$UP_MODE" = build ]; then plan "build the server image $UP_IMAGE from $BUILD_FROM/apps/server/Dockerfile (version $VERSION_FLAG)"; else plan "pull the server image $UP_IMAGE"; fi
+    plan "keep the image now running as $LOCAL_IMAGE:previous"
+    plan "recreate only the server container (${SERVER}) with the new image; ${POSTGRES}, ${CADDY} and every app container are not touched, so apps keep answering"
+    plan "wait up to ${READY_WAIT_SECONDS}s for the server's health route (the new server applies its database migrations at start)"
+    plan "if it does not become healthy: put the database back from the backup, start the old image again, check it, and exit $EX_ROLLED_BACK with the new server's last log lines"
+    if [ -n "$FAILS" ]; then dry_run_report; fi
+    say "Dry run: every check passed. Nothing was changed. This is what the upgrade would do:"
+    old_ifs="$IFS"; IFS='
+'
+    steps=""
+    for s in $PLAN; do printf '  would: %s\n' "$s" >&2; steps="${steps}${steps:+,}\"$(json_str "$s")\""; done
+    IFS="$old_ifs"
+    [ "$JSON" != 1 ] || printf '{"ok":true,"dryRun":true,"upgrade":{"from":%s,"to":"%s","image":"%s","mode":"%s"},"plan":[%s]}\n' "$(json_or_null "$UP_FROM")" "$(json_str "$VERSION_FLAG")" "$(json_str "$UP_IMAGE")" "$UP_MODE" "$steps"
+    exit 0
+  fi
+
+  # ---- for real from here
+  step "Saving the database"
+  take_backup
+
+  UP_OLD_ID="$(docker inspect -f '{{.Image}}' "$SERVER" </dev/null 2>/dev/null || true)"
+  [ -n "$UP_OLD_ID" ] || fail_now not_ready $EX_NOT_READY "Cannot tell which image the server runs." "Look at 'docker inspect ${SERVER}', then run this again."
+  # Before the build: building the same name again moves the tag, and the old image must stay reachable.
+  run docker tag "$UP_OLD_ID" "$LOCAL_IMAGE:previous" || fail_now image_build $EX_IMAGE "Could not tag the running image as $LOCAL_IMAGE:previous." "Check 'docker image ls' and the disk space, then run this again."
+
+  if [ "$UP_MODE" = build ]; then
+    step "Building the server image $UP_IMAGE from $BUILD_FROM"
+    run docker build --build-arg "CAMP_VERSION=$VERSION_FLAG" -f "$BUILD_FROM/apps/server/Dockerfile" -t "$UP_IMAGE" "$BUILD_FROM" ||
+      fail_now image_build $EX_IMAGE "Building the server image failed. Nothing was changed: the old server is still running." "Read the build output above, fix the cause, and run this again."
+  else
+    step "Pulling $UP_IMAGE"
+    run docker pull "$UP_IMAGE" ||
+      fail_now image_pull $EX_IMAGE "Pulling $UP_IMAGE failed. Nothing was changed: the old server is still running." "Check the image name and that this server can reach its registry (nothing is published at $PUBLISHED_IMAGE yet: use --build-from <checkout> until a release exists), then run this again."
+  fi
+  label="$(docker image inspect -f '{{index .Config.Labels "com.nomad-deploy.version"}}' "$UP_IMAGE" </dev/null 2>/dev/null || true)"
+  if [ -n "$label" ] && [ "$label" != "$VERSION_FLAG" ]; then
+    fail_now image_pull $EX_IMAGE "The image $UP_IMAGE says it is version $label, not $VERSION_FLAG. Nothing was changed." "Use the image of the version you asked for, or ask for version $label."
+  fi
+
+  # The files that go with the new version, when there is a checkout to take them from; both are put back on a rollback.
+  if [ -n "$BUILD_FROM" ]; then
+    SRC_COMPOSE="$BUILD_FROM/install/compose.yml"; SRC_ADMIN="$BUILD_FROM/install/camp-admin"
+    if [ -f "$SRC_COMPOSE" ] && ! cmp -s "$SRC_COMPOSE" "$INSTALL_DIR/compose.yml"; then
+      check_postgres_major
+      cp "$INSTALL_DIR/compose.yml" "$INSTALL_DIR/compose.yml.pre-upgrade"; cp "$SRC_COMPOSE" "$INSTALL_DIR/compose.yml"; ok "compose.yml updated"
+    fi
+  fi
+
+  step "Replacing the server with $VERSION_FLAG (Postgres, Caddy and the apps keep running)"
+  env_set CAMP_IMAGE "$UP_IMAGE"
+  if ! compose up -d --no-deps server; then
+    LOG_TAIL=""; roll_back "docker compose could not start it"
+  fi
+  step "Waiting for the new server to answer its health route (it runs its database migrations first)"
+  if ! wait_upgraded "$SERVER"; then roll_back "it did not become healthy"; fi
+  docker exec "$SERVER" test -f /secrets/secret.key </dev/null || { LOG_TAIL=""; roll_back "it did not find the encryption key"; }
+  got="$(server_version)"
+  [ "$got" = "$VERSION_FLAG" ] || warn "the server reports version \"$got\", not $VERSION_FLAG (an image built without the version, or published under another one)."
+  ok "server healthy, version $got (Caddy keeps its route to it)"
+
+  if [ -n "$BUILD_FROM" ] && [ -f "$SRC_ADMIN" ] && ! cmp -s "$SRC_ADMIN" "$BIN_DIR/camp-admin" 2>/dev/null; then
+    mkdir -p "$BIN_DIR"; { cp "$SRC_ADMIN" "$BIN_DIR/camp-admin" && chmod 755 "$BIN_DIR/camp-admin"; } || warn "could not update camp-admin in $BIN_DIR."
+  fi
+  keep_installer
+  rm -f "$INSTALL_DIR/compose.yml.pre-upgrade"
+  if [ "$JSON" = 1 ]; then
+    printf '{"ok":true,"upgraded":true,"fromVersion":%s,"version":%s,"image":"%s","previousImage":"%s","backup":"%s","changed":["server"],"rolledBack":false}\n' \
+      "$(json_or_null "$UP_FROM")" "$(json_or_null "$got")" "$(json_str "$UP_IMAGE")" "$LOCAL_IMAGE:previous" "$(json_str "$BACKUP_FILE")"
+  else
+    printf '\nNomad Basecamp is now version %s (it was %s).\n\n  Backup taken first: %s\n  Old image kept as:  %s:previous\n  Only the server was replaced; Postgres, Caddy and the apps kept running.\n' "$got" "${UP_FROM:-unknown}" "$BACKUP_FILE" "$LOCAL_IMAGE"
+  fi
+  exit 0
+}
+
 main() {
   trap on_exit EXIT
   trap 'exit 130' INT
@@ -1201,6 +1508,8 @@ main() {
   settle_saved_settings
   SERVER="${NAME}-server"; POSTGRES="${NAME}-postgres"; CADDY="${NAME}-caddy"; APPS_NET="${NAME}-apps"
   BUILD_NET="${NAME}-build"; BUILD_BR="bb-$(printf '%s' "$BUILD_NET" | cut -c1-12)"
+  LOCAL_IMAGE="${NAME}-server"   # nomad-server for a normal install; another name keeps two installs on one Docker (the tests) from sharing tags
+  if [ "$UPGRADING" = 1 ]; then upgrade_main; fi
   if [ "$DRY_RUN" = 1 ]; then step "Dry run: checking this server, changing nothing"; else step "Checking this server"; fi
 
   resolve_data_dir
@@ -1325,7 +1634,8 @@ main() {
     esac
   fi
 
-  VERSION="$(docker exec "$SERVER" node -e 'fetch("http://127.0.0.1:"+(process.env.CAMP_PORT||3000)+"/v1/health").then((r)=>r.text()).then(console.log)' </dev/null 2>/dev/null | sed -n 's/.*"version":"\([^"]*\)".*/\1/p')"
+  VERSION="$(server_version)"
+  keep_installer
 
   changed=""
   [ "$before_pg" = "$(container_state "$POSTGRES")" ] || changed="${changed}${changed:+,}\"postgres\""
@@ -1335,4 +1645,5 @@ main() {
   finish "$SETUP_URL" "$SETUP_COMPLETE" "$VERSION" "$changed"
 }
 
-main "$@"
+# CAMP_INSTALL_SOURCE_ONLY=1 (tests): define the functions and stop, so a test can call one of them.
+[ -n "${CAMP_INSTALL_SOURCE_ONLY:-}" ] || main "$@"

@@ -13,7 +13,7 @@ Nomad Basecamp: deploy and operate apps from the terminal. Every command accepts
 - [Data](#data): `camp db`, `camp buckets`, `camp backups`
 - [People and access](#people-and-access): `camp users`, `camp members`, `camp invites`, `camp tokens`, `camp audit`
 - [Integrations](#integrations): `camp github`, `camp mcp`, `camp notify`
-- [Operations](#operations): `camp usage`
+- [Operations](#operations): `camp usage`, `camp server`
 
 ## Global options and environment
 
@@ -2812,5 +2812,30 @@ Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
   4  refused: the token lacks a scope or your role does not allow it
   5  not found
   2  usage error: unknown command, missing argument or bad flag
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+### `camp server`
+
+The server itself: check its health (owner only)
+
+Usage: `camp server [options] [command]`
+
+#### `camp server doctor`
+
+Check disk, memory, Docker, the builder image, certificates, the latest backup and its off-server copy, the version, migrations, databases and object storage
+
+Usage: `camp server doctor [options]`
+
+````text
+Examples:
+  camp server doctor
+  camp server doctor --json
+
+Each check is ok, warn or fail, with what was found and what to do. Exits 7 when any check failed (warnings do not). Only the owner may run it. When the API is down, run `camp-admin doctor` on the server.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  4  refused: the token lacks a scope or your role does not allow it
+  7  the operation failed: a build, deploy or rollback did not succeed. A deploy that failed, was cancelled or was replaced all exit 7; the final event or `failure` tells which
 Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
 ````

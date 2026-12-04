@@ -48,7 +48,12 @@ COPY --from=dashboard /app/apps/dashboard/dist apps/dashboard/dist
 
 # camp-admin runs `node src/admin/cli.ts` in this directory (install/camp-admin).
 WORKDIR /app/apps/server
-ENV NODE_ENV=production \
+# The product version this image is (install.sh passes the checkout's root package.json version, or the one given to --version).
+# Empty means the server reads its own package.json. Last, so a new version rebuilds nothing before this point.
+ARG CAMP_VERSION=
+LABEL com.nomad-deploy.version=$CAMP_VERSION
+ENV CAMP_VERSION=$CAMP_VERSION \
+    NODE_ENV=production \
     CAMP_HOST=0.0.0.0 \
     CAMP_PORT=3000
 

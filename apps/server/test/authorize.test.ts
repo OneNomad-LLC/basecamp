@@ -42,7 +42,7 @@ const sow: Record<string, ProjectRole | "owner" | "none"> = {
   servicesAttach: "developer", servicesDetach: "developer", servicesRestart: "admin", servicesPublicAccess: "owner",
   bucketsList: "viewer", bucketsGet: "viewer", bucketsCreate: "admin", bucketsUpdate: "admin", bucketsDelete: "admin", bucketsAttach: "developer", bucketsDetach: "developer",
   bucketsObjectsList: "viewer", bucketsObjectsDownload: "viewer", bucketsObjectsUpload: "developer", bucketsObjectsDelete: "admin",
-  servicesRestore: "admin", backupsList: "owner", backupsRun: "owner", backupsSettingsGet: "owner", backupsSettingsUpdate: "owner", backupsTestTarget: "owner", backupsGet: "owner", backupsDelete: "owner",
+  servicesRestore: "admin", backupsList: "owner", backupsRun: "owner", backupsSettingsGet: "owner", backupsSettingsUpdate: "owner", backupsTestTarget: "owner", backupsGet: "owner", backupsDelete: "owner", serverDoctor: "owner",
   notificationsList: "admin", notificationsCreate: "admin", notificationsUpdate: "admin", notificationsDelete: "admin", notificationsTest: "admin", notificationsDeliveries: "admin",
   notificationsServerList: "owner", notificationsServerCreate: "owner", notificationsServerUpdate: "owner", notificationsServerDelete: "owner", notificationsServerTest: "owner", notificationsServerDeliveries: "owner",
   notificationsSettingsGet: "owner", notificationsSettingsUpdate: "owner", notificationsSmtpGet: "owner", notificationsSmtpUpdate: "owner", notificationsSmtpDelete: "owner", notificationsSmtpTest: "owner",

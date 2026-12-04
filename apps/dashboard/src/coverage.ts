@@ -38,6 +38,7 @@ export const coverage: Record<OperationId, Coverage> = {
   backupsSettingsGet: on("screens/BackupsCard.tsx"),
   backupsSettingsUpdate: on("screens/BackupsCard.tsx"),
   backupsTestTarget: on("screens/BackupsCard.tsx"),
+  serverDoctor: { leftOut: "The server doctor is for the person at the server and for agents (camp server doctor, camp-admin doctor); the dashboard has no screen for it yet." },
   bucketsAttach: on("screens/Bucket.tsx"),
   bucketsCreate: on("screens/Storage.tsx"),
   bucketsDelete: on("screens/Bucket.tsx"),
