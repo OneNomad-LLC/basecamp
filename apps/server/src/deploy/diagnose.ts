@@ -772,11 +772,24 @@ export const THE_COMMAND_BELOW = "the command below";
 const withoutCommand = (nextAction: string, command: string | null | undefined): string =>
   command ? nextAction.replaceAll(`\`${command}\``, THE_COMMAND_BELOW) : nextAction;
 
+/**
+ * Docker repeats the failed instruction in its own lines (the classic builder's "The command '...' returned a non-zero
+ * code", BuildKit's `process "..." did not complete successfully`, and the Dockerfile lines both print). That text is the
+ * user's script, not its output: `echo "Lockfile not found."` inside a RUN must not read as a missing lockfile. The
+ * instruction is replaced by "<command>" so no rule matches it; the exit code stays.
+ */
+export function withoutEchoedCommand(line: string): string {
+  return line
+    .replace(/(The command )'.*'( returned a non-zero code)/, "$1'<command>'$2")
+    .replace(/(process )".*"( did not complete successfully)/, '$1"<command>"$2')
+    .replace(/^(\s*(?:#\d+\s+)?(?:>\s*)?(?:\[[^\]]*\]\s+)?(?:Step \d+\/\d+ : )?(?:\d+\s*\|\s*(?:>>>\s*)?)?)(RUN|CMD|ENTRYPOINT)\b.*$/i, "$1$2 <command>");
+}
+
 export function diagnose(facts: DiagnoseFacts): Diagnosis {
   const cmd = (...parts: string[]) => [brand.cliCommand, ...parts].join(" ");
   const secrets = facts.secrets ?? [];
   const safe = (s: string) => redact(s, secrets);
-  const lastLines = facts.lastLines.slice(-MAX_LINES).map((l) => safe(l));
+  const lastLines = facts.lastLines.slice(-MAX_LINES).map((l) => withoutEchoedCommand(safe(l)));
   const ctx: Ctx = {
     facts,
     lines: lastLines,

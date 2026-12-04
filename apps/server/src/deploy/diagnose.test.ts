@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { brand } from "@onenomad/schema/brand";
 import { deploymentFailureSchema } from "@onenomad/schema/entities/deployment";
 import { newId } from "@onenomad/schema/ids";
-import { diagnose, diagnosisKinds, matchers, printedAddress, type DiagnoseFacts } from "./diagnose.ts";
+import { diagnose, diagnosisKinds, matchers, printedAddress, withoutEchoedCommand, type DiagnoseFacts } from "./diagnose.ts";
 
 const nd = brand.cliCommand;
 const base: DiagnoseFacts = {
@@ -371,6 +371,29 @@ describe("build failures", () => {
     ]));
     expect(d.kind).toBe("lockfile_missing");
     expect(d.command).toBe(`npm install && ${nd} deploy --prod`);
+  });
+
+  it("a Dockerfile's own text echoed by Docker is not read as output (found on a real repository: its RUN had a lockfile fallback message)", () => {
+    const cmd = `if [ -f yarn.lock ]; then yarn --frozen-lockfile;   elif [ -f package-lock.json ]; then npm ci;   elif [ -f pnpm-lock.yaml ]; then corepack enable pnpm && pnpm i --frozen-lockfile;   else echo "Lockfile not found." && exit 1;   fi`;
+    const d = diagnose(build(`Step 5/12 : RUN ${cmd}`, [
+      "Error: Cannot find module '/root/.cache/node/corepack/v1/pnpm/12.26.0/bin/pnpm.cjs'",
+      "Node.js v22.17.0",
+      ` ---> Removed intermediate container 05c7a326c207`,
+      `Build of "nomad/app_x:dep_y" failed: The command '/bin/sh -c ${cmd}' returned a non-zero code: 1`,
+    ]));
+    expect(d.kind).not.toBe("lockfile_missing");
+    expect(d.kind).toBe("dockerfile_step_failed");
+  });
+
+  it("withoutEchoedCommand hides the instruction in Docker's own lines and keeps the exit code", () => {
+    expect(withoutEchoedCommand(`The command '/bin/sh -c echo "Lockfile not found."' returned a non-zero code: 137`)).toBe("The command '<command>' returned a non-zero code: 137");
+    expect(withoutEchoedCommand(`ERROR: process "/bin/sh -c npm ci" did not complete successfully: exit code: 1`)).toBe('ERROR: process "<command>" did not complete successfully: exit code: 1');
+    expect(withoutEchoedCommand("#12 [build 3/5] RUN echo missing lockfile")).toBe("#12 [build 3/5] RUN <command>");
+    expect(withoutEchoedCommand(" > [build 3/5] RUN npm ci")).toBe(" > [build 3/5] RUN <command>");
+    expect(withoutEchoedCommand("  12 | >>> RUN npm ci")).toBe("  12 | >>> RUN <command>");
+    expect(withoutEchoedCommand("Step 4/7 : RUN npm ci")).toBe("Step 4/7 : RUN <command>");
+    expect(withoutEchoedCommand("npm ERR! code ENOENT")).toBe("npm ERR! code ENOENT"); // output stays as it is
+    expect(withoutEchoedCommand("Server running on port 4000")).toBe("Server running on port 4000");
   });
 
   it("lockfile_out_of_step: pnpm", () => {
