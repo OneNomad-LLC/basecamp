@@ -10,6 +10,7 @@ import * as github from "./github.ts";
 import { health } from "./health.ts";
 import * as logs from "./logs.ts";
 import * as projects from "./projects.ts";
+import * as services from "./services.ts";
 import { rollback } from "./rollback.ts";
 import * as tokens from "./tokens.ts";
 import * as uploads from "./uploads.ts";
@@ -78,6 +79,15 @@ export const routeList = [
   cron.runs,
   cron.secretGet,
   cron.secretRotate,
+  services.list,
+  services.create,
+  services.get,
+  services.update,
+  services.remove,
+  services.attach,
+  services.detach,
+  services.restart,
+  services.publicAccess,
 ] as const;
 
 export type AnyRoute = (typeof routeList)[number];

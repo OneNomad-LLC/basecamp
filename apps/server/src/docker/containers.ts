@@ -16,6 +16,8 @@ export interface RunContainerOptions {
   pidsLimit?: number;
   /** An existing user-defined network (see ensureNetwork). "host", "none" and "bridge" are refused. */
   network: string;
+  /** More networks to join before the container starts (the private networks of the data services attached to the app). One that no longer exists is skipped: its service is gone. */
+  extraNetworks?: string[];
   /** Port the app listens on inside the container. */
   port?: number;
   /** Also publish `port` on 127.0.0.1 at a random host port (reachable from the host on any OS). */
@@ -82,6 +84,9 @@ export async function runContainer(options: RunContainerOptions): Promise<string
       },
     });
     id = container.id;
+    for (const n of options.extraNetworks ?? []) {
+      try { await d.getNetwork(n).connect({ Container: id }); } catch (e) { if (!isNotFound(e)) throw e; }
+    }
     await container.start();
     return id;
   } catch (err) {

@@ -27,6 +27,7 @@ const containerTests = [
   "apps/server/test/next-caches.e2e.test.ts",
   "apps/server/test/next-skew.e2e.test.ts",
   "apps/server/test/previews.e2e.test.ts",
+  "apps/server/test/services.e2e.test.ts",
   "apps/server/test/projects.test.ts",
   "apps/server/test/start-prune.test.ts",
   "apps/server/test/sweep.test.ts",

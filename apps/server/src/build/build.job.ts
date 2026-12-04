@@ -250,8 +250,8 @@ export async function runBuild(ctx: BuildContext, job: Pick<JobInfo, "payload">,
         // A Next.js build stamps its own deployment id on its assets (skew protection). The id changes with every build, so it
         // goes into the hash too: a cached build layer must not carry the previous deployment's id.
         env: plan.framework === "nextjs"
-          ? { vars: { ...envRecord(vars.vars), [NEXT_DEPLOYMENT_ID_ENV]: deploymentId }, hash: createHash("sha256").update(`${vars.hash}|${deploymentId}`).digest("hex") }
-          : { vars: envRecord(vars.vars), hash: vars.hash },
+          ? { vars: { ...envRecord(vars.vars.filter((v) => !v.runtimeOnly)), [NEXT_DEPLOYMENT_ID_ENV]: deploymentId }, hash: createHash("sha256").update(`${vars.hash}|${deploymentId}`).digest("hex") }
+          : { vars: envRecord(vars.vars.filter((v) => !v.runtimeOnly)), hash: vars.hash },
       });
       if (signal.aborted) {
         await removeImage(tag).catch(() => undefined);

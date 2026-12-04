@@ -23,6 +23,7 @@ export const auditActions = [
   "domain.add", "domain.verify", "domain.remove",
   "environment.remove",
   "cron.create", "cron.update", "cron.delete", "cron.run", "cron.secret_reveal", "cron.secret_rotate",
+  "service.create", "service.update", "service.delete", "service.attach", "service.detach", "service.restart", "service.public_access",
 ] as const;
 export type AuditAction = (typeof auditActions)[number];
 
@@ -95,6 +96,15 @@ export const routeAuditAction = {
   cronRuns: null,
   cronSecretGet: "cron.secret_reveal", // a read, but it shows a secret
   cronSecretRotate: "cron.secret_rotate",
+  servicesList: null,
+  servicesGet: null,
+  servicesCreate: "service.create",
+  servicesUpdate: "service.update",
+  servicesDelete: "service.delete",
+  servicesAttach: "service.attach",
+  servicesDetach: "service.detach",
+  servicesRestart: "service.restart",
+  servicesPublicAccess: "service.public_access",
 } as const satisfies Record<OperationId, AuditAction | null>;
 
 /** The server-only admin command: no session or token, so it names the organisation's owner. Recorded with origin "server". */

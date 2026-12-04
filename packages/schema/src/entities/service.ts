@@ -1,0 +1,115 @@
+import { z } from "zod";
+import { idPrefixes } from "../ids.ts";
+import { openEnum } from "../open-enum.ts";
+import { actorSchema } from "./actor.ts";
+import { idSchema, timestamp } from "./common.ts";
+import { envVarSchema } from "./env-var.ts";
+
+// A data service: a Postgres (and, from task 6.3, a Redis) that belongs to a project and is attached to apps in it.
+// The kind is an open list: a new kind adds a value here and a provisioner on the server, nothing else in the contract.
+
+/** `redis` joins in task 6.3. */
+export const serviceKinds = ["postgres"] as const;
+export type ServiceKind = (typeof serviceKinds)[number];
+
+/**
+ * `creating`: being set up, or recreated after a change (memory, public access, restart).
+ * `running`: its container is up and answering. `failed`: it could not be started, `statusReason` says why. `stopped`: reserved, nothing sets it yet.
+ * `deleting`: its removal was started and has not finished; deleting again finishes it.
+ */
+export const serviceStatuses = ["creating", "running", "stopped", "failed", "deleting"] as const;
+export type ServiceStatus = (typeof serviceStatuses)[number];
+
+/** The Postgres majors offered (all in support). A service never changes its major by itself. */
+export const postgresVersions = ["16", "17", "18"] as const;
+export const defaultPostgresVersion = "18";
+
+export const serviceLimits = { memoryMinMb: 128, memoryMaxMb: 16384, memoryDefaultMb: 256, perProject: 20 } as const;
+
+/** The sentence every attach and detach carries, as env variables do. */
+export const serviceAttachNote = "This takes effect on the app's next deploy: the variable is added to (or removed from) the version that starts then. The running version is not touched.";
+export const servicePublicWarning = "Anyone on the internet can now reach this database's port. It needs the password and TLS, but it is exposed: use a firewall if you can, and turn this off when you are done.";
+
+const variableName = envVarSchema.shape.key;
+
+export const serviceAttachmentSchema = z.object({
+  appId: idSchema(idPrefixes.app),
+  app: z.string().describe("The app's slug."),
+  variable: z.string().describe("The environment variable the connection string is injected as."),
+}).meta({ id: "ServiceAttachment" });
+export type ServiceAttachment = z.infer<typeof serviceAttachmentSchema>;
+
+export const serviceSchema = z.object({
+  id: idSchema(idPrefixes.service),
+  projectId: idSchema(idPrefixes.project),
+  kind: openEnum(serviceKinds),
+  name: z.string(),
+  slug: z.string().describe("Unique in the project. It is also the host name apps use to reach the service on its private network."),
+  version: z.string().describe("The major version, for example `18`."),
+  status: openEnum(serviceStatuses),
+  statusReason: z.string().nullable().describe("Why it is `failed`; null otherwise."),
+  memoryMb: z.number().int().describe("The container's memory limit."),
+  publicAccess: z.boolean().describe("Whether the database's port is published on the server (off by default)."),
+  attachments: z.array(serviceAttachmentSchema),
+  createdAt: timestamp,
+  updatedAt: timestamp,
+  updatedBy: actorSchema.describe("Who changed it last."),
+}).meta({ id: "Service" });
+export type Service = z.infer<typeof serviceSchema>;
+
+export const serviceListSchema = z.object({ items: z.array(serviceSchema) }).meta({ id: "ServiceList" });
+
+export const serviceConnectionSchema = z.object({
+  host: z.string().describe("The host apps use on the private network: the service's slug."),
+  port: z.number().int(),
+  database: z.string(),
+  user: z.string(),
+  password: z.string(),
+  url: z.string().describe("The connection string an attached app gets: `postgresql://user:password@host:5432/database`. Works from inside the private network only."),
+  publicUrl: z.string().nullable().describe("The connection string from outside, with `sslmode=require`; null while public access is off."),
+}).meta({ id: "ServiceConnection" });
+export type ServiceConnection = z.infer<typeof serviceConnectionSchema>;
+
+export const serviceDetailSchema = serviceSchema.extend({
+  connection: serviceConnectionSchema.nullable().describe("Null unless the caller may read secrets (the owner, a project admin, or a token with `secrets:read`)."),
+}).meta({ id: "ServiceDetail" });
+export type ServiceDetail = z.infer<typeof serviceDetailSchema>;
+
+const memoryMb = z.number().int().min(serviceLimits.memoryMinMb).max(serviceLimits.memoryMaxMb).describe(`The container's memory limit in MiB, ${serviceLimits.memoryMinMb} to ${serviceLimits.memoryMaxMb}. Default ${serviceLimits.memoryDefaultMb}.`);
+
+export const createServiceInputSchema = z.object({
+  kind: z.enum(serviceKinds),
+  name: z.string().trim().min(1).max(100),
+  version: z.string().max(10).optional().describe("The major version: 16, 17 or 18 for Postgres (default 18)."),
+  memoryMb: memoryMb.optional(),
+}).meta({ id: "CreateServiceInput" });
+export type CreateServiceInput = z.infer<typeof createServiceInputSchema>;
+
+export const updateServiceInputSchema = z.object({ memoryMb }).meta({ id: "UpdateServiceInput" });
+
+export const attachServiceInputSchema = z.object({
+  app: z.string().min(1).max(100).describe("The app's slug or id, in the same project."),
+  variable: variableName.optional().describe("The variable to inject. Default `DATABASE_URL` for Postgres."),
+}).meta({ id: "AttachServiceInput" });
+
+export const serviceAttachedSchema = z.object({
+  service: serviceSchema,
+  attachment: serviceAttachmentSchema,
+  appliesOnNextDeploy: z.literal(true),
+  note: z.string(),
+}).meta({ id: "ServiceAttached" });
+
+export const serviceDetachedSchema = z.object({
+  id: idSchema(idPrefixes.service),
+  appId: idSchema(idPrefixes.app),
+  detached: z.literal(true),
+  appliesOnNextDeploy: z.literal(true),
+  note: z.string(),
+}).meta({ id: "ServiceDetached" });
+
+export const publicAccessInputSchema = z.object({ enabled: z.boolean() }).meta({ id: "ServicePublicAccessInput" });
+
+export const servicePublicAccessSchema = z.object({
+  service: serviceSchema,
+  warning: z.string().nullable().describe("Set when public access is on."),
+}).meta({ id: "ServicePublicAccess" });

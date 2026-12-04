@@ -114,6 +114,15 @@ export const routeRoles: Record<OperationId, NeededRole | null> = {
   cronRun: "developer",
   cronSecretGet: "admin", // the secret is the app's; the scope `secrets:read` raises the floor to admin as well
   cronSecretRotate: "admin",
+  servicesList: "viewer",
+  servicesGet: "viewer", // the connection (password) is for secrets:read: decided in the handler
+  servicesCreate: "admin", // SOW: a project admin creates and deletes databases
+  servicesUpdate: "admin",
+  servicesDelete: "admin",
+  servicesAttach: "developer", // as env vars: it puts a variable into an app the developer deploys
+  servicesDetach: "developer",
+  servicesRestart: "admin",
+  servicesPublicAccess: "owner", // F17: the owner turns it on
 };
 
 // Elevated scopes also raise the role floor, so a policy line cannot accidentally let a developer
