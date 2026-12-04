@@ -10,7 +10,8 @@ const read = (path: string) => JSON.parse(readFileSync(path, "utf8")) as Record<
 const manifests = () => manifestPaths(root).map((path) => ({ path, ...read(path) }) as { path: string; name: string; version: string; private?: boolean; license?: string });
 
 // The release's licence rules (docs/release.md, LICENSING.md): the libraries and the CLI are MIT and published; the server and dashboard are AGPL and stay private.
-const published = ["@onenomad/schema", "@onenomad/sdk", "@onenomad/flags", "@onenomad/cli", "@onenomad/mcp"];
+const published = ["@onenomad/schema", "@onenomad/sdk", "@onenomad/flags", "@onenomad/insights", "@onenomad/cli", "@onenomad/mcp"];
+const inApps = ["@onenomad/flags", "@onenomad/insights"];
 const agpl = ["@onenomad/server", "@onenomad/dashboard"];
 
 describe("one version everywhere", () => {
@@ -36,7 +37,7 @@ describe("one version everywhere", () => {
 });
 
 describe("what is published and under which licence", () => {
-  it("publishes the five MIT packages, publicly, with a repository, and keeps the server, the dashboard and the root private", () => {
+  it("publishes the six MIT packages, publicly, with a repository, and keeps the server, the dashboard and the root private", () => {
     for (const m of manifests()) {
       if (published.includes(m.name)) {
         expect(m.private, m.name).toBeUndefined();
@@ -44,7 +45,8 @@ describe("what is published and under which licence", () => {
         const full = read(m.path);
         expect(full["publishConfig"], m.name).toMatchObject({ access: "public" });
         expect(full["repository"], m.name).toMatchObject({ type: "git", url: expect.stringContaining("github.com/onenomad/basecamp") });
-        expect(full["engines"], m.name).toEqual({ node: ">=24" });
+        // The flags SDK and the insights package go into people's apps, which often run Node 20 or 22; the CLI and its libraries need 24.
+        expect(full["engines"], m.name).toEqual({ node: inApps.includes(m.name) ? ">=20" : ">=24" });
       } else {
         expect(m.private, m.name).toBe(true);
       }

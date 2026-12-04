@@ -16,7 +16,7 @@ Two things this assumes, to confirm as you go:
 
 1. On a quiet machine, with nothing else using Docker: `CAMP_SLOW_TESTS=1 pnpm test` (the whole set, about 6 minutes, including the real
    install and the end-to-end tests) and `pnpm lint` and `pnpm typecheck`.
-2. `CAMP_PACKAGING_TEST=1 pnpm exec vitest run packages/cli/test/packaging.test.ts` (needs the network: it packs the four packages,
+2. `CAMP_PACKAGING_TEST=1 pnpm exec vitest run packages/cli/test/packaging.test.ts` (needs the network: it packs the packages,
    installs them into an empty folder and runs `camp --version` and `camp agent-guide`). `@onenomad/flags` and `@onenomad/insights` copy the
    evaluator and the collector into `dist` as the last step of their `build`; the release workflow runs `pnpm build` before it packs, and both
    packages also have a `prepack` that builds again, so a tarball can never be made from a `dist` that lacks them.
@@ -49,7 +49,7 @@ Two things this assumes, to confirm as you go:
 ## 4. Rehearse
 
 12. **Run the release workflow as a dry run:** Actions, Release, Run workflow, branch `main`, `dry_run` ticked (it is the default). It runs
-    the checks, builds the image for amd64 and arm64, packs the four packages and runs `npm publish --dry-run`, builds the release notes
+    the checks, builds the image for amd64 and arm64, packs the six packages and runs `npm publish --dry-run`, builds the release notes
     from `CHANGELOG.md`, and pushes and publishes nothing. Read its log: the notes at the end of the last job are what the release will say.
     The arm64 build runs under emulation and is slow (15 to 25 minutes). If it fails, set `PLATFORMS: linux/amd64` in
     `.github/workflows/release.yml`, and an arm64 server then cannot use the image (say so in the release notes).
@@ -62,7 +62,7 @@ Two things this assumes, to confirm as you go:
     git tag -a v0.1.0 -m "Nomad Basecamp 0.1.0"
     git push origin v0.1.0
     ```
-    The workflow then publishes the image to `ghcr.io/onenomad/basecamp-server:0.1.0` and `:latest`, the four packages to npm with provenance,
+    The workflow then publishes the image to `ghcr.io/onenomad/basecamp-server:0.1.0` and `:latest`, the six packages to npm (schema, sdk, flags, insights, mcp, cli) with provenance,
     and creates the GitHub release with the changelog section and `install.sh`, `compose.yml`, `camp-admin` and `SHA256SUMS` attached. The
     workflow makes `SHA256SUMS` from those three files; `install.sh --version` (a piped install or an upgrade, dry run too) downloads the files from the
     tag and the sums from the release, and stops with exit 20 (`files_checksum`) before changing anything if a file does not match or the sums are missing.

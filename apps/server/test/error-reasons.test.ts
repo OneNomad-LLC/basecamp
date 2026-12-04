@@ -10,6 +10,8 @@ const known = new Set<string>([
   ...details.rollbackReasons, ...details.uploadUnsafeReasons,
   // Not error details: a reason in a stream's `end` event.
   "finished", "failed", "cancelled",
+  // Not error details: a flag evaluation's reason (packages/schema/src/flags/evaluate.ts).
+  "error",
 ]);
 
 function sources(dir: string): string[] {

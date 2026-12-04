@@ -11,6 +11,7 @@ text of the GNU Affero General Public License, because most of the code is the s
 | `packages/schema` (`@onenomad/schema`) | MIT | yes |
 | `packages/sdk` (`@onenomad/sdk`) | MIT | yes |
 | `packages/flags` (`@onenomad/flags`) | MIT | yes |
+| `packages/insights` (`@onenomad/insights`) | MIT | yes |
 | `packages/mcp` (`@onenomad/mcp`) | MIT | yes |
 | `packages/cli` (`@onenomad/cli`, the `camp` command) | MIT | yes |
 
@@ -18,7 +19,7 @@ text of the GNU Affero General Public License, because most of the code is the s
 
 - The server and the dashboard are AGPL, so anyone who runs a changed copy as a service for other people must offer those
   people the changed source. Running the unchanged image on your own servers, for your own apps, asks nothing of you.
-- The schema, the SDK, the MCP package and the CLI are MIT, so you can use them in your own tools and scripts, including
+- The schema, the SDK, the flags and insights packages, the MCP package and the CLI are MIT, so you can use them in your own tools and scripts, including
   closed-source ones, with no obligation beyond keeping the licence notice.
 
 The MIT packages never import code from the AGPL ones. `@onenomad/schema` is the shared contract: it is MIT so that both

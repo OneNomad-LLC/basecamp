@@ -206,14 +206,15 @@ slowDescribe("phase 6: a second, fresh install restored from the first one's bac
   step("2. a project with a Postgres database, a Redis and a bucket, and an app attached to all three (guide 7.7, 7.8)", async () => {
     touchedGarage = true; // the first bucket starts the storage: from here the cleanup removes it
     expect((await nd(["projects", "create", "Data", "--json"])).code).toBe(0);
+    // Stores belong to the account (task 8.3): they are created without a project, and a project lists only the stores connected to its apps.
     for (const args of [["db", "create", "main"], ["db", "create", "cache", "--kind", "redis"], ["buckets", "create", "files"]]) {
-      const r = await nd([...args, ...projectArgs, "--json"]);
+      const r = await nd([...args, "--json"]);
       expect(r.code, why(r)).toBe(0);
     }
-    for (const id of ((doc(await nd(["db", "list", ...projectArgs, "--json"])).items ?? []) as { id: string }[]).map((s) => s.id)) serviceIds.add(id);
+    for (const id of ((doc(await nd(["db", "list", "--json"])).items ?? []) as { id: string }[]).map((s) => s.id)) serviceIds.add(id);
     await until("the databases and the bucket to run", 600, async () => {
-      const dbs = doc(await nd(["db", "list", ...projectArgs, "--json"])).items as { slug: string; status: string; statusReason?: string }[];
-      const buckets = doc(await nd(["buckets", "list", ...projectArgs, "--json"])).items as { name: string; status: string; statusReason?: string }[];
+      const dbs = doc(await nd(["db", "list", "--json"])).items as { slug: string; status: string; statusReason?: string }[];
+      const buckets = doc(await nd(["buckets", "list", "--json"])).items as { name: string; status: string; statusReason?: string }[];
       for (const x of [...dbs, ...buckets]) if (x.status === "failed") throw new Error(`failed: ${JSON.stringify(x)}`);
       return dbs.length === 2 && buckets.length === 1 && [...dbs, ...buckets].every((x) => x.status === "running");
     });

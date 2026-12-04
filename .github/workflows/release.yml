@@ -1,6 +1,6 @@
 name: Release
 
-# Pushing a tag v<version> checks the code, publishes the server image to ghcr.io and the four npm packages, then creates the GitHub
+# Pushing a tag v<version> checks the code, publishes the server image to ghcr.io and the six npm packages, then creates the GitHub
 # release with the CHANGELOG section and the install files attached. Run by hand (workflow_dispatch) it does everything except push
 # and publish, whatever the branch: dry_run is on by default, and a run that is not on a tag never publishes even with it off.
 # The maintainer's steps before and after are in docs/release.md. UNVERIFIED: this repository has no remote yet, so the workflow has never run.
@@ -140,11 +140,11 @@ jobs:
           version="$(node -p "require('./package.json').version")"
           out="$RUNNER_TEMP/tarballs"; mkdir -p "$out"
           case "$version" in *-*) tag="next" ;; *) tag="latest" ;; esac
-          for p in schema sdk flags mcp cli; do
+          for p in schema sdk flags insights mcp cli; do
             pnpm --filter "./packages/$p" pack --pack-destination "$out"
           done
           ls -l "$out"
-          for p in schema sdk flags mcp cli; do
+          for p in schema sdk flags insights mcp cli; do
             name="@onenomad/$p"
             file="$out/onenomad-$p-$version.tgz"
             # A re-run after a part-way failure skips what is already there (npm refuses to publish a version twice).
