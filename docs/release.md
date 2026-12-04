@@ -17,7 +17,9 @@ Two things this assumes, to confirm as you go:
 1. On a quiet machine, with nothing else using Docker: `CAMP_SLOW_TESTS=1 pnpm test` (the whole set, about 6 minutes, including the real
    install and the end-to-end tests) and `pnpm lint` and `pnpm typecheck`.
 2. `CAMP_PACKAGING_TEST=1 pnpm exec vitest run packages/cli/test/packaging.test.ts` (needs the network: it packs the four packages,
-   installs them into an empty folder and runs `camp --version` and `camp agent-guide`).
+   installs them into an empty folder and runs `camp --version` and `camp agent-guide`). `@onenomad/flags` and `@onenomad/insights` copy the
+   evaluator and the collector into `dist` as the last step of their `build`; the release workflow runs `pnpm build` before it packs, and both
+   packages also have a `prepack` that builds again, so a tarball can never be made from a `dist` that lacks them.
 3. `node scripts/third-party-licenses.ts --check` (passes when the list is current and no copyleft licence reaches an MIT package).
 4. A real server. An install from the checkout on a fresh 4 GB or larger Ubuntu 24.04 server (a throwaway droplet is enough), following
    `docs/agents/INSTALL.md`. Much of the guide is marked UNVERIFIED because it never ran on a real server; this is the run that settles it.
@@ -61,7 +63,9 @@ Two things this assumes, to confirm as you go:
     git push origin v0.1.0
     ```
     The workflow then publishes the image to `ghcr.io/onenomad/basecamp-server:0.1.0` and `:latest`, the four packages to npm with provenance,
-    and creates the GitHub release with the changelog section and `install.sh`, `compose.yml` and `camp-admin` attached.
+    and creates the GitHub release with the changelog section and `install.sh`, `compose.yml`, `camp-admin` and `SHA256SUMS` attached. The
+    workflow makes `SHA256SUMS` from those three files; `install.sh --version` (a piped install or an upgrade, dry run too) downloads the files from the
+    tag and the sums from the release, and stops with exit 20 (`files_checksum`) before changing anything if a file does not match or the sums are missing.
 14. **Make the image public.** The first push creates the package private. On github.com: the organisation, Packages, `basecamp-server`,
     Package settings, Change visibility, Public. (Until then an anonymous `docker pull` fails.) The workflow sets the image's source label,
     so the package is already linked to the repository.
@@ -76,7 +80,8 @@ Two things this assumes, to confirm as you go:
     Open the setup link it prints. Then `camp-admin status` (version 0.1.0) and `camp-admin doctor`.
 16. On your own machine: `npm install -g @onenomad/cli`, then `camp --version` (prints `0.1.0`) and `camp agent-guide`.
 17. `docker pull ghcr.io/onenomad/basecamp-server:0.1.0` from a machine that is not signed in to GitHub.
-18. Check the GitHub release page: the notes, and the three attached files.
+18. Check the GitHub release page: the notes, and the four attached files (`install.sh`, `compose.yml`, `camp-admin`, `SHA256SUMS`).
+    `sha256sum -c SHA256SUMS` in a folder with the three downloads should print three `OK`.
 19. Do the README quickstart once from the installed `camp`: login, deploy a small app, roll back.
 
 ## If something goes wrong

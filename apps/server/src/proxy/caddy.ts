@@ -25,13 +25,19 @@ const DOMAIN_ID_PREFIX = "nd-domain-";
 const routeId = (hostname: string, prefix = ID_PREFIX): string => `${prefix}${hostname}`;
 
 type Proxy = { handler: "reverse_proxy"; upstreams: [{ dial: string }]; handle_response?: unknown[]; headers?: unknown };
-type CaddyRoute = {
-  "@id": string;
-  match: [{ host: [string] }];
-  // The vars handler carries the deployment ID: Caddy rejects unknown fields on a route, but vars takes any key.
-  handle: [{ handler: "vars"; nd_deployment: string; nd_previous?: PreviousVersion; nd_insights?: boolean }, Proxy | { handler: "subroute"; routes: { handle: [Proxy] }[] }];
-  terminal: true;
+// The vars handler carries the deployment ID: Caddy rejects unknown fields on a route, but vars takes any key.
+type Vars = { handler: "vars"; nd_deployment: string; nd_previous?: PreviousVersion; nd_insights?: true };
+type SkewSubroute = { handler: "subroute"; routes: { match?: unknown[]; handle: [Proxy]; terminal?: true }[] };
+/** What serves the app: its upstream, or (with a previous version still running) the skew-protection routes in front of it. */
+type AppHandler = Proxy | SkewSubroute;
+type RouteBase = { "@id": string; match: [{ host: [string] }]; terminal: true };
+type PlainRoute = RouteBase & { handle: [Vars, AppHandler] };
+/** Speed Insights on: the server answers its own paths, and the app's handler is the second branch. */
+type InsightsRoute = RouteBase & {
+  handle: [Vars & { nd_insights: true }, { handler: "subroute"; routes: [{ match: [{ path: [string] }]; handle: [Proxy]; terminal: true }, { handle: [AppHandler]; terminal: true }] }];
 };
+type CaddyRoute = PlainRoute | InsightsRoute;
+const isInsights = (c: CaddyRoute): c is InsightsRoute => c.handle[0].nd_insights === true;
 
 const proxy = (dial: string, extra: Partial<Proxy> = {}): Proxy => ({ handler: "reverse_proxy", upstreams: [{ dial }], ...extra });
 
@@ -39,18 +45,17 @@ export const INSIGHTS_ROUTE_PATH = "/_basecamp/insights/*";
 /** Where Caddy reaches the server (CAMP_SERVER_DIAL, set by the installer: the server's address on the admin network). Unset: no insights route can be made. */
 export const serverDial = (): string | undefined => process.env[`${brand.envPrefix}SERVER_DIAL`] || undefined;
 
-const toCaddy = (r: Route, prefix: string): CaddyRoute => {
+/** The route as Caddy has it: the app's own (`appRoute`), with the server's paths in front of it when Speed Insights is on. */
+const withInsights = (r: Route, prefix: string): CaddyRoute => {
   const dial = r.insights ? serverDial() : undefined;
-  const c = toCaddyApp(r, prefix);
+  const c = appRoute(r, prefix);
   if (!dial) return c;
   // The server answers its own paths on the app's address (the script and the intake); everything else goes where it went before.
-  const inner = c.handle[1];
-  const wrapped = { handler: "subroute", routes: [{ match: [{ path: [INSIGHTS_ROUTE_PATH] }], handle: [proxy(dial)], terminal: true }, { handle: [inner], terminal: true }] };
-  return { ...c, handle: [{ ...c.handle[0], nd_insights: true }, wrapped] } as unknown as CaddyRoute;
+  return { ...c, handle: [{ ...c.handle[0], nd_insights: true }, { handler: "subroute", routes: [{ match: [{ path: [INSIGHTS_ROUTE_PATH] }], handle: [proxy(dial)], terminal: true }, { handle: [c.handle[1]], terminal: true }] }] };
 };
 
-const toCaddyApp = (r: Route, prefix: string): CaddyRoute => {
-  const base: Omit<CaddyRoute, "handle"> = { "@id": routeId(r.hostname, prefix), match: [{ host: [r.hostname] }], terminal: true };
+const appRoute = (r: Route, prefix: string): PlainRoute => {
+  const base: RouteBase = { "@id": routeId(r.hostname, prefix), match: [{ host: [r.hostname] }], terminal: true };
   const vars = { handler: "vars", nd_deployment: r.deploymentId } as const;
   if (!r.previous) return { ...base, handle: [vars, proxy(r.upstream)] };
   const { skewId, upstream: old } = r.previous;
@@ -67,13 +72,13 @@ const toCaddyApp = (r: Route, prefix: string): CaddyRoute => {
         { handle: [proxy(r.upstream)], terminal: true },
       ],
     }],
-  } as unknown as CaddyRoute;
+  };
 };
 
 const fromCaddy = (c: CaddyRoute): Route => {
-  const insights = c.handle[0].nd_insights === true;
-  // With insights on, the app's own handler is the second branch of the wrapping subroute (toCaddy).
-  const main = insights ? (c.handle[1] as unknown as { routes: { handle: [CaddyRoute["handle"][1]] }[] }).routes[1]!.handle[0] : c.handle[1];
+  const insights = isInsights(c);
+  // With insights on, the app's own handler is the second branch of the wrapping subroute (withInsights).
+  const main = isInsights(c) ? c.handle[1].routes[1].handle[0] : c.handle[1];
   const upstream = main.handler === "subroute" ? main.routes[main.routes.length - 1]!.handle[0].upstreams[0].dial : main.upstreams[0].dial;
   const previous = c.handle[0].nd_previous;
   return { hostname: c.match[0].host[0], upstream, deploymentId: c.handle[0].nd_deployment, ...(previous ? { previous } : {}), ...(insights ? { insights } : {}) };
@@ -222,8 +227,9 @@ export async function ensureBaseConfig(opts: CaddyOptions = {}, tls: TlsMode | n
 
 /**
  * The access log (task 9.1): one JSON line per finished request of an app (the server's own address is skipped), in `file` on Caddy's side, which Caddy rotates itself
- * (50 MB, three old files kept). What identifies a visitor never reaches the file: the address, the headers and the query string are taken out by Caddy's own log
- * encoder before the line is written. `null` turns it off. Writes only what differs, like the rest of the base configuration.
+ * (50 MB, three old files kept). The visitor's address, the headers and the query string are taken out by Caddy's own log encoder before the line is written, but the
+ * path is kept as the visitor sent it (a secret or a personal detail in a path of an app is in the file until it rolls off: apps should not put either in paths), so the
+ * file is readable by its owner and group only (0640: Caddy and the server both run as root in their containers). `null` turns it off. Writes only what differs, like the rest of the base configuration.
  */
 export const ACCESS_LOG_IN_CADDY = "/config/access.log";
 export async function ensureAccessLog(opts: CaddyOptions, log: { file: string; skipHosts: string[] } | null): Promise<void> {
@@ -238,7 +244,7 @@ export async function ensureAccessLog(opts: CaddyOptions, log: { file: string; s
     logs: {
       access: {
         include: ["http.log.access.access"],
-        writer: { output: "file", filename: log.file, mode: "0644", roll: true, roll_size_mb: 50, roll_keep: 3, roll_keep_days: 2 },
+        writer: { output: "file", filename: log.file, mode: "0640", roll: true, roll_size_mb: 50, roll_keep: 3, roll_keep_days: 2 },
         encoder: {
           format: "filter", wrap: { format: "json" },
           fields: {
@@ -278,8 +284,8 @@ type Kind = typeof ID_PREFIX | typeof DOMAIN_ID_PREFIX;
 async function put(prefix: Kind, route: Route, opts: CaddyOptions): Promise<void> {
   const id = routeId(route.hostname, prefix);
   const existing = await call(`look up route ${route.hostname}`, "GET", `/id/${id}`, opts, undefined, [404]);
-  if (existing.status === 404) await call(`add route ${route.hostname}`, "POST", `${SERVER_PATH}/routes`, opts, toCaddy(route, prefix));
-  else await call(`update route ${route.hostname}`, "PATCH", `/id/${id}`, opts, toCaddy(route, prefix));
+  if (existing.status === 404) await call(`add route ${route.hostname}`, "POST", `${SERVER_PATH}/routes`, opts, withInsights(route, prefix));
+  else await call(`update route ${route.hostname}`, "PATCH", `/id/${id}`, opts, withInsights(route, prefix));
 }
 
 async function del(prefix: Kind, hostname: string, opts: CaddyOptions): Promise<void> {

@@ -12,7 +12,7 @@ import { seedDeployable, seedDeployment } from "../../test/deploy-seed.ts";
 import { withTestApp } from "../../test/app.ts";
 import { ensureAccessLog, ensureBaseConfig, setRoute } from "./caddy.ts";
 
-// Task 9.1 against a real Caddy: it writes the access log the way ensureAccessLog says, the file holds nothing about the visitor, and the metrics follower
+// Task 9.1 against a real Caddy: it writes the access log the way ensureAccessLog says, the file holds no address, header or query string, and the metrics follower
 // counts a known burst exactly. The line format in src/metrics/fixtures/ came from this same configuration.
 
 const CADDY_IMAGE = "caddy:2.11.2-alpine"; // keep in step with caddy.test.ts and install/compose.yml
@@ -100,7 +100,7 @@ afterAll(cleanup);
 const fileLines = () => { try { return readFileSync(logFile, "utf8").split("\n").filter(Boolean); } catch { return []; } };
 
 describe("the access log of a real Caddy", () => {
-  it("is written for apps and not for the server's own address, holds nothing about the visitor, and is counted exactly", async () => {
+  it("is written for apps and not for the server's own address, holds no address, header or query string, and is counted exactly", async () => {
     await ensureBaseConfig(opts);
     await ensureAccessLog(opts, { file: "/logs/access.log", skipHosts: ["dash.test"] });
     await ensureAccessLog(opts, { file: "/logs/access.log", skipHosts: ["dash.test"] }); // again: nothing to change

@@ -181,6 +181,12 @@ jobs:
           } >> "$RUNNER_TEMP/notes.md"
           cat "$RUNNER_TEMP/notes.md"
           echo "VERSION=$version" >> "$GITHUB_ENV"
+      # The installer checks the files it downloads against this (install/install.sh, fetch_release_files), so it is attached beside them.
+      - name: Checksums of the install files
+        run: |
+          set -euo pipefail
+          (cd install && sha256sum install.sh compose.yml camp-admin) > "$RUNNER_TEMP/SHA256SUMS"
+          cat "$RUNNER_TEMP/SHA256SUMS"
       - name: Create the GitHub release
         if: env.PUBLISH == 'true'
         env:
@@ -188,8 +194,8 @@ jobs:
         run: |
           set -euo pipefail
           case "$VERSION" in *-*) pre="--prerelease" ;; *) pre="" ;; esac
-          files="install/install.sh install/compose.yml install/camp-admin"
-          # shellcheck disable=SC2086  # $pre is one flag or nothing, $files is three paths
+          files="install/install.sh install/compose.yml install/camp-admin $RUNNER_TEMP/SHA256SUMS"
+          # shellcheck disable=SC2086  # $pre is one flag or nothing, $files is four paths
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release edit "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" $pre
             gh release upload "$GITHUB_REF_NAME" $files --clobber
@@ -198,4 +204,4 @@ jobs:
           fi
       - name: Dry run
         if: env.PUBLISH != 'true'
-        run: 'echo "Dry run, so no release is created. It would be named ${GITHUB_REF_NAME:-the tag}, with the notes above and install/install.sh, compose.yml and camp-admin attached."'
+        run: 'echo "Dry run, so no release is created. It would be named ${GITHUB_REF_NAME:-the tag}, with the notes above and install/install.sh, compose.yml, camp-admin and SHA256SUMS attached."'

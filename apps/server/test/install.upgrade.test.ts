@@ -58,9 +58,24 @@ case "$1" in
 esac
 STUB
 chmod +x /usr/local/bin/docker
+cat > /usr/local/bin/curl <<'STUB'
+#!/bin/sh
+while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift ;; http*) url="$1" ;; esac; shift; done
+echo "$url" >> /tmp/curl.log
+[ -z "$CURL_FAIL" ] || exit 22
+case "$url" in
+  */SHA256SUMS)
+    (cd /install && sha256sum compose.yml camp-admin install.sh) > "$out"
+    [ "$CURL_SUMS" != wrong ] || sed -i 's/^[0-9a-f]\\{64\\}/0000000000000000000000000000000000000000000000000000000000000000/' "$out"
+    [ "$CURL_SUMS" != incomplete ] || sed -i '/camp-admin/d' "$out" ;;
+  *) cp "/install/$(basename "$url")" "$out" ;;
+esac
+STUB
+chmod +x /usr/local/bin/curl
 set +e
 `;
-const upgrade = (args: string) => sh(`${installed} sh /install/install.sh --json ${args}`);
+// `env`: variables for the curl stub (CURL_FAIL, CURL_SUMS: wrong or incomplete).
+const upgrade = (args: string, env = "") => sh(`${installed} ${env} sh /install/install.sh --json ${args}`);
 
 describe("install.sh --version", () => {
   it("refuses what is not a version, --force alone, and a change of address, with exit 2", () => {
@@ -107,9 +122,24 @@ describe("install.sh --version", () => {
     expect(built.json).toMatchObject({ upgrade: { from: "0.2.0", to: "0.4.0", mode: "build" } });
     expect(built.err).toContain("the checkout's package.json says version 0.3.0");
     const pulled = upgrade("--version 0.3.0 --dry-run");
+    expect(pulled.code, pulled.err).toBe(0);
     expect(pulled.json).toMatchObject({ upgrade: { to: "0.3.0", mode: "pull", image: "ghcr.io/onenomad/basecamp-server:0.3.0" } });
+    expect(pulled.err).toContain("checked them against https://github.com/onenomad/basecamp/releases/download/v0.3.0/SHA256SUMS");
     const given = upgrade("--version 0.3.0 --image registry.example.test/x:0.3.0 --dry-run");
     expect(given.json).toMatchObject({ upgrade: { mode: "pull", image: "registry.example.test/x:0.3.0" } });
+  });
+
+  it("fetches and checks the release's files in a dry run too, and reports a failure instead of skipping it", () => {
+    const wrong = upgrade("--version 0.3.0 --dry-run", "CURL_SUMS=wrong");
+    expect(wrong.code).toBe(20);
+    expect(wrong.err).toContain("FAIL  files_checksum");
+    expect(upgrade("--version 0.3.0 --dry-run", "CURL_SUMS=incomplete").err).toContain("FAIL  files_checksum");
+    const gone = upgrade("--version 0.3.0 --dry-run", "CURL_FAIL=1");
+    expect(gone.code).toBe(20);
+    expect(gone.err).toContain("FAIL  files_missing");
+    // Not for a build (its files are the checkout's) and not for an image of the caller's own.
+    expect(upgrade("--version 0.3.0 --build-from /src --dry-run", "CURL_FAIL=1").code).toBe(0);
+    expect(upgrade("--version 0.3.0 --image registry.example.test/x:0.3.0 --dry-run", "CURL_FAIL=1").code).toBe(0);
   });
 
   it("is a rebuild when the same version is asked for", () => {

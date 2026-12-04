@@ -108,4 +108,18 @@ describe("@onenomad/flags", () => {
     expect(await createFlags().get("new-checkout", {}, 7)).toBe(7);
     expect(seen).toHaveLength(before);
   });
+
+  it("tells onError once, naming what is missing, when it has no address or no token", async () => {
+    const errors: string[] = [];
+    const f = createFlags({ onError: (e) => errors.push(e.message) });
+    expect(await f.get("new-checkout", {}, 7)).toBe(7);
+    await f.refresh();
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain("CAMP_FLAGS_URL and CAMP_FLAGS_TOKEN is not set");
+    const g = createFlags({ url, onError: (e) => errors.push(e.message) });
+    opened.push(g);
+    expect(errors).toHaveLength(2);
+    expect(errors[1]).toMatch(/CAMP_FLAGS_TOKEN is not set/);
+    expect(errors[1]).not.toContain("CAMP_FLAGS_URL");
+  });
 });

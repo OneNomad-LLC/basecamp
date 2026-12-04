@@ -23,6 +23,8 @@ PUBLISHED_IMAGE="ghcr.io/onenomad/basecamp-server"
 # Where a piped install (curl ... | sudo sh -s -- --version <v>) gets compose.yml, camp-admin and a copy of this script from: the same
 # repository as the one-line command, at the tag v<v>. ASSUMPTION to confirm: the repository is onenomad/basecamp (docs/release.md).
 RAW_BASE="https://raw.githubusercontent.com/onenomad/basecamp"
+# Where the release's SHA256SUMS (the checksums of the three install files, attached by the release workflow: docs/release.md) is downloaded from.
+RELEASE_BASE="https://github.com/onenomad/basecamp/releases/download"
 LOCAL_IMAGE="nomad-server"   # the name a built image gets: nomad-server:<version>, and nomad-server:previous for the one before an upgrade
 MIN_MEM_MB=3500        # "4 GB" servers report 3.7 to 3.9 GB of usable memory (about 3,800 MB); "2 GB" ones about 1,950 and "3 GB" ones about 2,900: both refused
 MIN_DISK_MB=10240      # free space where Docker keeps its images
@@ -610,8 +612,9 @@ check_existing_data() {
 # ----------------------------------------------------------------------------------------------------------
 # Where the files come from, what to run, what address to use
 # ----------------------------------------------------------------------------------------------------------
-# A piped run (curl ... | sudo sh -s -- --version 0.1.0 ...): the three install files for that version, from the repository's tag. Changes
-# nothing on the server (a dry run does it too); the copy of this script is kept for camp-admin upgrade (keep_installer).
+# A piped run (curl ... | sudo sh -s -- --version 0.1.0 ...): the three install files for that version, from the repository's tag, checked against the
+# release's SHA256SUMS before any is used (an upgrade replaces compose.yml and camp-admin as root). Changes nothing on the server (a dry run does it too,
+# and reports a failure the same way); the copy of this script is kept for camp-admin upgrade (keep_installer).
 fetch_release_files() {
   FETCH_DIR="$(mktemp -d)" || fail_now files_missing $EX_FILES "Could not make a temporary folder to download the install files into." "Check that /tmp is writable, then run this again."
   fetch_url="$RAW_BASE/v$VERSION_FLAG/install"
@@ -620,8 +623,18 @@ fetch_release_files() {
     curl -fsSL --connect-timeout 20 --max-time 60 --retry 3 --retry-delay 2 -o "$FETCH_DIR/$f" "$fetch_url/$f" </dev/null ||
       { check_fail files_missing $EX_FILES "Could not download $fetch_url/$f." "Check the version (a release v$VERSION_FLAG must exist in the repository) and that this server can reach raw.githubusercontent.com, then run this again."; return 0; }
   done
+  sums_url="$RELEASE_BASE/v$VERSION_FLAG/SHA256SUMS"
+  curl -fsSL --connect-timeout 20 --max-time 60 --retry 3 --retry-delay 2 -o "$FETCH_DIR/SHA256SUMS" "$sums_url" </dev/null ||
+    { check_fail files_missing $EX_FILES "Could not download $sums_url, the checksums of the install files." "Check the version (the release v$VERSION_FLAG must have a SHA256SUMS attached) and that this server can reach github.com, then run this again."; return 0; }
+  have sha256sum || { check_fail files_missing $EX_FILES "sha256sum is not installed, so the downloaded files cannot be checked." "Install coreutils (it is part of every Ubuntu and Debian), then run this again."; return 0; }
+  for f in compose.yml camp-admin install.sh; do
+    want="$(awk -v f="$f" '{ n = $2; sub(/^\*/, "", n); if (n == f) print $1 }' "$FETCH_DIR/SHA256SUMS")"
+    got="$(sha256sum "$FETCH_DIR/$f" | awk '{ print $1 }')"
+    [ -n "$want" ] && [ "$want" = "$got" ] ||
+      { check_fail files_checksum $EX_FILES "The downloaded $f does not match the release's SHA256SUMS (expected ${want:-no entry}, got $got)." "Nothing was changed. Run this again; if it keeps failing, do not use these files: the download may have been tampered with or the release is incomplete."; return 0; }
+  done
   SRC_COMPOSE="$FETCH_DIR/compose.yml"; SRC_ADMIN="$FETCH_DIR/camp-admin"
-  ok "downloaded compose.yml, camp-admin and install.sh for version $VERSION_FLAG from $fetch_url"
+  ok "downloaded compose.yml, camp-admin and install.sh for version $VERSION_FLAG from $fetch_url and checked them against $sums_url"
 }
 
 resolve_sources() {
@@ -1458,10 +1471,10 @@ upgrade_main() {
     plain_value "$UP_IMAGE" || check_fail usage $EX_USAGE "The image name \"$UP_IMAGE\" has a space, a quote, a backslash or a dollar sign." "Give the image as one plain reference."
   fi
 
-  # A published version brings its own compose.yml (a new volume or setting, such as the access log's): fetch it now, before anything is changed, so it can be applied below.
+  # A published version brings its own compose.yml (a new volume or setting, such as the access log's): fetch and check it now, before anything is changed (a dry run too), so it can be applied below.
   # A build takes it from the checkout; an --image of the caller's own has no release to fetch it from, and then compose.yml stays as it is.
   SRC_COMPOSE=""; SRC_ADMIN=""
-  if [ "$UP_MODE" = pull ] && [ -z "${IMAGE_FLAG:-}" ] && [ "$DRY_RUN" != 1 ]; then fetch_release_files; fi
+  if [ "$UP_MODE" = pull ] && [ -z "${IMAGE_FLAG:-}" ]; then fetch_release_files; fi
 
   if [ "$DRY_RUN" = 1 ]; then
     plan "save the platform database first (camp-admin backup: the server's own backup job, waited for; pg_dump into $DATA_DIR/backups if the server cannot)"

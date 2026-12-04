@@ -729,12 +729,19 @@ describe("install.sh in domain mode (--public-url https://<domain>)", () => {
 // so nothing sits next to it; --version makes it download compose.yml, camp-admin and a copy of itself from the tag. `curl` here is a stub that
 // answers from the mounted install folder and logs the addresses it was asked for, so the test needs no network and no release.
 describe("install.sh piped from curl", () => {
+  // The stub also answers the release's SHA256SUMS from the mounted files (CURL_SUMS=wrong: a hash that matches nothing; incomplete: no entry for camp-admin).
   const stub = `cat > /usr/local/bin/curl <<'STUB'
 #!/bin/sh
 while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift ;; http*) url="$1" ;; esac; shift; done
 echo "$url" >> /tmp/curl.log
 [ -z "$CURL_FAIL" ] || exit 22
-cp "/install/$(basename "$url")" "$out"
+case "$url" in
+  */SHA256SUMS)
+    (cd /install && sha256sum compose.yml camp-admin install.sh) > "$out"
+    [ "$CURL_SUMS" != wrong ] || sed -i 's/^[0-9a-f]\\{64\\}/0000000000000000000000000000000000000000000000000000000000000000/' "$out"
+    [ "$CURL_SUMS" != incomplete ] || sed -i '/camp-admin/d' "$out" ;;
+  *) cp "/install/$(basename "$url")" "$out" ;;
+esac
 STUB
 chmod +x /usr/local/bin/curl`;
   const piped = (args: string[], env: Record<string, string> = {}) =>
@@ -748,6 +755,7 @@ chmod +x /usr/local/bin/curl`;
       expect(r.err).toContain(`https://raw.githubusercontent.com/onenomad/basecamp/v0.1.0/install/${f}`);
     }
     expect(r.err).toContain("downloaded compose.yml, camp-admin and install.sh for version 0.1.0");
+    expect(r.err).toContain("https://github.com/onenomad/basecamp/releases/download/v0.1.0/SHA256SUMS");
     expect((r.json.plan as string[]).join("\n")).toContain("pull the server image ghcr.io/onenomad/basecamp-server:0.1.0");
     expect(r.json).toMatchObject({ ok: true, dryRun: true });
   });
@@ -770,5 +778,15 @@ chmod +x /usr/local/bin/curl`;
     expect(missing.code).toBe(20);
     expect((missing.json.error as { message: string }).message).toContain("raw.githubusercontent.com/onenomad/basecamp/v0.1.0/install/compose.yml");
     expect(piped([...flags, "--version", "latest"]).code).toBe(2);
+  });
+
+  it("refuses files that do not match the release's SHA256SUMS, or that it has no entry for, and plans nothing", () => {
+    for (const CURL_SUMS of ["wrong", "incomplete"]) {
+      const r = piped([...flags, "--version", "0.1.0"], { CURL_SUMS });
+      expect(r.code, CURL_SUMS).toBe(20);
+      expect(r.json).toMatchObject({ ok: false });
+      expect(r.err).toContain("FAIL  files_checksum");
+      expect(r.err).not.toContain("ok    downloaded");
+    }
   });
 });

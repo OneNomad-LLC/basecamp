@@ -3147,7 +3147,7 @@ Examples:
   camp metrics --account --range 7d
   camp metrics --range 6h --json
 
-Counted from the proxy's access log: kept by the minute for 7 days and by the hour for 30. Nothing about the visitor is kept (no address, no user agent, no query string). Routes show the path with ids and numbers replaced (`/users/:id`). Times are how long the proxy took to answer, within about 12%. --json: the whole series ({points, totals, routes, ...}).
+Counted from the proxy's access log: kept by the minute for 7 days and by the hour for 30. No address, user agent or query string is kept. The proxy's log file keeps paths as visitors sent them (without query strings) until it rolls off, in about two days, so an app should not put secrets or personal data in its paths. Routes show the path with ids and numbers replaced (`/users/:id`). Times are how long the proxy took to answer, within about 12%. --json: the whole series ({points, totals, routes, ...}).
 Which app: --app <slug>, else the one linked to this folder by `deploy`; at a terminal, else the project's only app (it says so). The project comes from --project, then CAMP_PROJECT. --account covers every project you can see. A viewer may read.
 
 Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:

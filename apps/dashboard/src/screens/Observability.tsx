@@ -56,7 +56,7 @@ function Empty({ env }: { env: Env }) {
       <div className="medium">No requests yet{env === "production" ? " in production" : ""}</div>
       <div className="fg-2">
         Requests are counted from the proxy's access log, a minute or so after they happen. Open one of your apps at its address and they appear here.
-        If the apps have had traffic and this stays empty on an install that was upgraded from before request metrics, run the install script's upgrade again: it turns the access log on and restarts the proxy and the server together. Nothing about the visitor is kept, only counts and times.
+        If the apps have had traffic and this stays empty on an install that was upgraded from before request metrics, run the install script's upgrade again: it turns the access log on and restarts the proxy and the server together. No address, user agent or query string is kept; the stored figures are counts and times by route. The proxy's log file keeps paths as visitors sent them for about two days, so an app should not put secrets or personal data in its paths.
       </div>
     </div></div>
   );

@@ -263,6 +263,10 @@ describe("the routes", () => {
     expect(res.projects.map((p: { projectSlug: string; totals: { requests: number } }) => [p.projectSlug, p.totals.requests])).toEqual([["other", 50], ["proj", 12]]);
     expect(res.projects[0].points).toEqual([{ time: at.toISOString(), requests: 50, status5xx: 0 }]);
     expect(res.points).toHaveLength(2);
+    // The one query is folded two ways: by step and by project; both add up to the same requests and 5xx.
+    const sumOf = (xs: { requests: number; status5xx: number }[]) => [xs.reduce((n, x) => n + x.requests, 0), xs.reduce((n, x) => n + x.status5xx, 0)];
+    expect(sumOf(res.points)).toEqual([res.totals.requests, res.totals.status5xx]);
+    expect(sumOf(res.projects.map((p: { totals: { requests: number; status5xx: number } }) => p.totals))).toEqual([res.totals.requests, res.totals.status5xx]);
     // a viewer of one project sees that one only
     const viewer = await asMember(w, "viewer");
     const mine = json(await t.call(routes.metricsOverview, { as: viewer }));

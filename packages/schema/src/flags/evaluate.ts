@@ -1,5 +1,6 @@
 // The one flag evaluator. The server (POST /v1/flags/evaluate) and the `@onenomad/flags` SDK (task 8.6) both run this file, so it imports nothing:
 // no zod, no node modules. The same definition and the same context give the same answer on a server, in an app and in a browser bundle.
+// murmur3 and the semver comparison are written out here rather than imported: the SDK and browser bundles take this file with zero dependencies.
 
 export const flagTypes = ["boolean", "string", "number", "json"] as const;
 export type FlagType = (typeof flagTypes)[number];

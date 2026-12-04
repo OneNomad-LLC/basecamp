@@ -2,43 +2,21 @@ import type { Deployment } from "@onenomad/schema/entities/deployment";
 import { deploymentStatuses } from "@onenomad/schema/entities/deployment";
 import { idSchema } from "@onenomad/schema/entities/common";
 import { environmentKinds } from "@onenomad/schema/entities/environment";
-import { flagLimits, flagRuleInputSchema, flagRolloutSchema, flagSlugSchema, flagVariantSchema } from "@onenomad/schema/entities/flag";
-import { flagTypes } from "@onenomad/schema/flags/evaluate";
-import { insightsDevices, insightsRanges, type InsightsFigures } from "@onenomad/schema/entities/insights";
-import { metricsRanges, type MetricsTotals } from "@onenomad/schema/entities/metrics";
-import { usageRanges } from "@onenomad/schema/entities/usage";
 import { idPrefixes } from "@onenomad/schema/ids";
-import { dryRunPlanSchema, type DryRunPlan } from "@onenomad/schema/routes/define";
-import { routeList } from "@onenomad/schema/routes/registry";
-import type { Client } from "@onenomad/sdk/client";
+import { type DryRunPlan } from "@onenomad/schema/routes/define";
 import { isNomadApiError, isNomadError } from "@onenomad/sdk/errors";
 import { z } from "zod";
+import { project, app, deploymentId, environmentKind, limit, cursor, cronJobId, cronFields, logTail, tool, written, read, dry, plural, more, describeDeployment, logText, buildSettings, dropUndefined, camelBuildSettings, type ToolContext, type ToolDef } from "./kit.ts";
+import { metricsTools } from "./tools-metrics.ts";
+import { insightsTools } from "./tools-insights.ts";
+import { flagTools } from "./tools-flags.ts";
+import { storageTools } from "./tools-storage.ts";
 
 // The MCP tool set (F21). Each tool is one or two typed SDK calls: the contract in @onenomad/schema is the only definition of
 // what the API does, so a tool adds a description written for an agent, an input shape and a short text summary, and nothing else.
 // The remote endpoint (3.5) and `camp mcp` (3.6) both create an SDK client with the caller's credentials and register these.
-
-type Op = keyof Client & string;
-const routeOf = (op: Op) => routeList.find((r) => r.operationId === op)!;
-
-/** What a tool answers: the structured result for programs and a short text for clients that only show text. */
-interface Answer { data: unknown; text: string }
-
-export interface ToolContext { client: Client; signal?: AbortSignal }
-
-export interface ToolDef {
-  name: string;
-  title: string;
-  description: string;
-  /** The API operations this tool calls. The first is the one that does the work (it decides read or write, and the output shape); later ones are lookups. */
-  ops: readonly Op[];
-  input: z.ZodObject;
-  /** `dry_run` is added to the input of every tool whose first operation changes state. */
-  changes: boolean;
-  output: z.ZodType;
-  annotations: { readOnlyHint: boolean; destructiveHint: boolean; idempotentHint: boolean; openWorldHint: false };
-  run(args: Record<string, unknown>, ctx: ToolContext): Promise<Answer>;
-}
+// The shared pieces are in kit.ts; the flags, metrics, insights and storage tools are in tools-*.ts and listed here in their place.
+export type { Answer, ToolContext, ToolDef } from "./kit.ts";
 
 /** What `camp mcp` (local mode) adds: deploying a folder of this machine, which only a local process can read. */
 export interface DeployFolderInput { project: string; app: string; path: string; preview_branch?: string; dry_run?: boolean }
@@ -54,109 +32,6 @@ export interface McpOptions {
   local?: LocalMode;
 }
 
-const project = z.string().min(1).describe("Project slug or id.");
-const app = z.string().min(1).describe("App slug or id, within the project.");
-const storageApp = z.string().min(1).describe("The app: its id (`app_...`), or its slug together with `project`.");
-const appProject = project.optional().describe("The app's project (slug or id). Needed when `app` is a slug; not when it is an id.");
-const connectionEnvironments = z.array(z.enum(["production", "preview"])).min(1).optional().describe("Which environments of the app get the variables. Default both.");
-const connectionSensitive = z.boolean().optional().describe("Whether the values are secrets. Default true.");
-const deploymentId = idSchema(idPrefixes.deployment).describe("Deployment id (starts with `dpl_`), from list_deployments.");
-const environmentKind = z.enum(environmentKinds).describe("`production`, or `preview` (the variables every preview of the app uses).");
-const limit = z.number().int().min(1).max(100).optional().describe("How many items, 1 to 100. Default 50.");
-const cursor = z.string().optional().describe("The previous page's `nextCursor`; leave out for the first page.");
-const dryRunInput = z.boolean().optional().describe("Say what would happen and change nothing. The answer has `dryRun: true` and a `plan`.");
-const cronJobId = idSchema(idPrefixes.cronJob).describe("Cron job id (starts with `crn_`), from list_cron_jobs.");
-const cronFields = {
-  schedule: z.string().min(1).describe("Five fields, `minute hour day-of-month month day-of-week`, for example `*/15 * * * *`; also @hourly @daily @weekly @monthly @yearly."),
-  time_zone: z.string().optional().describe("An IANA time zone such as Europe/London. Default UTC."),
-  path: z.string().min(1).describe("The path called with GET, starting with /, for example /api/cron/cleanup."),
-  enabled: z.boolean().optional().describe("Default true."),
-  timeout_seconds: z.number().int().min(1).max(300).optional().describe("How long a call may take. Default 60."),
-};
-const flagRef = z.string().min(1).describe("The flag's slug or id (`flg_...`).");
-const flagEnvironment = z.enum(environmentKinds).describe("`production` or `preview`: a flag has its own settings in each.");
-const logTail = z.number().int().min(1).max(1000).optional().describe("How many of the most recent lines. Default 200.");
-
-const writeOutput = (result: z.ZodType) => z.object({
-  dryRun: z.boolean().describe("True when nothing was changed: `plan` says what would be."),
-  plan: dryRunPlanSchema.nullable().describe("What would happen, with `dry_run`; null otherwise."),
-  result: result.nullable().describe("What the API answered; null with `dry_run`."),
-});
-
-function tool<I extends z.ZodObject>(d: {
-  name: string;
-  title: string;
-  description: string;
-  ops: readonly [Op, ...Op[]];
-  input: I;
-  /** Removes or replaces something: says so to the client, and its description tells the agent to dry-run first. */
-  destructive?: boolean;
-  /** Repeating the same call leaves the same state. Reads are always idempotent. */
-  idempotent?: boolean;
-  /** A POST that only reads (evaluating flags): no `dry_run`, annotated read-only. */
-  reads?: boolean;
-  /** Replaces the route's response schema in the output (for a tool that reshapes it). */
-  output?: z.ZodType;
-  run(args: z.infer<I> & { dry_run?: boolean }, ctx: ToolContext): Promise<Answer>;
-}): ToolDef {
-  const route = routeOf(d.ops[0]);
-  const changes = route.stateChanging && !d.reads;
-  return {
-    name: d.name, title: d.title, description: d.description, ops: d.ops, changes,
-    input: changes ? d.input.extend({ dry_run: dryRunInput }) : d.input,
-    output: changes ? writeOutput(d.output ?? route.response) : (d.output ?? route.response),
-    annotations: { readOnlyHint: !changes, destructiveHint: changes && !!d.destructive, idempotentHint: !changes || !!d.idempotent, openWorldHint: false },
-    run: (args, ctx) => d.run(args as z.infer<I> & { dry_run?: boolean }, ctx),
-  };
-}
-
-const planText = (p: DryRunPlan) =>
-  [`Dry run: nothing was changed. ${p.summary}`, ...p.wouldDo.map((a) => `- would ${a.action}: ${a.target}`), ...p.warnings.map((w) => `Warning: ${w}`)].join("\n");
-
-/** A write's answer: the plan for a dry run, else the result with its own summary. */
-function written<T>(res: DryRunPlan | T, text: (r: T) => string, data: (r: T) => unknown = (r) => r): Answer {
-  if (typeof res === "object" && res !== null && (res as { dryRun?: unknown }).dryRun === true) {
-    return { data: { dryRun: true, plan: res, result: null }, text: planText(res as DryRunPlan) };
-  }
-  return { data: { dryRun: false, plan: null, result: data(res as T) }, text: text(res as T) };
-}
-
-const read = (data: unknown, text: string): Answer => ({ data, text });
-const dry = (a: { dry_run?: boolean }) => a.dry_run === true;
-const totalsText = (t: MetricsTotals): string =>
-  `${t.requests} requests (${t.status2xx} 2xx, ${t.status3xx} 3xx, ${t.status4xx} 4xx, ${t.status5xx} 5xx), ${t.bytesOut} bytes sent, answered in ${t.p50Ms ?? "-"} ms median, ${t.p95Ms ?? "-"} ms 95th, ${t.p99Ms ?? "-"} ms 99th`;
-const insightsText = (f: InsightsFigures): string => `${f.samples} page views, Real Experience Score ${f.score ?? "-"} (${f.rating ?? "-"}): LCP ${f.lcp ?? "-"} ms, INP ${f.inp ?? "-"} ms, CLS ${f.cls ?? "-"}, FCP ${f.fcp ?? "-"} ms, TTFB ${f.ttfb ?? "-"} ms (75th percentile)`;
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
-const more = (p: { nextCursor: string | null }) => (p.nextCursor ? ` More: pass cursor "${p.nextCursor}".` : "");
-
-function describeDeployment(d: Deployment): string {
-  const head = `Deployment ${d.id} is ${d.status} (${d.environmentKind}${d.url ? `, ${d.url}` : ""}).`;
-  if (!d.failure) return head;
-  const f = d.failure;
-  const parts = [`${head} It failed at step ${f.step} (${f.kind}): ${f.reason}`, `Next: ${f.nextAction}`];
-  if (f.command) parts.push(`Run: ${f.command}`);
-  if (f.logsHidden) parts.push("Log lines are hidden: this token lacks the logs:read scope.");
-  return parts.join("\n");
-}
-
-const logText = (lines: { timestamp: string; stream: string; step: string | null; line: string }[]) =>
-  lines.length === 0 ? "No log lines." : lines.slice(-100).map((l) => `${l.timestamp} ${l.step ? `[${l.step}] ` : ""}${l.line}`).join("\n");
-
-const buildSettings = z.object({
-  builder: z.enum(["auto", "dockerfile"]).optional(),
-  root_directory: z.string().optional().describe("Folder to build, relative to the source root; `.` for the top."),
-  install_command: z.string().nullable().optional().describe("null uses what the builder detected."),
-  build_command: z.string().nullable().optional(),
-  start_command: z.string().nullable().optional(),
-  build_memory_limit_mb: z.number().int().nullable().optional(),
-  build_timeout_minutes: z.number().int().nullable().optional(),
-}).describe("Build settings. Fields left out are kept.");
-
-const dropUndefined = <T extends Record<string, unknown>>(o: T): T => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T;
-const camelBuildSettings = (b: z.infer<typeof buildSettings>) => dropUndefined({
-  builder: b.builder, rootDirectory: b.root_directory, installCommand: b.install_command, buildCommand: b.build_command,
-  startCommand: b.start_command, buildMemoryLimitMb: b.build_memory_limit_mb, buildTimeoutMinutes: b.build_timeout_minutes,
-});
 
 /** Every tool, in the order a client lists them. Pass `{ local }` to add `deploy_folder`. */
 export function createTools(opts: McpOptions = {}): ToolDef[] {
@@ -286,91 +161,8 @@ export function createTools(opts: McpOptions = {}): ToolDef[] {
       },
     }),
 
-    tool({
-      name: "get_app_usage", title: "Get an app's CPU, memory, network and disk", ops: ["usageApp"],
-      input: z.object({
-        project, app,
-        range: z.enum(usageRanges).default("1h").describe("How far back: `1h` or `24h` by the minute, `7d` by the hour."),
-        environment: z.string().min(1).optional().describe("`production` (the default), `all` (previews and kept older versions too) or an environment id from list_environments."),
-      }),
-      description: "An app's usage, sampled every minute: CPU percent (100 is one core), memory in use against its limit, network bytes in and out per minute, block IO and disk, summed over the containers counted. Returns `{ points, latest, peak, resolution, ... }`; `latest` is null when nothing was sampled (the app is not running). Kept by the minute for a day and by the hour for 7 days.",
-      run: async (a, { client, signal }) => {
-        const u = await client.usageApp({ params: { project: a.project, app: a.app }, query: { range: a.range, ...(a.environment ? { environment: a.environment } : {}) }, signal });
-        const l = u.latest;
-        return read(u, l && u.peak
-          ? `Over ${a.range} (${plural(u.points.length, u.resolution === "hour" ? "hourly sample" : "minute sample")}): now CPU ${l.cpuPercent}%, memory ${l.memoryBytes} of ${l.memoryLimitBytes} bytes, network ${l.networkRxBytes} in and ${l.networkTxBytes} out bytes per ${u.resolution === "hour" ? "hour-average minute" : "minute"}, disk ${l.diskBytes ?? "not measured yet"} bytes. Peak CPU ${u.peak.cpuPercent}%, memory ${u.peak.memoryBytes} bytes.`
-          : `No usage in the last ${a.range}: no sampled container is running.`);
-      },
-    }),
-
-    tool({
-      name: "get_app_metrics", title: "Get an app's requests, errors and response times", ops: ["metricsApp"],
-      input: z.object({
-        project, app,
-        range: z.enum(metricsRanges).default("1h").describe("How far back: `1h` and `6h` by the minute, `24h` and `7d` by the hour, `30d` by 6 hours."),
-        environment: z.string().min(1).optional().describe("`production` (the default), `preview` (every preview), `all`, or an environment id from list_environments."),
-      }),
-      description: "An app's requests as the proxy saw them: how many, by status (2xx to 5xx), bytes sent, and how long the answers took (median, 95th and 99th percentile, milliseconds), over time and for the busiest routes (paths with ids and numbers replaced by `:id`). Use it to see that a deploy broke a route or made one slow: compare the range before and after. Returns `{ points, totals, routes, ... }`. Kept by the minute for 7 days and by the hour for 30. Nothing about the visitors is kept.",
-      run: async (a, { client, signal }) => {
-        const m = await client.metricsApp({ params: { project: a.project, app: a.app }, query: { range: a.range, ...(a.environment ? { environment: a.environment } : {}) }, signal });
-        const top = m.routes.slice(0, 5).map((r) => `${r.route} ${r.requests} requests, ${r.status5xx} 5xx, 95th ${r.p95Ms ?? "-"} ms`).join("; ");
-        return read(m, m.totals.requests ? `Over ${a.range} (${m.environment}): ${totalsText(m.totals)}.${top ? ` Busiest routes: ${top}.` : ""}` : `No requests in the last ${a.range} (${m.environment}).`);
-      },
-    }),
-
-    tool({
-      name: "get_account_metrics", title: "Get requests and errors of every project", ops: ["metricsOverview"],
-      input: z.object({
-        range: z.enum(metricsRanges).default("1h").describe("How far back: `1h` and `6h` by the minute, `24h` and `7d` by the hour, `30d` by 6 hours."),
-        environment: z.string().min(1).optional().describe("`production` (the default), `preview`, `all`, or an environment id."),
-      }),
-      description: "Requests of every project the token can see: the totals over time, and each project's requests, 5xx and 95th percentile time to answer, busiest first. Returns `{ points, totals, projects, ... }`.",
-      run: async (a, { client, signal }) => {
-        const o = await client.metricsOverview({ query: { range: a.range, ...(a.environment ? { environment: a.environment } : {}) }, signal });
-        const rows = o.projects.slice(0, 10).map((p) => `${p.projectSlug}: ${p.totals.requests} requests, ${p.totals.status5xx} 5xx`).join("; ");
-        return read(o, o.totals.requests ? `Over ${a.range} (${o.environment}): ${totalsText(o.totals)}. By project: ${rows}.` : `No requests in the last ${a.range} (${o.environment}).`);
-      },
-    }),
-
-    tool({
-      name: "get_app_insights", title: "Get an app's Speed Insights", ops: ["insightsApp"],
-      input: z.object({
-        project, app,
-        range: z.enum(insightsRanges).default("7d").describe("How many days back, today included."),
-        environment: z.string().min(1).optional().describe("`production` (the default), `preview`, `all`, or an environment id from list_environments."),
-        device: z.enum(["all", ...insightsDevices]).default("all"),
-      }),
-      description: "Page speed as real visitors' browsers measured it: the 75th percentile of LCP, INP, CLS, FCP and TTFB and the Real Experience Score (0 to 100: 90 and up good, 50 to 89 needs improvement, below 50 poor), for the range, by day, by route (paths with ids replaced by `:id`), by device and by deployment. Use it to see that a deploy made a page slower: compare `deployments` or `days`. `enabled: false` means the app's switch is off (turn it on with set_app_insights). Nothing about the visitors is kept. Returns `{ totals, devices, days, routes, deployments, ... }`.",
-      run: async (a, { client, signal }) => {
-        const i = await client.insightsApp({ params: { project: a.project, app: a.app }, query: { range: a.range, device: a.device, ...(a.environment ? { environment: a.environment } : {}) }, signal });
-        if (!i.enabled) return read(i, `Speed Insights is off for this app. Turn it on with set_app_insights, then the app's pages need ${i.scriptTag}.`);
-        const worst = i.routes.filter((r) => r.score !== null).sort((x, y) => x.score! - y.score!).slice(0, 3).map((r) => `${r.route} score ${r.score} (${r.samples} views)`).join("; ");
-        return read(i, i.totals.samples ? `Over ${i.range} (${i.environment}, ${i.device}): ${insightsText(i.totals)}.${worst ? ` Slowest routes: ${worst}.` : ""}` : `No page views reported in the last ${i.range} (${i.environment}). The pages need ${i.scriptTag}.`);
-      },
-    }),
-
-    // ---- Settings
-    tool({
-      name: "get_account_insights", title: "Get Speed Insights of every project", ops: ["insightsOverview"],
-      input: z.object({
-        range: z.enum(insightsRanges).default("7d").describe("How many days back, today included."),
-        environment: z.string().min(1).optional().describe("`production` (the default), `preview`, `all`, or an environment id."),
-        device: z.enum(["all", ...insightsDevices]).default("all"),
-      }),
-      description: "Page speed of every project the token can see: the Real Experience Score and the 75th percentile of LCP, INP, CLS, FCP and TTFB for all of them, and for each project and its apps, busiest first. Returns `{ totals, projects, enabledApps, ... }`.",
-      run: async (a, { client, signal }) => {
-        const o = await client.insightsOverview({ query: { range: a.range, device: a.device, ...(a.environment ? { environment: a.environment } : {}) }, signal });
-        const rows = o.projects.slice(0, 10).map((p) => `${p.projectSlug}: ${p.samples} page views, score ${p.score ?? "-"}`).join("; ");
-        return read(o, o.totals.samples ? `Over ${a.range} (${o.environment}, ${o.device}): ${insightsText(o.totals)}. By project: ${rows}.` : `No page views reported in the last ${a.range} (${o.environment}). ${o.enabledApps} app(s) have Speed Insights on.`);
-      },
-    }),
-
-    tool({
-      name: "set_app_insights", title: "Turn Speed Insights on or off for an app", ops: ["insightsSet"], idempotent: true,
-      input: z.object({ project, app, enabled: z.boolean().describe("true to turn it on, false to turn it off.") }),
-      description: "Turn Speed Insights on or off for an app. On: every address of the app (its own, previews, custom domains) sends `/_basecamp/insights/*` to the server, and nothing is collected until the app's pages carry the script tag the answer gives (or the SpeedInsights component of @onenomad/insights). Off: the route is removed and reports are refused; kept figures stay until they expire. Needs the `deploy` scope and the developer role.",
-      run: async (a, { client, signal }) => written(await client.insightsSet({ params: { project: a.project, app: a.app }, body: { enabled: a.enabled }, dryRun: dry(a), signal }), (x) => (x.enabled ? `Speed Insights is on. Add ${x.scriptTag} to the app's pages.` : "Speed Insights is off.")),
-    }),
+    ...metricsTools,
+    ...insightsTools,
     tool({
       name: "update_app", title: "Change an app's settings", ops: ["appsUpdate"], idempotent: true,
       input: z.object({
@@ -560,78 +352,7 @@ ${r.startedAt} ${r.outcome}${r.statusCode ? ` ${r.statusCode}` : ""}${r.duration
     }),
 
     // ---- Flags
-    tool({
-      name: "list_flags", title: "List feature flags", ops: ["flagsList"], input: z.object({ project, archived: z.boolean().optional().describe("Also list archived flags.") }),
-      description: "List a project's feature flags with their variants and their settings (on or off, off variant, fallthrough, rules, rollout) in production and preview. Needs the `flags:read` scope. Returns `{ items, limit }`.",
-      run: async (a, { client, signal }) => {
-        const l = await client.flagsList({ params: { project: a.project }, ...(a.archived && { query: { archived: true } }), signal });
-        return read(l, `${plural(l.items.length, "flag")} (at most ${l.limit})${l.items.map((f) => `\n${f.slug} ${f.type}${f.archivedAt ? " archived" : ""}: ${f.environments.map((e) => `${e.environment} ${e.enabled ? "on" : "off"}`).join(", ")}`).join("")}`);
-      },
-    }),
-    tool({
-      name: "get_flag", title: "Show a feature flag", ops: ["flagsGet"], input: z.object({ project, flag: flagRef }),
-      description: "One flag with its variants and its full settings in each environment: the ordered rules (with their ids) and the rollout. Needs the `flags:read` scope.",
-      run: async (a, { client, signal }) => {
-        const f = await client.flagsGet({ params: { project: a.project, flag: a.flag }, signal });
-        return read(f, `${f.slug} (${f.type}): ${f.environments.map((e) => `${e.environment} ${e.enabled ? "on" : "off"}, ${plural(e.rules.length, "rule")}${e.rollout ? ", rollout" : ""}`).join("; ")}.`);
-      },
-    }),
-    tool({
-      name: "create_flag", title: "Create a feature flag", ops: ["flagsCreate"],
-      input: z.object({
-        project, slug: flagSlugSchema, type: z.enum(flagTypes), description: z.string().max(flagLimits.descriptionMax).optional(),
-        variants: z.array(flagVariantSchema).optional().describe("Left out for a boolean flag (`off` is false, `on` is true). Needed for the other types: each variant's value is of the flag's type."),
-        off_variant: z.string().optional().describe("What it serves while off. Default: the first variant."), fallthrough: z.string().optional().describe("What it serves when on and no rule applies. Default: the second variant."),
-      }),
-      description: "Create a feature flag, off in production and preview. Then change it with configure_flag. At most 200 per project; a slug stays taken after archiving. Needs the developer role and the `flags:write` scope. Use `dry_run: true` to check the input first.",
-      run: async (a, { client, signal }) => written(await client.flagsCreate({ params: { project: a.project }, body: dropUndefined({ slug: a.slug, type: a.type, description: a.description, variants: a.variants, offVariant: a.off_variant, fallthrough: a.fallthrough }), dryRun: dry(a), signal }),
-        (f) => `Created ${f.slug} (${f.type}), off in production and preview.`),
-    }),
-    tool({
-      name: "update_flag", title: "Change a feature flag's description or variants", ops: ["flagsUpdate"], idempotent: true,
-      input: z.object({ project, flag: flagRef, description: z.string().max(flagLimits.descriptionMax).optional(), variants: z.array(flagVariantSchema).optional().describe("The whole list, replacing the old one. A variant that an off value, fallthrough, rule or rollout uses cannot be left out.") }),
-      description: "Change a flag's description, or replace its variants. The type and slug never change. Needs the developer role and the `flags:write` scope.",
-      run: async (a, { client, signal }) => written(await client.flagsUpdate({ params: { project: a.project, flag: a.flag }, body: dropUndefined({ description: a.description, variants: a.variants }), dryRun: dry(a), signal }), (f) => `Updated ${f.slug}.`),
-    }),
-    tool({
-      name: "configure_flag", title: "Change a feature flag in one environment", ops: ["flagsEnvironmentUpdate"], idempotent: true,
-      input: z.object({
-        project, flag: flagRef, environment: flagEnvironment,
-        enabled: z.boolean().optional().describe("Off serves `off_variant` to everyone and ignores rules and rollout."),
-        off_variant: z.string().optional(), fallthrough: z.string().optional().describe("Served when on and no rule matched and there is no rollout (or the context lacks the rollout's key)."),
-        rules: z.array(flagRuleInputSchema).optional().describe("The whole ordered list, replacing the old; the first rule that matches decides. Leave out `id` for a new rule. Operators: is, is_not, one_of, contains, starts_with, greater_than, less_than, semver_equal, semver_greater, semver_less. Values are compared as text."),
-        rollout: flagRolloutSchema.nullable().optional().describe("After the rules: `{ by, split: [{ variant, percent }] }` with percentages adding up to 100, by a stable attribute (default `userId`). Null removes it."),
-      }),
-      description: "Turn a flag on or off in an environment and change its off variant, fallthrough, rules or percentage rollout. Fields left out are kept. Apps see the change within seconds, with no redeploy. Needs the developer role and the `flags:write` scope. Use `dry_run: true` first for a change to production.",
-      run: async (a, { client, signal }) => written(await client.flagsEnvironmentUpdate({
-        params: { project: a.project, flag: a.flag, environment: a.environment },
-        body: dropUndefined({ enabled: a.enabled, offVariant: a.off_variant, fallthrough: a.fallthrough, rules: a.rules, rollout: a.rollout }), dryRun: dry(a), signal,
-      }), (f) => `${f.slug} in ${a.environment}: ${f.environments.find((e) => e.environment === a.environment)?.enabled ? "on" : "off"}. Apps see it within seconds.`),
-    }),
-    tool({
-      name: "archive_flag", title: "Archive a feature flag", ops: ["flagsArchive"], destructive: true, idempotent: true, input: z.object({ project, flag: flagRef }),
-      description: "Archive a flag: apps stop receiving it at once (their code falls back to its default) and it cannot be changed. Its slug stays taken; unarchive_flag brings it back. Needs the developer role and the `flags:write` scope. Call with `dry_run: true` first.",
-      run: async (a, { client, signal }) => written(await client.flagsArchive({ params: { project: a.project, flag: a.flag }, dryRun: dry(a), signal }), (f) => `Archived ${f.slug}.`),
-    }),
-    tool({
-      name: "unarchive_flag", title: "Bring back an archived feature flag", ops: ["flagsUnarchive"], idempotent: true, input: z.object({ project, flag: flagRef }),
-      description: "Bring an archived flag back with the settings it had; apps receive it again. Needs the developer role and the `flags:write` scope.",
-      run: async (a, { client, signal }) => written(await client.flagsUnarchive({ params: { project: a.project, flag: a.flag }, dryRun: dry(a), signal }), (f) => `Unarchived ${f.slug}.`),
-    }),
-    tool({
-      name: "evaluate_flags", title: "Evaluate feature flags for a context", ops: ["flagsEvaluate"], reads: true,
-      input: z.object({
-        project, environment: flagEnvironment, flags: z.array(z.string()).optional().describe("Only these slugs. Default: every flag that is not archived."),
-        context: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()])).optional().describe("Attributes of whoever is asking, for example `{ \"userId\": \"u_1\", \"plan\": \"pro\" }`."),
-      }),
-      description: "Say what each flag serves for a context in an environment, and why (`off`, `rule` with its id, `rollout`, `fallthrough`, or `error`): the same answer an app's SDK computes. Changes nothing. Needs the `flags:read` scope. Returns `{ environment, results }`.",
-      run: async (a, { client, signal }) => {
-        const r = await client.flagsEvaluate({ body: dropUndefined({ project: a.project, environment: a.environment, context: a.context ?? {}, flags: a.flags }), signal });
-        return read(r, `${plural(r.results.length, "flag")} in ${r.environment}${r.results.map((e) => `\n${e.slug} = ${JSON.stringify(e.value)} (${e.variant ?? "-"}, ${e.reason}${e.ruleId ? ` ${e.ruleId}` : ""})`).join("")}`);
-      },
-    }),
-
-    // ---- Notifications
+    ...flagTools,
     tool({
       name: "list_notification_channels", title: "List notification channels", ops: ["notificationsList"], input: z.object({ project }),
       description: "List a project's notification channels (webhooks and email): what each is, where it goes (a webhook's address is masked, never shown) and which of `deploy.failed`, `app.down` (also sends the recovery), `cron.failed` and `backup.failed` it hears about. Needs the `deploy` scope and a project admin (or the owner) behind the token. Returns `{ items }`.",
@@ -667,135 +388,7 @@ ${r.startedAt} ${r.outcome}${r.statusCode ? ` ${r.statusCode}` : ""}${r.duration
     }),
 
     // ---- Databases (Postgres, Redis) and backups
-    tool({
-      name: "list_databases", title: "List databases", ops: ["storageList"], input: z.object({ project: project.optional().describe("Only the databases connected to this project. Leave out for the whole account.") }),
-      description: "List the account's databases (Postgres and Redis, which runs Valkey), each with its kind, version, status (`creating`, `running`, `failed` with `statusReason`), memory and the projects and apps it is connected to. The owner sees all of them, anyone else those connected to their projects. Never shows a password: use get_database for the connection.",
-      run: async (a, { client, signal }) => {
-        const { services } = await client.storageList({ query: dropUndefined({ project: a.project }), signal });
-        return read({ items: services }, `${plural(services.length, "database")}.${services.map((s) => `\n${s.slug} (${s.kind} ${s.version}): ${s.status}${s.statusReason ? `, ${s.statusReason}` : ""}, ${s.memoryMb} MiB${s.attachments.length ? `, connected to ${s.attachments.map((x) => `${x.project}/${x.app} as ${x.variable}`).join(", ")}` : ""}`).join("")}`);
-      },
-    }),
-    tool({
-      name: "create_database", title: "Create a database", ops: ["storageServicesCreate"],
-      input: z.object({
-        kind: z.enum(["postgres", "redis"]).describe("`postgres`, or `redis` (runs Valkey 9, same protocol)."), name: z.string().min(1).max(100).describe("What to call it; the slug made from it is also its host name on the private network."),
-        version: z.string().optional().describe("The major: 16, 17 or 18 for Postgres (default 18); 9 for Redis."), memory_mb: z.number().int().min(128).max(16384).optional().describe("Memory limit in MiB. Default 256 (Redis 128)."),
-      }),
-      description: "Create a database in its own container on a private network, with a generated password; it is not reachable from the internet. Returns at once with status `creating`: poll get_database until `running` (a `failed` one says why). Needs the owner and the `deploy` scope. Then attach_database gives an app its connection string.",
-      run: async (a, { client, signal }) => written(
-        await client.storageServicesCreate({ body: dropUndefined({ kind: a.kind, name: a.name, version: a.version, memoryMb: a.memory_mb }), dryRun: dry(a), signal }),
-        (s) => `Creating ${s.slug} (${s.kind} ${s.version}): ${s.status}. Poll get_database until it is running.`),
-    }),
-    tool({
-      name: "get_database", title: "Get a database", ops: ["storageServicesGet"], input: z.object({ database: z.string().min(1).describe("The database's slug or id (`svc_...`).") }),
-      description: "One database: status, memory, public access, the projects and apps it is connected to and `connection` (host, port, user, password, the connection string). The connection is non-null only if these credentials may read secrets (the owner, a project admin of a connected project, or a token with `secrets:read`); for anyone else it is null. The password is in the structured result only, never in the text.",
-      run: async (a, { client, signal }) => {
-        const s = await client.storageServicesGet({ params: { service: a.database }, signal });
-        return read(s, `${s.slug} (${s.kind} ${s.version}) is ${s.status}${s.statusReason ? `: ${s.statusReason}` : ""}. ${s.memoryMb} MiB, public access ${s.publicAccess ? "on" : "off"}. ${s.connection ? `Connection: see \`connection\` (host ${s.connection.host}, port ${s.connection.port}).` : "Connection details are hidden from these credentials."}`);
-      },
-    }),
-    tool({
-      name: "attach_database", title: "Connect a database to an app", ops: ["storageServicesAttach"],
-      input: z.object({
-        database: z.string().min(1).describe("The database's slug or id."), app: storageApp, project: appProject,
-        variable: z.string().optional().describe("The variable to inject. Default `DATABASE_URL` (Postgres) or `REDIS_URL` (Redis)."), environments: connectionEnvironments, sensitive: connectionSensitive,
-      }),
-      description: "Connect a database to an app in any project: the connection string is injected as a secret variable (unless `sensitive` is false), from the app's next deploy, into the environments named (both by default; a preview shares the production database in this version). Redeploy the app afterwards. Needs the developer role on the app's project and the `deploy` scope.",
-      run: async (a, { client, signal }) => written(
-        await client.storageServicesAttach({ params: { service: a.database }, body: dropUndefined({ app: a.app, project: a.project, variable: a.variable, environments: a.environments, sensitive: a.sensitive }), dryRun: dry(a), signal }),
-        (r) => `Connected ${r.service.slug} to ${r.attachment.project}/${r.attachment.app} as ${r.attachment.variable}. ${r.note}`),
-    }),
-    tool({
-      name: "detach_database", title: "Disconnect a database from an app", ops: ["storageServicesDetach"], idempotent: true,
-      input: z.object({ database: z.string().min(1).describe("The database's slug or id."), app: storageApp, project: appProject }),
-      description: "Take the connection string away from an app, from its next deploy. The data stays in the database. Needs the developer role on the app's project and the `deploy` scope.",
-      run: async (a, { client, signal }) => written(await client.storageServicesDetach({ params: { service: a.database, app: a.app }, ...(a.project && { query: { project: a.project } }), dryRun: dry(a), signal }), (r) => `Detached from ${a.app}. ${r.note}`),
-    }),
-    tool({
-      name: "delete_database", title: "Delete a database", ops: ["storageServicesDelete"], destructive: true, idempotent: true,
-      input: z.object({ database: z.string().min(1).describe("The database's slug or id.") }),
-      description: "Delete a database: its container, its volume and every row in it, and its connections. Cannot be undone. Needs the owner and the `delete` scope. Call with `dry_run: true` first, and list_backups to see whether a backup exists.",
-      run: async (a, { client, signal }) => written(await client.storageServicesDelete({ params: { service: a.database }, dryRun: dry(a), signal }), (r) => `Deleted ${r.id}.`),
-    }),
-    tool({
-      name: "restart_database", title: "Restart a database", ops: ["storageServicesRestart"],
-      input: z.object({ database: z.string().min(1).describe("The database's slug or id.") }),
-      description: "Recreate the database's container on the same volume. Connections drop for a few seconds and the status is `creating` until it answers again: poll get_database. Needs the owner and the `deploy` scope.",
-      run: async (a, { client, signal }) => written(await client.storageServicesRestart({ params: { service: a.database }, dryRun: dry(a), signal }), (s) => `Restarting ${s.slug}: ${s.status}.`),
-    }),
-    tool({
-      name: "list_backups", title: "List backups", ops: ["backupsList"],
-      input: z.object({
-        limit, cursor, kind: z.enum(["platform", "service"]).optional().describe("`platform` (the server's own database) or `service` (a database)."), database: z.string().optional().describe("Only this database's backups: its id (`svc_...`)."),
-        status: z.enum(["running", "succeeded", "failed"]).optional(),
-      }),
-      description: "List backups, newest first: target, status, size, when, and whether the copy off the server worked (`remote.status`). Postgres databases and the server's own database are backed up daily; Redis is not dumped. Owner only. Returns `{ items, nextCursor }`.",
-      run: async (a, { client, signal }) => {
-        const p = await client.backupsList({ query: dropUndefined({ limit: a.limit, cursor: a.cursor, kind: a.kind, service: a.database, status: a.status }), signal });
-        return read(p, `${plural(p.items.length, "backup")}.${p.items.map((b) => `\n${b.id} ${b.target} ${b.startedAt} ${b.status}${b.sizeBytes !== null ? ` ${b.sizeBytes} bytes` : ""}, copy off the server: ${b.remote.status}${b.error ? `, ${b.error}` : ""}`).join("")}${more(p)}`);
-      },
-    }),
-    tool({
-      name: "run_backup", title: "Back up now", ops: ["backupsRun"], input: z.object({ target: z.string().optional().describe("`platform`, or a database by its name. Leave out for all of them.") }),
-      description: "Take a backup now: the server's own database and every Postgres database, or one target. Returns at once with the backups `running`: poll list_backups until each is `succeeded` or `failed`. Owner only.",
-      run: async (a, { client, signal }) => written(await client.backupsRun({ body: dropUndefined({ target: a.target }), dryRun: dry(a), signal }), (r) => `Started ${plural(r.items.length, "backup")}: ${r.items.map((b) => b.id).join(", ")}. Poll list_backups.`),
-    }),
-    tool({
-      name: "restore_database", title: "Restore a database from a backup", ops: ["storageServicesRestore"], destructive: true,
-      input: z.object({ database: z.string().min(1).describe("The database's slug or id."), backup_id: idSchema(idPrefixes.backup).describe("One of this database's own backups (`bak_...`), from list_backups.") }),
-      description: "Replace what a Postgres database holds with one of its backups, in one transaction (if it fails, nothing changes). Anything written since the backup is lost for the tables the backup has. Connected apps keep running. Needs the owner or a project admin of a connected project, and the `delete` scope. Call with `dry_run: true` first: it refuses a backup that cannot be restored and says what is replaced.",
-      run: async (a, { client, signal }) => written(await client.storageServicesRestore({ params: { service: a.database }, body: { backup: a.backup_id }, dryRun: dry(a), signal }), (r) => `Restored ${a.database} from ${r.backup} in ${r.durationMs} ms. ${r.note}`),
-    }),
-
-    // ---- Buckets (object storage)
-    tool({
-      name: "list_buckets", title: "List buckets", ops: ["storageList"], input: z.object({ project: project.optional().describe("Only the buckets connected to this project. Leave out for the whole account.") }),
-      description: "List the account's buckets (S3-compatible object storage), each public or private, with its size limit, status and the projects and apps it is connected to. The owner sees all of them, anyone else those connected to their projects. Never shows access keys.",
-      run: async (a, { client, signal }) => {
-        const { buckets } = await client.storageList({ query: dropUndefined({ project: a.project }), signal });
-        return read({ items: buckets }, `${plural(buckets.length, "bucket")}.${buckets.map((b) => `\n${b.name}: ${b.public ? "public" : "private"}, ${b.status}${b.statusReason ? ` (${b.statusReason})` : ""}, ${b.maxSizeMb === null ? "no size limit" : `${b.maxSizeMb} MiB limit`}${b.attachments.length ? `, connected to ${b.attachments.map((x) => `${x.project}/${x.app}`).join(", ")}` : ""}`).join("")}`);
-      },
-    }),
-    tool({
-      name: "create_bucket", title: "Create a bucket", ops: ["storageBucketsCreate"],
-      input: z.object({ name: z.string().min(1).max(40).describe("Lowercase letters, digits and dashes. Unique in the account."), public: z.boolean().optional().describe("Default false. Public means every object is readable by anyone who knows its address."), max_size_mb: z.number().int().min(1).optional().describe("A size limit in MiB. Default none.") }),
-      description: "Create a bucket, private unless `public`. Returns at once with status `creating` (the first bucket on a server also starts the storage, which takes longer): poll list_buckets until `running`. Needs the owner and the `deploy` scope. Then attach_bucket gives an app its `S3_*` variables.",
-      run: async (a, { client, signal }) => written(await client.storageBucketsCreate({ body: dropUndefined({ name: a.name, public: a.public, maxSizeMb: a.max_size_mb }), dryRun: dry(a), signal }), (b) => `Creating ${b.name}: ${b.status}. Poll list_buckets until it is running.`),
-    }),
-    tool({
-      name: "attach_bucket", title: "Connect a bucket to an app", ops: ["storageBucketsAttach"],
-      input: z.object({
-        bucket: z.string().min(1).describe("The bucket's name or id (`bkt_...`)."), app: storageApp, project: appProject,
-        prefix: z.string().optional().describe("What the variables start with, capital letters. Default `S3`."), environments: connectionEnvironments, sensitive: connectionSensitive,
-      }),
-      description: "Connect a bucket to an app in any project: give the app its own access key for the bucket and the variables `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` (and `S3_FORCE_PATH_STYLE`, `S3_PUBLIC_URL`) from the app's next deploy, and allow the app's addresses in the bucket's CORS rule. Redeploy the app afterwards. Needs the developer role on the app's project and the `deploy` scope.",
-      run: async (a, { client, signal }) => written(
-        await client.storageBucketsAttach({ params: { bucket: a.bucket }, body: dropUndefined({ app: a.app, project: a.project, prefix: a.prefix, environments: a.environments, sensitive: a.sensitive }), dryRun: dry(a), signal }),
-        (r) => `Connected ${r.bucket.name} to ${r.attachment.project}/${r.attachment.app}: ${r.variables.join(", ")}. ${r.note}`),
-    }),
-    tool({
-      name: "detach_bucket", title: "Disconnect a bucket from an app", ops: ["storageBucketsDetach"], idempotent: true,
-      input: z.object({ bucket: z.string().min(1).describe("The bucket's name or id."), app: storageApp, project: appProject }),
-      description: "Delete the app's access key for the bucket (the running app loses access at once) and remove its variables from the next deploy. The objects stay. Needs the developer role on the app's project and the `deploy` scope.",
-      run: async (a, { client, signal }) => written(await client.storageBucketsDetach({ params: { bucket: a.bucket, app: a.app }, ...(a.project && { query: { project: a.project } }), dryRun: dry(a), signal }), (r) => `Detached from ${a.app}. ${r.note}`),
-    }),
-    tool({
-      name: "delete_bucket", title: "Delete a bucket", ops: ["storageBucketsDelete"], destructive: true, idempotent: true,
-      input: z.object({ bucket: z.string().min(1).describe("The bucket's name or id."), force: z.boolean().optional().describe("Delete even though apps are connected: they lose their storage.") }),
-      description: "Delete a bucket and every object in it. Cannot be undone, and there is no backup of the objects unless one was made. Refused while apps are connected unless `force`. Needs the owner and the `delete` scope. Call with `dry_run: true` first: it says how many objects and how much data would be lost.",
-      run: async (a, { client, signal }) => written(await client.storageBucketsDelete({ params: { bucket: a.bucket }, query: dropUndefined({ force: a.force }), dryRun: dry(a), signal }), (r) => `Deleted ${r.id}.`),
-    }),
-    tool({
-      name: "list_objects", title: "List the objects in a bucket", ops: ["storageBucketsObjectsList"],
-      input: z.object({ bucket: z.string().min(1).describe("The bucket's name or id."), prefix: z.string().optional().describe("The folder to list: empty for the top, else ending in `/`."), limit: z.number().int().min(1).max(1000).optional().describe("How many entries, 1 to 1000. Default 100."), cursor }),
-      description: "List one folder level of a bucket: `folders` (prefixes ending in `/`) and `items` (key, size, last modified), in key order, a page at a time. Needs the bucket running. Returns `{ prefix, folders, items, nextCursor }`.",
-      run: async (a, { client, signal }) => {
-        const l = await client.storageBucketsObjectsList({ params: { bucket: a.bucket }, query: dropUndefined({ prefix: a.prefix ?? "", limit: a.limit, cursor: a.cursor }), signal });
-        return read(l, `${plural(l.folders.length, "folder")} and ${plural(l.items.length, "object")} under "${l.prefix}".${l.folders.map((f) => `\n${f}`).join("")}${l.items.map((o) => `\n${o.key} ${o.size} bytes`).join("")}${more(l)}`);
-      },
-    }),
-
-    // ---- Audit
+    ...storageTools,
     tool({
       name: "list_audit_events", title: "List audit events", ops: ["auditList"],
       input: z.object({
@@ -852,3 +445,4 @@ export async function callTool(t: ToolDef, args: unknown, ctx: ToolContext) {
     return errorResult(e);
   }
 }
+

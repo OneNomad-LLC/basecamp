@@ -13,7 +13,7 @@ export interface FlagsOptions {
   timeoutMs?: number;
   /** For tests or a runtime with its own fetch. */
   fetch?: typeof fetch;
-  /** Told about every failed refresh. The SDK keeps working on the last good definitions either way. */
+  /** Told about every failed refresh, and once when `CAMP_FLAGS_URL` or `CAMP_FLAGS_TOKEN` is missing. The SDK keeps working on the last good definitions (or the fallbacks) either way. */
   onError?: (error: Error) => void;
 }
 
@@ -41,9 +41,9 @@ export function createFlags(options: FlagsOptions = {}): Flags {
   let etag: string | null = null;
   let inflight: Promise<void> | null = null;
 
-  async function load(): Promise<void> {
+  async function load(url: string, token: string): Promise<void> {
     try {
-      const res = await doFetch(url!, { headers: { authorization: `Bearer ${token}`, accept: "application/json", ...(etag ? { "if-none-match": etag } : {}) }, signal: AbortSignal.timeout(timeoutMs) });
+      const res = await doFetch(url, { headers: { authorization: `Bearer ${token}`, accept: "application/json", ...(etag ? { "if-none-match": etag } : {}) }, signal: AbortSignal.timeout(timeoutMs) });
       if (res.status === 304) return;
       if (!res.ok) throw new Error(`The flags server answered ${res.status}.`);
       const body = (await res.json()) as { flags?: FlagDefinition[] };
@@ -54,9 +54,11 @@ export function createFlags(options: FlagsOptions = {}): Flags {
       options.onError?.(e instanceof Error ? e : new Error(String(e)));
     }
   }
+  // Not configured (not deployed by Basecamp, or an old deploy): every flag answers its fallback. Said once, here, and never again.
+  if (!url || !token) options.onError?.(new Error(`The flags SDK is not configured: ${[url ? "" : "CAMP_FLAGS_URL", token ? "" : "CAMP_FLAGS_TOKEN"].filter(Boolean).join(" and ")} is not set, so every flag answers its fallback.`));
   const refresh = (): Promise<void> => {
     if (!url || !token) return Promise.resolve();
-    inflight ??= load().finally(() => { inflight = null; });
+    inflight ??= load(url, token).finally(() => { inflight = null; });
     return inflight;
   };
 
