@@ -97,6 +97,15 @@ const requests: Partial<Record<keyof typeof routes, (x: Seeded) => Req>> = {
   cronRuns: (x) => ({ params: { ...appParams(x), job: "crn_aaaaaaaaaaaaaaaaaaaaaaaaaa" } }),
   cronSecretGet: (x) => ({ params: appParams(x) }),
   cronSecretRotate: (x) => ({ params: appParams(x) }),
+  flagsList: (x) => ({ params: { project: x.s.project.slug } }),
+  flagsCreate: (x) => ({ params: { project: x.s.project.slug }, body: { slug: "new-checkout", type: "boolean" } }),
+  flagsGet: (x) => ({ params: { project: x.s.project.slug, flag: "new-checkout" } }),
+  flagsUpdate: (x) => ({ params: { project: x.s.project.slug, flag: "new-checkout" }, body: { description: "x" } }),
+  flagsArchive: (x) => ({ params: { project: x.s.project.slug, flag: "new-checkout" } }),
+  flagsUnarchive: (x) => ({ params: { project: x.s.project.slug, flag: "new-checkout" } }),
+  flagsEnvironmentUpdate: (x) => ({ params: { project: x.s.project.slug, flag: "new-checkout", environment: "production" }, body: { enabled: true } }),
+  flagsTokenGet: (x) => ({ params: appParams(x), query: { environment: "production" } }),
+  flagsTokenRotate: (x) => ({ params: appParams(x), query: { environment: "production" } }),
   notificationsList: (x) => ({ params: { project: x.s.project.slug } }),
   notificationsCreate: (x) => ({ params: { project: x.s.project.slug }, body: { name: "ops", kind: "webhook", url: "https://hooks.example.test/x" } }),
   notificationsUpdate: (x) => ({ params: { project: x.s.project.slug, channel: "ops" }, body: { name: "ops2" } }),
@@ -140,7 +149,7 @@ const call = (route: Route, as: SignedIn, req: Req, dryRun: boolean) => t.call(r
   query: { ...req.query, ...(dryRun && route.method !== "GET" ? { dryRun: true } : {}) } as never,
 });
 
-const watched = ["invite", "user", "session", "project", "app", "environment", "deployment", "token", "audit_event", "job", "source_upload", "project_member", "env_var", "domain", "cron_job", "cron_run", "cron_secret", "service", "service_attachment", "bucket", "bucket_attachment", "backup"];
+const watched = ["invite", "user", "session", "project", "app", "environment", "deployment", "token", "audit_event", "job", "source_upload", "project_member", "env_var", "domain", "cron_job", "cron_run", "cron_secret", "service", "service_attachment", "bucket", "bucket_attachment", "backup", "flag", "flag_environment", "flag_token"];
 async function snapshot(): Promise<string> {
   const out: Record<string, unknown> = {};
   for (const table of watched) out[table] = (await t.db.execute(sql.raw(`select * from "${table}" t order by to_jsonb(t)::text`))).rows;

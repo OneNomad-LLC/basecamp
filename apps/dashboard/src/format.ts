@@ -151,6 +151,8 @@ export const scopeLabels: Record<string, string> = {
   "tokens:manage": "Manage tokens",
   "audit:read": "Read the audit log",
   "members:manage": "Manage people",
+  "flags:read": "Read flags",
+  "flags:write": "Change flags",
 };
 export const scopeLabel = (scope: string) => scopeLabels[scope] ?? scope;
 

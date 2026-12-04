@@ -60,7 +60,7 @@ describe("tool list", () => {
     expect(by.rollback!.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: true, idempotentHint: false });
     expect(by.set_env_vars!.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: false, idempotentHint: true });
     expect(by.redeploy!.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: false, idempotentHint: false });
-    for (const name of ["rollback", "cancel_deployment", "remove_domain", "remove_preview", "delete_env_var", "delete_cron_job", "delete_database", "restore_database", "delete_bucket", "remove_notification_channel"]) {
+    for (const name of ["rollback", "cancel_deployment", "remove_domain", "remove_preview", "delete_env_var", "delete_cron_job", "delete_database", "restore_database", "delete_bucket", "archive_flag", "remove_notification_channel"]) {
       expect(by[name]!.annotations?.destructiveHint, name).toBe(true);
       expect(by[name]!.description, name).toContain("dry_run: true");
     }
@@ -137,6 +137,20 @@ describe("calls", () => {
     expect(seen[2]!.query.get("dryRun")).toBe("true");
     expect(createTools().map((t) => t.name).filter((n) => n.includes("cron"))).toEqual(["list_cron_jobs", "create_cron_job", "update_cron_job", "delete_cron_job", "run_cron_job", "list_cron_runs"]);
     expect(createTools().flatMap((t) => t.ops).filter((o) => o.startsWith("cronSecret"))).toEqual([]);
+  });
+
+  it("the flag tools send the snake_case input as the API's body, evaluate without dry_run, and never reach the token routes", async () => {
+    const { client, seen } = stub((s) => (s.path === "/v1/flags/evaluate" ? [200, { environment: "production", results: [{ slug: "new-checkout", value: true, variant: "on", reason: "rule", ruleId: "r_1" }] }] : [200, {}]));
+    const mcp = await connect(client);
+    const e = await mcp.callTool({ name: "evaluate_flags", arguments: { project: "p", environment: "production", context: { userId: "u1", plan: "pro" } } });
+    expect(e.isError).toBeFalsy();
+    expect(seen[0]).toMatchObject({ method: "POST", path: "/v1/flags/evaluate", body: { project: "p", environment: "production", context: { userId: "u1", plan: "pro" } } });
+    expect(seen[0]!.query.get("dryRun")).toBeNull();
+    expect(text(e as never)).toContain("new-checkout = true (on, rule r_1)");
+    await mcp.callTool({ name: "configure_flag", arguments: { project: "p", flag: "new-checkout", environment: "preview", enabled: true, off_variant: "off", rollout: { by: "orgId", split: [{ variant: "on", percent: 100 }] }, dry_run: true } });
+    expect(seen[1]).toMatchObject({ method: "PATCH", path: "/v1/projects/p/flags/new-checkout/environments/preview", body: { enabled: true, offVariant: "off", rollout: { by: "orgId", split: [{ variant: "on", percent: 100 }] } } });
+    expect(seen[1]!.query.get("dryRun")).toBe("true");
+    expect(createTools().flatMap((t) => t.ops).filter((o) => o.startsWith("flagsToken") || o === "flagsDefinitions")).toEqual([]);
   });
 
   it("get_app_usage asks for a range and an environment, and says the latest and the peak in words", async () => {
@@ -321,9 +335,10 @@ describe("contract", () => {
     for (const op of t.ops) expect(operations.has(op), `${t.name}: ${op}`).toBe(true);
     for (const op of called) expect(t.ops, `${t.name} called ${op}`).toContain(op);
     const main = operations.get(t.ops[0]!)!;
-    expect(t.changes).toBe(main.stateChanging);
-    expect("dry_run" in t.input.shape).toBe(main.stateChanging);
-    expect(t.annotations.readOnlyHint).toBe(!main.stateChanging);
+    const changes = main.stateChanging && t.name !== "evaluate_flags"; // a POST that only evaluates
+    expect(t.changes).toBe(changes);
+    expect("dry_run" in t.input.shape).toBe(changes);
+    expect(t.annotations.readOnlyHint).toBe(!changes);
     expect(main.stream).toBeNull();
   });
 });

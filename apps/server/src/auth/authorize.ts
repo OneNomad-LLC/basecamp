@@ -115,6 +115,17 @@ export const routeRoles: Record<OperationId, NeededRole | null> = {
   cronRun: "developer",
   cronSecretGet: "admin", // the secret is the app's; the scope `secrets:read` raises the floor to admin as well
   cronSecretRotate: "admin",
+  flagsList: "viewer", // members see a project's flags, as they see its logs
+  flagsGet: "viewer",
+  flagsEvaluate: "viewer", // the project is in the body: the handler authorises it
+  flagsDefinitions: null, // public to the shell: the app's flags token is the credential, checked in the handler
+  flagsCreate: "developer",
+  flagsUpdate: "developer",
+  flagsArchive: "developer",
+  flagsUnarchive: "developer",
+  flagsEnvironmentUpdate: "developer",
+  flagsTokenGet: "admin", // the token is the app's, as its cron secret is; `secrets:read` floors at admin as well
+  flagsTokenRotate: "admin",
   servicesList: "viewer",
   servicesGet: "viewer", // the connection (password) is for secrets:read: decided in the handler
   servicesCreate: "admin", // SOW: a project admin creates and deletes databases
@@ -189,8 +200,11 @@ export const routeRoles: Record<OperationId, NeededRole | null> = {
 // through to deleting, domains or secret values.
 const scopeRoleFloor: Partial<Record<TokenScope, NeededRole>> = { delete: "admin", domains: "admin", "secrets:read": "admin", "audit:read": "admin", "members:manage": "admin" };
 
-// auditList and the invites routes: the handler narrows to, or authorises each of, the projects the token may reach.
-const ownTokenRoutes = new Set<OperationId>(["tokensCreate", "tokensList", "tokensRevoke", "auditList", "invitesCreate", "invitesList", "invitesRevoke"]);
+// auditList, the invites routes and flagsEvaluate: the handler narrows to, or authorises each of, the projects the token may reach.
+const ownTokenRoutes = new Set<OperationId>(["tokensCreate", "tokensList", "tokensRevoke", "auditList", "invitesCreate", "invitesList", "invitesRevoke", "flagsEvaluate"]);
+
+/** A token that may change flags may also read them: the CLI and the dashboard read before they write. */
+const hasScope = (held: readonly TokenScope[], scope: TokenScope): boolean => held.includes(scope) || (scope === "flags:read" && held.includes("flags:write"));
 
 export type Denial =
   | { code: "auth_required" }
@@ -239,7 +253,7 @@ export function decide(principal: Principal | null, route: RouteAction, target: 
   if (principal.kind === "session") return ok;
 
   // Then the token's own limits.
-  if (access.kind === "scope" && !principal.scopes.includes(access.scope)) return deny({ code: "missing_scope", scope: access.scope });
+  if (access.kind === "scope" && !hasScope(principal.scopes, access.scope)) return deny({ code: "missing_scope", scope: access.scope });
   if (principal.projectIds !== null) {
     // A project-limited token cannot act organisation-wide (it could create a project outside its list).
     if (target.projectId === null) {

@@ -16,6 +16,7 @@ import {
 import type { AppSource, StoredBuildSettings } from "@onenomad/schema/entities/app";
 import type { StoredFailure, DeploymentStatus, StoredStep } from "@onenomad/schema/entities/deployment";
 import type { EnvironmentKind } from "@onenomad/schema/entities/environment";
+import type { FlagRollout, FlagRule, FlagType, FlagVariant } from "@onenomad/schema/flags/evaluate";
 import type { ProjectRole } from "@onenomad/schema/entities/project-role";
 import type { ServerStatus } from "@onenomad/schema/entities/server";
 import type { TokenScope } from "@onenomad/schema/entities/token";
@@ -427,6 +428,48 @@ export const cronSecret = pgTable("cron_secret", {
   createdAt: createdAt(),
   rotatedAt: tstz("rotated_at"),
 }, (t) => [index("cron_secret_org_idx").on(t.organisationId)]);
+
+// Feature flags (task 8.5). A flag belongs to a project; its settings per environment kind are in flag_environment. Archiving keeps the row (and the slug).
+export const flag = pgTable("flag", {
+  id: text("id").primaryKey(),
+  organisationId: orgId(),
+  projectId: text("project_id").notNull().references(() => project.id, { onDelete: "cascade" }),
+  slug: text("slug").notNull(),
+  description: text("description").notNull().default(""),
+  type: text("type").$type<FlagType>().notNull(),
+  variants: jsonb("variants").$type<FlagVariant[]>().notNull(),
+  archivedAt: tstz("archived_at"),
+  createdAt: createdAt(),
+  updatedAt: timestamp("updated_at", { withTimezone: true, precision: 3 }).notNull().defaultNow(),
+}, (t) => [
+  uniqueIndex("flag_project_slug_uq").on(t.projectId, t.slug),
+  index("flag_org_idx").on(t.organisationId),
+]);
+
+export const flagEnvironment = pgTable("flag_environment", {
+  flagId: text("flag_id").notNull().references(() => flag.id, { onDelete: "cascade" }),
+  environment: text("environment").$type<EnvironmentKind>().notNull(),
+  organisationId: orgId(),
+  enabled: boolean("enabled").notNull().default(false),
+  offVariant: text("off_variant").notNull(),
+  fallthrough: text("fallthrough").notNull(),
+  rules: jsonb("rules").$type<FlagRule[]>().notNull().default([]),
+  rollout: jsonb("rollout").$type<FlagRollout | null>(),
+  updatedAt: timestamp("updated_at", { withTimezone: true, precision: 3 }).notNull().defaultNow(),
+}, (t) => [primaryKey({ columns: [t.flagId, t.environment] }), index("flag_environment_org_idx").on(t.organisationId)]);
+
+// The read-only token an app reads its flag definitions with, one per app and environment kind. `secret` is in the crypto.ts form so deploys can inject it (task 8.6);
+// `token_hash` (sha256 of the token) is what a request is looked up by, so a request never decrypts anything.
+export const flagToken = pgTable("flag_token", {
+  appId: text("app_id").notNull().references(() => app.id, { onDelete: "cascade" }),
+  environment: text("environment").$type<EnvironmentKind>().notNull(),
+  organisationId: orgId(),
+  projectId: text("project_id").notNull().references(() => project.id, { onDelete: "cascade" }),
+  tokenHash: text("token_hash").notNull(),
+  secret: text("secret").notNull(),
+  createdAt: createdAt(),
+  rotatedAt: tstz("rotated_at"),
+}, (t) => [primaryKey({ columns: [t.appId, t.environment] }), uniqueIndex("flag_token_hash_uq").on(t.tokenHash), index("flag_token_org_idx").on(t.organisationId)]);
 
 // Which server process runs the scheduler. A process takes the row when it is free or expired and renews it each tick, so a second
 // server process would wait. Version 1 has one process; the lease is what makes a second safe.

@@ -145,6 +145,8 @@ const scopeWords: Record<TokenScope, { name: string; line: string }> = {
   "tokens:manage": { name: "Manage tokens", line: "Create, list and revoke access tokens, never with more access than this one has." },
   "audit:read": { name: "Read the audit log", line: "See who changed what, and when." },
   "members:manage": { name: "Manage people", line: "Invite people, change roles and remove members of the projects you may manage." },
+  "flags:read": { name: "Read flags", line: "See feature flags and what they serve for a context." },
+  "flags:write": { name: "Change flags", line: "Create flags and change their settings; apps see the change within seconds." },
 };
 
 const defaultList = defaultTokenScopes
