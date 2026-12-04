@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { Shell } from "../shell.tsx";
+import { Link, useLocation } from "../router.tsx";
+import { appPath, Shell } from "../shell.tsx";
 import { Icon, ProblemNote, Prose, Skeleton } from "../ui.tsx";
 import { LogView, useAppScope, useRuntimeLog } from "./parts.tsx";
 
@@ -9,7 +10,11 @@ import { LogView, useAppScope, useRuntimeLog } from "./parts.tsx";
 export function AppLogs({ projectRef, appRef }: { projectRef: string; appRef: string }) {
   const scope = useAppScope(projectRef, appRef);
   const [attempt, setAttempt] = useState(0);
-  const log = useRuntimeLog(projectRef, appRef, attempt);
+  // `?since=` (an ISO time) starts the stream there: the Observability page links to the logs at a moment.
+  const { query } = useLocation();
+  const since = query.get("since");
+  const from = since && !Number.isNaN(Date.parse(since)) ? new Date(since).toISOString() : undefined;
+  const log = useRuntimeLog(projectRef, appRef, attempt, from);
   const { project, app } = scope.data ?? {};
   const again = <button className="btn" type="button" onClick={() => setAttempt((n) => n + 1)}><Icon name="refresh-cw" />Follow Again</button>;
 
@@ -30,6 +35,7 @@ export function AppLogs({ projectRef, appRef }: { projectRef: string; appRef: st
             <h2 className="card-title">Runtime Logs</h2>
             {log.state === "ended" ? again : <span className="status" data-s={log.state === "following" ? "live" : "queued"}><span className="dot" />{log.state === "following" ? "Following" : log.state === "reconnecting" ? "Reconnecting" : "Connecting"}</span>}
           </div>
+          {from && <div className="log-bar">Lines from {new Date(from).toLocaleString()} on. <Link className="ulink" to={`${appPath(project!, app!)}/logs`}>Show the latest instead</Link></div>}
           {log.state === "ended" && <div className="log-bar">The app stopped or a new version replaced it. Follow again to read the version live now.</div>}
           <LogView {...log} label="Runtime logs" />
         </section>

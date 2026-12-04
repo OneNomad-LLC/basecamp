@@ -24,7 +24,9 @@ import { createSession } from "../src/auth/sessions.ts";
 import { createDb, migrateDb } from "../src/db/client.ts";
 import { uploadPath } from "../src/build/upload.ts";
 import type { GarageOps } from "../src/buckets/garage-ops.ts";
-import { backup as backupTable, bucket as bucketTable, deployment, environment, hostSample, service as serviceTable, sourceUpload, token, usageHourly, usageSample } from "../src/db/schema.ts";
+import { backup as backupTable, bucket as bucketTable, deployment, environment, hostSample, requestMetric, service as serviceTable, sourceUpload, token, usageHourly, usageSample } from "../src/db/schema.ts";
+import { addTo } from "../src/metrics/hist.ts";
+import { rollUp as rollUpMetrics } from "../src/metrics/store.ts";
 import { HOUR_MS } from "../src/usage/maths.ts";
 import { rollUp } from "../src/usage/store.ts";
 import { containerName } from "../src/deploy/names.ts";
@@ -215,6 +217,28 @@ await seedDeployment(statusApp, { status: "live", at: 20 * 24 * 60 * MIN, second
     };
   });
   await db.insert(usageHourly).values(week);
+  // Request metrics (task 9.1 and 9.2): web, a minute at a time for 2 days (a quiet stretch, a burst of 5xx a while ago), as the follower and its roll-up leave them. The other apps have none, so their Observability shows the empty state.
+  const routesOf: [string, number, number, number][] = [["/", 40, 30, 4000], ["/api/bookings", 25, 60, 900], ["/api/slots", 20, 45, 700], ["/api/bookings/:id", 10, 120, 600], ["/book", 8, 90, 15000], ["/_next/static/:hash", 30, 8, 60000]];
+  const metricRows: (typeof requestMetric.$inferInsert)[] = [];
+  for (let k = 0; k < 2 * 24 * 60; k++) {
+    if (k % 97 > 90) continue; // a quiet minute
+    const i = 2 * 24 * 60 - k;
+    const load = wave(i, 360, 0.3, 1);
+    for (const [route, share, ms, size] of routesOf) {
+      const n = Math.round((share * load * (1 + (i % 5) / 10)) / 4);
+      if (n === 0) continue;
+      const bad = k > 300 && k < 330 && route.startsWith("/api") ? Math.ceil(n / 2) : 0;
+      for (const [sc, count] of [[2, n - bad], [4, route === "/book" ? 1 : 0], [5, bad]] as const) {
+        if (count <= 0) continue;
+        const hist: Record<string, number> = {};
+        addTo(hist, ms * (1 + wave(i, 50, 0, 1)), Math.max(1, count - 1));
+        addTo(hist, ms * 6, 1);
+        metricRows.push({ appId: web.id, environmentId: web.envId, at: new Date(now - k * MIN), route, statusClass: sc, requests: count, bytes: count * size, hist });
+      }
+    }
+  }
+  for (let i = 0; i < metricRows.length; i += 1000) await db.insert(requestMetric).values(metricRows.slice(i, i + 1000));
+  await rollUpMetrics(db, new Date(Math.floor(now / HOUR_MS) * HOUR_MS - 2 * 24 * HOUR_MS));
   await db.insert(hostSample).values(Array.from({ length: 7 * 24 * 60 }, (_, k) => ({
     at: new Date(now - k * MIN), cpu: wave(7 * 24 * 60 - k, 120, 6, 52), memUsed: Math.round(wave(7 * 24 * 60 - k, 900, 2.1, 3.4) * 1024 * MB), memTotal: 8 * 1024 * MB,
     diskFree: Math.round((52 - (7 * 24 * 60 - k) / 6000) * 1024 * MB), diskTotal: 80 * 1024 * MB,

@@ -1,3 +1,4 @@
+import type { MetricsOverview, MetricsPoint, MetricsSeries } from "@onenomad/schema/entities/metrics";
 import type { HostUsage, UsagePoint, UsageSeries } from "@onenomad/schema/entities/usage";
 import { bytes } from "./data.ts";
 
@@ -114,6 +115,47 @@ export function summarise(spec: ChartSpec, rangeLabel: string): string {
   const last = vals.at(-1)!;
   const limit = spec.lines.find((l) => l.dashed)?.values.filter((v): v is number => v !== null).at(-1);
   return `${spec.title}, ${rangeLabel}: now ${spec.format(last)}${limit ? ` of a limit of ${spec.format(limit)}` : ""}, highest ${spec.format(Math.max(...vals))}, lowest ${spec.format(Math.min(...vals))}.`;
+}
+
+// ---- Request metrics (9.2): the Observability pages plot these with the same plot() and the same SVG.
+
+export const formatCount = (n: number): string => (n >= 1e6 ? `${Math.round(n / 1e5) / 10}M` : n >= 1e4 ? `${Math.round(n / 100) / 10}k` : String(Math.round(n)));
+export const formatMs = (n: number): string => (n >= 1000 ? `${Math.round(n / 100) / 10} s` : `${Math.round(n)} ms`);
+export const formatRate = (n: number): string => `${n > 0 && n < 0.01 ? "<0.01" : Math.round(n * 100) / 100}%`;
+
+/** The server leaves out a step with no request: every step of the range, with zero requests where there was none and no latency. */
+export function fillSteps(m: Pick<MetricsSeries, "from" | "to" | "stepSeconds" | "points">): MetricsPoint[] {
+  const step = m.stepSeconds * 1000;
+  const have = new Map(m.points.map((p) => [Date.parse(p.time), p]));
+  const out: MetricsPoint[] = [];
+  const last = Date.parse(m.to);
+  for (let at = Math.ceil(Date.parse(m.from) / step) * step; at <= last; at += step) {
+    out.push(have.get(at) ?? { time: new Date(at).toISOString(), requests: 0, status2xx: 0, status3xx: 0, status4xx: 0, status5xx: 0, bytesOut: 0, p50Ms: null, p95Ms: null, p99Ms: null });
+  }
+  return out;
+}
+
+/** An app's four charts: requests, status codes, latency and bandwidth. */
+export function metricsCharts(m: MetricsSeries): ChartSpec[] {
+  const p = fillSteps(m);
+  const times = p.map(t);
+  const col = (pick: (x: MetricsPoint) => number | null) => p.map(pick);
+  return [
+    { id: "requests", title: "Requests", times, format: formatCount, lines: [{ name: "Requests", values: col((x) => x.requests) }] },
+    { id: "status", title: "Status codes", times, format: formatCount, lines: [{ name: "2xx", values: col((x) => x.status2xx) }, { name: "3xx", values: col((x) => x.status3xx) }, { name: "4xx", values: col((x) => x.status4xx) }, { name: "5xx", values: col((x) => x.status5xx) }] },
+    { id: "latency", title: "Latency", times, format: formatMs, lines: [{ name: "p50", values: col((x) => x.p50Ms) }, { name: "p95", values: col((x) => x.p95Ms) }] },
+    { id: "bandwidth", title: "Bandwidth out", times, bytes: true, format: formatBytes, lines: [{ name: "Bytes out", values: col((x) => x.bytesOut) }] },
+  ];
+}
+
+/** The account page's two charts: requests of every project, and the share of them answered 5xx. */
+export function overviewCharts(m: MetricsOverview): ChartSpec[] {
+  const p = fillSteps(m);
+  const times = p.map(t);
+  return [
+    { id: "requests", title: "Requests", times, format: formatCount, lines: [{ name: "Requests", values: p.map((x) => x.requests) }] },
+    { id: "errors", title: "5xx rate", times, format: formatRate, lines: [{ name: "5xx rate", values: p.map((x) => (x.requests ? (x.status5xx / x.requests) * 100 : null)) }] },
+  ];
 }
 
 /** At most `max` of the items, evenly spread and always ending with the newest: a long series as a table people can read. */

@@ -252,8 +252,12 @@ export function FailureDiagnosis({ d, project, app }: { d: Deployment; project: 
 }
 
 /** The running app's own output (appsLogsStream): the last lines, then what it prints. */
-export function useRuntimeLog(project: string, app: string, attempt: number) {
-  return useLogStream(`${project}/${app}/${attempt}`, (since, signal) => api.appsLogsStream({ params: { project, app }, query: since ? { since } : {}, signal }));
+/** `from` is where the stream starts (the Observability page links to a moment); once lines arrive, a reconnect resumes from the last one. */
+export function useRuntimeLog(project: string, app: string, attempt: number, from?: string) {
+  return useLogStream(`${project}/${app}/${attempt}/${from ?? ""}`, (since, signal) => {
+    const at = since ?? from;
+    return api.appsLogsStream({ params: { project, app }, query: at ? { since: at } : {}, signal });
+  });
 }
 
 export function LogView({ lines, state, problem, label }: LogState & { label: string }) {
