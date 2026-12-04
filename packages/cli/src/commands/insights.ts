@@ -10,7 +10,7 @@ import { resolveAppOrOnly } from "../target-app.ts";
 
 // Speed Insights: what visitors' browsers measured (the 75th percentile of the Core Web Vitals and the Real Experience Score), and the per-app switch.
 
-interface Flags { app?: string; range?: string; environment?: string; device?: string; routes?: string }
+interface Flags { app?: string; account?: boolean; range?: string; environment?: string; device?: string; routes?: string }
 
 const value = (v: Vital, n: number | null): string => {
   if (n === null) return "-";
@@ -24,6 +24,7 @@ const short = (v: Vital, n: number | null): string => value(v, n).replace(/ \(.*
 export default function register(program: Command, ctx: Context): void {
   const cmd = program.command("insights").description("An app's Speed Insights: Core Web Vitals from real visitors and the Real Experience Score; `on` and `off` switch it")
     .option("--app <app>", "app slug or id (default: the app linked to this folder)")
+    .option("--account", "every project you can see, busiest first, instead of one app")
     .option("--range <range>", `how far back: ${insightsRanges.join(", ")} (default 7d)`, "7d")
     .option("--environment <environment>", "production (the default), preview, all, or an environment id")
     .option("--device <device>", `${insightsDevices.join(", ")} or all (default all)`, "all")
@@ -35,6 +36,14 @@ export default function register(program: Command, ctx: Context): void {
       if (!device) throw usageError(`--device is all, ${insightsDevices.join(" or ")}, not "${opts.device}".`);
       const routes = Number(opts.routes);
       if (!Number.isInteger(routes) || routes < 0 || routes > 100) throw usageError(`--routes is a number from 0 to 100, not "${opts.routes}".`);
+      if (opts.account) {
+        const o = await ctx.client().insightsOverview({ query: { range, device, ...(opts.environment ? { environment: opts.environment } : {}) }, signal: ctx.signal });
+        if (o.totals.samples === 0) return ctx.out.result(o, `No page views reported in the last ${range}${opts.environment ? ` (${opts.environment})` : ""}. ${o.enabledApps} app${o.enabledApps === 1 ? " has" : "s have"} Speed Insights on.`);
+        return ctx.out.result(o, [
+          renderTable(["PROJECT", "VIEWS", "SCORE", "LCP", "INP", "CLS", "FCP"], o.projects.map((p) => [p.projectSlug, String(p.samples), p.score === null ? "-" : String(p.score), short("lcp", p.lcp), short("inp", p.inp), short("cls", p.cls), short("fcp", p.fcp)]), ctx.out.style),
+          `All projects, ${o.environment}, ${o.from} to ${o.to}: ${line(o.totals)}.`,
+        ].join("\n"));
+      }
       const { project, app } = await resolveAppOrOnly(ctx, opts.app);
       const i: Insights = await ctx.client().insightsApp({ params: { project, app }, query: { range, device, ...(opts.environment ? { environment: opts.environment } : {}) }, signal: ctx.signal });
       if (!i.enabled) return ctx.out.result(i, `Speed Insights is off for this app. Turn it on: \`${nd} insights on\`, then add ${i.scriptTag} to the app's pages (or the SpeedInsights component of @onenomad/insights).`);
@@ -48,9 +57,9 @@ export default function register(program: Command, ctx: Context): void {
         ...(i.deployments.length > 1 ? [renderTable(["DEPLOYMENT", "VIEWS", "SCORE", "LCP"], i.deployments.slice(0, 5).map((d) => [d.deploymentId ?? "unknown", String(d.samples), d.score === null ? "-" : String(d.score), short("lcp", d.lcp)]), ctx.out.style)] : []),
       ].join("\n"));
     });
-  helpAfter(cmd, [`${nd} insights`, `${nd} insights --range 30d --device mobile --app web`, `${nd} insights --routes 20 --json`], [exitCodes.forbidden, exitCodes.notFound, exitCodes.usage], [
+  helpAfter(cmd, [`${nd} insights`, `${nd} insights --range 30d --device mobile --app web`, `${nd} insights --account`, `${nd} insights --routes 20 --json`], [exitCodes.forbidden, exitCodes.notFound, exitCodes.usage], [
     "The 75th percentile of LCP, INP, CLS, FCP and TTFB from real visitors' browsers, and the Real Experience Score (0 to 100: 90 and up good, 50 to 89 needs work, below 50 poor; the formula is in docs/guides/speed-insights.md). The 75th percentile is exact for each day, route, device and deployment; a range is the mean of its days' figures weighted by page views. Nothing about the visitor is kept. --json: the whole answer ({totals, devices, days, routes, deployments, ...}).",
-    "Which app: --app <slug>, else the one linked to this folder by `deploy`; at a terminal, else the project's only app (it says so). The project comes from --project, then CAMP_PROJECT. A viewer may read.",
+    "Which app: --app <slug>, else the one linked to this folder by `deploy`; at a terminal, else the project's only app (it says so). The project comes from --project, then CAMP_PROJECT. --account covers every project you can see. A viewer may read.",
   ].join("\n"));
 
   for (const enabled of [true, false]) {

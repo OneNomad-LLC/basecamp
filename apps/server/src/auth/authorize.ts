@@ -219,6 +219,7 @@ export const routeRoles: Record<OperationId, NeededRole | null> = {
   usageHost: "owner", // the server's own load is not a project's business
   metricsApp: "viewer", // requests of an app: members see it, as they see its logs
   metricsOverview: null, // the endpoint filters with filterVisibleProjectIds
+  insightsOverview: null, // the endpoint filters with filterVisibleProjectIds
   insightsApp: "viewer", // an app's page speed: members see it, as they see its logs
   insightsSet: "developer", // the switch, as appsUpdate is
   accountTwoFactorStart: null,

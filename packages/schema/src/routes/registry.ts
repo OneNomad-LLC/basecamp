@@ -197,6 +197,7 @@ export const routeList = [
   metrics.app,
   metrics.overview,
   insights.app,
+  insights.overview,
   insights.set,
   account.twoFactorStart,
   account.twoFactorConfirm,

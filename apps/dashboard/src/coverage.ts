@@ -9,9 +9,6 @@ const on = (...screens: string[]): Coverage => ({ screens });
 // A route the dashboard reaches through its account twin (databases and buckets belong to the account since 8.3): the twin is the one named in `screens`.
 const see = (supersededBy: OperationId): Coverage => ({ supersededBy });
 
-/** Task 9.3 built the Speed Insights API; its pages are task 9.4. */
-const later9_4: Coverage = { leftOut: "The Speed Insights pages come with task 9.4." };
-
 export const coverage: Record<OperationId, Coverage> = {
   accountPasswordChange: on("screens/Account.tsx"),
   accountSessionsList: on("screens/Account.tsx"),
@@ -157,8 +154,9 @@ export const coverage: Record<OperationId, Coverage> = {
   usageHost: on("screens/UsageCharts.tsx"),
   metricsApp: on("screens/Observability.tsx"),
   metricsOverview: on("screens/Observability.tsx"),
-  insightsApp: later9_4,
-  insightsSet: later9_4,
+  insightsApp: on("screens/SpeedInsights.tsx"),
+  insightsOverview: on("screens/SpeedInsights.tsx"),
+  insightsSet: on("screens/SpeedInsights.tsx"),
   usageProject: on("screens/ProjectApps.tsx"),
   storageList: on("screens/AccountStorage.tsx", "screens/Storage.tsx"),
   storageServicesAttach: on("screens/storage-parts.tsx"),

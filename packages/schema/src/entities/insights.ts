@@ -77,5 +77,25 @@ export const insightsSchema = z.object({
 }).meta({ id: "Insights" });
 export type Insights = z.infer<typeof insightsSchema>;
 
+const insightsProjectSchema = z.object({
+  projectId: idSchema(idPrefixes.project),
+  projectSlug: z.string(),
+  projectName: z.string(),
+  ...figures,
+  apps: z.array(z.object({ appSlug: z.string(), appName: z.string(), ...figures })).describe("The project's apps with page views in the range, busiest first."),
+}).meta({ id: "InsightsProject" });
+
+export const insightsOverviewSchema = z.object({
+  range: insightsRangeSchema,
+  from: z.string(),
+  to: z.string(),
+  environment: z.string(),
+  device: z.enum(["all", ...insightsDevices]),
+  totals: insightsFiguresSchema.describe("Every project you can see, together."),
+  enabledApps: z.number().int().min(0).describe("How many apps you can see have Speed Insights switched on."),
+  projects: z.array(insightsProjectSchema).max(50).describe("The projects with page views, busiest first (at most 50)."),
+}).meta({ id: "InsightsOverview" });
+export type InsightsOverview = z.infer<typeof insightsOverviewSchema>;
+
 export const setInsightsInputSchema = z.object({ enabled: z.boolean() });
 export const insightsSwitchSchema = z.object({ enabled: z.boolean(), scriptTag: z.string() }).meta({ id: "InsightsSwitch" });

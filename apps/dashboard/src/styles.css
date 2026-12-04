@@ -652,6 +652,16 @@ img.avatar { object-fit: cover; background: none; }
 .obs-table th, .obs-table td { padding: var(--space-2) var(--space-3); text-align: right; border-bottom: 1px solid var(--line); white-space: nowrap; }
 .obs-table th:first-child, .obs-table td:first-child { text-align: left; max-width: 360px; overflow: hidden; text-overflow: ellipsis; }
 .obs-table thead th { color: var(--fg-2); font-weight: var(--weight-medium); }
+.obs-sub th, .obs-sub td { color: var(--fg-2); }
+.obs-sub th:first-child { padding-left: var(--space-6); }
+.vital-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--space-4); margin-bottom: var(--space-4); }
+.vital-note, .vital-foot { font-size: var(--text-xs); line-height: var(--lh-sm); }
+.vital-foot { margin-top: var(--space-4); }
+.rating { font-weight: var(--weight-medium); }
+.rating[data-r="good"] { color: var(--ok-fg); }
+.rating[data-r="needs-improvement"] { color: var(--warn-fg); }
+.rating[data-r="poor"] { color: var(--bad-fg); }
+.si-steps { padding-left: var(--space-5); }
 .usage-table { margin-top: var(--space-4); font-size: var(--text-sm); }
 .usage-table summary { cursor: pointer; color: var(--accent-fg); }
 .usage-table-scroll { margin-top: var(--space-2); overflow-x: auto; max-height: 320px; }

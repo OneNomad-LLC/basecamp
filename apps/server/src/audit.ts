@@ -206,6 +206,7 @@ export const routeAuditAction = {
   metricsApp: null,
   metricsOverview: null,
   insightsApp: null,
+  insightsOverview: null,
   insightsSet: "app.update", // detail.changes.insightsEnabled, as the fork-previews switch is recorded
   accountTwoFactorStart: "account.two_factor_start", // nothing is on until the code is confirmed (see accountTwoFactorConfirm)
   accountTwoFactorConfirm: "account.two_factor_enable",

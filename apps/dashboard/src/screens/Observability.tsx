@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { metricsRanges, type MetricsRange, type MetricsTotals } from "@onenomad/schema/entities/metrics";
 import { api, useLoad } from "../api.ts";
 import { formatCount, formatMs, formatRate, metricsCharts, overviewCharts } from "../chart.ts";
@@ -13,21 +13,23 @@ import { Charts } from "./UsageCharts.tsx";
 // Task 9.2: what Caddy saw (metricsOverview, metricsApp), drawn with the Usage page's charts. The account page is the whole install by project;
 // an app's tab is one app by route. The proxy's totals are by the minute for 6 hours and less, by the hour or 6 hours beyond.
 
-type Env = "production" | "preview" | "all";
+export type Env = "production" | "preview" | "all";
 const envLabel: Record<Env, string> = { production: "Production", preview: "Preview", all: "All environments" };
 const rangeLabel: Record<MetricsRange, string> = { "1h": "last hour", "6h": "last 6 hours", "24h": "last 24 hours", "7d": "last 7 days", "30d": "last 30 days" };
 const resolutionOf = (stepSeconds: number) => (stepSeconds === 60 ? "minute" : stepSeconds === 3600 ? "hour" : "6 hours");
 
-function Pickers({ env, onEnv, range, onRange }: { env: Env; onEnv: (e: Env) => void; range: MetricsRange; onRange: (r: MetricsRange) => void }) {
+/** The environment and time-range pickers; Speed Insights uses them too, with its own ranges. */
+export function Pickers<R extends string>({ env, onEnv, range, ranges, onRange, children }: { env: Env; onEnv: (e: Env) => void; range: R; ranges: readonly R[]; onRange: (r: R) => void; children?: ReactNode }) {
   return (
     <div className="row gap-2">
+      {children}
       <div className="select">
         <select aria-label="Environment" value={env} onChange={(e) => onEnv(e.target.value as Env)}>
           {(Object.keys(envLabel) as Env[]).map((e) => <option key={e} value={e}>{envLabel[e]}</option>)}
         </select>
       </div>
       <div className="seg seg-text" role="group" aria-label="Time range">
-        {metricsRanges.map((r) => <button key={r} type="button" aria-pressed={range === r} onClick={() => onRange(r)}>{r}</button>)}
+        {ranges.map((r) => <button key={r} type="button" aria-pressed={range === r} onClick={() => onRange(r)}>{r}</button>)}
       </div>
     </div>
   );
@@ -72,7 +74,7 @@ export function Observability() {
     <Shell nav="Observability" title="Observability">
       <div className="page-head">
         <div><h1 className="h1">Observability</h1><p className="lede">Requests to your apps, as the proxy saw them.</p></div>
-        <Pickers env={env} onEnv={setEnv} range={range} onRange={setRange} />
+        <Pickers env={env} onEnv={setEnv} range={range} ranges={metricsRanges} onRange={setRange} />
       </div>
       {m.error && <ProblemNote problem={m.error} className="mb-4" />}
       {!d ? m.loading && <Skeleton rows={3} /> : d.totals.requests === 0 ? <Empty env={env} /> : (
@@ -135,7 +137,7 @@ export function AppObservability({ projectRef, appRef }: { projectRef: string; a
     <Shell nav="Observability" project={project} app={app} title="Observability">
       <div className="page-head">
         <div><h1 className="h1">Observability</h1><p className="lede">Requests to this app, as the proxy saw them.</p></div>
-        <Pickers env={env} onEnv={setEnv} range={range} onRange={setRange} />
+        <Pickers env={env} onEnv={setEnv} range={range} ranges={metricsRanges} onRange={setRange} />
       </div>
       {(scope.error || m.error) && <ProblemNote problem={(scope.error ?? m.error)!} className="mb-4" />}
       {!d || !app ? (m.loading || scope.loading) && <Skeleton rows={3} /> : d.totals.requests === 0 ? <Empty env={env} /> : (

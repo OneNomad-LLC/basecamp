@@ -3166,6 +3166,7 @@ Usage: `camp insights [options] [command]`
 Options:
 
 - `--app <app>`: app slug or id (default: the app linked to this folder)
+- `--account`: every project you can see, busiest first, instead of one app
 - `--range <range>`: how far back: 1d, 7d, 30d, 90d (default 7d) (default: `7d`)
 - `--environment <environment>`: production (the default), preview, all, or an environment id
 - `--device <device>`: mobile, desktop or all (default all) (default: `all`)
@@ -3175,10 +3176,11 @@ Options:
 Examples:
   camp insights
   camp insights --range 30d --device mobile --app web
+  camp insights --account
   camp insights --routes 20 --json
 
 The 75th percentile of LCP, INP, CLS, FCP and TTFB from real visitors' browsers, and the Real Experience Score (0 to 100: 90 and up good, 50 to 89 needs work, below 50 poor; the formula is in docs/guides/speed-insights.md). The 75th percentile is exact for each day, route, device and deployment; a range is the mean of its days' figures weighted by page views. Nothing about the visitor is kept. --json: the whole answer ({totals, devices, days, routes, deployments, ...}).
-Which app: --app <slug>, else the one linked to this folder by `deploy`; at a terminal, else the project's only app (it says so). The project comes from --project, then CAMP_PROJECT. A viewer may read.
+Which app: --app <slug>, else the one linked to this folder by `deploy`; at a terminal, else the project's only app (it says so). The project comes from --project, then CAMP_PROJECT. --account covers every project you can see. A viewer may read.
 
 Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
   4  refused: the token lacks a scope or your role does not allow it

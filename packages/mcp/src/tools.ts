@@ -351,6 +351,21 @@ export function createTools(opts: McpOptions = {}): ToolDef[] {
 
     // ---- Settings
     tool({
+      name: "get_account_insights", title: "Get Speed Insights of every project", ops: ["insightsOverview"],
+      input: z.object({
+        range: z.enum(insightsRanges).default("7d").describe("How many days back, today included."),
+        environment: z.string().min(1).optional().describe("`production` (the default), `preview`, `all`, or an environment id."),
+        device: z.enum(["all", ...insightsDevices]).default("all"),
+      }),
+      description: "Page speed of every project the token can see: the Real Experience Score and the 75th percentile of LCP, INP, CLS, FCP and TTFB for all of them, and for each project and its apps, busiest first. Returns `{ totals, projects, enabledApps, ... }`.",
+      run: async (a, { client, signal }) => {
+        const o = await client.insightsOverview({ query: { range: a.range, device: a.device, ...(a.environment ? { environment: a.environment } : {}) }, signal });
+        const rows = o.projects.slice(0, 10).map((p) => `${p.projectSlug}: ${p.samples} page views, score ${p.score ?? "-"}`).join("; ");
+        return read(o, o.totals.samples ? `Over ${a.range} (${o.environment}, ${o.device}): ${insightsText(o.totals)}. By project: ${rows}.` : `No page views reported in the last ${a.range} (${o.environment}). ${o.enabledApps} app(s) have Speed Insights on.`);
+      },
+    }),
+
+    tool({
       name: "set_app_insights", title: "Turn Speed Insights on or off for an app", ops: ["insightsSet"], idempotent: true,
       input: z.object({ project, app, enabled: z.boolean().describe("true to turn it on, false to turn it off.") }),
       description: "Turn Speed Insights on or off for an app. On: every address of the app (its own, previews, custom domains) sends `/_basecamp/insights/*` to the server, and nothing is collected until the app's pages carry the script tag the answer gives (or the SpeedInsights component of @onenomad/insights). Off: the route is removed and reports are refused; kept figures stay until they expire. Needs the `deploy` scope and the developer role.",

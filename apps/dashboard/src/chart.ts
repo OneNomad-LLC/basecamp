@@ -1,5 +1,7 @@
 import type { MetricsOverview, MetricsPoint, MetricsSeries } from "@onenomad/schema/entities/metrics";
 import type { HostUsage, UsagePoint, UsageSeries } from "@onenomad/schema/entities/usage";
+import type { Insights } from "@onenomad/schema/entities/insights";
+import { vitals, type Vital } from "@onenomad/schema/insights/score";
 import { bytes } from "./data.ts";
 
 // The numbers behind the usage charts, with no drawing in them: scales, line paths, what each chart plots, and the words a screen reader and
@@ -17,6 +19,8 @@ export interface ChartSpec {
   bytes?: boolean;
   /** The top of the scale when it is not the highest value (a percentage that cannot pass 100). */
   yMax?: number;
+  /** One point per UTC day: the table names the day, not the time. */
+  daily?: boolean;
 }
 
 export interface Geometry { width: number; height: number; left: number; right: number; top: number; bottom: number }
@@ -171,7 +175,36 @@ export function tableOf(specs: ChartSpec[], withDay: boolean, max = 24): { head:
   const first = specs[0];
   if (!first) return { head: [], rows: [] };
   const cols = specs.flatMap((s) => s.lines.map((l) => ({ s, l })));
-  const when = (ms: number) => new Date(ms).toLocaleString("en-US", { ...(withDay ? { weekday: "short" } : {}), hour: "2-digit", minute: "2-digit", hour12: false });
+  const when = (ms: number) => first.daily
+    ? new Date(ms).toLocaleDateString("en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric" })
+    : new Date(ms).toLocaleString("en-US", { ...(withDay ? { weekday: "short" } : {}), hour: "2-digit", minute: "2-digit", hour12: false });
   const rows = thin(first.times.map((_, i) => i), max).map((i) => [when(first.times[i]!), ...cols.map(({ s, l }) => (l.values[i] === null || l.values[i] === undefined ? "–" : s.format(l.values[i]!)))]);
-  return { head: ["Time", ...cols.map(({ s, l }) => (s.lines.length > 1 ? `${s.title}, ${l.name.toLowerCase()}` : s.title))], rows };
+  return { head: [first.daily ? "Day" : "Time", ...cols.map(({ s, l }) => (s.lines.length > 1 ? `${s.title}, ${l.name.toLowerCase()}` : s.title))], rows };
+}
+
+// ---- Speed Insights (9.4): the score and each vital by day, with the same plot() and SVG.
+
+/** A vital in words: milliseconds as `1.2 s` or `340 ms`, layout shift as a plain number to 3 places. */
+export const formatVital = (v: Vital, n: number): string => (v === "cls" ? String(Math.round(n * 1000) / 1000) : formatMs(n));
+export const vitalName: Record<Vital, string> = { lcp: "LCP", inp: "INP", cls: "CLS", fcp: "FCP", ttfb: "TTFB" };
+export const vitalLong: Record<Vital, string> = { lcp: "Largest Contentful Paint", inp: "Interaction to Next Paint", cls: "Cumulative Layout Shift", fcp: "First Contentful Paint", ttfb: "Time to First Byte" };
+
+type InsightsDay = Insights["days"][number];
+const DAY = 86_400_000;
+/** The server leaves out a day with no report: every UTC day from `from` to `to`, null where there was none, so a quiet day breaks the line. */
+export function fillDays(i: Pick<Insights, "from" | "to" | "days">): (InsightsDay | null)[] {
+  const have = new Map(i.days.map((d) => [d.day, d]));
+  const out: (InsightsDay | null)[] = [];
+  for (let at = Date.parse(i.from); at <= Date.parse(i.to); at += DAY) out.push(have.get(new Date(at).toISOString().slice(0, 10)) ?? null);
+  return out;
+}
+
+/** The score (0 to 100) and one chart per vital, a point a day. */
+export function insightsCharts(i: Pick<Insights, "from" | "to" | "days">): ChartSpec[] {
+  const days = fillDays(i);
+  const times = days.map((_, k) => Date.parse(i.from) + k * DAY);
+  return [
+    { id: "score", title: "Real Experience Score", times, daily: true, yMax: 100, format: (n) => String(Math.round(n)), lines: [{ name: "Score", values: days.map((d) => d?.score ?? null) }] },
+    ...vitals.map((v): ChartSpec => ({ id: v, title: vitalName[v], times, daily: true, format: (n) => formatVital(v, n), lines: [{ name: `${vitalName[v]}, 75th percentile`, values: days.map((d) => d?.[v] ?? null) }] })),
+  ];
 }

@@ -107,7 +107,7 @@ describe("route registry", () => {
         "invitesAccept", "invitesCreate", "invitesList", "invitesPreview", "invitesRevoke",
         "membersList", "membersRemove", "membersSet", "usersList", "usersRemove", "usersTwoFactorReset",
         "accountPasswordChange", "accountSessionsList", "accountSessionsRevokeOthers", "accountTwoFactorStart", "accountTwoFactorConfirm", "accountTwoFactorDisable", "accountTwoFactorRecoveryCodes",
-        "usageApp", "usageHost", "usageProject", "metricsApp", "metricsOverview", "insightsApp", "insightsSet",
+        "usageApp", "usageHost", "usageProject", "metricsApp", "metricsOverview", "insightsApp", "insightsOverview", "insightsSet",
         "uploadsCreate",
       ].sort(),
     );

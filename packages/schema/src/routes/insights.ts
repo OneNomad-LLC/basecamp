@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { insightsDevices, insightsRangeSchema, insightsSchema, insightsSwitchSchema, setInsightsInputSchema } from "../entities/insights.ts";
+import { insightsDevices, insightsOverviewSchema, insightsRangeSchema, insightsSchema, insightsSwitchSchema, setInsightsInputSchema } from "../entities/insights.ts";
 import { access, defineRoute } from "./define.ts";
 import { appParams } from "./apps.ts";
 
@@ -19,6 +19,20 @@ export const app = defineRoute({
     device: z.enum(["all", ...insightsDevices]).default("all").describe("`mobile`, `desktop`, or `all` (the default)."),
   }),
   response: insightsSchema,
+});
+
+export const overview = defineRoute({
+  operationId: "insightsOverview",
+  method: "GET",
+  path: "/v1/insights",
+  summary: "The Speed Insights of every project you can see: the Real Experience Score and the 75th percentile of each vital for all of them, and for each project and each of its apps, busiest first. Same range, environment and device as insightsApp.",
+  access: access.authenticated,
+  query: z.object({
+    range: insightsRangeSchema.default("7d").describe("How many days back, today included."),
+    environment: z.string().min(1).max(100).optional().describe("`production` (the default), `preview`, `all`, or an environment id."),
+    device: z.enum(["all", ...insightsDevices]).default("all").describe("`mobile`, `desktop`, or `all` (the default)."),
+  }),
+  response: insightsOverviewSchema,
 });
 
 export const set = defineRoute({

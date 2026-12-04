@@ -14,8 +14,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PostgreSqlContainer } from "@testcontainers/postgresql";
-import { and, eq, isNotNull } from "drizzle-orm";
+import { and, eq, inArray, isNotNull } from "drizzle-orm";
 import type { DeploymentStepName } from "@onenomad/schema/entities/deployment";
+import { realExperienceScore } from "@onenomad/schema/insights/score";
 import { idPrefixes, newId } from "@onenomad/schema/ids";
 import { fillPath, type Route, type RouteBody } from "@onenomad/schema/routes/define";
 import { routes } from "@onenomad/schema/routes/registry";
@@ -24,7 +25,7 @@ import { createSession } from "../src/auth/sessions.ts";
 import { createDb, migrateDb } from "../src/db/client.ts";
 import { uploadPath } from "../src/build/upload.ts";
 import type { GarageOps } from "../src/buckets/garage-ops.ts";
-import { backup as backupTable, bucket as bucketTable, deployment, environment, hostSample, requestMetric, service as serviceTable, sourceUpload, token, usageHourly, usageSample } from "../src/db/schema.ts";
+import { app as appTable, backup as backupTable, bucket as bucketTable, deployment, environment, hostSample, insightDaily, requestMetric, service as serviceTable, sourceUpload, token, usageHourly, usageSample } from "../src/db/schema.ts";
 import { addTo } from "../src/metrics/hist.ts";
 import { rollUp as rollUpMetrics } from "../src/metrics/store.ts";
 import { HOUR_MS } from "../src/usage/maths.ts";
@@ -239,6 +240,25 @@ await seedDeployment(statusApp, { status: "live", at: 20 * 24 * 60 * MIN, second
   }
   for (let i = 0; i < metricRows.length; i += 1000) await db.insert(requestMetric).values(metricRows.slice(i, i + 1000));
   await rollUpMetrics(db, new Date(Math.floor(now / HOUR_MS) * HOUR_MS - 2 * 24 * HOUR_MS));
+  // Speed Insights (task 9.4): the daily figures of web for 30 days, as the roll-up leaves them: mobile slower than desktop, /book the slowest page, and the last
+  // week getting worse (a deploy). status has it on too, a little. The other apps have it off, so their tab shows the switch and the one script line.
+  const day = (back: number) => new Date(Math.floor(now / (24 * HOUR_MS)) * 24 * HOUR_MS - back * 24 * HOUR_MS).toISOString().slice(0, 10);
+  const insightRows: (typeof insightDaily.$inferInsert)[] = [];
+  const figure = (appId: string, environmentId: string, deploymentId: string, back: number, route: string, device: "mobile" | "desktop", views: number, slow: number) => {
+    if (back % 11 === 10) return; // a day with no report: the line breaks
+    const k = slow * (device === "mobile" ? 1.45 : 1) * (back < 7 ? 1.18 : 1) * (1 + wave(back, 9, 0, 0.12));
+    const f = { lcp: Math.round(1500 * k), inp: Math.round(130 * k), cls: Math.round(0.05 * k * 1000) / 1000, fcp: Math.round(900 * k), ttfb: Math.round(280 * k) };
+    insightRows.push({ appId, environmentId, day: day(back), route, device, deploymentId, samples: views, ...f, score: realExperienceScore(f) });
+  };
+  for (let back = 0; back < 30; back++) {
+    for (const [route, views, slow] of [["/", 400, 1], ["/book", 220, 1.7], ["/bookings/:id", 90, 1.2], ["/pricing", 60, 0.8]] as const) {
+      figure(web.id, web.envId, webLive, back, route, "desktop", Math.round(views * (1 + wave(back, 7, 0, 0.3))), slow);
+      figure(web.id, web.envId, webLive, back, route, "mobile", Math.round(views * 0.8), slow);
+    }
+    figure(statusApp.id, statusApp.envId, "", back, "/", "desktop", 40, 0.7);
+  }
+  await db.insert(insightDaily).values(insightRows);
+  await db.update(appTable).set({ insightsEnabled: true }).where(inArray(appTable.id, [web.id, statusApp.id]));
   await db.insert(hostSample).values(Array.from({ length: 7 * 24 * 60 }, (_, k) => ({
     at: new Date(now - k * MIN), cpu: wave(7 * 24 * 60 - k, 120, 6, 52), memUsed: Math.round(wave(7 * 24 * 60 - k, 900, 2.1, 3.4) * 1024 * MB), memTotal: 8 * 1024 * MB,
     diskFree: Math.round((52 - (7 * 24 * 60 - k) / 6000) * 1024 * MB), diskTotal: 80 * 1024 * MB,

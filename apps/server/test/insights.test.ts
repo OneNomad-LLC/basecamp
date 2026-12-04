@@ -5,7 +5,7 @@ import { insightsLimits } from "@onenomad/schema/entities/insights";
 import { realExperienceScore } from "@onenomad/schema/insights/score";
 import { routes } from "@onenomad/schema/routes/registry";
 import { idPrefixes, newId } from "@onenomad/schema/ids";
-import { app as appTable, environment, insightDaily, insightSample } from "../src/db/schema.ts";
+import { app as appTable, environment, insightDaily, insightSample, projectMember } from "../src/db/schema.ts";
 import { startInsightsScheduler } from "../src/insights/scheduler.ts";
 import { prune, rollUp } from "../src/insights/store.ts";
 import { seedDeployable, seedDeployment } from "./deploy-seed.ts";
@@ -236,5 +236,32 @@ describe("the switch", () => {
     expect(res.statusCode).toBe(200);
     expect(res.json().summary).toContain("Would turn Speed Insights on");
     expect((await t.db.select().from(appTable))[0]!.insightsEnabled).toBe(false);
+  });
+});
+
+describe("the account overview", () => {
+  const daily = (appId: string, environmentId: string, samples: number, lcp: number) =>
+    t.db.insert(insightDaily).values({ appId, environmentId, day: "2026-12-04", route: "/", device: "desktop", deploymentId: "", samples, lcp, inp: null, cls: null, fcp: null, ttfb: null, score: realExperienceScore({ lcp }) });
+  const overview = async (as: Parameters<typeof t.call>[1] extends infer O ? (O extends { as?: infer A } ? A : never) : never, query: Record<string, string> = {}) =>
+    (await t.call(routes.insightsOverview, { as, query: query as never })).json();
+
+  it("lists the projects the caller can see, busiest first, each with its apps; a viewer of one project sees that one", async () => {
+    const other = await seedDeployable(t.db, env.owner.organisationId, { projectSlug: "other", appSlug: "api" });
+    await t.db.update(appTable).set({ insightsEnabled: true }).where(eq(appTable.id, other.app.id));
+    await daily(env.s.app.id, env.s.env.id, 4, 1000);
+    await daily(other.app.id, other.env.id, 10, 3000);
+    const all = await overview(env.owner);
+    expect(all).toMatchObject({ range: "7d", environment: "production", device: "all", enabledApps: 2, totals: { samples: 14 } });
+    expect(all.projects.map((p: { projectSlug: string; samples: number; lcp: number }) => [p.projectSlug, p.samples, p.lcp])).toEqual([["other", 10, 3000], [env.s.project.slug, 4, 1000]]);
+    expect(all.projects[0].apps).toMatchObject([{ appSlug: "api", samples: 10, lcp: 3000 }]);
+    expect((await overview(env.owner, { device: "mobile" })).projects).toEqual([]);
+
+    const viewer = await t.signedIn({ organisationId: env.owner.organisationId, isOwner: false });
+    await t.db.insert(projectMember).values({ organisationId: env.owner.organisationId, projectId: env.s.project.id, userId: viewer.userId, role: "viewer" });
+    const mine = await overview(viewer);
+    expect(mine.projects.map((p: { projectSlug: string }) => p.projectSlug)).toEqual([env.s.project.slug]);
+    expect(mine).toMatchObject({ enabledApps: 1, totals: { samples: 4 } });
+    expect((await t.call(routes.insightsOverview, {})).statusCode).toBe(401);
+    expect(await overview(await t.signedIn({ organisationId: env.owner.organisationId, isOwner: false }))).toMatchObject({ projects: [], totals: { samples: 0 }, enabledApps: 0 });
   });
 });

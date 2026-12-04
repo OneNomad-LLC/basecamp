@@ -208,6 +208,16 @@ describe("calls", () => {
     expect((await mcp.callTool({ name: "get_app_insights", arguments: { project: "p", app: "a", range: "1h" } })).isError).toBe(true);
   });
 
+  it("get_account_insights passes the range and device and says each project's score", async () => {
+    const figs = { samples: 120, score: 87, rating: "needs-improvement", lcp: 2100, inp: 180, cls: 0.08, fcp: 1400, ttfb: 420 };
+    const { client, seen } = stub(() => [200, { range: "7d", from: "2026-11-28", to: "2026-12-04", environment: "production", device: "all", totals: figs, enabledApps: 1, projects: [{ projectId: newId(idPrefixes.project), projectSlug: "shop", projectName: "Shop", ...figs, apps: [] }] }]);
+    const mcp = await connect(client);
+    const got = await mcp.callTool({ name: "get_account_insights", arguments: { device: "mobile" } });
+    expect(seen[0]).toMatchObject({ method: "GET", path: "/v1/insights" });
+    expect(Object.fromEntries(seen[0]!.query)).toEqual({ range: "7d", device: "mobile" });
+    expect(text(got)).toContain("shop: 120 page views, score 87");
+  });
+
   it("the data tools call the services, backups and buckets routes with the API's own shapes, and keep the password out of the text", async () => {
     const svc = { id: newId(idPrefixes.service), projects: [], kind: "postgres", name: "main", slug: "main", version: "18", status: "running", statusReason: null, memoryMb: 256, publicAccess: false, attachments: [], createdAt: T, updatedAt: T, updatedBy: { type: "user", userId: user, label: "o@example.com" } };
     const detail = { ...svc, connection: { host: "main", port: 5432, database: "main", user: "main", password: SECRET, url: `postgresql://main:${SECRET}@main:5432/main`, publicUrl: null } };

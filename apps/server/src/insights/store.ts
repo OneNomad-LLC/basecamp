@@ -1,9 +1,9 @@
-import { and, eq, lt, sql, type SQL } from "drizzle-orm";
-import { insightsLimits, insightsRangeDays, type Insights, type InsightsFigures, type InsightsRange } from "@onenomad/schema/entities/insights";
+import { and, eq, inArray, lt, sql, type SQL } from "drizzle-orm";
+import { insightsLimits, insightsRangeDays, type Insights, type InsightsFigures, type InsightsOverview, type InsightsRange } from "@onenomad/schema/entities/insights";
 import { INSIGHTS_SCRIPT_PATH } from "@onenomad/schema/insights/collector";
 import { realExperienceScore, scoreRating, vitals, type Vital } from "@onenomad/schema/insights/score";
 import type { Db } from "../db/client.ts";
-import { environment, insightDaily, insightSample } from "../db/schema.ts";
+import { app as appTable, environment, insightDaily, insightSample } from "../db/schema.ts";
 import type { EnvSelect } from "../metrics/store.ts";
 
 // Speed Insights (task 9.3). Reports are kept as rows for 2 days and rolled into one row per app, environment, UTC day, route, device and deployment, holding
@@ -124,3 +124,26 @@ export async function appInsights(db: Db, a: { id: string; enabled: boolean }, e
   };
 }
 
+
+/** Every project's figures, as the sum of its apps': the projects given are the ones the caller may see, busiest first. */
+export async function overviewInsights(db: Db, projects: { id: string; slug: string; name: string }[], env: EnvSelect, range: InsightsRange, device: "all" | "mobile" | "desktop", now: Date): Promise<InsightsOverview> {
+  const to = dayOf(now.getTime());
+  const from = dayOf(startOfDay(now.getTime()) - (insightsRangeDays[range] - 1) * DAY_MS);
+  const head = { range, from, to, environment: typeof env === "string" ? env : env.environmentId, device };
+  if (projects.length === 0) return { ...head, totals: emptyFigures(), enabledApps: 0, projects: [] };
+  const apps = await db.select({ id: appTable.id, projectId: appTable.projectId, slug: appTable.slug, name: appTable.name, enabled: appTable.insightsEnabled })
+    .from(appTable).where(inArray(appTable.projectId, projects.map((p) => p.id)));
+  const all = await db.select().from(insightDaily)
+    .where(and(inArray(insightDaily.appId, apps.map((a) => a.id)), sql`${insightDaily.day} >= ${from}`, sql`${insightDaily.day} <= ${to}`, envCondition(env)));
+  const rows = device === "all" ? all : all.filter((r) => r.device === device);
+  const byApp = group(rows, (r) => r.appId);
+  const out = projects.map((p) => {
+    const mine = apps.filter((a) => a.projectId === p.id && byApp.has(a.id));
+    const figs = merge(mine.flatMap((a) => byApp.get(a.id)!));
+    return {
+      projectId: p.id as never, projectSlug: p.slug, projectName: p.name, ...figs,
+      apps: mine.map((a) => ({ appSlug: a.slug, appName: a.name, ...merge(byApp.get(a.id)!) })).sort((x, y) => y.samples - x.samples || (x.appSlug < y.appSlug ? -1 : 1)),
+    };
+  }).filter((p) => p.samples > 0).sort((x, y) => y.samples - x.samples || (x.projectSlug < y.projectSlug ? -1 : 1)).slice(0, 50);
+  return { ...head, totals: merge(rows), enabledApps: apps.filter((a) => a.enabled).length, projects: out };
+}

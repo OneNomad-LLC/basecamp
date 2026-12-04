@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { HostUsage, UsagePoint, UsageSeries } from "@onenomad/schema/entities/usage";
 import type { MetricsPoint } from "@onenomad/schema/entities/metrics";
-import { appCharts, fillSteps, formatCount, formatMs, formatRate, metricsCharts, overviewCharts, formatPercent, geometry, hostCharts, niceBytes, niceMax, plot, summarise, tableOf, thin, type ChartSpec } from "./chart.ts";
+import { appCharts, fillDays, fillSteps, formatVital, insightsCharts, formatCount, formatMs, formatRate, metricsCharts, overviewCharts, formatPercent, geometry, hostCharts, niceBytes, niceMax, plot, summarise, tableOf, thin, type ChartSpec } from "./chart.ts";
 
 const MIN = 60_000;
 const T0 = Date.UTC(2026, 5, 10, 12, 0);
@@ -158,5 +158,28 @@ describe("request metrics", () => {
     expect([0, 999, 12_345, 2_500_000].map(formatCount)).toEqual(["0", "999", "12.3k", "2.5M"]);
     expect([12.4, 1500].map(formatMs)).toEqual(["12 ms", "1.5 s"]);
     expect([0, 0.004, 1.234].map(formatRate)).toEqual(["0%", "<0.01%", "1.23%"]);
+  });
+});
+
+describe("speed insights", () => {
+  const fig = { samples: 10, score: 90, rating: "good" as const, lcp: 2100, inp: null, cls: 0.0456, fcp: 1000, ttfb: 300 };
+  const i = { from: "2026-12-01", to: "2026-12-04", days: [{ day: "2026-12-01", ...fig }, { day: "2026-12-03", ...fig, score: 70, lcp: 3000 }] };
+
+  it("fills the days the server leaves out with nothing, so the line breaks", () => {
+    expect(fillDays(i).map((d) => d?.day ?? null)).toEqual(["2026-12-01", null, "2026-12-03", null]);
+  });
+
+  it("plots the score on a 0 to 100 scale and one chart per vital, a point a day", () => {
+    const charts = insightsCharts(i);
+    expect(charts.map((c) => c.id)).toEqual(["score", "lcp", "inp", "cls", "fcp", "ttfb"]);
+    expect(charts[0]).toMatchObject({ yMax: 100, daily: true });
+    expect(charts[0]!.lines[0]!.values).toEqual([90, null, 70, null]);
+    expect(charts[2]!.lines[0]!.values).toEqual([null, null, null, null]); // INP was not measured
+    expect(tableOf(charts, true).head[0]).toBe("Day");
+    expect(tableOf(charts, true).rows[0]![0]).toBe("Tue, Dec 1");
+  });
+
+  it("words a vital in its own unit", () => {
+    expect([formatVital("lcp", 2100), formatVital("inp", 340), formatVital("cls", 0.0456)]).toEqual(["2.1 s", "340 ms", "0.046"]);
   });
 });

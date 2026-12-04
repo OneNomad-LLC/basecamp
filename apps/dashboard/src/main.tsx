@@ -16,6 +16,8 @@ const AppOverview = lazy(() => import("./screens/AppOverview.tsx").then((m) => (
 const AppLogs = lazy(() => import("./screens/AppLogs.tsx").then((m) => ({ default: m.AppLogs })));
 const Observability = lazy(() => import("./screens/Observability.tsx").then((m) => ({ default: m.Observability })));
 const AppObservability = lazy(() => import("./screens/Observability.tsx").then((m) => ({ default: m.AppObservability })));
+const SpeedInsights = lazy(() => import("./screens/SpeedInsights.tsx").then((m) => ({ default: m.SpeedInsights })));
+const AppSpeedInsights = lazy(() => import("./screens/SpeedInsights.tsx").then((m) => ({ default: m.AppSpeedInsights })));
 const AppSettings = lazy(() => import("./screens/AppSettings.tsx").then((m) => ({ default: m.AppSettings })));
 const Deployments = lazy(() => import("./screens/Deployments.tsx").then((m) => ({ default: m.Deployments })));
 const DeploymentDetail = lazy(() => import("./screens/DeploymentDetail.tsx").then((m) => ({ default: m.DeploymentDetail })));
@@ -52,6 +54,7 @@ function Screen({ path }: { path: string }) {
   if ((m = match("/storage/:store", path))) return <StorePage key={m.store} storeRef={m.store!} />;
   if (path === "/flags") return <AccountFlags />;
   if (path === "/observability") return <Observability />;
+  if (path === "/speed-insights") return <SpeedInsights />;
   if (path === "/account/tokens") return <Tokens />;
   if (path === "/tokens") return <Redirect to={`/account/tokens${location.search}`} />; // the old address, in links people kept
   if (path === "/settings") return <Settings />;
@@ -74,6 +77,7 @@ function Screen({ path }: { path: string }) {
   if ((m = match(`${APP}/deployments`, path))) return <Deployments projectRef={m.project!} appRef={m.app!} />;
   if ((m = match(`${APP}/logs`, path))) return <AppLogs projectRef={m.project!} appRef={m.app!} />;
   if ((m = match(`${APP}/observability`, path))) return <AppObservability projectRef={m.project!} appRef={m.app!} />;
+  if ((m = match(`${APP}/speed-insights`, path))) return <AppSpeedInsights projectRef={m.project!} appRef={m.app!} />;
   if ((m = match(`${APP}/variables`, path))) return <AppVariables projectRef={m.project!} appRef={m.app!} />;
   if ((m = match(`${APP}/domains`, path))) return <AppDomains projectRef={m.project!} appRef={m.app!} />;
   if ((m = match(`${APP}/cron`, path))) return <AppCron projectRef={m.project!} appRef={m.app!} />;
