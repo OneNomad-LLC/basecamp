@@ -3,10 +3,10 @@ import { rm } from "node:fs/promises";
 import { request } from "node:http";
 import { createServer } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { deploymentSchema } from "@onenomad/schema/entities/deployment";
 import { routes } from "@onenomad/schema/routes/registry";
-import { environment } from "../src/db/schema.ts";
+import { deployment as deploymentTable, environment } from "../src/db/schema.ts";
 import { routeHostname } from "../src/proxy/address.ts";
 import registerBuildJob from "../src/build/build.job.ts";
 import registerDeployJob from "../src/deploy/deploy.job.ts";
@@ -15,6 +15,8 @@ import { listContainers, removeContainer } from "../src/docker/containers.ts";
 import { ensureImagePulled, removeImage } from "../src/docker/images.ts";
 import { ensureNetwork, removeNetwork } from "../src/docker/networks.ts";
 import registerFetchJob from "../src/github/fetch.job.ts";
+import registerReportJob from "../src/github/report.job.ts";
+import registerWebhookJob from "../src/github/webhook.job.ts";
 import { resetHandlers, runWorker } from "../src/jobs/queue.ts";
 import { ensureBaseConfig } from "../src/proxy/caddy.ts";
 import { cookieSettings } from "../src/http/cookie.ts";
@@ -39,6 +41,8 @@ let httpPort = 0;
 let owner: SignedIn;
 let as: Credentials;
 let projectSlug = "";
+let hook = "";
+let appSlug = "";
 const appIds: string[] = [];
 
 const freePort = () =>
@@ -84,6 +88,8 @@ beforeAll(async () => {
   t.deps.config.appsNetwork = net;
   t.deps.config.caddyHttpUrl = `http://127.0.0.1:${httpPort}`;
   registerFetchJob(t.deps);
+  registerReportJob(t.deps);
+  registerWebhookJob(t.deps);
   registerBuildJob(t.deps);
   await registerDeployJob(t.deps);
   worker = runWorker({ db: t.db as never, workerId: `e2e-${sfx}`, pollIntervalMs: 200, concurrency: 4, groupLimits: { build: 2 }, signal: stopWorker.signal });
@@ -97,6 +103,8 @@ beforeAll(async () => {
   const callback = await hop(s.postUrl, { [s.formField]: JSON.stringify(s.manifest) });
   const installPage = (await t.app.inject({ method: "GET", url: pathOf(callback), headers: as.headers })).headers.location as string;
   await t.app.inject({ method: "GET", url: pathOf(await hop(installPage)), headers: as.headers });
+  appSlug = (await t.call(routes.githubStatus, { as })).json().connection.slug;
+  hook = `${await t.listen()}/v1/github/webhook`;
 }, 180_000);
 
 afterAll(async () => {
@@ -191,4 +199,65 @@ describe("import and sync, through the real build", () => {
     expect(res.json().detail.reason).toBe("repository_gone");
     await serves(await addressOf(live.id), "two");
   }, 60_000);
+});
+
+describe("webhooks, through the real build (task 2.10)", () => {
+  const repo = "fake-user/hooked";
+  const deliver = async (d: Parameters<typeof fake.deliver>[0]) => { const r = await fake.deliver(d, { url: hook }); expect(r.status, r.body).toBe(200); };
+  const deployed = (sha: string) => until(async () => (await t.db.select().from(deploymentTable).where(eq(deploymentTable.commitSha, sha)))[0], `a deployment of ${sha.slice(0, 7)}`, 30_000);
+  const hostOf = async (appId: string, kind: "production" | "preview") => {
+    const [env] = await t.db.select().from(environment).where(and(eq(environment.appId, appId), eq(environment.kind, kind)));
+    return { env: env!, host: await routeHostname(t.db, { appId, environmentId: env!.id }) };
+  };
+
+  it("a push to main deploys production, a pull request gets a live preview and one comment, a new commit updates both, closing it removes the preview", async () => {
+    fake.addRepository({ fullName: repo, files: { Dockerfile: serve("one") }, message: "Say one" });
+    const res = await t.call(routes.appsImport, { as, params: { project: projectSlug }, body: { repository: repo } });
+    expect(res.statusCode, res.body).toBe(201);
+    const appId: string = res.json().app.id;
+    appIds.push(appId);
+    expect((await finalOf(res.json().deployment.id)).status).toBe("live");
+    const production = await hostOf(appId, "production");
+    await serves(production.host, "one");
+
+    // A push to the production branch.
+    const two = fake.push(repo, "main", { files: { Dockerfile: serve("two") }, message: "Say two" });
+    await deliver(fake.pushEvent(repo, "main", { app: appSlug }));
+    const pushedDeployment = await deployed(two.sha);
+    expect((await finalOf(pushedDeployment.id)).status, "the push's deployment").toBe("live");
+    await serves(production.host, "two");
+    await until(async () => fake.statuses(repo, two.sha).at(-1)?.state === "success", "the success status", 20_000);
+    expect(fake.statuses(repo, two.sha).map((s) => s.state)).toEqual(["pending", "success"]);
+    expect(fake.statuses(repo, two.sha).at(-1)).toMatchObject({ context: "Nomad Basecamp/production", target_url: `http://${production.host}` });
+
+    // A pull request: its own address, production keeps answering.
+    const first = fake.push(repo, "feature", { create: true, files: { Dockerfile: serve("preview one") }, message: "Try it" });
+    const pr = fake.openPullRequest(repo, { branch: "feature" });
+    await deliver(fake.pullRequestEvent(repo, pr.number, "opened", { app: appSlug }));
+    const previewDeployment = await deployed(first.sha);
+    expect((await finalOf(previewDeployment.id)).status, "the preview's deployment").toBe("live");
+    const preview = await hostOf(appId, "preview");
+    expect(preview.host).not.toBe(production.host);
+    await serves(preview.host, "preview one");
+    await serves(production.host, "two");
+    await until(async () => fake.statuses(repo, first.sha).at(-1)?.state === "success", "the preview's success status", 20_000);
+    expect(fake.statuses(repo, first.sha).at(-1)).toMatchObject({ context: "Nomad Basecamp/preview", target_url: `http://${preview.host}` });
+    await until(async () => fake.comments(repo, pr.number)[0]?.body.includes(`http://${preview.host}`), "the comment with the address", 20_000);
+
+    // A new commit on the branch: the same environment and the same comment.
+    const next = fake.push(repo, "feature", { files: { Dockerfile: serve("preview two") }, message: "Try it again" });
+    await deliver(fake.pullRequestEvent(repo, pr.number, "synchronize", { app: appSlug }));
+    expect((await finalOf((await deployed(next.sha)).id)).status).toBe("live");
+    await serves(preview.host, "preview two");
+    await until(async () => fake.comments(repo, pr.number)[0]?.body.includes(next.sha.slice(0, 7)) && fake.comments(repo, pr.number)[0]?.body.includes("Live"), "the edited comment", 20_000);
+    expect(fake.comments(repo, pr.number)).toHaveLength(1);
+    expect(fake.comments(repo, pr.number)[0]!.history.length).toBeGreaterThan(0);
+
+    // Closed: the preview goes, production stays.
+    fake.closePullRequest(repo, pr.number);
+    await deliver(fake.pullRequestEvent(repo, pr.number, "closed", { app: appSlug }));
+    await until(async () => (await t.db.select().from(environment).where(and(eq(environment.appId, appId), eq(environment.kind, "preview")))).length === 0, "the preview to be removed", 60_000);
+    await until(async () => (await hit(preview.host).catch(() => null))?.body !== "preview two", `${preview.host} to stop answering`, 20_000);
+    await serves(production.host, "two");
+  }, 400_000);
 });

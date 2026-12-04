@@ -14,6 +14,7 @@ import { enqueue, registerHandler, type JobInfo } from "../jobs/queue.ts";
 import { appendLog, closeLog, lastLines, redact, type LogTarget } from "../logs/store.ts";
 import { envRecord, secretValues, snapshotEnv } from "../projects/env-vars.ts";
 import { sleep } from "../sleep.ts";
+import { tryReport } from "../github/report.ts";
 import { BuildPlanError, BuildStepError, executePlan, planBuild } from "./plan.ts";
 import { extractUpload } from "./upload.ts";
 
@@ -165,6 +166,7 @@ export async function runBuild(ctx: BuildContext, job: Pick<JobInfo, "payload">,
       }),
       steps: stepsWith({ status: "skipped", startedAt: iso(startedAt), finishedAt: at }, "skipped"),
     }).where(and(eq(deployment.id, deploymentId), sql`${deployment.status} in ('queued', 'building')`));
+    await tryReport(db, dep);
     log("system", "Build cancelled.");
     await finishLog();
   };
@@ -244,6 +246,7 @@ export async function runBuild(ctx: BuildContext, job: Pick<JobInfo, "payload">,
         status: "failed", failure, finishedAt: sql`now()`,
         steps: stepsWith({ status: "failed", startedAt: iso(startedAt), finishedAt: iso() }, "skipped"),
       }).where(and(eq(deployment.id, deploymentId), eq(deployment.status, "building")));
+      await tryReport(db, dep);
       await finishLog();
       // The queue stores the error's message as the job's last error: a secret must not be in it (a Dockerfile build's failing line can hold one).
       if (err instanceof Error) err.message = redact(err.message, secrets);

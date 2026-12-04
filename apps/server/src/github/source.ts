@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNotNull } from "drizzle-orm";
 import { z } from "zod";
 import { deploymentStepNames, type StoredStep } from "@onenomad/schema/entities/deployment";
 import type { AppSource } from "@onenomad/schema/entities/app";
@@ -10,11 +10,12 @@ import { recordAudit, type ServerOrigin } from "../audit.ts";
 import type { Principal } from "../auth/authorize.ts";
 import { enqueue } from "../jobs/queue.ts";
 import type { DbOrTx } from "../db/client.ts";
-import { deployment } from "../db/schema.ts";
+import { deployment, gitInstallation } from "../db/schema.ts";
 import type { Deps } from "../http/deps.ts";
 import type { AppRow } from "../projects/lookup.ts";
 import { GithubError, githubClient } from "./client.ts";
 import { listRepositories } from "./connect.ts";
+import { reportDeployment } from "./report.ts";
 
 // Deploying from a GitHub repository (task 2.8). The one place that knows how a git deployment is made, for the routes that start one
 // (import, sync) and for the ones to come (a push webhook, a preview):
@@ -111,6 +112,8 @@ export interface QueueGitDeployment {
   by: GitActor;
   ip?: string | null;
   now: Date;
+  /** More for the audit event's detail (a webhook adds who pushed). */
+  auditDetail?: Record<string, unknown>;
 }
 
 /** Writes the queued deployment, its audit event and the fetch job. Call inside the transaction that also holds whatever else must exist with it (an import's app). */
@@ -126,9 +129,10 @@ export async function queueGitDeployment(tx: DbOrTx, q: QueueGitDeployment) {
   }).returning();
   await recordAudit(tx, {
     by: q.by, action: "deployment.create", target: { type: "deployment", id }, organisationId: q.app.organisationId, projectId: q.project.id,
-    detail: { app: q.app.slug, project: q.project.slug, source: "github", repository: q.source.repo, sha: q.commit.sha, environment: q.environment.kind }, ip: q.ip,
+    detail: { app: q.app.slug, project: q.project.slug, source: "github", repository: q.source.repo, sha: q.commit.sha, environment: q.environment.kind, ...q.auditDetail }, ip: q.ip,
   });
   await enqueue(tx, { organisationId: q.app.organisationId, type: FETCH_JOB_TYPE, payload: { deploymentId: id } });
+  await reportDeployment(tx, row!); // "pending" on GitHub
   return row!;
 }
 
@@ -144,6 +148,8 @@ export interface DeployFromGitInput {
   ip?: string | null;
   /** Refuse (409 `already_live`) when the environment is already serving this commit. */
   unlessLive?: boolean;
+  /** More for the audit event's detail. */
+  auditDetail?: Record<string, unknown>;
 }
 
 export interface GitDeployPlan {
@@ -164,6 +170,14 @@ export async function planGitDeploy(deps: Deps, input: Pick<DeployFromGitInput, 
       hint: `Deploy a folder with \`${brand.cliCommand} deploy\`, or import the repository as a new app with \`${brand.cliCommand} apps import <owner/name>\`.`,
     }));
   }
+  const [removed] = await deps.db.select({ id: gitInstallation.id }).from(gitInstallation)
+    .where(and(eq(gitInstallation.installationId, source.installationId), isNotNull(gitInstallation.removedAt))).limit(1);
+  if (removed) {
+    throw new ApiException(apiError("conflict", { reason: "github_access_removed" }, {
+      message: `GitHub access was removed: this server's GitHub App was uninstalled from the account that owns ${source.repo}.`,
+      hint: `Install the app again (\`${brand.cliCommand} github status\` shows where), then import ${source.repo} again as a new app.`,
+    }));
+  }
   const ref = input.ref ?? input.environment.branch ?? source.branch;
   const commit = await resolveCommit(deps, input.app.organisationId, source, ref);
   const [live] = await deps.db.select({ id: deployment.id, sha: deployment.commitSha }).from(deployment)
@@ -181,7 +195,7 @@ export async function deployFromGit(deps: Deps, input: DeployFromGitInput) {
   const plan = await planGitDeploy(deps, input);
   if (input.unlessLive && plan.alreadyLive) throw alreadyLive(plan, input.app.slug);
   const deploymentRow = await deps.db.transaction((tx) => queueGitDeployment(tx, {
-    app: input.app, project: input.project, environment: input.environment, source: plan.source, commit: plan.commit, by: input.by, ip: input.ip, now: deps.clock(),
+    app: input.app, project: input.project, environment: input.environment, source: plan.source, commit: plan.commit, by: input.by, ip: input.ip, now: deps.clock(), auditDetail: input.auditDetail,
   }));
   return { deployment: deploymentRow, commit: plan.commit };
 }

@@ -118,6 +118,7 @@ const describe = (a: App): string =>
     `  start:        ${a.buildSettings.startCommand ?? "(detected)"}`,
     `  build memory: ${a.buildSettings.buildMemoryLimitMb ?? defaultBuildMemoryLimitMb} MB${a.buildSettings.buildMemoryLimitMb === null ? " (default)" : ""}`,
     `  build limit:  ${a.buildSettings.buildTimeoutMinutes ?? defaultBuildTimeoutMinutes} minutes${a.buildSettings.buildTimeoutMinutes === null ? " (default)" : ""}`,
+    ...(a.source.type === "github" ? [`  fork previews: ${a.previewsFromForks ? "on" : "off"}`] : []),
   ].join("\n");
 
 interface FollowFlags { wait: boolean; timeout: string }
@@ -196,10 +197,15 @@ export default function register(program: Command, ctx: Context): void {
       .command("set")
       .description("Change an app's settings: port, health check path, CPU, memory and build settings. Takes effect on the next deploy")
       .argument("<app>", "app slug or id")
-      .option("--name <name>", "rename the app (its slug does not change)"),
-  ).action(async (appRef: string, opts: SettingFlags & { name?: string }) => {
+      .option("--name <name>", "rename the app (its slug does not change)")
+      .option("--fork-previews <on|off>", "whether a pull request from a fork gets a preview (default off: a fork's code is built with the preview variables, so only a project admin can turn it on). Applies at once"),
+  ).action(async (appRef: string, opts: SettingFlags & { name?: string; forkPreviews?: string }) => {
     const body = settingsBody(opts);
     if (opts.name !== undefined) body.name = opts.name;
+    if (opts.forkPreviews !== undefined) {
+      if (opts.forkPreviews !== "on" && opts.forkPreviews !== "off") throw usageError(`--fork-previews must be on or off, not "${opts.forkPreviews}".`, "For example --fork-previews off.");
+      body.previewsFromForks = opts.forkPreviews === "on";
+    }
     if (Object.keys(body).length === 0) {
       throw usageError("Nothing to change: no setting was given.", `Pass at least one, for example \`${nd} apps set ${appRef} --port 8080\`. \`${nd} apps set --help\` lists them all.`);
     }
