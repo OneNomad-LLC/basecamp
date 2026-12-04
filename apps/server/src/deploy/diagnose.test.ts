@@ -382,6 +382,13 @@ describe("build failures", () => {
       `Build of "nomad/app_x:dep_y" failed: The command '/bin/sh -c ${cmd}' returned a non-zero code: 1`,
     ]));
     expect(d.kind).not.toBe("lockfile_missing");
+    expect(d.kind).toBe("package_manager_unavailable");
+    expect(d.reason).toContain("pnpm");
+    expect(d.nextAction).toContain("corepack use pnpm@");
+  });
+
+  it("a Dockerfile step that fails for its own reasons is still dockerfile_step_failed", () => {
+    const d = diagnose(build("Step 5/12 : RUN ./setup.sh", ["setup failed: no such thing", `The command '/bin/sh -c ./setup.sh' returned a non-zero code: 1`]));
     expect(d.kind).toBe("dockerfile_step_failed");
   });
 

@@ -51,6 +51,7 @@ export const diagnosisKinds = [
   "build_out_of_memory",
   "build_timeout",
   "no_build_method",
+  "package_manager_unavailable",
   "lockfile_missing",
   "lockfile_out_of_step",
   "install_network",

@@ -174,3 +174,12 @@ export function Toasts() {
   if (!text) return null;
   return <div className="toast" role="status"><Icon name="circle-check" /><span>{text}</span><button className="more" type="button" aria-label="Dismiss" onClick={() => setText(null)}><Icon name="x" /></button></div>;
 }
+
+/** The product's mark: a campfire. The favicon in index.html is the same drawing. */
+export const CampfireMark = ({ className = "" }: { className?: string }) => (
+  <svg className={`ws-mark ${className}`} viewBox="0 0 32 32" aria-hidden="true">
+    <path d="M16 2.5c1.2 3.6 6.8 7 6.8 13.2a6.8 6.8 0 0 1-13.6 0c0-3 1.6-5.1 3.3-6.8.3 2 1.3 3.4 2.8 4-.9-3.8-.6-7.3.7-10.4z" fill="#f97316" />
+    <path d="M16.3 11.5c.6 2 3.4 3.6 3.4 6.6a3.7 3.7 0 0 1-7.4 0c0-1.6.8-2.7 1.8-3.6.2 1 .7 1.7 1.5 2-.3-1.8-.1-3.5.7-5z" fill="#fcd34d" />
+    <g stroke="#a16207" strokeWidth="3.4" strokeLinecap="round"><path d="M5 29l22-5.5" /><path d="M5 23.5L27 29" /></g>
+  </svg>
+);

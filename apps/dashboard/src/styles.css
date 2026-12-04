@@ -52,8 +52,7 @@ button { cursor: pointer; }
 }
 .ws { display: flex; align-items: center; gap: var(--space-2); height: var(--nav-item); padding: 0 var(--space-2); border: 0; border-radius: var(--radius-2); background: transparent; width: 100%; text-align: left; transition: background var(--dur-fast) var(--ease-out); }
 @media (hover: hover) { .ws:hover { background: var(--hover); } }
-.ws-mark { width: 20px; height: 20px; flex: none; border-radius: var(--radius-full); background: var(--action); position: relative; }
-.ws-mark::after { content: ""; position: absolute; inset: 6px; background: var(--bg); transform: rotate(45deg); border-radius: 1px; }
+.ws-mark { width: 20px; height: 20px; flex: none; }
 .ws-name { font-weight: var(--weight-medium); flex: 1; }
 .ws .icon { color: var(--fg-3); }
 .find { display: flex; align-items: center; gap: var(--space-2); height: var(--control); padding: 0 var(--space-1) 0 var(--space-2); border: 1px solid var(--line); border-radius: var(--radius-2); background: var(--surface); color: var(--fg-3); width: 100%; text-align: left; transition: border-color var(--dur-fast) var(--ease-out); }

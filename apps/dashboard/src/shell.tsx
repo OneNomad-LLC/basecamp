@@ -5,7 +5,7 @@ import type { Project } from "@onenomad/schema/entities/project";
 import { api } from "./api.ts";
 import { Link, navigate, useLocation } from "./router.tsx";
 import { useSession } from "./session.tsx";
-import { Avatar, Icon } from "./ui.tsx";
+import { Avatar, CampfireMark, Icon } from "./ui.tsx";
 
 // The Vercel-style shell from design/prototype/shell.js: a 240px sidebar, a 48px top bar, pill subtabs.
 // Only sections whose API exists are in the sidebar (no dead links); the later ones arrive with their phases.
@@ -93,7 +93,7 @@ export function Shell({ nav, project, app, title, crumbs, subtabs, action, narro
     <div className={`app${drawer ? " nav-open" : ""}`} onClick={(e) => { if (drawer && !(e.target as Element).closest(".side, [data-menu]")) setDrawer(false); }}>
       <aside className="side" aria-label="Main">
         <Link className="ws" to="/" aria-label={`${organisation.name}, ${brand.productName} on ${location.host}`} title={location.host}>
-          <span className="ws-mark" /><span className="ws-name truncate">{organisation.name}</span>
+          <CampfireMark /><span className="ws-name truncate">{organisation.name}</span>
         </Link>
         <nav className="nav" aria-label="Sections">
           {back && <><Link to={back.to}><Icon name="arrow-left" /><span className="truncate">{back.label}</span></Link><hr /></>}

@@ -1,0 +1,16 @@
+{
+  "name": "fixture-pm-pnpm",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "node -e \"require('node:fs').writeFileSync('built-by.txt', process.env.npm_config_user_agent ?? 'unknown')\"",
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "ms": "2.1.3"
+  }
+}

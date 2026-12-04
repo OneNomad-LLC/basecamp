@@ -4,7 +4,7 @@ import { isNomadApiError } from "@onenomad/sdk/errors";
 import { api, problemOf, type Problem } from "../api.ts";
 import { safeNext } from "../format.ts";
 import { navigate, useLocation } from "../router.tsx";
-import { ProblemNote } from "../ui.tsx";
+import { CampfireMark, ProblemNote } from "../ui.tsx";
 
 // S2. Email and password, then (when the account has two-factor on) a code from the authenticator app or a recovery code.
 // authSignIn answers two_factor_required with a challenge; authSignInTwoFactor takes the challenge and the code and sets the session cookie on this origin.
@@ -45,7 +45,7 @@ export function SignIn() {
   return (
     <main className="signin">
       <form className="signin-card" onSubmit={submit} aria-labelledby="signin-title">
-        <div className="signin-brand"><span className="ws-mark" aria-hidden="true" /><span>{brand.productName}</span></div>
+        <div className="signin-brand"><CampfireMark /><span>{brand.productName}</span></div>
         <h1 className="h1" id="signin-title">Sign in</h1>
         <p className="lede">to <span className="mono">{location.host}</span></p>
         {challenge ? (

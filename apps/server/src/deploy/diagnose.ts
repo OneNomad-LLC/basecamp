@@ -395,6 +395,23 @@ const matchNoBuildMethod: Matcher = {
       : null,
 };
 
+// Corepack (Node's own launcher for pnpm and yarn) fetches the newest version when package.json does not pin one, and an older
+// Corepack may not be able to load it: found on a real repository (Node 22.17's Corepack and pnpm 12). Also its signature check failing.
+const matchPackageManagerUnavailable: Matcher = {
+  kind: "package_manager_unavailable",
+  match: (c) => {
+    if (!isBuildFailure(c)) return null;
+    const m = firstMatch(c, /corepack\/v\d+\/(pnpm|yarn)\/|corepack.*(?:Cannot find matching keyid|signature)/i);
+    if (!m) return null;
+    const pm = m[1] ?? (/yarn/i.test(c.text) ? "yarn" : "pnpm");
+    return {
+      reason: `Corepack, which runs ${pm} for the build, could not start the ${pm} version it downloaded. That happens when package.json does not say which ${pm} to use: Corepack takes the newest, which an older Node image may not be able to run.`,
+      nextAction: `Pin ${pm} in package.json: run \`corepack use ${pm}@<the major version you use locally>\` in your project (it writes the "packageManager" field), commit it, then run \`${c.redeploy}\`. A newer Node base image in the Dockerfile also works.`,
+      command: null,
+    };
+  },
+};
+
 const matchLockfileMissing: Matcher = {
   kind: "lockfile_missing",
   match: (c) => {
@@ -729,6 +746,7 @@ export const matchers: readonly Matcher[] = [
   matchBuildOutOfMemory,
   matchOutOfMemory,
   matchNoBuildMethod,
+  matchPackageManagerUnavailable,
   matchLockfileMissing,
   matchLockfileOutOfStep,
   matchInstallNetwork,

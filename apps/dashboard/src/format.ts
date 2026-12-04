@@ -114,6 +114,7 @@ export function failureTitle(kind: string, step: string): string {
     build_out_of_memory: "The build ran out of memory",
     build_timeout: "The build took too long",
     no_build_method: "No way to build this folder",
+    package_manager_unavailable: "The package manager could not start",
     lockfile_missing: "No lockfile",
     lockfile_out_of_step: "The lockfile is out of step with package.json",
     install_network: "Installing packages could not reach the network",
