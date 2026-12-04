@@ -361,6 +361,38 @@ export function createTools(opts: McpOptions = {}): ToolDef[] {
       run: async (a, { client, signal }) => written(await client.envDelete({ params: { project: a.project, app: a.app, kind: a.environment, key: a.key }, dryRun: dry(a), signal }), (r) => `Deleted ${r.key} from ${r.kind}. ${r.note}`),
     }),
 
+    // ---- Shared (account-level) environment variables
+    tool({
+      name: "list_shared_env_vars", title: "List shared environment variables", ops: ["envSharedList"], input: z.object({}),
+      description: "List the account's shared variables, by name, each with where it applies (`environments`) and the projects it is linked to. The owner sees all; anyone else sees those linked to projects they may see. A plain value is shown; a secret's `value` is always null. Every app of a linked project gets them at its next deploy, unless the app has its own variable of the same name.",
+      run: async (_a, { client, signal }) => {
+        const l = await client.envSharedList({ signal });
+        return read(l, `${plural(l.items.length, "shared variable")}${l.items.length ? `: ${l.items.map((v) => `${v.key}${v.secret ? " (secret)" : ""} -> ${v.projects.map((p) => p.slug).join(",") || "no project"}`).join("; ")}` : ""}.`);
+      },
+    }),
+    tool({
+      name: "set_shared_env_vars", title: "Set shared environment variables", ops: ["envSharedSetMany"], idempotent: true,
+      input: z.object({
+        variables: z.array(z.object({
+          key: z.string().min(1).describe("Letters, digits and underscores; not starting with a digit. `PORT` is reserved."),
+          value: z.string().optional().describe("Leave out to keep an existing variable's value (to change only where it applies). Required for a new one."),
+          secret: z.boolean().optional().describe("Encrypt it and never show it again. Leave out to keep what it is now (a new variable is plain)."),
+          environments: z.array(environmentKind).min(1).describe("`production`, `preview` or both."),
+          projects: z.array(z.string().min(1)).describe("Project slugs to link it to. Replaces the current links; an empty list unlinks it."),
+        })).min(1).max(500).describe("One or many; all are set or none."),
+      }),
+      description: "Create or replace shared (account-level) variables, all or none, and link them to projects: every app of a linked project gets them at its next deploy, and an app's own variable of the same name wins. Variables not listed are kept. The answer does not echo values. Takes effect on the next deploy: call redeploy afterwards. Owner only; needs the `deploy` scope and a token with no project list.",
+      run: async (a, { client, signal }) => {
+        const res = await client.envSharedSetMany({ body: { variables: a.variables.map((v) => dropUndefined({ key: v.key, value: v.value, secret: v.secret, environments: v.environments, projects: v.projects })) }, dryRun: dry(a), signal });
+        return written(res, (r) => `Set ${plural(a.variables.length, "shared variable")}: ${a.variables.map((v) => v.key).join(", ")}. ${r.note}`, (r) => ({ ...r, items: r.items.map((v) => ({ ...v, value: null })) }));
+      },
+    }),
+    tool({
+      name: "delete_shared_env_var", title: "Delete a shared environment variable", ops: ["envSharedDelete"], destructive: true, idempotent: true, input: z.object({ key: z.string().min(1) }),
+      description: "Delete a shared variable and its links. Apps keep it until their next deploy. Owner only. Call with `dry_run: true` first.",
+      run: async (a, { client, signal }) => written(await client.envSharedDelete({ params: { key: a.key }, dryRun: dry(a), signal }), (r) => `Deleted the shared variable ${r.key}. ${r.note}`),
+    }),
+
     // ---- Domains
     tool({
       name: "list_domains", title: "List domains", ops: ["domainsList"], input: z.object({ project, app }),

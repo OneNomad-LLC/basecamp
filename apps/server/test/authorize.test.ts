@@ -33,6 +33,7 @@ const sow: Record<string, ProjectRole | "owner" | "none"> = {
   deploymentsCancel: "developer", deploymentsLogs: "viewer", deploymentsLogsStream: "viewer",
   appsLogs: "viewer", appsLogsStream: "viewer", appsRollback: "developer",
   envList: "developer", envSet: "developer", envSetMany: "developer", envDelete: "developer",
+  envSharedList: "none", envSharedSet: "owner", envSharedSetMany: "owner", envSharedDelete: "owner",
   githubManifestStart: "owner", githubStatus: "none", githubRepositories: "admin", githubBranches: "admin", githubInspect: "admin", githubDisconnect: "owner",
   domainsList: "viewer", domainsAdd: "admin", domainsVerify: "admin", domainsRemove: "admin",
   environmentsList: "viewer", environmentsRemove: "developer", auditList: "none",

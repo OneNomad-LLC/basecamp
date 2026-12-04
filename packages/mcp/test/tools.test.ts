@@ -307,7 +307,7 @@ describe("contract", () => {
   const operations = new Map(routeList.map((r) => [r.operationId as string, r]));
 
   // Made-up arguments: the first candidate each required field accepts.
-  const candidates = ["x", newId(idPrefixes.deployment), newId(idPrefixes.environment), 1, false, "production", [{ key: "K", value: "v" }]];
+  const candidates = ["x", newId(idPrefixes.deployment), newId(idPrefixes.environment), 1, false, "production", [{ key: "K", value: "v" }], [{ key: "K", value: "v", environments: ["production"], projects: ["p"] }]];
   const sample = (schema: z.ZodObject): Record<string, unknown> =>
     Object.fromEntries(Object.entries(schema.shape).filter(([, f]) => !f.safeParse(undefined).success).map(([k, f]) => [k, candidates.find((c) => f.safeParse(c).success)]));
 

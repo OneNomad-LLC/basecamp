@@ -26,6 +26,9 @@ const value = z
   .refine((v) => new TextEncoder().encode(v).length <= envVarLimits.valueMaxBytes, `A value is at most ${envVarLimits.valueMaxBytes / 1024} KiB.`)
   .refine((v) => !v.includes("\u0000"), "A value cannot contain a NUL character.");
 
+export const envVarKeySchema = key;
+export const envVarValueSchema = value;
+
 export const envVarSchema = z.object({
   id: idSchema(idPrefixes.envVar),
   appId: idSchema(idPrefixes.app),

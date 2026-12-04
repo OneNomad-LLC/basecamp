@@ -20,6 +20,9 @@ interface Flags {
   secret?: boolean;
   fromFile?: string;
   yes?: boolean;
+  shared?: boolean;
+  projects?: string;
+  environments?: string;
 }
 
 const wayIn = `printf %s "$VALUE" | ${nd} env set KEY --secret`;
@@ -30,7 +33,12 @@ const targetHelp = [
 ].join("\n");
 const valueRule = `Values come in one way for every variable, secret or not: from standard input or from --from-file, never from the command line (a value on the command line lands in shell history and in the logs of anything that copies the command). Example: \`${wayIn}\`. Values are never printed back, and are hidden from errors and --debug output.`;
 
-const kindOf = (opts: Flags) => (opts.preview ? "preview" : "production") as "production" | "preview";
+const commaList = (v?: string): string[] => (v ? v.split(",").map((x) => x.trim()).filter(Boolean) : []);
+/** The account-level variables (`--shared`): where they apply and which projects they are linked to. The API checks the values. */
+const sharedScope = (opts: Flags) => ({ environments: (opts.environments ? commaList(opts.environments) : ["production"]) as Array<"production" | "preview">, projects: commaList(opts.projects) });
+const sharedHelp = "With --shared the variable is account-level (the owner's): set once, linked to the projects named by --projects (comma separated slugs; it replaces the current links) and applied to production, preview or both (--environments production,preview; default production). Every app of a linked project gets it at its next deploy; an app's own variable of the same name wins. A shared secret's value is never shown again. --app, --project and --preview do not apply to it.";
+
+const kindOf =(opts: Flags) => (opts.preview ? "preview" : "production") as "production" | "preview";
 const kindWord = (opts: Flags) => (opts.preview ? "preview" : "production");
 
 async function readStdin(stream: NodeJS.ReadableStream): Promise<string> {
@@ -70,10 +78,19 @@ const state = (v: { secret: boolean }) => (v.secret ? "secret" : "plain");
 export default function register(program: Command, ctx: Context): void {
   const env = program.command("env").description("Environment variables of an app: list, set, import from a .env file, remove");
 
-  const target = (cmd: Command): Command => cmd.option("--app <app>", "app slug or id (default: the app linked to this folder)").option("--preview", "the preview environment (shared by all previews) instead of production");
+  const target = (cmd: Command): Command => cmd.option("--app <app>", "app slug or id (default: the app linked to this folder)").option("--preview", "the preview environment (shared by all previews) instead of production")
+    .option("--shared", "an account-level shared variable instead of an app's own (the owner's; see below)")
+    .option("--projects <slugs>", "with --shared: the projects it is linked to, comma separated (replaces the current links)")
+    .option("--environments <list>", "with --shared: where it applies, production and/or preview, comma separated (default production)");
 
   const list = target(env.command("list").description("List the app's variables, by name"))
     .action(async (opts: Flags) => {
+      if (opts.shared) {
+        const res = await ctx.client().envSharedList({ signal: ctx.signal });
+        return ctx.out.result(res, res.items.length
+          ? renderTable(["KEY", "VALUE", "ENVIRONMENTS", "PROJECTS"], res.items.map((v) => [v.key, v.value ?? (v.secret ? "(secret, hidden)" : "-"), v.environments.join(","), v.projects.map((p) => p.slug).join(",") || "-"]), ctx.out.style)
+          : `No shared variables. Add one: \`${wayIn.replace("--secret", "--shared --projects web")}\``);
+      }
       const { project, app } = await resolveAppOrOnly(ctx, opts.app);
       const kind = kindOf(opts);
       const res = await ctx.client().envList({ params: { project, app, kind }, signal: ctx.signal });
@@ -92,6 +109,7 @@ export default function register(program: Command, ctx: Context): void {
     [exitCodes.forbidden, exitCodes.notFound],
     [
       targetHelp,
+      sharedHelp,
       "Needs at least the developer role. A plain value is shown. A secret shows `(secret, hidden)` unless the caller is an owner, a project admin, or holds the `secrets:read` scope, in which case its value is shown (and is in --json as `value`; hidden is `null`). Treat that output as secret.",
     ].join("\n"),
   );
@@ -120,6 +138,11 @@ export default function register(program: Command, ctx: Context): void {
       ctx.out.hide(value);
       const input: EnvVarInput = { key, value, ...(opts.secret && { secret: true }) };
       validate([input]);
+      if (opts.shared) {
+        const res = await ctx.client().envSharedSet({ body: { ...input, ...sharedScope(opts) }, dryRun: ctx.dryRun, signal: ctx.signal });
+        if ("dryRun" in res) return ctx.out.plan(res);
+        return ctx.out.result({ ...res, items: res.items.map((v) => ({ ...v, value: undefined })) }, `Set the shared variable ${key} (${opts.secret ? "secret" : "plain"}). ${res.note}`);
+      }
       const { project, app } = await resolveAppOrOnly(ctx, opts.app, { guess: canPrompt(ctx) });
       const params = { project, app, kind: kindOf(opts) };
       const res = await ctx.client().envSet({ params, body: input, dryRun: ctx.dryRun, signal: ctx.signal });
@@ -137,6 +160,7 @@ export default function register(program: Command, ctx: Context): void {
       "One line break at the end of the input is dropped (so `echo` works); use `printf %s` to be exact. `KEY=value` or a second argument is refused with a usage error (exit 2).",
       "Leave --secret out to keep what the variable is now (a new one is plain). Changing an existing secret needs a project admin, the owner, or a token with `secrets:read`. Needs the `deploy` scope.",
       targetHelp,
+      sharedHelp,
       "--dry-run checks the value and shows what would change; nothing is saved.",
     ].join("\n"),
   );
@@ -160,6 +184,12 @@ export default function register(program: Command, ctx: Context): void {
       const variables: EnvVarInput[] = parsed.variables.map((v) => ({ ...v, ...(opts.secret && { secret: true }) }));
       validate(variables);
       if (parsed.repeated.length) ctx.out.warn(`${parsed.repeated.join(", ")} appear more than once in ${file}; the last value is used.`);
+      if (opts.shared) {
+        const scope = sharedScope(opts);
+        const res = await ctx.client().envSharedSetMany({ body: { variables: variables.map((v) => ({ ...v, ...scope })) }, dryRun: ctx.dryRun, signal: ctx.signal });
+        if ("dryRun" in res) return ctx.out.plan(res);
+        return ctx.out.result({ ...res, items: res.items.map((v) => ({ ...v, value: undefined })) }, `Set ${variables.length} shared variable${variables.length === 1 ? "" : "s"}: ${variables.map((v) => v.key).join(", ")}. ${res.note}`);
+      }
       const { project, app } = await resolveAppOrOnly(ctx, opts.app, { guess: canPrompt(ctx) });
       const res = await ctx.client().envSetMany({ params: { project, app, kind: kindOf(opts) }, body: { variables }, dryRun: ctx.dryRun, signal: ctx.signal });
       if ("dryRun" in res) return ctx.out.plan(res);
@@ -179,6 +209,7 @@ export default function register(program: Command, ctx: Context): void {
       "Without --secret the variables are plain, or keep what they are now if they exist. With --secret every one is a secret. Changing an existing secret needs a project admin, the owner, or a token with `secrets:read`. Needs the `deploy` scope.",
       "The file's values are never printed, and a bad line is reported by its number only.",
       targetHelp,
+      sharedHelp,
     ].join("\n"),
   );
 
@@ -187,6 +218,15 @@ export default function register(program: Command, ctx: Context): void {
     .option("--yes", "do not ask first (a terminal asks you to type the name; with no terminal it never asks)")
     .action(async (key: string, opts: Flags) => {
       if (key.includes("=")) throw usageError("Give the name only: `env rm KEY`.", `\`${nd} env list\` shows the names.`);
+      if (opts.shared) {
+        const client = ctx.client();
+        if (ctx.dryRun) return ctx.out.plan(await client.envSharedDelete({ params: { key }, dryRun: true, signal: ctx.signal }));
+        if (needsPrompt(ctx, { yes: opts.yes, what: `the shared variable ${key}`, command: `env rm ${key} --shared` })) {
+          await confirmByName(ctx, { prompt: `Remove the shared variable ${key} from every project it is linked to? Type its name to confirm:`, accept: [key] });
+        }
+        const res = await client.envSharedDelete({ params: { key }, signal: ctx.signal });
+        return ctx.out.result(res, `Removed the shared variable ${res.key}. ${res.note}`);
+      }
       const { project, app } = await resolveAppOrOnly(ctx, opts.app, { guess: canPrompt(ctx) });
       const params = { project, app, kind: kindOf(opts), key };
       const client = ctx.client();
@@ -205,6 +245,7 @@ export default function register(program: Command, ctx: Context): void {
     [
       "Removing a variable cannot be undone (its value is gone). A terminal asks you to type the name; with no terminal, or with --json, it never asks and needs --yes (without it: usage error, exit 2). Removing a secret needs a project admin, the owner, or a token with `secrets:read`. Needs the `deploy` scope.",
       targetHelp,
+      sharedHelp,
     ].join("\n"),
   );
 }
