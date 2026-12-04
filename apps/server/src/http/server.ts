@@ -10,6 +10,7 @@ import { registerGithubWebhook } from "../github/webhooks.ts";
 import { sendError } from "./errors.ts";
 import { createRegistrar } from "./handle.ts";
 import { loadApiFiles } from "./load.ts";
+import { registerMcp } from "../mcp/endpoint.ts";
 import { registerPages } from "./pages/register.ts";
 
 declare module "fastify" {
@@ -63,6 +64,7 @@ export async function createServer(deps: Deps, options: ServerOptions = {}): Pro
   registerPages(app, deps);
   registerGithubBrowserRoutes(app, deps);
   registerGithubWebhook(app, deps);
+  registerMcp(app, deps);
   const missing = unhandledRoutes(app);
   if (missing.length) app.log.warn({ routes: missing }, `${missing.length} routes in the contract have no handler yet`);
   return app;

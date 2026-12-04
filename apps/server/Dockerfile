@@ -33,12 +33,16 @@ WORKDIR /app
 # Manifests first, so the install layer is cached until a dependency changes.
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY packages/schema/package.json packages/schema/package.json
+COPY packages/sdk/package.json packages/sdk/package.json
+COPY packages/mcp/package.json packages/mcp/package.json
 COPY apps/server/package.json apps/server/package.json
 # The package store lives outside the image's data and is removed in the same step, so no copy of every package stays in a layer.
 RUN pnpm install --frozen-lockfile --prod --filter "@onenomad/server..." --store-dir /tmp/pnpm-store \
  && rm -rf /tmp/pnpm-store
 
 COPY packages/schema/src packages/schema/src
+COPY packages/sdk/src packages/sdk/src
+COPY packages/mcp/src packages/mcp/src
 COPY apps/server/src apps/server/src
 COPY --from=dashboard /app/apps/dashboard/dist apps/dashboard/dist
 

@@ -78,6 +78,9 @@ importers:
       '@onenomad/schema':
         specifier: workspace:*
         version: link:../../packages/schema
+      '@onenomad/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
       dockerode:
         specifier: 5.0.1
         version: 5.0.1
