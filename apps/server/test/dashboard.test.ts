@@ -25,7 +25,7 @@ describe("the dashboard", () => {
       expect(isDashboard(res.body), url).toBe(true);
       expect(res.headers["cache-control"], url).toBe("no-store");
       const csp = String(res.headers["content-security-policy"]);
-      for (const part of ["default-src 'none'", "script-src 'self'", "style-src 'self'", "img-src 'self' data:", "font-src 'self'", "connect-src 'self'", "frame-ancestors 'none'"]) expect(csp, url).toContain(part);
+      for (const part of ["default-src 'none'", "script-src 'self'", "style-src 'self'", "img-src 'self' data: https://github.com https://avatars.githubusercontent.com", "font-src 'self'", "connect-src 'self'", "frame-ancestors 'none'"]) expect(csp, url).toContain(part);
       expect(csp).not.toMatch(/unsafe|\*/);
     }
   });

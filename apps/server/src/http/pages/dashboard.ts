@@ -7,7 +7,9 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 // Files are read once at start-up. A folder without index.html means no dashboard: the plain pages answer instead.
 
 /** The plain pages' policy plus the two things the dashboard's stylesheet needs: its font files and its data: SVG masks. */
-export const dashboardCspFrom = (pageCsp: string) => `${pageCsp.replace("img-src 'self'", "img-src 'self' data:")}; font-src 'self'`;
+// GitHub avatars on the import screens: `github.com/<login>.png` redirects to avatars.githubusercontent.com. Images only.
+export const dashboardCspFrom = (pageCsp: string) =>
+  `${pageCsp.replace("img-src 'self'", "img-src 'self' data: https://github.com https://avatars.githubusercontent.com")}; font-src 'self'`;
 
 /** Paths the dashboard answers in the browser (apps/dashboard/src/main.tsx); everything else is the server's. */
 const spaPaths = ["/tokens", "/activity", "/projects", "/projects/*", "/settings", "/new", "/new/*"];

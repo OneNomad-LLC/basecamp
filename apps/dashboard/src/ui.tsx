@@ -35,7 +35,10 @@ export function Actor({ actor }: { actor: ActorValue }) {
   return <span className="actor"><ActorMark actor={actor} /><span className={a.agent ? "mono truncate" : "truncate"}>{a.name}</span></span>;
 }
 
-export function Avatar({ id, label }: { id: string; label?: string }) {
+/** A coloured placeholder, or the image at `src` (a GitHub avatar) when it loads. */
+export function Avatar({ id, label, src }: { id: string; label?: string; src?: string | null }) {
+  const [failed, setFailed] = useState(false);
+  if (src && !failed) return <img className="avatar" src={src} alt={label ?? ""} aria-hidden={label ? undefined : true} onError={() => setFailed(true)} />;
   return <span className="avatar" style={{ "--h": hue(id) } as CSSProperties} role={label ? "img" : undefined} aria-label={label} aria-hidden={label ? undefined : true} />;
 }
 

@@ -70,7 +70,7 @@ function Picker({ status, here, projectRef }: { status: GitConnectionStatus; her
     <div className="stack-4">
       <div className="repo-bar">
         <div className="repo-account">
-          {account && <Avatar id={account.account.login} />}
+          {account && <Avatar id={account.account.login} src={account.account.avatarUrl} />}
           <div className="select">
             <select aria-label="GitHub account" value={installation} onChange={(e) => setInstallation(Number(e.target.value))}>
               {status.installations.map((i) => <option key={i.id} value={i.installationId}>{i.account.login}</option>)}
@@ -93,7 +93,7 @@ function Picker({ status, here, projectRef }: { status: GitConnectionStatus; her
         <ul className="list repo-list" aria-label="Repositories">
           {repos.items.map((r) => (
             <li className="list-row repo-pick" key={`${r.installationId}/${r.id}`}>
-              <Avatar id={r.owner.login} />
+              <Avatar id={r.owner.login} src={r.owner.avatarUrl} />
               <span className="repo-name">
                 <span className="row-title truncate">{r.name}</span>
                 {r.private && <span className="repo-lock" role="img" aria-label="Private repository" title="Private repository"><Icon name="lock" className="icon-sm" /></span>}
