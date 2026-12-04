@@ -6,4 +6,5 @@ Tiny apps used by the build-planning tests (`apps/server/src/build/plan.test.ts`
 - `node-api/`: a plain Node HTTP API with a `package.json` and no dependencies.
 - `static-site/`: plain HTML, served by the automatic builder's static server.
 - `dockerfile-app/`: has a Dockerfile, so the automatic builder is never used.
+- `env-app/` and `env-app-auto/`: print an environment variable while building and serve two at run time, one plain and one secret (the Dockerfile version and the automatic-builder version).
 - `broken/`: a Node app whose build step fails on purpose.

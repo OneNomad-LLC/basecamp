@@ -65,7 +65,7 @@ async function queue(s: Deployable, userId: string, dir: string, index = 0) {
 
 const row = async (id: string) => (await t.db.select().from(deployment).where(eq(deployment.id, id)))[0]!;
 const run = (id: string, over: { timeoutMs?: number } = {}, signal = new AbortController().signal) =>
-  runBuild({ db: t.db, dataDir: t.deps.config.dataDir, ...over }, { payload: { deploymentId: id } }, signal);
+  runBuild({ db: t.db, dataDir: t.deps.config.dataDir, encryptionKey: t.deps.key, ...over }, { payload: { deploymentId: id } }, signal);
 
 /** The row as the API would show it: it must satisfy the public entity. */
 function expectValidEntity(r: Awaited<ReturnType<typeof row>>) {

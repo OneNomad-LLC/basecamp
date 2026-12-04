@@ -12,6 +12,7 @@ import { idPrefixes, newId } from "@onenomad/schema/ids";
 import { routes } from "@onenomad/schema/routes/registry";
 import { seedProject, seedServer } from "../../test/db.ts";
 import { withTestApp, type Credentials } from "../../test/app.ts";
+import { encrypt } from "../crypto.ts";
 import { resetHandlers } from "../jobs/queue.ts";
 import { app, auditEvent, deployment, environment, project, projectMember } from "../db/schema.ts";
 import { docker } from "../docker/client.ts";
@@ -313,6 +314,25 @@ describe("rolling back", () => {
     expect(event).toMatchObject({ actorUserId: s.userId, actorType: "user", targetType: "deployment", targetId: body.id, projectId: s.projectId });
     expect(event!.detail).toMatchObject({ fromDeploymentId: v2, toDeploymentId: v1, ref: before.ref });
     expect(await auditOf("deployment.rollback")).toHaveLength(1);
+  }, 150_000);
+
+  it("starts the old image with the variables it had, not the current ones: the row keeps its hash and encrypted set", async () => {
+    const { s, v1, v2 } = await aThenB();
+    const held = (value: string) => ({ envHash: `hash-of-${value.slice(0, 3)}`, envSnapshot: encrypt(JSON.stringify([{ key: "FEATURE", value, secret: true }]), t.deps.key) });
+    await t.db.update(deployment).set(held("old-secret-value")).where(eq(deployment.id, v1));
+    await t.db.update(deployment).set(held("new-secret-value")).where(eq(deployment.id, v2));
+
+    const res = await rollbackReq(s);
+    expect(res.statusCode, res.body).toBe(200);
+    const body = deploymentSchema.parse(res.json());
+    expect(body.envHash).toBe("hash-of-old"); // the API shows the hash, never a value
+    expect(res.body).not.toContain("old-secret-value");
+    const after = await row(body.id);
+    expect(after.envSnapshot).toBe((await row(v1)).envSnapshot);
+    const [c] = await containersOf(body.id, s.appId);
+    expect((await docker().getContainer(c!.id).inspect()).Config.Env).toContain("FEATURE=old-secret-value");
+    const logs = JSON.stringify(await readLogs({ dataDir: t.deps.config.dataDir, deploymentId: body.id }));
+    expect(logs).not.toContain("old-secret-value");
   }, 150_000);
 
   it("says nothing about settings when the saved ones are the ones the old version ran with", async () => {

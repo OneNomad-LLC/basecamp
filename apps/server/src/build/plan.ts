@@ -215,6 +215,21 @@ export interface ExecutePlanOptions {
   /** Called with each line of output, in order. The first line is plan.summary. */
   onOutput?: (line: string) => void;
   signal?: AbortSignal;
+  /**
+   * The app's environment variables, secrets included, for the build (task 2.3; `hash` is envVarsFor's). Railpack gets them as its build
+   * environment, a Dockerfile build as build args. As on Vercel, a secret is therefore visible to the whole build and may be baked into image
+   * layers if the app's build copies it (writes it to a file, bundles it into client code, `RUN echo $X > file`). The caller masks secret values in the log.
+   */
+  env?: { vars: Record<string, string>; hash: string };
+}
+
+/** The names a Dockerfile declares with ARG (`ARG A`, `ARG A=1`, `ARG A B`). Docker ignores a build arg that is not declared, and warns. */
+export function declaredArgs(dockerfile: string): Set<string> {
+  const names = new Set<string>();
+  for (const m of dockerfile.matchAll(/^\s*ARG\s+(.+)$/gim)) {
+    for (const part of m[1]!.trim().split(/\s+/)) names.add(part.split("=")[0]!);
+  }
+  return names;
 }
 
 /**
@@ -248,11 +263,16 @@ export async function executePlan(plan: BuildPlan, options: ExecutePlanOptions):
   onOutput(plan.summary);
   try {
     if (plan.method === "dockerfile") {
+      const dockerfile = plan.dockerfile ?? "Dockerfile";
+      // Only declared ARGs: Docker's warning for the rest ("build-args were not consumed") would list names, and there is no use sending values nobody reads.
+      const declared = declaredArgs(await readFile(join(contextDir, dockerfile), "utf8").catch(() => ""));
+      const buildArgs = Object.fromEntries(Object.entries(options.env?.vars ?? {}).filter(([k]) => declared.has(k)));
       return await buildImage({
         contextDir,
         tag,
         owner,
-        dockerfile: plan.dockerfile ?? "Dockerfile",
+        dockerfile,
+        ...(Object.keys(buildArgs).length ? { buildArgs } : {}),
         memoryBytes: limits.memoryBytes,
         cpus: limits.cpus,
         onOutput,
@@ -265,6 +285,7 @@ export async function executePlan(plan: BuildPlan, options: ExecutePlanOptions):
       owner,
       limits,
       commands: plan.commands,
+      ...(options.env ? { env: options.env } : {}),
       onOutput,
       ...(signal ? { signal } : {}),
     });

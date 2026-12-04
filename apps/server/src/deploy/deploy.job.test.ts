@@ -18,6 +18,7 @@ import { inspectContainer, listContainers, removeContainer, runContainer } from 
 import { buildImage, ensureImagePulled, removeImage } from "../docker/images.ts";
 import { ensureNetwork, removeNetwork } from "../docker/networks.ts";
 import { enqueue, registerHandler, resetHandlers, runWorker } from "../jobs/queue.ts";
+import { encrypt } from "../crypto.ts";
 import { removeAppOutsideDatabase } from "../projects/teardown.ts";
 import { readLogs } from "../logs/store.ts";
 import { autoAddress } from "../proxy/address.ts";
@@ -198,9 +199,9 @@ function expectValidEntity(r: Awaited<ReturnType<typeof row>>) {
 }
 
 // fetch cannot set the Host header, and the proxy routes on it.
-const get = (hostname: string) =>
+const get = (hostname: string, path = "/") =>
   new Promise<{ status: number; body: string }>((resolve, reject) => {
-    const req = request({ host: "127.0.0.1", port: httpPort, headers: { host: hostname }, agent: false }, (res) => {
+    const req = request({ host: "127.0.0.1", port: httpPort, path, headers: { host: hostname }, agent: false }, (res) => {
       let body = "";
       res.on("data", (d) => (body += d));
       res.on("end", () => resolve({ status: res.statusCode ?? 0, body: body.trim() }));
@@ -210,11 +211,11 @@ const get = (hostname: string) =>
     req.end();
   });
 /** Through Docker Desktop's published port a connection can reset for reasons unrelated to Caddy: try again. */
-async function answer(hostname: string, expected?: string) {
+async function answer(hostname: string, expected?: string, path = "/") {
   let last: unknown;
   for (let i = 0; i < 5; i++) {
     try {
-      const r = await get(hostname);
+      const r = await get(hostname, path);
       if (!expected || r.body === expected) return r;
       last = r;
     } catch (e) { last = e; }
@@ -351,6 +352,68 @@ describe("a first deploy", () => {
     await expect(registerDeployJob(deps)).rejects.toThrow(/already registered/);
     expect(DEPLOY_JOB_TYPE).toBe("deploy");
   });
+});
+
+describe("environment variables (task 2.3)", () => {
+  const PLAIN = "plain-run-value-3";
+  const SECRET = "s3cret-run-value-8";
+  const KEY = randomBytes(32);
+  let envImage = "";
+
+  /** The fixture app prints and serves PLAIN_VAR and SECRET_VAR; PORT here must lose to the platform's. */
+  async function seedWithVars(s: Seeded, over: { healthCheckPath?: string } = {}) {
+    if (!envImage) {
+      envImage = `nd-test/${sfx}-envapp:1`;
+      await buildImage({ contextDir: join(import.meta.dirname, "../../../../e2e/fixtures/env-app"), tag: envImage, owner: imageOwner });
+      imageTags.push(envImage);
+    }
+    const id = await seedDeployment(s, envImage, over);
+    const vars = [{ key: "PLAIN_VAR", value: PLAIN, secret: false }, { key: "PORT", value: "9999", secret: false }, { key: "SECRET_VAR", value: SECRET, secret: true }];
+    await t.db.update(deployment).set({ envHash: "h".repeat(64), envSnapshot: encrypt(JSON.stringify(vars), KEY) }).where(eq(deployment.id, id));
+    return id;
+  }
+
+  it("starts the container with the set the deployment holds, PORT stays the platform's, and the secret is in no log line", async () => {
+    const s = await seedApp();
+    const id = await seedWithVars(s);
+    await run(s, id, { encryptionKey: KEY });
+    expect((await row(id)).status).toBe("live");
+
+    const host = await hostOf(s, id);
+    expect((await answer(host, PLAIN, "/plain")).body).toBe(PLAIN);
+    expect((await answer(host, SECRET, "/secret")).body).toBe(SECRET);
+    const [c] = await containersOf(id, s.appId);
+    const env = (await docker().getContainer(c!.id).inspect()).Config.Env;
+    expect(env).toEqual(expect.arrayContaining([`PLAIN_VAR=${PLAIN}`, `SECRET_VAR=${SECRET}`, "PORT=3000"]));
+    expect(env).not.toContain("PORT=9999");
+    expect(JSON.stringify(await logsOf(s, id))).not.toContain(SECRET);
+  }, 90_000);
+
+  it("a failed deploy shows the container's output with the secret masked: in the log, the diagnosis and the job's error", async () => {
+    const s = await seedApp();
+    const id = await seedWithVars(s, { healthCheckPath: "/missing" }); // the fixture answers 404: the health check fails and the container's output is read
+    const err = await run(s, id, { encryptionKey: KEY }).then(() => null, (e: unknown) => e as DeployFailedError);
+    expect(err).toBeInstanceOf(DeployFailedError);
+    const r = await row(id);
+    expect(r.status).toBe("failed");
+    const everything = JSON.stringify([err!.message, err!.diagnosis, r.failure, await logsOf(s, id)]);
+    expect(everything).toContain("run sees secret: ***");
+    expect(everything).not.toContain(SECRET);
+  }, 90_000);
+
+  it("a deployment from before variables were kept starts with PORT only, and one that holds variables with no key fails without printing them", async () => {
+    const s = await seedApp();
+    const plain = await seedDeployment(s, images.a);
+    await run(s, plain);
+    expect((await row(plain)).status).toBe("live");
+    const [c] = await containersOf(plain, s.appId);
+    expect((await docker().getContainer(c!.id).inspect()).Config.Env.filter((e) => /^(PORT|PLAIN_VAR)=/.test(e))).toEqual(["PORT=3000"]);
+
+    const s2 = await seedApp();
+    const withVars = await seedWithVars(s2);
+    await expect(run(s2, withVars)).rejects.toBeInstanceOf(DeployFailedError);
+    expect(JSON.stringify([(await row(withVars)).failure, await logsOf(s2, withVars)])).not.toContain(SECRET);
+  }, 90_000);
 });
 
 describe("two apps whose names run together (B1)", () => {

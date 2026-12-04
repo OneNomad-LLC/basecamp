@@ -3,7 +3,7 @@ import { and, eq } from "drizzle-orm";
 import type { EnvironmentKind } from "@onenomad/schema/entities/environment";
 import type { DbOrTx } from "../db/client.ts";
 import { envVar } from "../db/schema.ts";
-import { decrypt } from "../crypto.ts";
+import { decrypt, encrypt } from "../crypto.ts";
 
 export interface EnvEntry {
   key: string;
@@ -25,3 +25,25 @@ export async function envVarsFor(db: DbOrTx, encryptionKey: Buffer, appId: strin
   const hash = createHmac("sha256", encryptionKey).update(JSON.stringify(vars.map((v) => [v.key, v.value, v.secret]))).digest("hex");
   return { vars, hash };
 }
+
+/**
+ * The set a deployment uses, read ONCE when its build starts: the set and its hash for the build, and the set encrypted for the row
+ * (`deployment.envSnapshot`), so the deploy job starts the container with exactly this set and a rollback can start the old image with
+ * the variables it had. A variable changed after this read applies to the next deploy.
+ */
+export async function snapshotEnv(db: DbOrTx, encryptionKey: Buffer, appId: string, kind: EnvironmentKind): Promise<{ vars: EnvEntry[]; hash: string; stored: string }> {
+  const { vars, hash } = await envVarsFor(db, encryptionKey, appId, kind);
+  return { vars, hash, stored: encrypt(JSON.stringify(vars), encryptionKey) };
+}
+
+/** The variables a deployment's row holds (no variables for a row from before they were kept, or when `stored` is null). */
+export function varsOfSnapshot(stored: string | null, encryptionKey: Buffer | undefined): EnvEntry[] {
+  if (stored === null) return [];
+  if (!encryptionKey) throw new Error("The deployment holds environment variables but the job has no encryption key to read them.");
+  return JSON.parse(decrypt(stored, encryptionKey)) as EnvEntry[];
+}
+
+/** Values of the secret variables: what the logs and diagnosis must mask (a plain variable is not hidden: it is shown in the dashboard too). */
+export const secretValues = (vars: readonly EnvEntry[]): string[] => vars.filter((v) => v.secret).map((v) => v.value);
+
+export const envRecord = (vars: readonly EnvEntry[]): Record<string, string> => Object.fromEntries(vars.map((v) => [v.key, v.value]));

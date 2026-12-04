@@ -118,6 +118,8 @@ export const deploymentSchema = z.object({
   rolledBackFrom: idSchema(idPrefixes.deployment).nullable(),
   steps: z.array(deploymentStepSchema),
   failure: deploymentFailureSchema.nullable(),
+  /** Identifies the set of environment variables this deployment was built and started with, never a value. Compare it with the app's current set to tell "changed since this deploy". Null for a deployment from before variables were recorded (and when an older server did not send it). */
+  envHash: z.string().nullable().default(null),
   createdBy: actorSchema,
   createdAt: timestamp,
   startedAt: timestamp.nullable(),

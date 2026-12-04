@@ -19,6 +19,7 @@ import { appendLog, closeLog, lastLines, readRuntimeLogs, type LogStep, type Log
 import { logError, reasonOf, type Logger } from "../logger.ts";
 import { routeHostname } from "../proxy/address.ts";
 import { getRoute, removeRoute, setRoute, type Route } from "../proxy/caddy.ts";
+import { envRecord, secretValues, varsOfSnapshot } from "../projects/env-vars.ts";
 import { sleep } from "../sleep.ts";
 import { containerName } from "./names.ts";
 import { ACTIVE, IN_PROGRESS, RETIRED } from "./statuses.ts";
@@ -82,6 +83,8 @@ function withinTime<T>(ms: number, p: Promise<T>): Promise<T> {
 export interface DeployContext {
   db: Db;
   dataDir: string;
+  /** The install key: reads the variables a deployment holds (`deployment.envSnapshot`). Only a deployment that holds some needs it. */
+  encryptionKey?: Buffer;
   caddyAdminUrl: string;
   /** The Docker network app containers join; Caddy (and the server, unless it runs on the host) must be on it too. */
   appsNetwork: string;
@@ -134,12 +137,12 @@ export type DeployTuning = Partial<Pick<DeployContext, "graceMs" | "stopTimeoutS
  * The one place a deploy context is made, for the deploy job and for a rollback, so both get the same logger, network,
  * proxy addresses and reach. (They were made twice, and the rollback's copy had no logger: its clean-up errors were dropped.)
  */
-export function deployContextFor(deps: Pick<Deps, "db" | "log"> & { deployTuning?: DeployTuning; config: DeployConfig }): DeployContext & { waitMs?: number } {
+export function deployContextFor(deps: Pick<Deps, "db" | "log"> & Partial<Pick<Deps, "key">> & { deployTuning?: DeployTuning; config: DeployConfig }): DeployContext & { waitMs?: number } {
   return {
     db: deps.db, dataDir: deps.config.dataDir, caddyAdminUrl: deps.config.caddyAdminUrl, caddyHttpUrl: deps.config.caddyHttpUrl ?? null,
     appsDomain: deps.config.appsDomain ?? null, caddyHttpsUrl: deps.config.caddyHttpsUrl ?? null, tlsIssuer: deps.config.tlsIssuer ?? "acme",
     appsNetwork: deps.config.appsNetwork ?? DEFAULT_APPS_NETWORK, reach: defaultReach(),
-    ...(deps.log ? { log: deps.log } : {}),
+    ...(deps.log ? { log: deps.log } : {}), ...(deps.key ? { encryptionKey: deps.key } : {}),
     ...deps.deployTuning,
   };
 }
@@ -149,7 +152,7 @@ export function deployContextFor(deps: Pick<Deps, "db" | "log"> & { deployTuning
  * dead process left behind. The returned promise settles when that is done: `loadJobFiles` awaits it and the worker
  * starts after, so no job is claimed while recovery is still deciding which deployments are stuck.
  */
-export default async function registerDeployJob(deps: Pick<Deps, "db" | "log"> & { deployTuning?: DeployTuning; config: DeployConfig }): Promise<void> {
+export default async function registerDeployJob(deps: Pick<Deps, "db" | "log"> & Partial<Pick<Deps, "key">> & { deployTuning?: DeployTuning; config: DeployConfig }): Promise<void> {
   const ctx = deployContextFor(deps);
   registerHandler(DEPLOY_JOB_TYPE, (j, signal) => runDeploy(ctx, j, signal));
   // A failure here must not stop the server; the next start tries again.
@@ -286,7 +289,7 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
   const caddy = { adminUrl: ctx.caddyAdminUrl };
   const routeOps: RouteOps = { caddy, hostnameOf: routeHostname };
   const reach = ctx.reach ?? defaultReach();
-  const secrets: string[] = []; // phase 2 fills this with the app's environment variable values
+  const secrets: string[] = []; // the values of the deployment's secret variables, once read at the top of the try below
   const log = (step: LogStep, stream: "stdout" | "stderr" | "system", text: string, timestamp?: Date) =>
     appendLog(target, { stream, step, text, ...(timestamp ? { timestamp } : {}) }, { secrets }).catch(() => undefined);
 
@@ -501,6 +504,10 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
   let superseded: string[];
   try {
     if (signal.aborted) throw new Cancelled();
+    // The set this deployment was built with (read once by the build job), or, for a rollback, the set the old version had.
+    // Nothing reads the live variables here: a change since then applies to the next deploy.
+    const vars = varsOfSnapshot(dep.envSnapshot, ctx.encryptionKey);
+    secrets.push(...secretValues(vars));
     try {
       hostname = await routeHostname(db, dep);
     } catch (e) {
@@ -533,7 +540,8 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
         // long-running policy (unless-stopped: survives a Docker or host restart, but not a deliberate stop) once healthy.
         restart: "no",
         // The diagnosis text tells people the app should listen on PORT.
-        env: { PORT: String(settings.port) },
+        // PORT comes last: it is the platform's and wins over a variable of that name (the API refuses one, so this is a backstop).
+        env: { ...envRecord(vars), PORT: String(settings.port) },
       });
       if (signal.aborted) throw new Cancelled();
       await save([["start_container", "succeeded"], ["health_check", "running"]], { status: "checking" });

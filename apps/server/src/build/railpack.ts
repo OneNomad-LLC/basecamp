@@ -50,10 +50,16 @@ done
 echo "==> analyse" >&2
 mkdir -p /tmp/plan
 NAMES="RAILPACK_INSTALL_CMD RAILPACK_BUILD_CMD RAILPACK_START_CMD"
+# The app's environment variables arrive as NDV_<name> (a name like PATH must not change this container); their names are in ND_BUILD_VARS.
+VARS="\${ND_BUILD_VARS:-}"
 set --
 for v in $NAMES; do
   eval "val=\\\${$v:-}"
   [ -z "$val" ] || set -- "$@" --env "$v=$val"
+done
+for v in $VARS; do
+  eval "val=\\\${NDV_$v}"
+  set -- "$@" --env "$v=$val"
 done
 railpack prepare /src --plan-out /tmp/plan/railpack-plan.json --info-out /tmp/plan/info.json "$@" >&2
 # Railpack reads the user's commands as build secrets; the hash makes a changed command invalidate cached layers.
@@ -62,7 +68,11 @@ for v in $NAMES; do
   eval "val=\\\${$v:-}"
   [ -z "$val" ] || set -- "$@" --secret "id=$v,env=$v"
 done
-HASH=$(printf '%s|%s|%s' "\${RAILPACK_INSTALL_CMD:-}" "\${RAILPACK_BUILD_CMD:-}" "\${RAILPACK_START_CMD:-}" | sha256sum | cut -d' ' -f1)
+for v in $VARS; do
+  set -- "$@" --secret "id=$v,env=NDV_$v"
+done
+# ND_ENV_HASH is the variable set's keyed hash, never a plain hash of the values: this line can reach the build log.
+HASH=$(printf '%s|%s|%s|%s' "\${RAILPACK_INSTALL_CMD:-}" "\${RAILPACK_BUILD_CMD:-}" "\${RAILPACK_START_CMD:-}" "\${ND_ENV_HASH:-}" | sha256sum | cut -d' ' -f1)
 echo "==> build" >&2
 buildctl build --frontend gateway.v0 \\
   --opt source=${FRONTEND_IMAGE} \\
@@ -149,6 +159,12 @@ export interface RailpackBuildOptions {
   owner: Owner;
   limits: BuildLimits;
   commands: { install?: string | null; build?: string | null; start?: string | null };
+  /**
+   * The app's environment variables, secrets included, as the build environment (task 2.3). A secret is visible to every build step
+   * and ends up in the image if the app's build copies it into a layer (writes it to a file, bakes it into a bundle): the same as on Vercel.
+   * `hash` is the set's keyed hash (envVarsFor): a changed variable then invalidates cached layers.
+   */
+  env?: { vars: Record<string, string>; hash: string };
   onOutput?: (line: string) => void;
   signal?: AbortSignal;
   /**
@@ -216,6 +232,7 @@ async function packContext(dir: string): Promise<Readable> {
  */
 export async function runRailpack(options: RailpackBuildOptions): Promise<string> {
   const { contextDir, tag, owner, limits, commands, onOutput, signal } = options;
+  const envVars = options.env?.vars ?? {};
   const d = docker();
   const cacheVolume = options.cacheVolume ?? buildCacheVolume(owner.appId);
   const tail: string[] = [];
@@ -257,6 +274,9 @@ export async function runRailpack(options: RailpackBuildOptions): Promise<string
       Entrypoint: ["sh", "-c", SCRIPT],
       Env: [
         `OUT_TAG=${outTag}`,
+        ...(options.env && Object.keys(envVars).length
+          ? [`ND_BUILD_VARS=${Object.keys(envVars).join(" ")}`, `ND_ENV_HASH=${options.env.hash}`, ...Object.entries(envVars).map(([k, v]) => `NDV_${k}=${v}`)]
+          : []),
         ...(commands.install ? [`RAILPACK_INSTALL_CMD=${commands.install}`] : []),
         ...(commands.build ? [`RAILPACK_BUILD_CMD=${commands.build}`] : []),
         ...(commands.start ? [`RAILPACK_START_CMD=${commands.start}`] : []),

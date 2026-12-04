@@ -895,6 +895,10 @@ exit 0
 hello from sample-app v2
 ```
 
+### 7.1 Environment variables and deploys
+
+An app's environment variables, secrets included, are read once when a deploy starts building: the build gets them (as the automatic builder's build environment, or as build args for the `ARG`s a Dockerfile declares) and so does the running container, so a secret can end up visible in build output and baked into an image layer if the app's build copies it. A change to a variable applies to the next deploy, not to one in progress, and a rollback starts the old version with the variables it had. Never print a variable's value into a log you hand to the person. (The full section on variables is written with the variables commands.)
+
 ## 8. When a deploy fails
 
 Break the sample on purpose: make it ignore the `PORT` variable and listen on port 4000, and call it v3. The app still starts, but the platform looks for it on the port it assigned (3000), so the health check fails.
