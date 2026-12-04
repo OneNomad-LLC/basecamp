@@ -6,12 +6,14 @@ import { Link } from "../router.tsx";
 import { appPath, Shell } from "../shell.tsx";
 import { ActorMark, Cmd, Icon, ProblemNote, Skeleton } from "../ui.tsx";
 import { NewAppDialog } from "./dialogs.tsx";
+import { ImportDialog } from "./github.tsx";
 import { loadApps, Ring } from "./Projects.tsx";
 
 // S5. A project's apps, each with the state of its newest deployment.
 
 export function ProjectApps({ projectRef }: { projectRef: string }) {
   const [creating, setCreating] = useState(false);
+  const [importing, setImporting] = useState(false);
   const data = useLoad(async (signal) => {
     const project = await api.projectsGet({ params: { project: projectRef }, signal });
     return { project, apps: await loadApps(project, signal) };
@@ -22,6 +24,7 @@ export function ProjectApps({ projectRef }: { projectRef: string }) {
   return (
     <Shell nav="Apps" project={project} title={project?.name ?? "Project"} action={newApp}>
       {creating && project && <NewAppDialog project={project} onClose={() => setCreating(false)} />}
+      {importing && project && <ImportDialog project={project} onClose={() => setImporting(false)} />}
       {data.error && <ProblemNote problem={data.error} className="mb-4" />}
       {!data.data ? data.loading && <Skeleton rows={3} /> : (
         <>
@@ -30,7 +33,10 @@ export function ProjectApps({ projectRef }: { projectRef: string }) {
               <h1 className="h1">{data.data.project.name}</h1>
               <p className="lede"><span className="mono">{data.data.project.slug}</span> · created {ago(data.data.project.createdAt).toLowerCase()}</p>
             </div>
-            <button className="btn btn-primary" type="button" onClick={() => setCreating(true)}><Icon name="plus" />New App</button>
+            <div className="btn-row">
+              <button className="btn" type="button" onClick={() => setImporting(true)}><Icon name="git-branch" />Import from GitHub</button>
+              <button className="btn btn-primary" type="button" onClick={() => setCreating(true)}><Icon name="plus" />New App</button>
+            </div>
           </div>
           {data.data.apps.length === 0 ? (
             <div className="card">

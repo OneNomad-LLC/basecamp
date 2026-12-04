@@ -5,7 +5,7 @@ import { statusLabel } from "../format.ts";
 import { navigate, useLocation } from "../router.tsx";
 import { Shell } from "../shell.tsx";
 import { ProblemNote, Skeleton, toast } from "../ui.tsx";
-import { DepRow, RedeployDialog, RollbackDialog, useAppScope } from "./parts.tsx";
+import { branchOf, DepRow, RedeployDialog, RollbackDialog, useAppScope, useEnvironments } from "./parts.tsx";
 
 // The app's deployments, newest first, 20 at a time, with the API's status filter (kept in the address so it survives a reload).
 
@@ -20,6 +20,7 @@ export function Deployments({ projectRef, appRef }: { projectRef: string; appRef
   const [rollback, setRollback] = useState<Deployment | null>(null);
   const [redeploy, setRedeploy] = useState<Deployment | null>(null);
   const [tick, setTick] = useState(0);
+  const envs = useEnvironments(projectRef, appRef);
 
   const page = async (after: string | null, signal?: AbortSignal) => {
     const res = await api.deploymentsList({ params: { project: projectRef, app: appRef }, query: { limit: 20, status, cursor: after ?? undefined }, signal });
@@ -61,7 +62,7 @@ export function Deployments({ projectRef, appRef }: { projectRef: string; appRef
         <div className="empty">{status ? `No ${statusLabel(status).toLowerCase()} deployments.` : "No deployments yet. Deploy the app's folder and it appears here at once."}</div>
       ) : (
         <>
-          <div className="list">{items.map((d) => <DepRow key={d.id} d={d} project={project} app={app} onRollback={setRollback} onCancel={cancel} onRedeploy={setRedeploy} />)}</div>
+          <div className="list">{items.map((d) => <DepRow key={d.id} d={d} project={project} app={app} branch={branchOf(envs.data, d)} onRollback={setRollback} onCancel={cancel} onRedeploy={setRedeploy} />)}</div>
           {cursor && <button className="btn load-more" type="button" onClick={more} disabled={busy}>{busy ? "Loading…" : "Load More"}</button>}
         </>
       )}

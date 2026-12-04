@@ -10,6 +10,7 @@ import { useSession } from "../session.tsx";
 import { appPath, projectPath, Shell } from "../shell.tsx";
 import { Cmd, Icon, ProblemNote, Skeleton } from "../ui.tsx";
 import { NewProjectDialog } from "./dialogs.tsx";
+import { GitHubStep } from "./github.tsx";
 
 // S3. One projectsList call: each project comes with its apps, their live address and their newest deployment's status.
 
@@ -100,6 +101,7 @@ function FirstRun({ onNew }: { onNew: () => void }) {
             <p className="note">Working with an agent? <Link className="link" to="/tokens?new=1">Create a token</Link> and it can deploy for you.</p>
           </div>
         </li>
+        <GitHubStep />
       </ol>
     </div>
   );

@@ -6,7 +6,8 @@ import { ago, failureTitle } from "../format.ts";
 import { Link } from "../router.tsx";
 import { appPath, projectPath, Shell } from "../shell.tsx";
 import { Actor, Cmd, Icon, ProblemNote, Skeleton, Status } from "../ui.tsx";
-import { DepRow, RedeployDialog, deploymentPath, RollbackDialog, Source, useAppScope } from "./parts.tsx";
+import { SyncDialog } from "./github.tsx";
+import { branchOf, DepRow, RedeployDialog, deploymentPath, RollbackDialog, Source, useAppScope, useEnvironments } from "./parts.tsx";
 
 // S6. Is it live, which version, and the way back. The live deployment is the one with status live (one per environment).
 
@@ -14,6 +15,8 @@ export function AppOverview({ projectRef, appRef }: { projectRef: string; appRef
   const scope = useAppScope(projectRef, appRef);
   const [rollback, setRollback] = useState<{ target?: Deployment } | null>(null);
   const [redeploy, setRedeploy] = useState<Deployment | null>(null);
+  const [sync, setSync] = useState(false);
+  const envs = useEnvironments(projectRef, appRef);
   const deps = useLoad(async (signal) => {
     const params = { project: projectRef, app: appRef };
     const [live, recent] = await Promise.all([
@@ -35,6 +38,7 @@ export function AppOverview({ projectRef, appRef }: { projectRef: string; appRef
         <>
           {rollback && <RollbackDialog project={project} app={app} target={rollback.target} onClose={() => setRollback(null)} />}
           {redeploy && <RedeployDialog project={project} app={app} from={redeploy} onClose={() => setRedeploy(null)} />}
+          {sync && <SyncDialog project={project} app={app} onClose={() => setSync(false)} />}
           <section className="card" aria-labelledby="prod-title">
             <div className="card-head">
               <h1 className="card-title" id="prod-title">Production Deployment</h1>
@@ -86,6 +90,23 @@ export function AppOverview({ projectRef, appRef }: { projectRef: string; appRef
             </div>
           </section>
 
+          {app.source.type === "github" && (
+            <section className="card mt-2" aria-labelledby="src-title">
+              <div className="card-head card-head-sm">
+                <h2 className="card-title" id="src-title"><Icon name="git-branch" className="icon-sm" />Repository</h2>
+                <div className="card-actions"><button className="btn" type="button" onClick={() => setSync(true)}><Icon name="refresh-cw" />Sync</button></div>
+              </div>
+              <div className="card-body">
+                <dl className="facts">
+                  <div className="fact-span-2"><dt className="fact-label">Repository</dt><dd className="fact-value"><a className="ulink actor" href={`https://github.com/${app.source.repo}`} target="_blank" rel="noreferrer"><span className="mono">{app.source.repo}</span><Icon name="arrow-up-right" className="icon-sm" /></a></dd></div>
+                  <div><dt className="fact-label">Production branch</dt><dd className="fact-value"><Icon name="git-branch" className="icon-sm" /><span className="mono">{app.source.branch}</span></dd></div>
+                  <div><dt className="fact-label">Live commit</dt><dd className="fact-value">{live?.commit ? <span className="truncate" title={live.commit.message}><span className="mono">{live.commit.sha.slice(0, 7)}</span> <span className="fg-2">{live.commit.message}</span></span> : <span className="fg-2">None yet</span>}</dd></div>
+                </dl>
+              </div>
+              <div className="card-foot"><span>Sync deploys the latest commit of the production branch. Other branches get previews.</span><Link className="link" to={`${appPath(project, app)}/previews`}>Previews</Link></div>
+            </section>
+          )}
+
           {newerFailure && (
             <div className="alert-card mt-2">
               <Icon name="circle-alert" />
@@ -104,7 +125,7 @@ export function AppOverview({ projectRef, appRef }: { projectRef: string; appRef
             </div>
             {deps.data.recent.length === 0
               ? <div className="empty">No deployments yet. They appear here as soon as one starts.</div>
-              : <div className="list">{deps.data.recent.map((d) => <DepRow key={d.id} d={d} project={project} app={app} onRollback={(t) => setRollback({ target: t })} onRedeploy={setRedeploy} />)}</div>}
+              : <div className="list">{deps.data.recent.map((d) => <DepRow key={d.id} d={d} project={project} app={app} branch={branchOf(envs.data, d)} onRollback={(t) => setRollback({ target: t })} onRedeploy={setRedeploy} />)}</div>}
           </section>
           <p className="foot-note"><span>In <Link className="ulink" to={projectPath(project)}>{project.name}</Link> · created {ago(app.createdAt).toLowerCase()}</span></p>
         </>

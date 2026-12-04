@@ -79,10 +79,10 @@ export function Shell({ nav, project, app, title, crumbs, subtabs, action, narro
   }, [crumbs, title, nav, app, project]);
 
   const items: ([string, string, string] | 0)[] = app && project
-    ? [["Overview", "house", appPath(project, app)], ["Deployments", "box", `${appPath(project, app)}/deployments`], ["Logs", "scroll-text", `${appPath(project, app)}/logs`], 0, ["Settings", "settings", `${appPath(project, app)}/settings`]]
+    ? [["Overview", "house", appPath(project, app)], ["Deployments", "box", `${appPath(project, app)}/deployments`], ["Previews", "git-branch", `${appPath(project, app)}/previews`], ["Variables", "braces", `${appPath(project, app)}/variables`], ["Domains", "globe", `${appPath(project, app)}/domains`], ["Logs", "scroll-text", `${appPath(project, app)}/logs`], 0, ["Settings", "settings", `${appPath(project, app)}/settings`]]
     : project
       ? [["Apps", "layout-grid", projectPath(project)], 0, ["Settings", "settings", `${projectPath(project)}/settings`]]
-      : [["Projects", "layout-grid", "/"], 0, ["Tokens", "key-round", "/tokens"]];
+      : [["Projects", "layout-grid", "/"], 0, ["Tokens", "key-round", "/tokens"], ["Settings", "settings", "/settings"]];
   const back = app && project ? { to: projectPath(project), label: project.name } : project ? { to: "/", label: "All Projects" } : null;
 
   const signOut = async () => {

@@ -550,3 +550,31 @@ button { cursor: pointer; }
 @media (hover: hover) { .btn-danger-solid:hover { background: color-mix(in oklab, var(--bad) 88%, black); border-color: transparent; } }
 .card-danger { border-color: var(--bad-line); }
 .card-danger .card-foot { border-top-color: var(--bad-line); }
+
+/* phase 2: variables, domains, previews and GitHub */
+.textarea {
+  width: 100%; min-height: 96px; padding: var(--space-2) var(--space-3); resize: vertical;
+  border: 1px solid var(--line-2); border-radius: var(--radius-2); background: var(--bg);
+  font-family: var(--font-code); font-size: var(--text-sm); line-height: 1.5;
+  transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
+}
+.textarea::placeholder { color: var(--fg-3); }
+@media (hover: hover) { .textarea:hover { border-color: var(--line-3); } }
+.textarea:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -1px; box-shadow: 0 0 0 4px color-mix(in oklch, var(--focus-ring) 22%, transparent); }
+.var-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) 132px 28px; }
+.var-row > [data-c="value"] { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.prev-row { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.4fr) minmax(0, 1fr) 96px 28px; }
+.repo-row { grid-template-columns: minmax(0, 1fr) auto; }
+.dns { display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: var(--space-2) var(--space-3); align-items: center; }
+.dns > .label { font-size: var(--text-xs); text-transform: uppercase; letter-spacing: 0.04em; color: var(--fg-3); }
+.dns .cmd { min-height: var(--control); }
+.check-result { padding: var(--space-3) var(--space-4); border: 1px solid var(--warn-line); border-radius: var(--radius-3); background: var(--warn-bg); font-size: var(--text-sm); line-height: var(--lh-sm); }
+.btn-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+@media (max-width: 900px) {
+  .var-row { grid-template-columns: minmax(0, 1fr) 28px; }
+  .var-row > [data-c="who"] { display: none; }
+  .var-row > [data-c="value"] { grid-column: 1 / -1; grid-row: 2; }
+  .prev-row { grid-template-columns: minmax(0, 1fr) 28px; }
+  .prev-row > [data-c="live"], .prev-row > [data-c="when"] { display: none; }
+  .prev-row > [data-c="addr"] { grid-column: 1 / -1; grid-row: 2; }
+}

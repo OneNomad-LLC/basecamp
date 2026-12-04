@@ -17,6 +17,10 @@ const AppLogs = lazy(() => import("./screens/AppLogs.tsx").then((m) => ({ defaul
 const AppSettings = lazy(() => import("./screens/AppSettings.tsx").then((m) => ({ default: m.AppSettings })));
 const Deployments = lazy(() => import("./screens/Deployments.tsx").then((m) => ({ default: m.Deployments })));
 const DeploymentDetail = lazy(() => import("./screens/DeploymentDetail.tsx").then((m) => ({ default: m.DeploymentDetail })));
+const AppVariables = lazy(() => import("./screens/AppVariables.tsx").then((m) => ({ default: m.AppVariables })));
+const AppDomains = lazy(() => import("./screens/AppDomains.tsx").then((m) => ({ default: m.AppDomains })));
+const AppPreviews = lazy(() => import("./screens/AppPreviews.tsx").then((m) => ({ default: m.AppPreviews })));
+const Settings = lazy(() => import("./screens/Settings.tsx").then((m) => ({ default: m.Settings })));
 const Tokens = lazy(() => import("./screens/Tokens.tsx").then((m) => ({ default: m.Tokens })));
 
 // The server answers these paths with index.html (spaPaths in apps/server/src/http/pages/dashboard.ts): keep the two in step.
@@ -26,11 +30,15 @@ function Screen({ path }: { path: string }) {
   let m: Record<string, string> | null;
   if (path === "/") return <Projects />;
   if (path === "/tokens") return <Tokens />;
+  if (path === "/settings") return <Settings />;
   if ((m = match("/projects/:project", path))) return <ProjectApps projectRef={m.project!} />;
   if ((m = match("/projects/:project/settings", path))) return <ProjectSettings projectRef={m.project!} />;
   if ((m = match(APP, path))) return <AppOverview projectRef={m.project!} appRef={m.app!} />;
   if ((m = match(`${APP}/deployments`, path))) return <Deployments projectRef={m.project!} appRef={m.app!} />;
   if ((m = match(`${APP}/logs`, path))) return <AppLogs projectRef={m.project!} appRef={m.app!} />;
+  if ((m = match(`${APP}/variables`, path))) return <AppVariables projectRef={m.project!} appRef={m.app!} />;
+  if ((m = match(`${APP}/domains`, path))) return <AppDomains projectRef={m.project!} appRef={m.app!} />;
+  if ((m = match(`${APP}/previews`, path))) return <AppPreviews projectRef={m.project!} appRef={m.app!} />;
   if ((m = match(`${APP}/settings`, path))) return <AppSettings projectRef={m.project!} appRef={m.app!} />;
   if ((m = match(`${APP}/deployments/:deployment`, path))) return <DeploymentDetail key={m.deployment} projectRef={m.project!} appRef={m.app!} deploymentId={m.deployment!} tab="deployment" />;
   if ((m = match(`${APP}/deployments/:deployment/logs`, path))) return <DeploymentDetail key={m.deployment} projectRef={m.project!} appRef={m.app!} deploymentId={m.deployment!} tab="logs" />;
