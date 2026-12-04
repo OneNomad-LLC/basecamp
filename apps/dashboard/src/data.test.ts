@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { backupStatusLabel, baseName, bytes, confirmed, crumbsOf, dataTone, kindInfo, maskUrl, memory, newestFirst, remoteLabel, uploadFailure, uploadKey } from "./data.ts";
+import { backupStatusLabel, backupTone, baseName, bytes, confirmed, crumbsOf, dataTone, kindInfo, maskUrl, memory, newestFirst, remoteLabel, uploadFailure, uploadKey } from "./data.ts";
 
 describe("data screens' helpers", () => {
   it("writes sizes", () => {
@@ -23,6 +23,8 @@ describe("data screens' helpers", () => {
     expect(dataTone("creating")).toBe("building");
     expect(dataTone("failed")).toBe("failed");
     expect(dataTone("something-new")).toBe("superseded");
+    expect(backupTone("running")).toBe("building");
+    expect(backupTone("succeeded")).toBe("live");
     expect(backupStatusLabel("running")).toBe("Backing up");
     expect(backupStatusLabel("failed")).toBe("Failed");
     expect(remoteLabel({ status: "none" })).toBe("Local only");

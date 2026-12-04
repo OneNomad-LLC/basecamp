@@ -31,6 +31,9 @@ export function dataTone(status: string): string {
   return ({ running: "live", succeeded: "live", creating: "building", deleting: "building", failed: "failed", stopped: "superseded" } as Record<string, string>)[status] ?? "superseded";
 }
 
+/** A backup's dot: `running` is work in progress, not the healthy state. */
+export const backupTone = (status: string): string => (status === "running" ? "building" : dataTone(status));
+
 /** `running` for a backup is work in progress, for a database it is the good state: each says it its own way. */
 export const backupStatusLabel = (status: string): string => ({ running: "Backing up", succeeded: "Done", failed: "Failed" } as Record<string, string>)[status] ?? status;
 

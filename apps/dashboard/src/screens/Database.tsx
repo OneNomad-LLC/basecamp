@@ -65,7 +65,7 @@ function Backups({ s, projectSlug, onRestore }: { s: ServiceDetail; projectSlug:
             <div className="list-row bak-row" key={b.id}>
               <div className="two-line"><span title={b.startedAt}>{ago(b.startedAt)}</span><span className="fg-2 text-sm">{b.trigger === "manual" ? "Started by hand" : "Scheduled"}</span></div>
               <div data-c="size" className="num fg-2">{bytes(b.sizeBytes)}</div>
-              <div className="two-line"><DataStatus status={b.status} label={backupStatusLabel(b.status)} />{b.status === "failed" && b.error && <span className="fg-2 text-sm truncate" title={b.error}>{b.error}</span>}</div>
+              <div className="two-line"><DataStatus status={b.status} label={backupStatusLabel(b.status)} backup />{b.status === "failed" && b.error && <span className="fg-2 text-sm truncate" title={b.error}>{b.error}</span>}</div>
               <div data-c="remote" className="two-line"><span className="fg-2">{remoteLabel(b.remote)}</span>{b.remote.status === "failed" && b.remote.error && <span className="fg-2 text-sm truncate" title={b.remote.error}>{b.remote.error}</span>}</div>
               <div><Menu label={`Actions for the backup of ${ago(b.startedAt)}`} items={b.status === "succeeded" ? [{ label: "Restore", icon: "rotate-ccw", onSelect: () => onRestore(b) }] : []} /></div>
             </div>

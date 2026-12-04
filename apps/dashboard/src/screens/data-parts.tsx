@@ -1,13 +1,13 @@
 import { useEffect, useState, type ReactNode } from "react";
 import type { App } from "@onenomad/schema/entities/app";
 import { api, problemOf, useLoad, type Problem } from "../api.ts";
-import { dataTone } from "../data.ts";
+import { backupTone, dataTone } from "../data.ts";
 import { statusLabel } from "../format.ts";
 import { CopyButton, Dialog, Icon, ProblemNote } from "../ui.tsx";
 
 /** A database's or bucket's state: `running` here is the healthy one. */
-export function DataStatus({ status, label }: { status: string; label?: string }) {
-  return <span className="status" data-s={dataTone(status)}><span className="dot" />{label ?? statusLabel(status)}</span>;
+export function DataStatus({ status, label, backup = false }: { status: string; label?: string; backup?: boolean }) {
+  return <span className="status" data-s={backup ? backupTone(status) : dataTone(status)}><span className="dot" />{label ?? statusLabel(status)}</span>;
 }
 
 /** Runs `reload` every few seconds while `active`: a database or bucket that is still being made, a backup that is still running. */

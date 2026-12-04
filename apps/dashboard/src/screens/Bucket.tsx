@@ -169,7 +169,7 @@ function LimitDialog({ params, b, onClose, onDone }: { params: Params; b: Bucket
       <div className="field">
         <label className="label" htmlFor="bk-limit-edit">Size limit (MiB)</label>
         <input className="input mono input-num" id="bk-limit-edit" inputMode="numeric" placeholder="No limit" value={v} onChange={(e) => setV(e.target.value.replace(/\D/g, ""))} aria-invalid={!ok || undefined} />
-        <span className="help">Leave it empty for no limit. Now: {limitLabel(b.maxSizeMb).toLowerCase()}.</span>
+        <span className="help">Leave it empty for no limit. Now: {limitLabel(b.maxSizeMb)}.</span>
       </div>
     </ActionDialog>
   );
@@ -220,7 +220,7 @@ export function BucketPage({ projectRef, bucketRef }: { projectRef: string; buck
           <div className="page-head">
             <div>
               <h1 className="h1">{b.name}</h1>
-              <p className="lede">{b.public ? <span className="warn-text">Public</span> : "Private"} · {limitLabel(b.maxSizeMb).toLowerCase()} · {b.access.usage ? `${b.access.usage.objects} ${b.access.usage.objects === 1 ? "file" : "files"}, ${bytes(b.access.usage.bytes)}` : "usage not available"}</p>
+              <p className="lede">{b.public ? <span className="warn-text">Public</span> : "Private"} · {limitLabel(b.maxSizeMb)} · {b.access.usage ? `${b.access.usage.objects} ${b.access.usage.objects === 1 ? "file" : "files"}, ${bytes(b.access.usage.bytes)}` : "usage not available"}</p>
             </div>
             <div className="btn-row"><DataStatus status={b.status} /></div>
           </div>
