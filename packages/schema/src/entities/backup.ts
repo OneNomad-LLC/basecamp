@@ -6,7 +6,8 @@ import { idSchema, timestamp } from "./common.ts";
 // A backup (F17, F19): one logical dump of the platform's own database, or of one Postgres service. Redis services are not dumped
 // (their append-only file lives on the service's volume). The owner reads and changes all of it; a project admin may restore their own database.
 
-export const backupKinds = ["platform", "service"] as const;
+/** `platform` and `service` are one dump each. `buckets` (the object storage) and `sources` (the uploaded source of apps live from a folder) are one mirror each, kept in place. */
+export const backupKinds = ["platform", "service", "buckets", "sources"] as const;
 export const backupStatuses = ["running", "succeeded", "failed"] as const;
 export const backupTriggers = ["schedule", "manual"] as const;
 /** `none`: no off-server target was set when it ran. `uploaded`: the copy is there. `failed`: the local file is kept and `remote.error` says why. */
@@ -37,7 +38,7 @@ export const backupSchema = z.object({
 export type Backup = z.infer<typeof backupSchema>;
 
 export const runBackupInputSchema = z.object({
-  target: z.string().trim().min(1).max(200).optional().describe("`platform`, or a database as `project/service`. Leave out for all of them."),
+  target: z.string().trim().min(1).max(200).optional().describe("`platform`, `buckets`, `sources`, or a database as `project/service`. Leave out for all of them."),
 }).meta({ id: "RunBackupInput" });
 export const backupRunSchema = z.object({ items: z.array(backupSchema) }).meta({ id: "BackupRun", description: "The backups started, `running`. They finish in the background: read one until it is `succeeded` or `failed`." });
 

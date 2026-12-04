@@ -503,6 +503,8 @@ export const backupSetting = pgTable("backup_setting", {
   s3AccessKeyId: text("s3_access_key_id"),
   s3Secret: text("s3_secret"),
   s3Prefix: text("s3_prefix").notNull().default(""),
+  // The install key under the owner's passphrase (backups/keyfile.ts), when the owner chose to keep a copy off the server. Never the passphrase, never the key.
+  keyEnvelope: text("key_envelope"),
   updatedAt: timestamp("updated_at", { withTimezone: true, precision: 3 }).notNull().defaultNow(),
 });
 

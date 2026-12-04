@@ -11,6 +11,7 @@ import { closeDb, createDb } from "../db/client.ts";
 import type { Db } from "../db/client.ts";
 import { organisation, project, user } from "../db/schema.ts";
 import { readSettings, SettingsError } from "../http/env.ts";
+import { keyExport, KEY_EXPORT_WARNING, keyOffsite, restoreCommand } from "./data.ts";
 
 // The server-only admin command. It runs inside the server container (see install/camp-admin), against the
 // same database the server uses. Whoever can run it already controls the machine, so it has no sign-in.
@@ -22,6 +23,17 @@ export interface AdminIo {
   stdout: (text: string) => void;
   stderr: (text: string) => void;
   env: Record<string, string | undefined>;
+  /** Everything on standard input (for secrets: the command line is visible to other processes). Defaults to the process's. */
+  stdin?: () => Promise<string>;
+}
+
+async function readLines(io: AdminIo): Promise<string[]> {
+  const text = io.stdin ? await io.stdin() : await new Promise<string>((done) => {
+    let s = "";
+    if (process.stdin.isTTY) return done("");
+    process.stdin.setEncoding("utf8").on("data", (c: string) => { s += c; }).on("end", () => done(s));
+  });
+  return text.split(/\r?\n/).filter((l, i, all) => l !== "" || i < all.length - 1);
 }
 
 const cmd = brand.adminCommand;
@@ -37,6 +49,17 @@ Commands:
         [--project <id|slug>]...    (${defaultTokenScopes.join(", ")}). The secret is printed once.
         [--expires <ISO date>]      Fails with exit code 3 until the owner has finished setup.
   status                          Whether setup is complete, the public base URL, database reachability.
+  key export [--out <path>]       Print the install key (base64) so you can keep it OFF this server, or write it to a new file (mode 600).
+                                  A backup never holds this key and cannot be restored without it.
+  key offsite enable|disable      Also keep a copy of the key in the off-server backup, locked with a passphrase read from
+        --passphrase-stdin          standard input (one line, at least 12 characters). Off by default. Read the warning it prints.
+  restore --from <folder|s3://bucket/prefix>
+        --key-file <path>         Bring a NEW server back from a backup set. Refuses unless setup is not done and there are no
+        [--passphrase-stdin]        projects; --force overrides that and REPLACES everything on this server.
+        [--s3-endpoint <url>]       The key: the file from \`key export\` (or the locked copy with --passphrase-stdin).
+        [--s3-region <region>]      s3://: also --s3-endpoint and --s3-access-key-id; the secret key is the first line on standard input,
+        [--s3-access-key-id <id>]     then (with --passphrase-stdin) the passphrase on the next line.
+        [--force]                   \`${cmd}\` restarts the server when this finishes.
 
 Options:
   --json        Print exactly one JSON object on stdout; errors go to stderr as JSON.
@@ -55,7 +78,13 @@ class Usage extends Error {}
 
 interface Parsed { words: string[]; flags: Map<string, string[]>; json: boolean; help: boolean }
 
-const valueFlags = new Set(["name", "project", "expires"]);
+const valueFlags = new Set(["name", "project", "expires", "out", "from", "key-file", "s3-endpoint", "s3-region", "s3-access-key-id"]);
+const switchFlags = new Set(["force", "passphrase-stdin"]);
+/** The options each command takes; anything else is a usage error. */
+const optionsOf: Record<string, string[]> = {
+  "token create": ["name", "project", "expires"], "key export": ["out"], "key offsite enable": ["passphrase-stdin"], "key offsite disable": [],
+  restore: ["from", "key-file", "passphrase-stdin", "force", "s3-endpoint", "s3-region", "s3-access-key-id"],
+};
 
 function parse(argv: string[]): Parsed {
   const out: Parsed = { words: [], flags: new Map(), json: false, help: false };
@@ -66,6 +95,7 @@ function parse(argv: string[]): Parsed {
     else if (a.startsWith("--")) {
       const eq = a.indexOf("=");
       const name = a.slice(2, eq === -1 ? undefined : eq);
+      if (switchFlags.has(name) && eq === -1) { out.flags.set(name, ["true"]); continue; }
       if (!valueFlags.has(name)) throw new Usage(`Unknown option "--${name}".`);
       const value = eq === -1 ? argv[++i] : a.slice(eq + 1);
       if (value === undefined || value === "" || (eq === -1 && value.startsWith("--"))) throw new Usage(`--${name} needs a value.`);
@@ -193,10 +223,11 @@ export async function runAdmin(argv: string[], io: AdminIo): Promise<number> {
       io.stdout(json ? JSON.stringify({ ok: true, help: HELP }) + "\n" : HELP);
       return exitCodes.ok;
     }
-    const [a, b] = p.words;
-    const known = ((a === "setup-link" || a === "status") && p.words.length === 1) || (a === "token" && b === "create" && p.words.length === 2);
-    if (!known) throw usageError(`Unknown command "${p.words.join(" ")}".`);
-    if (a !== "token" && p.flags.size > 0) throw usageError(`${a} takes no options other than --json.`);
+    const [a] = p.words;
+    const name = p.words.join(" ");
+    if (name !== "setup-link" && name !== "status" && !(name in optionsOf)) throw usageError(`Unknown command "${name}".`);
+    const allowed = optionsOf[name] ?? [];
+    for (const f of p.flags.keys()) if (!allowed.includes(f)) throw usageError(`${name} does not take --${f}.`);
 
     let settings;
     try { settings = readSettings(io.env); } catch (e) {
@@ -205,6 +236,19 @@ export async function runAdmin(argv: string[], io: AdminIo): Promise<number> {
     }
     const baseUrl = settings.publicBaseUrl.replace(/\/+$/, "");
     db = createDb(settings.databaseUrl);
+    if (name === "key export") {
+      let exported;
+      try { exported = keyExport(settings, p.flags.get("out")?.[0]); } catch (e) {
+        if (e instanceof ApiException) throw e;
+        throw new Fail(exitCodes.refused, apiError("not_found", undefined, { message: `The key file ${settings.keyFile} could not be read.`, hint: "Run this through camp-admin, inside the server container." }));
+      }
+      io.stderr(`${KEY_EXPORT_WARNING}\n${exported.wrote ? `Written to ${exported.wrote} (mode 600) inside the container. Move it off this server, then delete it.\n` : ""}`);
+      // Best effort: the key can be exported when the database is down, but then there is no audit row.
+      const found = await findOwner(db).catch(() => null);
+      if (found) await recordAudit(db, { by: serverOrigin(found.org.id, found.owner.id), action: "key.export", target: { type: "server", id: "this" }, organisationId: found.org.id, detail: { toFile: exported.wrote !== null } }).catch(() => undefined);
+      io.stdout(json ? JSON.stringify({ ok: true, key: exported.text.trim(), writtenTo: exported.wrote }) + "\n" : exported.wrote ? `Written to ${exported.wrote}\n` : exported.text);
+      return exitCodes.ok;
+    }
     try { await db.execute(sql`select 1`); } catch {
       if (a === "status") {
         const r = { ok: true, setupComplete: null, hasLiveSetupLink: null, publicBaseUrl: baseUrl, database: "unreachable" };
@@ -214,6 +258,29 @@ export async function runAdmin(argv: string[], io: AdminIo): Promise<number> {
       throw new Fail(exitCodes.databaseUnreachable, apiError("internal", undefined, {
         message: "Cannot reach the database.", hint: "Check that the database container is running and CAMP_DATABASE_URL is right.",
       }));
+    }
+    if (name === "key offsite enable" || name === "key offsite disable") {
+      const lines = name === "key offsite enable" ? (await readLines(io)) : [];
+      const passphrase = name === "key offsite enable" ? (p.flags.has("passphrase-stdin") ? lines[0] ?? "" : null) : null;
+      if (name === "key offsite enable" && passphrase === null) throw usageError("key offsite enable reads the passphrase from standard input: add --passphrase-stdin.");
+      const message = await keyOffsite(db, settings, passphrase);
+      io.stdout(json ? JSON.stringify({ ok: true, message }) + "\n" : `${message}\n`);
+      return exitCodes.ok;
+    }
+    if (name === "restore") {
+      const from = p.flags.get("from")?.[0];
+      if (!from) throw usageError("--from is required.", `Example: ${cmd} restore --from /var/lib/nomad/restore --key-file /var/lib/nomad/old.key`);
+      const lines = await readLines(io);
+      const wantsS3 = from.startsWith("s3://");
+      const secret = wantsS3 ? lines.shift() ?? "" : "";
+      if (wantsS3 && (!p.flags.has("s3-endpoint") || !p.flags.has("s3-access-key-id") || !secret)) throw usageError("An s3:// source needs --s3-endpoint, --s3-access-key-id and the secret key as the first line of standard input.");
+      const result = await restoreCommand(db, settings, {
+        from, force: p.flags.has("force"), ...(p.flags.has("key-file") ? { keyFile: p.flags.get("key-file")![0]! } : {}),
+        ...(p.flags.has("passphrase-stdin") ? { passphrase: lines[0] ?? "" } : {}),
+        ...(wantsS3 ? { s3: { endpoint: p.flags.get("s3-endpoint")![0]!, region: p.flags.get("s3-region")?.[0] ?? "us-east-1", accessKeyId: p.flags.get("s3-access-key-id")![0]!, secret } } : {}),
+      }, (line) => io.stderr(`${line}\n`));
+      io.stdout(json ? JSON.stringify({ ok: true, restore: result.report, restartRequired: true }) + "\n" : `${result.text}\nThe server must now be started again to take the restored key and database and build the apps. ${cmd} does that when this ends.\n`);
+      return exitCodes.ok;
     }
     const result = a === "setup-link" ? await setupLinkCommand(db, baseUrl)
       : a === "status" ? await statusCommand(db, baseUrl)

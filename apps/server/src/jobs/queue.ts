@@ -182,6 +182,8 @@ export interface WorkerOptions {
   log?: Logger;
   /** Run on every reap tick (about once a minute), for upkeep that belongs to no request. A failure is logged and does not stop the worker. */
   housekeeping?: () => Promise<void>;
+  /** True while the server must not start work (a whole-server restore is replacing its database). Running jobs are not touched. */
+  paused?: () => boolean;
   /** The longest wait after consecutive database failures. Default 30 s. */
   maxBackoffMs?: number;
 }
@@ -208,7 +210,7 @@ export async function runWorker(o: WorkerOptions): Promise<void> {
   while (!o.signal.aborted) {
     try {
       let claimedAny = false;
-      while (!o.signal.aborted && inFlight.size < o.concurrency) {
+      while (!o.signal.aborted && inFlight.size < o.concurrency && !o.paused?.()) {
         const c = await claimOne(o.db, o.workerId, o.groupLimits);
         if (!c) break;
         claimedAny = true;
