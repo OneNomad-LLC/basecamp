@@ -5,7 +5,7 @@ import type { ProjectRole } from "@onenomad/schema/entities/project-role";
 import { dryRunPlanSchema } from "@onenomad/schema/routes/define";
 import { routes } from "@onenomad/schema/routes/registry";
 import { idPrefixes, newId } from "@onenomad/schema/ids";
-import { auditEvent, appEvent, notificationChannel, notificationDelivery, projectMember, smtpSetting } from "../src/db/schema.ts";
+import { auditEvent, appEvent, notificationChannel, notificationDelivery, notificationSetting, projectMember, smtpSetting } from "../src/db/schema.ts";
 import { recoverInterruptedWork } from "../src/deploy/deploy.job.ts";
 import { deliverPending, RETRY_AFTER_MS, type NotifyDeps } from "../src/notify/deliver.ts";
 import { seedDeployable, seedDeployment } from "./deploy-seed.ts";
@@ -32,6 +32,7 @@ beforeEach(() => { now = new Date("2026-12-04T10:00:00.000Z"); });
 
 async function seed() {
   const owner = await t.signedInOwner();
+  await t.db.insert(notificationSetting).values({ organisationId: owner.organisationId, allowPrivateWebhookTargets: true }); // the receivers are on 127.0.0.1
   const s = await seedDeployable(t.db, owner.organisationId, { projectSlug: "shop", appSlug: "web" });
   const member = async (role: ProjectRole) => {
     const u = await t.signedIn({ organisationId: owner.organisationId, isOwner: false });
@@ -295,6 +296,58 @@ describe("delivery", () => {
     const dry = await t.call(routes.notificationsTest, { as: x.owner, params: p, query: { dryRun: true } });
     expect(dryRunPlanSchema.parse(dry.json()).dryRun).toBe(true);
     expect(r.requests).toHaveLength(2);
+  });
+});
+
+describe("private webhook targets", () => {
+  const setAllow = (x: Seeded, allowPrivateWebhookTargets: boolean) => t.call(routes.notificationsSettingsUpdate, { as: x.owner, body: { allowPrivateWebhookTargets } });
+
+  it("refuses a loopback, private or link-local address at save, until the owner allows it; only the owner may change the switch", async () => {
+    const x = await seed();
+    const admin = await x.member("admin");
+    expect((await setAllow(x, false)).json()).toEqual({ allowPrivateWebhookTargets: false });
+    for (const url of ["http://127.0.0.1:9/h", "http://[::1]/h", "http://2130706433/h", "http://169.254.169.254/latest", "http://10.1.2.3/h", "http://[::ffff:7f00:1]/h"]) {
+      const res = await t.call(routes.notificationsCreate, { as: admin, params, body: webhook(url) as never });
+      expect(res.statusCode, url).toBe(400);
+      expect(res.body).toContain("private network");
+    }
+    expect(await t.db.select().from(notificationChannel)).toHaveLength(0);
+    const denied = await t.call(routes.notificationsSettingsUpdate, { as: admin, body: { allowPrivateWebhookTargets: true } });
+    expect(denied.statusCode).toBe(403);
+    expect((await t.call(routes.notificationsSettingsGet, { as: admin })).statusCode).toBe(403);
+    expect((await setAllow(x, true)).json()).toEqual({ allowPrivateWebhookTargets: true });
+    expect((await t.call(routes.notificationsSettingsGet, { as: x.owner })).json()).toEqual({ allowPrivateWebhookTargets: true });
+    expect((await t.call(routes.notificationsCreate, { as: admin, params, body: webhook("http://127.0.0.1:9/h") as never })).statusCode).toBe(201);
+    const audits = await t.db.select().from(auditEvent).where(eq(auditEvent.action, "notification.settings"));
+    expect(audits).toHaveLength(2);
+  });
+
+  it("refuses the update of an address too, and a send to a private address after the owner turned it off", async () => {
+    const x = await seed();
+    const r = await receiver();
+    await addChannel(x, r.url);
+    await setAllow(x, false);
+    const upd = await t.call(routes.notificationsUpdate, { as: x.owner, params: { ...params, channel: "ops" }, body: { url: "http://192.168.0.9/h" } });
+    expect(upd.statusCode).toBe(400);
+    const e = await addEvent(x, "deploy.failed", failedDeploy);
+    await deliverPending(deps());
+    expect(r.requests).toHaveLength(0);
+    const [d] = await deliveriesOf(e.id);
+    expect(d).toMatchObject({ status: "pending", attempts: 1 });
+    expect(d!.lastError).toContain("private network");
+    expect(d!.lastError).not.toContain("127.0.0.1");
+    const test = channelTestSchema.parse((await t.call(routes.notificationsTest, { as: x.owner, params: { ...params, channel: "ops" } })).json());
+    expect(test.ok).toBe(false);
+  });
+
+  it("refuses at send a name that now resolves to a private address", async () => {
+    const x = await seed();
+    await setAllow(x, false);
+    const made = await t.call(routes.notificationsCreate, { as: x.owner, params, body: webhook("https://hooks.example.test/a/b") as never }); // does not resolve: accepted at save
+    expect(made.statusCode, made.body).toBe(201);
+    const e = await addEvent(x, "deploy.failed", failedDeploy);
+    await deliverPending({ ...deps(), lookup: async () => [{ address: "10.0.0.8", family: 4 }] });
+    expect((await deliveriesOf(e.id))[0]!.lastError).toContain("private network");
   });
 });
 

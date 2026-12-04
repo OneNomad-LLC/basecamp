@@ -130,6 +130,10 @@ export const routeRoles: Record<OperationId, NeededRole | null> = {
   bucketsDelete: "admin",
   bucketsAttach: "developer", // as databases and env vars: it puts variables into an app the developer deploys
   bucketsDetach: "developer",
+  bucketsObjectsList: "viewer", // members see what the project stores, as they see its logs
+  bucketsObjectsDownload: "viewer",
+  bucketsObjectsUpload: "developer",
+  bucketsObjectsDelete: "admin", // the `delete` scope floors at admin (F3), as for deleting a bucket
   servicesRestore: "admin", // F17: replaces a database's data, as deleting it would
   backupsList: "owner", // F19: backups hold every project's data, so they are the owner's alone
   backupsRun: "owner",
@@ -154,13 +158,29 @@ export const routeRoles: Record<OperationId, NeededRole | null> = {
   notificationsSmtpUpdate: "owner",
   notificationsSmtpDelete: "owner",
   notificationsSmtpTest: "owner",
+  notificationsSettingsGet: "owner",
+  notificationsSettingsUpdate: "owner",
+  invitesCreate: "admin", // the handler authorises each project named: the owner any, an admin their own (see api/invites.ts)
+  invitesList: "admin", // the handler narrows to the invites the person may manage
+  invitesRevoke: "admin",
+  invitesPreview: null, // the link is the credential
+  invitesAccept: null,
+  membersList: "viewer", // any member may see who else is in the project
+  membersSet: "admin", // an admin manages developers and viewers; anything touching the admin role is decided in the handler (the owner)
+  membersRemove: "admin",
+  usersList: "owner",
+  usersRemove: "owner",
+  accountPasswordChange: null, // your own account
+  accountSessionsList: null,
+  accountSessionsRevokeOthers: null,
 };
 
 // Elevated scopes also raise the role floor, so a policy line cannot accidentally let a developer
 // through to deleting, domains or secret values.
-const scopeRoleFloor: Partial<Record<TokenScope, NeededRole>> = { delete: "admin", domains: "admin", "secrets:read": "admin", "audit:read": "admin" };
+const scopeRoleFloor: Partial<Record<TokenScope, NeededRole>> = { delete: "admin", domains: "admin", "secrets:read": "admin", "audit:read": "admin", "members:manage": "admin" };
 
-const ownTokenRoutes = new Set<OperationId>(["tokensCreate", "tokensList", "tokensRevoke", "auditList"]); // auditList: the handler narrows to the token's projects
+// auditList and the invites routes: the handler narrows to, or authorises each of, the projects the token may reach.
+const ownTokenRoutes = new Set<OperationId>(["tokensCreate", "tokensList", "tokensRevoke", "auditList", "invitesCreate", "invitesList", "invitesRevoke"]);
 
 export type Denial =
   | { code: "auth_required" }

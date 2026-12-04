@@ -23,7 +23,8 @@ import { hashPassword } from "../src/auth/password.ts";
 import { createSession } from "../src/auth/sessions.ts";
 import { createDb, migrateDb } from "../src/db/client.ts";
 import { uploadPath } from "../src/build/upload.ts";
-import { deployment, environment, sourceUpload, token } from "../src/db/schema.ts";
+import type { GarageOps } from "../src/buckets/garage-ops.ts";
+import { backup as backupTable, bucket as bucketTable, deployment, environment, service as serviceTable, sourceUpload, token } from "../src/db/schema.ts";
 import { containerName } from "../src/deploy/names.ts";
 import { dirname, resolve } from "node:path";
 import { diagnose } from "../src/deploy/diagnose.ts";
@@ -314,6 +315,83 @@ if (fake) {
       if (next) await pretendBuild(next); else await sleep(1000);
     }
   })();
+}
+
+// ---- Databases, buckets and backups (task 6.7). No Docker service and no job worker run here: the rows are made by the real routes, then settled the way the
+// jobs would settle them, and the storage is an in-memory fake (`deps.garage`), so the Databases, Storage and Settings > Backups screens show every state.
+// Restarting, changing memory, restoring and deleting a database would need Docker: their dry runs (the plan dialogs) work, confirming does not.
+{
+  class DevGarage implements GarageOps {
+    private store = new Map<string, Map<string, number>>();
+    private n = 0;
+    files(bucketId: string) { if (!this.store.has(bucketId)) this.store.set(bucketId, new Map()); return this.store.get(bucketId)!; }
+    async createBucket() { return `g${++this.n}`; }
+    async configureBucket() { /* nothing to do */ }
+    async createKey() { const accessKeyId = `GK${String(++this.n).padStart(24, "0")}`; return { accessKeyId, secret: "d".repeat(64) }; }
+    async allowKey() { /* nothing to do */ }
+    async deleteKey() { /* nothing to do */ }
+    async setCors() { /* nothing to do */ }
+    async usage(id: string) { return { objects: this.files(id).size, bytes: [...this.files(id).values()].reduce((a, b) => a + b, 0) }; }
+    async deleteBucket(id: string) { this.files(id).clear(); }
+    async platformCredentials() { return { accessKeyId: "GKplatform", secret: "p".repeat(64), region: "garage" }; }
+    async listObjects(id: string, _alias: string, o: { prefix: string; cursor?: string; limit: number }) {
+      const files = this.files(id);
+      const keys = [...files.keys()].filter((k) => k.startsWith(o.prefix)).sort();
+      const folders = [...new Set(keys.filter((k) => k.slice(o.prefix.length).includes("/")).map((k) => o.prefix + k.slice(o.prefix.length).split("/")[0] + "/"))];
+      const direct = keys.filter((k) => !k.slice(o.prefix.length).includes("/") && (!o.cursor || k > o.cursor));
+      const page = direct.slice(0, o.limit);
+      return { folders: o.cursor ? [] : folders, objects: page.map((key) => ({ key, size: files.get(key)!, lastModified: new Date(Date.now() - (key.length % 9) * 3_600_000).toISOString() })), nextCursor: direct.length > o.limit ? page.at(-1)! : null };
+    }
+    async statObject(id: string, _alias: string, key: string) { return this.files(id).has(key) ? { size: this.files(id).get(key)!, lastModified: null } : null; }
+    async deleteObject(id: string, _alias: string, key: string) { this.files(id).delete(key); }
+  }
+  const storage = new DevGarage();
+  deps.garage = async () => storage;
+
+  const service = async (project: { id: string }, body: Record<string, unknown>, settle: { status: string; reason?: string } | null) => {
+    const s = (await call(routes.servicesCreate, { project: project.id }, body as RouteBody<typeof routes.servicesCreate>)) as { id: string };
+    if (settle) await db.update(serviceTable).set({ status: settle.status, statusReason: settle.reason ?? null }).where(eq(serviceTable.id, s.id));
+    return s;
+  };
+  const main = await service(tidewater, { kind: "postgres", name: "main" }, { status: "running" });
+  await service(tidewater, { kind: "redis", name: "cache" }, { status: "running" });
+  await service(tidewater, { kind: "postgres", name: "reports", version: "16", memoryMb: 512 }, { status: "failed", reason: "The image postgres:16 could not be pulled: no route to the registry." });
+  await service(tidewater, { kind: "postgres", name: "staging" }, null); // stays `creating`: no worker runs
+  await call(routes.servicesAttach, { project: tidewater.id, service: "main" }, { app: "web" });
+  await call(routes.servicesAttach, { project: tidewater.id, service: "main" }, { app: "api", variable: "PG_URL" });
+  await call(routes.servicesAttach, { project: tidewater.id, service: "cache" }, { app: "web" });
+
+  const bucket = async (name: string, body: Record<string, unknown>) => {
+    const b = (await call(routes.bucketsCreate, { project: tidewater.id }, { name, ...body } as RouteBody<typeof routes.bucketsCreate>)) as { id: string };
+    await db.update(bucketTable).set({ status: "running", garageId: await storage.createBucket() }).where(eq(bucketTable.id, b.id));
+    return b;
+  };
+  const uploads = await bucket("uploads", { maxSizeMb: 2048 });
+  await bucket("media", { public: true });
+  await bucket("empty", {});
+  await call(routes.bucketsAttach, { project: tidewater.id, bucket: "uploads" }, { app: "web" });
+  const uploadsGarageId = (await db.select().from(bucketTable).where(eq(bucketTable.id, uploads.id)))[0]!.garageId!;
+  const kib = (n: number) => n * 1024;
+  for (const [k, size] of [["README.txt", kib(2)], ["avatars/ana.png", kib(48)], ["avatars/ben.png", kib(61)], ["invoices/2026/01.pdf", kib(212)], ["invoices/2026/02.pdf", kib(198)], ["logo.svg", 900]] as const) storage.files(uploadsGarageId).set(k, size);
+  for (let i = 0; i < 260; i++) storage.files(uploadsGarageId).set(`exports/report-${String(i).padStart(4, "0")}.csv`, kib(10 + i)); // a large listing: pages of 100
+  const broken = await bucket("broken", {});
+  await db.update(bucketTable).set({ status: "failed", statusReason: "The storage did not answer: its container could not be started." }).where(eq(bucketTable.id, broken.id));
+
+  const bak = async (o: { target: string; serviceId?: string; kind?: string; status: string; ago: number; size?: number; remote?: string; remoteError?: string; error?: string; trigger?: string }) => {
+    const started = new Date(Date.now() - o.ago);
+    await db.insert(backupTable).values({
+      id: newId(idPrefixes.backup), organisationId: org.id, kind: o.kind ?? "service", target: o.target, serviceId: o.serviceId ?? null, sourceVersion: "18", trigger: o.trigger ?? "schedule", status: o.status, startedAt: started,
+      finishedAt: o.status === "running" ? null : new Date(started.getTime() + 4000), sizeBytes: o.size ?? null, localPath: o.status === "succeeded" ? `backups/service/${o.ago}.dump` : null,
+      remoteStatus: o.remote ?? "none", remoteError: o.remoteError ?? null, error: o.error ?? null,
+    });
+  };
+  const h = 3_600_000;
+  await bak({ target: "tidewater/main", serviceId: main.id, status: "succeeded", ago: 5 * h, size: 38_400_000, remote: "uploaded" });
+  await bak({ target: "tidewater/main", serviceId: main.id, status: "failed", ago: 29 * h, error: "pg_dump: error: connection to server failed: the database was restarting.", trigger: "manual" });
+  await bak({ target: "tidewater/main", serviceId: main.id, status: "succeeded", ago: 53 * h, size: 37_900_000, remote: "failed", remoteError: "The off-server bucket answered 403: the access key may not write there." });
+  await bak({ target: "tidewater/main", serviceId: main.id, status: "running", ago: 20_000, trigger: "manual" });
+  await bak({ target: "platform", kind: "platform", status: "succeeded", ago: 5 * h, size: 2_600_000 });
+  await call(routes.backupsSettingsUpdate, {}, { offServer: { endpoint: "http://127.0.0.1:1", region: "eu-central-1", bucket: "tidewater-backups", accessKeyId: "AKIAEXAMPLE", secretAccessKey: "not-a-real-secret", prefix: "nomad/" } } as RouteBody<typeof routes.backupsSettingsUpdate>);
 }
 
 await app.listen({ host: "127.0.0.1", port: PORT });

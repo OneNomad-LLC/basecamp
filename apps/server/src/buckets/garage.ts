@@ -15,6 +15,8 @@ const derive = (key: Buffer, purpose: string) => createHmac("sha256", key).updat
 /** 64 hex digits: what Garage wants for `rpc_secret`. */
 export const rpcSecretOf = (key: Buffer): string => derive(key, "rpc-secret").toString("hex");
 export const adminTokenOf = (key: Buffer): string => derive(key, "admin-token").toString("base64url");
+/** The server's own S3 key (the file browser's) in Garage's format: `GK` and 24 hex digits, a 64 hex digit secret. Derived, so it needs no storage and comes back with the install key. */
+export const platformKeyOf = (key: Buffer): { accessKeyId: string; secret: string } => ({ accessKeyId: `GK${derive(key, "platform-key-id").toString("hex").slice(0, 24)}`, secret: derive(key, "platform-key-secret").toString("hex") });
 
 /** The settings of the spike (docs/spikes/data.md): lmdb, one replica, region `garage`, path style only, website mode under `.web.garage.test`. */
 export function garageToml(key: Buffer): string {
@@ -55,7 +57,7 @@ export const garageFor = (deps: Pick<Deps, "garage"> & GarageDeps): Promise<Gara
 export async function peekGarage(deps: Pick<Deps, "garage"> & GarageDeps): Promise<GarageOps | undefined> {
   if (deps.garage) return deps.garage();
   const addr = await garageAddress(deps.config.garageSuffix, deps.config.appsNetwork ?? DEFAULT_APPS_NETWORK, defaultReach());
-  return addr ? new HttpGarageOps({ ...addr, token: adminTokenOf(deps.key) }) : undefined;
+  return addr ? new HttpGarageOps({ ...addr, token: adminTokenOf(deps.key), platform: platformKeyOf(deps.key) }) : undefined;
 }
 
 async function start(deps: GarageDeps): Promise<GarageOps> {
@@ -92,7 +94,7 @@ async function start(deps: GarageDeps): Promise<GarageOps> {
   }
 
   const addr = (await garageAddress(suffix, network, reach))!;
-  const ops = new HttpGarageOps({ ...addr, token });
+  const ops = new HttpGarageOps({ ...addr, token, platform: platformKeyOf(deps.key) });
   // The first start has no role: it serves nothing until one zone with a (nominal) capacity is applied. A single node, one zone: the capacity is a weight, not a quota.
   if (layoutVersion === 0) {
     await ops.admin("POST", "UpdateClusterLayout", { roles: [{ id: nodeId!, zone: "dc1", capacity: 1_073_741_824, tags: [] }] });

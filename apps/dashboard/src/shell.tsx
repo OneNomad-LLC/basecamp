@@ -81,8 +81,8 @@ export function Shell({ nav, project, app, title, crumbs, subtabs, action, narro
   const items: ([string, string, string] | 0)[] = app && project
     ? [["Overview", "house", appPath(project, app)], ["Deployments", "box", `${appPath(project, app)}/deployments`], ["Previews", "git-branch", `${appPath(project, app)}/previews`], ["Variables", "braces", `${appPath(project, app)}/variables`], ["Domains", "globe", `${appPath(project, app)}/domains`], ["Cron", "timer", `${appPath(project, app)}/cron`], ["Logs", "scroll-text", `${appPath(project, app)}/logs`], 0, ["Settings", "settings", `${appPath(project, app)}/settings`]]
     : project
-      ? [["Apps", "layout-grid", projectPath(project)], ["Activity", "scroll-text", `${projectPath(project)}/activity`], 0, ["Settings", "settings", `${projectPath(project)}/settings`]]
-      : [["Projects", "layout-grid", "/"], 0, ["Tokens", "key-round", "/tokens"], ["Activity", "scroll-text", "/activity"], ["Settings", "settings", "/settings"]];
+      ? [["Apps", "layout-grid", projectPath(project)], ["Databases", "database", `${projectPath(project)}/databases`], ["Storage", "hard-drive", `${projectPath(project)}/storage`], ["Activity", "scroll-text", `${projectPath(project)}/activity`], ["Members", "users", `${projectPath(project)}/members`], 0, ["Settings", "settings", `${projectPath(project)}/settings`]]
+      : [["Projects", "layout-grid", "/"], 0, ["Tokens", "key-round", "/tokens"], ["Activity", "scroll-text", "/activity"], ["Settings", "settings", "/settings"], ["Account", "user", "/account"]];
   const back = app && project ? { to: projectPath(project), label: project.name } : project ? { to: "/", label: "All Projects" } : null;
 
   const signOut = async () => {
@@ -103,7 +103,7 @@ export function Shell({ nav, project, app, title, crumbs, subtabs, action, narro
         </nav>
         <div className="side-foot">
           <Avatar id={user.id} />
-          <span className="who truncate" title={user.email}>{user.email}</span>
+          <Link className="who truncate" to="/account" title={`${user.email}: your account`}>{user.email}</Link>
           <button className="btn btn-ghost btn-icon" type="button" aria-label="Sign out" title="Sign out" onClick={signOut}><Icon name="log-out" /></button>
         </div>
       </aside>

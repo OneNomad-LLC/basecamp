@@ -32,6 +32,12 @@ CREATE TABLE "notification_delivery" (
 	"sent_at" timestamp with time zone
 );
 --> statement-breakpoint
+CREATE TABLE "notification_setting" (
+	"organisation_id" text PRIMARY KEY NOT NULL,
+	"allow_private_webhook_targets" boolean DEFAULT false NOT NULL,
+	"updated_at" timestamp (3) with time zone DEFAULT now() NOT NULL
+);
+--> statement-breakpoint
 CREATE TABLE "smtp_setting" (
 	"organisation_id" text PRIMARY KEY NOT NULL,
 	"host" text NOT NULL,
@@ -50,6 +56,7 @@ ALTER TABLE "notification_channel" ADD CONSTRAINT "notification_channel_project_
 ALTER TABLE "notification_delivery" ADD CONSTRAINT "notification_delivery_organisation_id_organisation_id_fk" FOREIGN KEY ("organisation_id") REFERENCES "public"."organisation"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "notification_delivery" ADD CONSTRAINT "notification_delivery_channel_id_notification_channel_id_fk" FOREIGN KEY ("channel_id") REFERENCES "public"."notification_channel"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "notification_delivery" ADD CONSTRAINT "notification_delivery_event_id_app_event_id_fk" FOREIGN KEY ("event_id") REFERENCES "public"."app_event"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "notification_setting" ADD CONSTRAINT "notification_setting_organisation_id_organisation_id_fk" FOREIGN KEY ("organisation_id") REFERENCES "public"."organisation"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "smtp_setting" ADD CONSTRAINT "smtp_setting_organisation_id_organisation_id_fk" FOREIGN KEY ("organisation_id") REFERENCES "public"."organisation"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 CREATE UNIQUE INDEX "notification_channel_name_uq" ON "notification_channel" USING btree ("organisation_id",coalesce("project_id", ''),"name");--> statement-breakpoint
 CREATE INDEX "notification_channel_project_idx" ON "notification_channel" USING btree ("project_id");--> statement-breakpoint

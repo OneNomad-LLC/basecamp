@@ -8,11 +8,12 @@ import { recordAudit, routeAuditAction } from "../audit.ts";
 import type { Principal } from "../auth/authorize.ts";
 import { encrypt } from "../crypto.ts";
 import type { Db } from "../db/client.ts";
-import { appEvent, notificationChannel, notificationDelivery, smtpSetting, user } from "../db/schema.ts";
+import { appEvent, notificationChannel, notificationDelivery, notificationSetting, smtpSetting, user } from "../db/schema.ts";
 import { validationFailed } from "../http/errors.ts";
 import type { Ctx, Registrar } from "../http/handle.ts";
 import { findProject, type ProjectRow } from "../projects/lookup.ts";
-import { loadSmtp, readConfig, sendToChannel, type ChannelRow } from "../notify/deliver.ts";
+import { allowsPrivateTargets, loadSmtp, readConfig, sendToChannel, type ChannelRow } from "../notify/deliver.ts";
+import { PRIVATE_TARGET_MESSAGE, resolveTarget } from "../notify/target.ts";
 import { maskUrl, type EventView } from "../notify/message.ts";
 import { sendMail } from "../notify/smtp.ts";
 import type { AnyRoute } from "@onenomad/schema/routes/registry";
@@ -35,6 +36,14 @@ function toChannel(row: ChannelRow, key: Buffer): Channel {
     // Unreadable settings (the install key was replaced): show the channel without them rather than fail the list.
   }
   return { id: row.id as Channel["id"], projectId: row.projectId as Channel["projectId"], name: row.name, kind: row.kind, format: row.format, url, to, events: row.events, createdAt: iso(row.createdAt), updatedAt: iso(row.updatedAt) };
+}
+
+/** Save-time check of a webhook address: refused when it is on a private network and the owner has not allowed that. A name that does not resolve is accepted (it may later). */
+async function refusePrivate(db: Db, organisationId: string, url: string): Promise<void> {
+  const r = await resolveTarget(url, await allowsPrivateTargets(db, organisationId));
+  if (!r.ok && r.reason === "private") {
+    throw validationFailed([{ in: "body", path: "url", message: PRIVATE_TARGET_MESSAGE }]);
+  }
 }
 
 const notFound = () => new ApiException(apiError("not_found"));
@@ -80,6 +89,7 @@ export default (handle: Registrar) => {
     if ((await db.select({ id: notificationChannel.id }).from(notificationChannel).where(and(inScope(principal.organisationId, proj), eq(notificationChannel.name, name)))).length > 0) {
       throw conflict("channel_name_taken", `A channel named ${name} already exists.`, "Pick another name, or change the existing channel.");
     }
+    if (kind === "webhook") await refusePrivate(db, principal.organisationId, url!);
     if (kind === "email" && !(await loadSmtp(db, key, principal.organisationId))) {
       throw conflict("smtp_not_configured", "Email needs SMTP settings, and the owner has not saved any.", "Ask the owner to set them up (Settings in the dashboard, or `camp notify smtp`), or use a webhook.");
     }
@@ -105,6 +115,7 @@ export default (handle: Registrar) => {
     if (b.name !== undefined && b.name !== row.name && (await db.select({ id: notificationChannel.id }).from(notificationChannel).where(and(inScope(principal.organisationId, proj), eq(notificationChannel.name, b.name)))).length > 0) {
       throw conflict("channel_name_taken", `A channel named ${b.name} already exists.`, "Pick another name.");
     }
+    if (b.url !== undefined) await refusePrivate(db, principal.organisationId, b.url);
     const cfg = readConfig(row, key);
     const next = { name: b.name ?? row.name, format: b.format ?? row.format, events: b.events ?? row.events, config: encrypt(JSON.stringify(row.kind === "webhook" ? { url: b.url ?? cfg.url } : { to: b.to ?? cfg.to }), key) };
     const detail = channelDetail({ ...next, kind: row.kind }, { addressChanged: b.url !== undefined || b.to !== undefined });
@@ -165,6 +176,23 @@ export default (handle: Registrar) => {
   handle(routes.notificationsServerDelete, async (ctx) => { const s = await scopeOf(ctx); return remove(ctx, s.principal, null, ctx.params.channel); });
   handle(routes.notificationsServerTest, async (ctx) => { const s = await scopeOf(ctx); return test(ctx, s.principal, null, ctx.params.channel); });
   handle(routes.notificationsServerDeliveries, (ctx) => deliveries(ctx, ctx.principal!, null));
+
+  // ---- Switches (the owner's)
+  handle(routes.notificationsSettingsGet, async (ctx) => ({ allowPrivateWebhookTargets: await allowsPrivateTargets(ctx.deps.db, ctx.principal!.organisationId) }));
+  handle(routes.notificationsSettingsUpdate, async (ctx) => {
+    const { db, clock } = ctx.deps;
+    const principal = ctx.principal!;
+    const allow = ctx.body.allowPrivateWebhookTargets;
+    if (ctx.dryRun) {
+      return ctx.plan({ summary: `Would ${allow ? "allow" : "refuse"} webhooks to private network addresses.`, wouldDo: [{ action: "change notification settings", target: "notifications" }], warnings: allow ? ["A project admin could then point a webhook at the server's own internal services."] : [] });
+    }
+    await db.transaction(async (tx) => {
+      await tx.insert(notificationSetting).values({ organisationId: principal.organisationId, allowPrivateWebhookTargets: allow, updatedAt: clock() })
+        .onConflictDoUpdate({ target: notificationSetting.organisationId, set: { allowPrivateWebhookTargets: allow, updatedAt: clock() } });
+      await recordAudit(tx, { by: principal, action: routeAuditAction.notificationsSettingsUpdate!, target: { type: "notification_settings", id: principal.organisationId }, organisationId: principal.organisationId, ip: ctx.ip, detail: { allowPrivateWebhookTargets: allow } });
+    });
+    return { allowPrivateWebhookTargets: allow };
+  });
 
   // ---- SMTP (the owner's)
   const toSmtp = (s: typeof smtpSetting.$inferSelect): SmtpSettings => ({ host: s.host, port: s.port, tls: s.tls, username: s.username, passwordSet: !!s.password, from: s.fromAddress });

@@ -504,3 +504,65 @@ describe("the install guide: Next.js apps and cron jobs (task 5.6)", () => {
     expect(parseVercelCrons(example!, new Date("2026-01-01T00:00:00Z"))).toEqual({ crons: [{ path: "/api/x", schedule: "0 5 * * *" }], warnings: [] });
   });
 });
+
+describe("the install guide: databases and buckets (task 6.7)", () => {
+  const between = (from: string, to: string) => guide.slice(guide.indexOf(from), guide.indexOf(to));
+  const databases = () => between("### 7.7 Databases", "### 7.8 Buckets");
+  const buckets = () => between("### 7.8 Buckets", "## 8. When a deploy fails");
+
+  it("states the databases' kinds, versions, memory and limits as the schema has them, and the variables it injects", async () => {
+    const { postgresVersions, defaultPostgresVersion, redisVersions, redisMemoryDefaultMb, serviceLimits } = await import("@onenomad/schema/entities/service");
+    const s = databases();
+    expect(s).toContain(`\`--major ${postgresVersions.slice(0, -1).join("`, `")}\` or \`${postgresVersions.at(-1)}\` (default \`${defaultPostgresVersion}\`)`);
+    expect(s).toContain(`only major is \`${redisVersions[0]}\``);
+    expect(s).toContain(`${serviceLimits.memoryMinMb} to ${serviceLimits.memoryMaxMb}`);
+    expect(s).toContain(`default is ${serviceLimits.memoryDefaultMb} for Postgres and ${redisMemoryDefaultMb} for Redis`);
+    expect(s).toContain(`A project may have ${serviceLimits.perProject} databases`);
+    expect(s).toContain("`DATABASE_URL`");
+    expect(s).toContain("`REDIS_URL`");
+    expect(s).toContain("Valkey 9");
+    expect(s).toMatch(/Previews share the production database in version 1/);
+    expect(s).toContain("never_public");
+  });
+
+  it("names the variables the server really injects, and the platform key words of a bucket", async () => {
+    const { bucketVariables } = await import("../../../apps/server/src/buckets/env.ts");
+    const { bucketLimits } = await import("@onenomad/schema/entities/bucket");
+    const { GARAGE_REGION } = await import("../../../apps/server/src/buckets/garage-ops.ts");
+    const s = buckets();
+    const vars = bucketVariables({ prefix: "S3", alias: "nd-x", endpoint: "https://s3.test", accessKeyId: "k", secret: "v", public: true }, true).map((v) => v.key);
+    for (const name of vars) expect(s, name).toContain(`\`${name}\``);
+    expect(bucketVariables({ prefix: "MEDIA", alias: "nd-x", endpoint: "e", accessKeyId: "k", secret: "v", public: false }, true).map((v) => v.key)).toEqual(["MEDIA_ENDPOINT", "MEDIA_REGION", "MEDIA_BUCKET", "MEDIA_ACCESS_KEY_ID", "MEDIA_SECRET_ACCESS_KEY", "MEDIA_FORCE_PATH_STYLE"]);
+    expect(s).toContain(`\`S3_REGION\` is \`${GARAGE_REGION}\``);
+    expect(s).toContain(`at most ${bucketLimits.perProject} buckets a project`);
+    expect(s).toMatch(/Use path-style addressing/);
+    expect(s).toContain("Virtual-hosted style");
+    expect(s).toContain("`S3_PUBLIC_URL/<key>`");
+  });
+
+  it("only shows db and buckets subcommands and flags the CLI has", async () => {
+    for (const group of ["db", "buckets"] as const) {
+      const text = group === "db" ? databases() : buckets();
+      const help = await runCli([group, "--help"], {});
+      for (const sub of new Set([...text.matchAll(new RegExp(`^camp ${group} (\\w+)`, "gm"))].map((m) => m[1]!))) expect(help.stdout, `${group} ${sub}`).toContain(sub);
+    }
+    const create = await runCli(["db", "create", "--help"], {});
+    for (const flag of ["--kind", "--major", "--memory"]) expect(create.stdout, flag).toContain(flag);
+    const pub = await runCli(["db", "public", "--help"], {});
+    expect(pub.stdout).toContain("--on");
+    const attach = await runCli(["buckets", "attach", "--help"], {});
+    expect(attach.stdout).toContain("--as <prefix>");
+    const rm = await runCli(["buckets", "rm", "--help"], {});
+    expect(rm.stdout).toContain("--force");
+  });
+
+  it("names the MCP tools that exist, and the dashboard page", async () => {
+    const { createTools } = await import("@onenomad/mcp/tools");
+    const known = new Set(createTools().map((t) => t.name));
+    for (const m of [...databases().matchAll(/`([a-z]+(?:_[a-z]+)+)`/g), ...buckets().matchAll(/`([a-z]+(?:_[a-z]+)+)`/g)]) {
+      if (/^(list|get|create|attach|detach|restart|delete|run|restore)_[a-z]+$/.test(m[1]!)) expect(known.has(m[1]!), m[1]).toBe(true);
+    }
+    expect(databases()).toContain("Databases page");
+    expect(buckets()).toContain("Storage page");
+  });
+});

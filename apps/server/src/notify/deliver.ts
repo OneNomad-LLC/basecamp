@@ -3,10 +3,11 @@ import { notificationLimits } from "@onenomad/schema/entities/notification";
 import { idPrefixes, newId } from "@onenomad/schema/ids";
 import { decrypt } from "../crypto.ts";
 import type { Db } from "../db/client.ts";
-import { app, appEvent, notificationChannel, notificationDelivery, project, smtpSetting } from "../db/schema.ts";
+import { app, appEvent, notificationChannel, notificationDelivery, notificationSetting, project, smtpSetting } from "../db/schema.ts";
 import { logError, type Logger } from "../logger.ts";
 import { describe, discordBody, emailMessage, jsonBody, slackBody, type EventView } from "./message.ts";
 import { sendMail, type SmtpConfig, type SmtpOptions } from "./smtp.ts";
+import { postJson, PRIVATE_TARGET_MESSAGE, resolveTarget, type Lookup } from "./target.ts";
 
 // Delivery (F24): reads the `app_event` rows nobody has handled, oldest first, and for each makes one `notification_delivery` row per channel that is on for
 // it, then sends the ones that are due. A failed send is tried again after 30 seconds and again after 5 minutes (three tries); the event is handled when no
@@ -22,6 +23,8 @@ export interface NotifyDeps {
   baseUrl: string;
   log?: Logger;
   smtpOptions?: SmtpOptions;
+  /** Tests only: how a webhook's name is resolved. Default: the system resolver. */
+  lookup?: Lookup;
 }
 
 /** Waits before the second and the third try. */
@@ -36,6 +39,12 @@ const KNOWN = ["deploy.failed", "app.down", "app.recovered", "cron.failed", "bac
 interface ChannelConfig { url?: string; to?: string[] }
 export const readConfig = (row: Pick<ChannelRow, "config">, key: Buffer): ChannelConfig => JSON.parse(decrypt(row.config, key)) as ChannelConfig;
 
+/** Whether the owner has allowed webhooks to private addresses. */
+export async function allowsPrivateTargets(db: Db, organisationId: string): Promise<boolean> {
+  const [s] = await db.select().from(notificationSetting).where(eq(notificationSetting.organisationId, organisationId));
+  return s?.allowPrivateWebhookTargets ?? false;
+}
+
 export async function loadSmtp(db: Db, key: Buffer, organisationId: string): Promise<SmtpConfig | null> {
   const [s] = await db.select().from(smtpSetting).where(eq(smtpSetting.organisationId, organisationId));
   return s ? { host: s.host, port: s.port, tls: s.tls as SmtpConfig["tls"], username: s.username, password: s.password ? decrypt(s.password, key) : null, from: s.fromAddress } : null;
@@ -43,9 +52,10 @@ export async function loadSmtp(db: Db, key: Buffer, organisationId: string): Pro
 
 /** What went wrong without the address (it carries a token) or anything else a log line must not hold. */
 const why = (e: unknown): string => {
-  const x = e as { name?: string; message?: string; cause?: { code?: string } };
+  const x = e as { name?: string; code?: string; cause?: { code?: string } };
   if (x?.name === "TimeoutError" || x?.name === "AbortError") return "The receiver did not answer within 10 seconds.";
-  return x?.cause?.code ? `Could not reach the receiver (${x.cause.code}).` : "Could not reach the receiver.";
+  const code = x?.code ?? x?.cause?.code;
+  return code ? `Could not reach the receiver (${code}).` : "Could not reach the receiver.";
 };
 
 /** Sends one message to one channel. Returns null when it arrived, else why it did not. Never throws. */
@@ -64,12 +74,10 @@ export async function sendToChannel(d: NotifyDeps, channel: ChannelRow, view: Ev
     }
     const body = channel.format === "slack" ? slackBody(message) : channel.format === "discord" ? discordBody(message, view.at) : jsonBody(view, message);
     try {
-      const res = await fetch(cfg.url!, {
-        method: "POST", redirect: "manual", body: JSON.stringify(body), signal: AbortSignal.timeout(WEBHOOK_TIMEOUT_MS),
-        headers: { "content-type": "application/json", "user-agent": "NomadBasecamp-Notifications" },
-      });
-      await res.body?.cancel().catch(() => undefined);
-      return res.status >= 200 && res.status < 300 ? null : `The receiver answered ${res.status}.`;
+      const target = await resolveTarget(cfg.url!, await allowsPrivateTargets(d.db, channel.organisationId), d.lookup);
+      if (!target.ok) return target.reason === "private" ? `${PRIVATE_TARGET_MESSAGE} Nothing was sent.` : "The receiver's name could not be resolved.";
+      const status = await postJson(cfg.url!, JSON.stringify(body), target, WEBHOOK_TIMEOUT_MS);
+      return status >= 200 && status < 300 ? null : `The receiver answered ${status}.`;
     } catch (e) {
       return why(e);
     }

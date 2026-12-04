@@ -102,4 +102,8 @@ export const updateSmtpInputSchema = z.object({
 
 export const smtpTestInputSchema = z.object({ to: z.email().max(254).optional().describe("Where to send the test message. Default: the caller's own address.") }).meta({ id: "SmtpTestInput" });
 export const smtpTestSchema = z.object({ ok: z.boolean(), to: z.string(), error: z.string().nullable() }).meta({ id: "SmtpTest" });
-export const smtpRemovedSchema = z.object({ removed: z.literal(true) }).meta({ id: "SmtpRemoved" });
+export const notificationSettingsSchema = z.object({
+  allowPrivateWebhookTargets: z.boolean().describe("Webhooks may go to private, loopback and link-local addresses (a receiver on your own network). Off by default: a project admin could otherwise aim one at the server's internal services."),
+}).meta({ id: "NotificationSettings" });
+export const updateNotificationSettingsInputSchema = notificationSettingsSchema.meta({ id: "UpdateNotificationSettingsInput" });
+export const smtpRemovedSchema =z.object({ removed: z.literal(true) }).meta({ id: "SmtpRemoved" });

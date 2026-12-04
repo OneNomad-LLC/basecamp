@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { channelListSchema, channelSchema, channelTestSchema, createChannelInputSchema, deliveryListSchema, smtpRemovedSchema, smtpStateSchema, smtpTestInputSchema, smtpTestSchema, updateChannelInputSchema, updateSmtpInputSchema } from "../entities/notification.ts";
+import { notificationSettingsSchema, updateNotificationSettingsInputSchema, channelListSchema, channelSchema, channelTestSchema, createChannelInputSchema, deliveryListSchema, smtpRemovedSchema, smtpStateSchema, smtpTestInputSchema, smtpTestSchema, updateChannelInputSchema, updateSmtpInputSchema } from "../entities/notification.ts";
 import { idPrefixes } from "../ids.ts";
 import { access, defineRoute, deleted } from "./define.ts";
 import { projectParams } from "./projects.ts";
@@ -60,6 +60,15 @@ export const serverTest = defineRoute({
 export const serverDeliveries = defineRoute({
   operationId: "notificationsServerDeliveries", method: "GET", path: `${server}/deliveries`, access: access.scope("deploy"), response: deliveryListSchema,
   summary: "The most recent deliveries of the server's channels. Owner only.",
+});
+
+export const settingsGet = defineRoute({
+  operationId: "notificationsSettingsGet", method: "GET", path: `${server}/settings`, access: access.scope("deploy"), response: notificationSettingsSchema,
+  summary: "The owner's notification switches: whether webhooks may go to private network addresses. Owner only.",
+});
+export const settingsUpdate = defineRoute({
+  operationId: "notificationsSettingsUpdate", method: "PATCH", path: `${server}/settings`, access: access.scope("deploy"), body: updateNotificationSettingsInputSchema, response: notificationSettingsSchema,
+  summary: "Allow or refuse webhooks to private, loopback and link-local addresses (default refuse). Turn it on only for a receiver on your own network. Owner only.",
 });
 
 export const smtpGet = defineRoute({

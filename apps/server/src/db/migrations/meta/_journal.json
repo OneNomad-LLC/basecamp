@@ -129,10 +129,17 @@
       "breakpoints": true
     },
     {
-      "idx": 20,
+      "idx": 18,
       "version": "7",
-      "when": 1796367476662,
-      "tag": "0020_notifications",
+      "when": 1796368426831,
+      "tag": "0018_invites",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1796368606603,
+      "tag": "0019_notifications",
       "breakpoints": true
     }
   ]

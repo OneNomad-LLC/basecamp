@@ -136,6 +136,28 @@ export function ChannelsCard({ project, title = "Notifications" }: { project: st
   );
 }
 
+/** The owner's switch for webhooks to private network addresses (refused by default, so a project admin cannot aim one at the server's internal services). */
+export function PrivateTargetsCard() {
+  const loaded = useLoad((signal) => api.notificationsSettingsGet({ signal }), []);
+  const [problem, setProblem] = useState<Problem>();
+  const change = async (allowPrivateWebhookTargets: boolean) => {
+    setProblem(undefined);
+    try { await api.notificationsSettingsUpdate({ body: { allowPrivateWebhookTargets } }); loaded.reload(); } catch (e) { setProblem(problemOf(e)); }
+  };
+  return (
+    <section className="card" aria-labelledby="private-title">
+      <label className="choice-row" htmlFor="private-targets">
+        <span className="choice-text">
+          <span className="settings-title" id="private-title">Webhooks to private addresses</span>
+          <span className="help">Off: a webhook to a loopback, private or link-local address is refused, so a project admin cannot aim one at this server's internal services. Turn it on for a receiver on your own network.</span>
+        </span>
+        <input className="switch" id="private-targets" type="checkbox" role="switch" checked={loaded.data?.allowPrivateWebhookTargets ?? false} disabled={!loaded.data} onChange={(e) => void change(e.target.checked)} />
+      </label>
+      {(loaded.error ?? problem) && <div className="card-body"><ProblemNote problem={(loaded.error ?? problem)!} /></div>}
+    </section>
+  );
+}
+
 /** The owner's SMTP settings: host, port, how it is encrypted, the sign-in and the sender; a test email; removal. */
 export function SmtpCard() {
   const loaded = useLoad((signal) => api.notificationsSmtpGet({ signal }), []);

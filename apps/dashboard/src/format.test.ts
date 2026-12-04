@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cronPreview, inZone, auditGroups, auditPhrase, ago, duration, failureTitle, safeNext, scopeLabel, statusLabel, statusTone, stepLabel } from "./format.ts";
+import { assignableRoles, canManageMember, cronPreview, inZone, auditGroups, auditPhrase, ago, duration, failureTitle, roleLabel, safeNext, scopeLabel, statusLabel, statusTone, stepLabel } from "./format.ts";
 
 const now = Date.parse("2026-12-03T12:00:00.000Z");
 
@@ -57,6 +57,20 @@ describe("format", () => {
     expect(cronPreview("0 0 31 2 *", "UTC", from)).toHaveProperty("error");
     expect(cronPreview("  ", "UTC", from)).toEqual({ error: "" });
     expect(inZone("2026-12-04T14:00:00.000Z", "America/New_York")).toBe("Fri 4 Dec 09:00");
+  });
+
+  it("words roles, and says who may give and change which", () => {
+    expect(roleLabel("developer")).toBe("Developer");
+    expect(roleLabel("auditor")).toBe("auditor");
+    expect(assignableRoles(true)).toEqual(["admin", "developer", "viewer"]);
+    expect(assignableRoles(false)).toEqual(["developer", "viewer"]);
+    expect(canManageMember({ isOwner: true, role: null }, { role: "admin" })).toBe(true);
+    expect(canManageMember({ isOwner: false, role: "admin" }, { role: "developer" })).toBe(true);
+    expect(canManageMember({ isOwner: false, role: "admin" }, { role: "admin" })).toBe(false);
+    for (const role of ["developer", "viewer", null]) expect(canManageMember({ isOwner: false, role }, { role: "viewer" })).toBe(false);
+    expect(auditPhrase("member.remove")).toBe("Removed a member");
+    expect(auditGroups.map((g) => g.prefix)).toEqual(expect.arrayContaining(["invite.", "member."]));
+    expect(scopeLabel("members:manage")).toBe("Manage people");
   });
 
   it("keeps the sign-in redirect on this server", () => {

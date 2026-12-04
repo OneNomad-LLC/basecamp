@@ -25,8 +25,9 @@ export const auditActions = [
   "cron.create", "cron.update", "cron.delete", "cron.run", "cron.secret_reveal", "cron.secret_rotate",
   "service.create", "service.update", "service.delete", "service.attach", "service.detach", "service.restart", "service.public_access", "service.restore",
   "backup.run", "backup.delete", "backup.settings", "server.restore", "key.export",
-  "bucket.create", "bucket.update", "bucket.delete", "bucket.attach", "bucket.detach",
-  "notification.create", "notification.update", "notification.delete", "notification.test", "notification.smtp", "notification.smtp_test",
+  "notification.create", "notification.update", "notification.delete", "notification.test", "notification.smtp", "notification.smtp_test", "notification.settings",
+  "bucket.create", "bucket.update", "bucket.delete", "bucket.attach", "bucket.detach", "bucket.object_upload", "bucket.object_delete",
+  "invite.create", "invite.revoke", "invite.accept", "member.set", "member.remove", "user.remove", "account.password_change", "account.sessions_revoke",
 ] as const;
 export type AuditAction = (typeof auditActions)[number];
 
@@ -115,6 +116,10 @@ export const routeAuditAction = {
   bucketsDelete: "bucket.delete",
   bucketsAttach: "bucket.attach",
   bucketsDetach: "bucket.detach",
+  bucketsObjectsList: null,
+  bucketsObjectsDownload: null, // a read; the address it makes lasts 15 minutes
+  bucketsObjectsUpload: "bucket.object_upload",
+  bucketsObjectsDelete: "bucket.object_delete",
   servicesRestore: "service.restore",
   backupsList: null,
   backupsRun: "backup.run",
@@ -139,6 +144,21 @@ export const routeAuditAction = {
   notificationsSmtpUpdate: "notification.smtp",
   notificationsSmtpDelete: "notification.smtp",
   notificationsSmtpTest: "notification.smtp_test",
+  notificationsSettingsGet: null,
+  notificationsSettingsUpdate: "notification.settings",
+  invitesCreate: "invite.create",
+  invitesList: null,
+  invitesRevoke: "invite.revoke",
+  invitesPreview: null, // a read, with no signed-in person
+  invitesAccept: "invite.accept",
+  membersList: null,
+  membersSet: "member.set",
+  membersRemove: "member.remove",
+  usersList: null,
+  usersRemove: "user.remove",
+  accountPasswordChange: "account.password_change",
+  accountSessionsList: null,
+  accountSessionsRevokeOthers: "account.sessions_revoke",
 } as const satisfies Record<OperationId, AuditAction | null>;
 
 /** The server-only admin command: no session or token, so it names the organisation's owner. Recorded with origin "server". */

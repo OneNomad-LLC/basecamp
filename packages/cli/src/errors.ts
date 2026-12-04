@@ -44,6 +44,7 @@ const apiExitCodes: Record<ErrorCode, ExitCode> = {
   invalid_credentials: exitCodes.notSignedIn,
   token_invalid: exitCodes.notSignedIn,
   setup_link_invalid: exitCodes.validation,
+  invite_invalid: exitCodes.validation,
   missing_scope: exitCodes.forbidden,
   forbidden: exitCodes.forbidden,
   not_found: exitCodes.notFound,

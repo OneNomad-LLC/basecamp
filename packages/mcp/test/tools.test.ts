@@ -60,7 +60,7 @@ describe("tool list", () => {
     expect(by.rollback!.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: true, idempotentHint: false });
     expect(by.set_env_vars!.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: false, idempotentHint: true });
     expect(by.redeploy!.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: false, idempotentHint: false });
-    for (const name of ["rollback", "cancel_deployment", "remove_domain", "remove_preview", "delete_env_var", "delete_cron_job", "remove_notification_channel"]) {
+    for (const name of ["rollback", "cancel_deployment", "remove_domain", "remove_preview", "delete_env_var", "delete_cron_job", "delete_database", "restore_database", "delete_bucket", "remove_notification_channel"]) {
       expect(by[name]!.annotations?.destructiveHint, name).toBe(true);
       expect(by[name]!.description, name).toContain("dry_run: true");
     }
@@ -137,6 +137,55 @@ describe("calls", () => {
     expect(seen[2]!.query.get("dryRun")).toBe("true");
     expect(createTools().map((t) => t.name).filter((n) => n.includes("cron"))).toEqual(["list_cron_jobs", "create_cron_job", "update_cron_job", "delete_cron_job", "run_cron_job", "list_cron_runs"]);
     expect(createTools().flatMap((t) => t.ops).filter((o) => o.startsWith("cronSecret"))).toEqual([]);
+  });
+
+  it("the data tools call the services, backups and buckets routes with the API's own shapes, and keep the password out of the text", async () => {
+    const svc = { id: newId(idPrefixes.service), projectId: newId(idPrefixes.project), kind: "postgres", name: "main", slug: "main", version: "18", status: "running", statusReason: null, memoryMb: 256, publicAccess: false, attachments: [], createdAt: T, updatedAt: T, updatedBy: { type: "user", userId: user, label: "o@example.com" } };
+    const detail = { ...svc, connection: { host: "main", port: 5432, database: "main", user: "main", password: SECRET, url: `postgresql://main:${SECRET}@main:5432/main`, publicUrl: null } };
+    const { client, seen } = stub((s) => (s.path.endsWith("/services/main") && s.method === "GET" ? [200, detail] : [200, svc]));
+    const mcp = await connect(client);
+    const got = await mcp.callTool({ name: "get_database", arguments: { project: "p", database: "main" } });
+    expect(seen[0]).toMatchObject({ method: "GET", path: "/v1/projects/p/services/main" });
+    expect(text(got)).not.toContain(SECRET);
+    expect(text(got)).toContain("Connection: see `connection`");
+    expect(JSON.stringify(got.structuredContent)).toContain(SECRET); // as the API returned it to this caller
+    await mcp.callTool({ name: "create_database", arguments: { project: "p", kind: "redis", name: "cache", memory_mb: 128 } });
+    expect(seen[1]).toMatchObject({ method: "POST", path: "/v1/projects/p/services", body: { kind: "redis", name: "cache", memoryMb: 128 } });
+    await mcp.callTool({ name: "attach_database", arguments: { project: "p", database: "main", app: "web", variable: "PG_URL" } });
+    expect(seen[2]).toMatchObject({ method: "POST", path: "/v1/projects/p/services/main/attachments", body: { app: "web", variable: "PG_URL" } });
+    await mcp.callTool({ name: "detach_database", arguments: { project: "p", database: "main", app: "web", dry_run: true } });
+    expect(seen[3]).toMatchObject({ method: "DELETE", path: "/v1/projects/p/services/main/attachments/web" });
+    expect(seen[3]!.query.get("dryRun")).toBe("true");
+    const backup = newId(idPrefixes.backup);
+    await mcp.callTool({ name: "restore_database", arguments: { project: "p", database: "main", backup_id: backup, dry_run: true } });
+    expect(seen[4]).toMatchObject({ method: "POST", path: "/v1/projects/p/services/main/restore", body: { backup } });
+    expect(seen[4]!.query.get("dryRun")).toBe("true");
+    await mcp.callTool({ name: "run_backup", arguments: { target: "p/main" } });
+    expect(seen[5]).toMatchObject({ method: "POST", path: "/v1/backups/run", body: { target: "p/main" } });
+    await mcp.callTool({ name: "list_backups", arguments: { database: svc.id, status: "failed" } });
+    expect(seen[6]).toMatchObject({ method: "GET", path: "/v1/backups" });
+    expect(seen[6]!.query.get("service")).toBe(svc.id);
+    expect(seen[6]!.query.get("status")).toBe("failed");
+  });
+
+  it("the bucket tools send the API's bodies and queries, and list_objects pages by folder", async () => {
+    const listing = { prefix: "photos/", folders: ["photos/2026/"], items: [{ key: "photos/a.png", size: 12, lastModified: T }], nextCursor: "photos/a.png" };
+    const { client, seen } = stub((s) => (s.path.endsWith("/objects") ? [200, listing] : [200, { id: newId(idPrefixes.bucket), deleted: true }]));
+    const mcp = await connect(client);
+    const l = await mcp.callTool({ name: "list_objects", arguments: { project: "p", bucket: "uploads", prefix: "photos/", limit: 1 } });
+    expect(seen[0]).toMatchObject({ method: "GET", path: "/v1/projects/p/buckets/uploads/objects" });
+    expect(seen[0]!.query.get("prefix")).toBe("photos/");
+    expect(seen[0]!.query.get("limit")).toBe("1");
+    expect(text(l)).toContain("photos/2026/");
+    expect(text(l)).toContain('More: pass cursor "photos/a.png"');
+    await mcp.callTool({ name: "delete_bucket", arguments: { project: "p", bucket: "uploads", force: true, dry_run: true } });
+    expect(seen[1]).toMatchObject({ method: "DELETE", path: "/v1/projects/p/buckets/uploads" });
+    expect(seen[1]!.query.get("force")).toBe("true");
+    expect(seen[1]!.query.get("dryRun")).toBe("true");
+    await mcp.callTool({ name: "create_bucket", arguments: { project: "p", name: "media", public: true, max_size_mb: 512 } });
+    expect(seen[2]).toMatchObject({ method: "POST", path: "/v1/projects/p/buckets", body: { name: "media", public: true, maxSizeMb: 512 } });
+    await mcp.callTool({ name: "attach_bucket", arguments: { project: "p", bucket: "media", app: "web", prefix: "MEDIA" } });
+    expect(seen[3]).toMatchObject({ method: "POST", path: "/v1/projects/p/buckets/media/attachments", body: { app: "web", prefix: "MEDIA" } });
   });
 
   it("redeploy without an id uses the newest deployment's source", async () => {

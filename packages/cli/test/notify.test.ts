@@ -161,6 +161,16 @@ describe("notify deliveries and smtp", () => {
     expect((await s.cli(["notify", "smtp", "--host", "x.example.com"])).code).toBe(2); // no tls, from or port to build on
   });
 
+  it("shows and changes whether webhooks may go to private addresses", async () => {
+    const s = await fake((c) => [200, { allowPrivateWebhookTargets: c.method === "PATCH" ? (c.body as { allowPrivateWebhookTargets: boolean }).allowPrivateWebhookTargets : false }]);
+    expect((await s.cli(["notify", "settings"])).stdout).toContain("refused");
+    const r = await s.cli(["notify", "settings", "--allow-private-targets"]);
+    expect(r.code, r.stderr).toBe(0);
+    expect(s.calls.at(-1)).toMatchObject({ method: "PATCH", path: "/v1/notifications/settings", body: { allowPrivateWebhookTargets: true } });
+    expect(r.stdout).toContain("may go to private");
+    expect((await s.cli(["notify", "settings", "--allow-private-targets", "--refuse-private-targets"])).code).toBe(2);
+  });
+
   it("sends a test email, and removes the settings", async () => {
     const s = await fake((c) => [200, c.method === "DELETE" ? { removed: true } : { ok: true, to: "me@example.com", error: null }]);
     const t = await s.cli(["notify", "smtp", "test", "--to", "me@example.com"]);

@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { appEvent, appHealth } from "../src/db/schema.ts";
+import { appEvent, appHealth, notificationSetting } from "../src/db/schema.ts";
 import { containerName } from "../src/deploy/names.ts";
 import { docker } from "../src/docker/client.ts";
 import { removeContainer, runContainer } from "../src/docker/containers.ts";
@@ -41,6 +41,7 @@ const events = async () => (await t.db.select().from(appEvent).orderBy(appEvent.
 
 async function seedLive(healthCheckPath = "/health") {
   const owner = await t.signedInOwner();
+  await t.db.insert(notificationSetting).values({ organisationId: owner.organisationId, allowPrivateWebhookTargets: true }); // the receiver is on 127.0.0.1
   const s = await seedDeployable(t.db, owner.organisationId, { projectSlug: "shop", appSlug: "web" });
   const dep = await seedDeployment(t.db, s, owner.userId, { status: "live", image: IMAGE, configSnapshot: { port: 3000, healthCheckPath } });
   const name = containerName(dep.id);

@@ -1071,6 +1071,77 @@ export function GET(request) {
 
 UNVERIFIED: not run on a real server. `e2e/phase-5.test.ts` ran, on the stack of 7.5: `cron add` before the app's first deploy (the container had `CRON_SECRET`), a scheduled run and a run by hand recorded as `succeeded`, and a job with the source `vercel.json` from a deploy. The examples above with `crn_EXAMPLE` stand for the id `cron add` prints; `camp cron secret --reveal` and `--rotate`, a time zone, the outcomes other than `succeeded`, and `missed` were not run by that test (the server's own tests cover them).
 
+### 7.7 Databases: Postgres and Redis
+
+A project can have databases: each one is its own container on a private network, with its own volume and a generated password. Nothing outside the server can reach it unless the owner turns public access on. An app that is attached to a database gets its connection string as a secret variable.
+
+```sh
+# on the CLI machine
+camp db create main --project sample
+camp db create cache --kind redis --project sample
+camp db list --project sample
+camp db attach main --app sample-app --project sample
+camp db attach cache --app sample-app --project sample
+camp db get main --project sample
+camp db update main --memory 512 --project sample --dry-run
+camp db restart main --project sample --dry-run
+camp db public main --on --project sample --dry-run
+camp db psql main --project sample
+camp db detach cache --app sample-app --project sample
+camp db rm cache --yes --project sample
+```
+
+- **Create, then wait.** `camp db create` answers at once with the status `creating`. Run `camp db list` until it says `running`; a `failed` database says why in the same line, and `camp db restart` tries again. The first database of a version on a server pulls an image, which takes longer. A project may have 20 databases; the 21st is exit 11.
+- **Kinds and versions.** `--kind postgres` (the default) takes `--major 16`, `17` or `18` (default `18`). `--kind redis` runs **Valkey 9**, the open-source fork of Redis that speaks the same protocol, so any Redis client works; its only major is `9`. A database never changes its major by itself. Memory is `--memory` in MiB, 128 to 16384; the default is 256 for Postgres and 128 for Redis. Changing it (`camp db update`) recreates the container on the same volume: the data stays and connections drop for a few seconds.
+- **Attach, then deploy.** `camp db attach` puts the connection string into the app as `DATABASE_URL` (Postgres) or `REDIS_URL` (Redis), or the name you give with `--as`. It reaches the app **with its next deploy**, not before: deploy again (`camp deploy`) and the new version has it. It is a secret variable that only the running container gets, never a build. A variable of your own with the same name wins over the platform's. The host in the string is the database's slug on the private network, so it works only from apps of the same server.
+- **Previews share the production database in version 1.** An app's preview deployments get the same `DATABASE_URL` as production and write to the same data. If that is not what you want, do not test destructive changes in a preview, or attach a second database under another name with `--as` and read that variable in the preview.
+- **Roles and scopes.** Creating, changing, restarting and deleting a database need a project admin (or the owner) and, for a token, the `deploy` scope (`delete` for deleting). Attaching and detaching need a developer. The connection string is shown by `camp db get` only to the owner, a project admin, or a token with `secrets:read`; for anyone else it is null.
+- **Public access.** `camp db public main --on` is for the owner only: the database's port is published on the server at a random high port, and only TLS connections are accepted (`sslmode=require`; the certificate is self-signed, so a client that verifies it refuses it). The container restarts. It is off by default, a firewall in front is wise, and `--off` closes it. Redis is never public (exit 11, `never_public`). `camp db psql main` prints the `psql` command for a public Postgres, and says what to do for a private one.
+- **Backups.** Postgres databases are dumped every day with the server's own database; Redis is kept on its own disk file (append-only, written every second) and is not dumped.
+- **The dashboard** has a Databases page in each project: the list, a database's connection details with copy buttons, its attachments, memory, restart, public access (owner), backups and restore (owner), and delete. Every change that costs something shows its dry run first.
+- **MCP.** `list_databases`, `get_database`, `create_database`, `attach_database`, `detach_database`, `restart_database`, `delete_database`, `list_backups`, `run_backup` and `restore_database` do the same ([MCP.md](MCP.md)).
+
+UNVERIFIED: not run on a real server by this guide's author. The server's own tests ran Postgres 18 and Valkey 9 in real containers: create, attach, restart, a memory change, an attached app reading and writing, public access with TLS. The `camp` commands above are checked only for being valid.
+
+### 7.8 Buckets: S3-compatible storage
+
+A bucket holds files for an app, through an S3 API that any S3 library speaks. One storage container (Garage, 256 MiB) serves every bucket of the server; the first bucket starts it, so the first one takes longer.
+
+```sh
+# on the CLI machine
+camp buckets create uploads --project sample
+camp buckets create media --public --max-size 512 --project sample
+camp buckets list --project sample
+camp buckets attach uploads --app sample-app --project sample
+camp buckets attach media --app sample-app --as MEDIA --project sample
+camp buckets get uploads --project sample
+camp buckets update uploads --max-size 1024 --project sample --dry-run
+camp buckets update media --private --project sample --dry-run
+camp buckets detach media --app sample-app --project sample
+camp buckets rm media --force --yes --project sample
+```
+
+- **Create, then wait.** A bucket is `creating` for a few seconds, then `running` (`camp buckets list`). Names are lowercase letters, digits and dashes, unique in the project, at most 20 buckets a project. A bucket is private unless `--public`; `--max-size` is in MiB and uploads past it are refused.
+- **The variables.** `camp buckets attach` makes an access key for that app alone, with read and write on that bucket only, and the app gets, from its next deploy (deploy again): `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_FORCE_PATH_STYLE` and, for a public bucket, `S3_PUBLIC_URL`. The two key variables are secrets, all of them are for the running container only, never a build, and a variable of your own with the same name wins. An app attached to a second bucket needs another prefix: `--as MEDIA` gives `MEDIA_ENDPOINT`, `MEDIA_BUCKET` and so on. Only the default prefix `S3` also sets `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION` and `AWS_ENDPOINT_URL_S3` for libraries that read those, and only if the app has no `AWS_*` variable of its own. Previews of the app use the same bucket as production.
+- **Path style.** The endpoint is `s3.<your domain>` on a domain install, or `s3.<ip with dashes>.sslip.io` on an IP install, with its own certificate, and the address of a file is `endpoint/bucket/key`. Use path-style addressing: set `forcePathStyle` (or `S3_FORCE_PATH_STYLE=true`, which the variable already says). Virtual-hosted style (`bucket.endpoint`) does not work. `S3_BUCKET` is the platform's name for the bucket (it starts with `nd-`), not the name you chose, and `S3_REGION` is `garage`. The endpoint is the public one, so an address your app signs works in a browser too.
+
+```js
+import { S3Client, PutObjectCommand } from "@aws-sdk/client-s3";
+const s3 = new S3Client({
+  endpoint: process.env.S3_ENDPOINT, region: process.env.S3_REGION, forcePathStyle: process.env.S3_FORCE_PATH_STYLE === "true",
+  credentials: { accessKeyId: process.env.S3_ACCESS_KEY_ID, secretAccessKey: process.env.S3_SECRET_ACCESS_KEY },
+});
+await s3.send(new PutObjectCommand({ Bucket: process.env.S3_BUCKET, Key: "hello.txt", Body: "hi" }));
+```
+
+- **Public buckets.** `--public` (or `camp buckets update --public`) makes every object readable by anyone at `S3_PUBLIC_URL/<key>`. There is no listing, no per-folder setting and no way to make one object private: do not put anything private in it. `camp buckets update --private` closes it at once.
+- **CORS.** The bucket's CORS rule allows the dashboard's own address and the production and preview addresses (and verified custom domains) of the apps attached to it, with GET, PUT, POST, DELETE and HEAD, so a page of the app can upload with a signed address. It is updated on every attach and detach. The dashboard's file browser needs it too.
+- **Deleting.** `camp buckets rm` deletes the bucket and every object in it, with no way back. It is refused while apps are attached unless `--force`; they lose their keys at once. A dry run says how many objects and how much data would go.
+- **Roles and scopes.** Creating, changing and deleting a bucket need a project admin (or the owner) and the `deploy` scope (`delete` for deleting); attaching and detaching need a developer. `camp buckets get` shows the access keys only to those who may read secrets.
+- **Files.** The dashboard's Storage page lists a bucket one folder at a time, uploads (a browser sends the file straight to the storage with a signed address, so the page needs the CORS rule above), downloads and deletes. An agent lists with the `list_objects` tool; the CLI has no commands for single objects, so use an S3 library with the variables above. Buckets are not part of the daily database backups.
+
+UNVERIFIED: not run on a real server by this guide's author. The server's tests ran Garage in a real container: an attached app wrote and read an object through the public name, a signed address worked from outside, a public bucket's objects were readable and a private one's were not, and deleting emptied the bucket. The `camp` commands above are checked only for being valid.
+
 ## 8. When a deploy fails
 
 Break the sample on purpose: make it ignore the `PORT` variable and listen on port 4000, and call it v3. The app still starts, but the platform looks for it on the port it assigned (3000), so the health check fails.

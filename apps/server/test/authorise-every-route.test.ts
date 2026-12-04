@@ -3,6 +3,9 @@ import { sql } from "drizzle-orm";
 import type { Route, RouteBody, RouteParams, RouteQuery } from "@onenomad/schema/routes/define";
 import { routeList, routes } from "@onenomad/schema/routes/registry";
 import type { Target } from "../src/auth/authorize.ts";
+import { createInvite } from "../src/auth/invites.ts";
+import { projectMember } from "../src/db/schema.ts";
+import { seedUser } from "./db.ts";
 import { seedDeployable, seedDeployment, type Deployable } from "./deploy-seed.ts";
 import { withTestApp, type SignedIn } from "./app.ts";
 
@@ -28,7 +31,7 @@ vi.mock("../src/auth/authorize.ts", async (importOriginal) => {
 
 const t = withTestApp();
 
-interface Seeded { owner: SignedIn; stranger: SignedIn; s: Deployable; deploymentId: string; tokenId: string }
+interface Seeded { owner: SignedIn; stranger: SignedIn; s: Deployable; deploymentId: string; tokenId: string; memberId: string; inviteId: string }
 type Req = { params: Record<string, string>; query?: Record<string, string | boolean>; body?: unknown };
 const appParams = (x: Seeded) => ({ project: x.s.project.slug, app: x.s.app.slug });
 
@@ -80,6 +83,10 @@ const requests: Partial<Record<keyof typeof routes, (x: Seeded) => Req>> = {
   bucketsUpdate: (x) => ({ params: { project: x.s.project.slug, bucket: "uploads" }, body: { public: true } }),
   bucketsDelete: (x) => ({ params: { project: x.s.project.slug, bucket: "uploads" } }),
   bucketsAttach: (x) => ({ params: { project: x.s.project.slug, bucket: "uploads" }, body: { app: x.s.app.slug } }),
+  bucketsObjectsList: (x) => ({ params: { project: x.s.project.slug, bucket: "uploads" } }),
+  bucketsObjectsDownload: (x) => ({ params: { project: x.s.project.slug, bucket: "uploads" }, query: { key: "a.txt" } }),
+  bucketsObjectsUpload: (x) => ({ params: { project: x.s.project.slug, bucket: "uploads" }, body: { key: "a.txt" } }),
+  bucketsObjectsDelete: (x) => ({ params: { project: x.s.project.slug, bucket: "uploads" }, body: { key: "a.txt" } }),
   bucketsDetach: (x) => ({ params: { project: x.s.project.slug, bucket: "uploads", app: x.s.app.slug } }),
   environmentsRemove: (x) => ({ params: { ...appParams(x), environment: x.s.env.id } }),
   cronList: (x) => ({ params: appParams(x) }),
@@ -101,6 +108,11 @@ const requests: Partial<Record<keyof typeof routes, (x: Seeded) => Req>> = {
   notificationsServerTest: () => ({ params: { channel: "ops" } }),
   uploadsCreate: (x) => ({ params: appParams(x) }),
   tokensRevoke: (x) => ({ params: { token: x.tokenId } }),
+  membersList: (x) => ({ params: { project: x.s.project.slug } }),
+  membersSet: (x) => ({ params: { project: x.s.project.slug, user: x.memberId }, body: { role: "viewer" } }),
+  membersRemove: (x) => ({ params: { project: x.s.project.slug, user: x.memberId } }),
+  invitesRevoke: (x) => ({ params: { invite: x.inviteId } }),
+  usersRemove: (x) => ({ params: { user: x.memberId } }),
 };
 void ({} as RouteParams<Route> & RouteQuery<Route>);
 
@@ -114,7 +126,10 @@ beforeAll(async () => {
   const s = await seedDeployable(t.db, owner.organisationId);
   const d = await seedDeployment(t.db, s, owner.userId, { status: "failed", finishedAt: new Date() });
   const tok = await t.tokenFor(owner);
-  seeded = { owner, stranger, s, deploymentId: d.id, tokenId: tok.tokenId };
+  const member = await seedUser(t.db, owner.organisationId, "not-a-real-hash", { isOwner: false });
+  await t.db.insert(projectMember).values({ organisationId: owner.organisationId, projectId: s.project.id, userId: member.id, role: "developer" });
+  const inv = await createInvite(t.db, { organisationId: owner.organisationId, createdByUserId: owner.userId, email: "new@example.test", projects: [{ projectId: s.project.id, role: "viewer" }], now: new Date() });
+  seeded = { owner, stranger, s, deploymentId: d.id, tokenId: tok.tokenId, memberId: member.id, inviteId: inv.row.id };
 });
 
 const call = (route: Route, as: SignedIn, req: Req, dryRun: boolean) => t.call(route as never, {
@@ -122,7 +137,7 @@ const call = (route: Route, as: SignedIn, req: Req, dryRun: boolean) => t.call(r
   query: { ...req.query, ...(dryRun && route.method !== "GET" ? { dryRun: true } : {}) } as never,
 });
 
-const watched = ["project", "app", "environment", "deployment", "token", "audit_event", "job", "source_upload", "project_member", "env_var", "domain", "cron_job", "cron_run", "cron_secret", "service", "service_attachment", "bucket", "bucket_attachment", "backup"];
+const watched = ["invite", "user", "session", "project", "app", "environment", "deployment", "token", "audit_event", "job", "source_upload", "project_member", "env_var", "domain", "cron_job", "cron_run", "cron_secret", "service", "service_attachment", "bucket", "bucket_attachment", "backup"];
 async function snapshot(): Promise<string> {
   const out: Record<string, unknown> = {};
   for (const table of watched) out[table] = (await t.db.execute(sql.raw(`select * from "${table}" t order by to_jsonb(t)::text`))).rows;
@@ -145,7 +160,7 @@ describe("every non-public route with path parameters", () => {
       expect(res.statusCode, res.body).not.toBe(500);
       const mine = authorizeCalls.filter((c) => c.operationId === operationId);
       expect(mine.length, `${operationId} answered ${res.statusCode} without authorising`).toBeGreaterThan(0);
-      const projectScoped = !["tokensRevoke", "backupsGet", "backupsDelete", "notificationsServerUpdate", "notificationsServerDelete", "notificationsServerTest"].includes(operationId);
+      const projectScoped = !["tokensRevoke", "backupsGet", "backupsDelete", "usersRemove", "notificationsServerUpdate", "notificationsServerDelete", "notificationsServerTest"].includes(operationId);
       expect(mine.at(-1)!.target).toEqual({ organisationId: seeded.owner.organisationId, projectId: projectScoped ? seeded.s.project.id : null });
     });
 

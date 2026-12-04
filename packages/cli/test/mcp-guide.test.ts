@@ -69,7 +69,7 @@ describe("the MCP guide: the tool table", () => {
 
   it("only names tools that exist when it writes a tool's name in a story or a sentence", () => {
     const known = new Set(tools.map((t) => t.name));
-    const verbs = /^(get|list|set|add|remove|delete|update|create|verify|cancel|sync|redeploy|rollback|whoami|deploy)(_[a-z]+)*$/;
+    const verbs = /^(get|list|set|add|remove|delete|update|create|verify|cancel|sync|redeploy|rollback|whoami|deploy|attach|detach|restart|run|restore)(_[a-z]+)*$/;
     const inputs = new Set(tools.flatMap((t) => Object.keys(t.input.shape)));
     for (const m of guide.matchAll(/`([a-z]+(?:_[a-z]+)*)`/g)) {
       const word = m[1]!;

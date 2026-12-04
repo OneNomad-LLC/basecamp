@@ -137,6 +137,21 @@ export default function register(program: Command, ctx: Context): void {
     });
   helpAfter(deliveries, [`${nd} notify deliveries`, `${nd} notify deliveries --platform`], [exitCodes.forbidden, exitCodes.notFound], `A failed send is tried again after 30 seconds and after 5 minutes; \`failed\` means all three tries failed. ${scopeHelp}`);
 
+  const settings = notify.command("settings").description("Whether webhooks may go to private network addresses (owner only; default no)")
+    .option("--allow-private-targets", "allow webhooks to private, loopback and link-local addresses (a receiver on your own network)")
+    .option("--refuse-private-targets", "refuse them again (the default)")
+    .action(async (opts: { allowPrivateTargets?: boolean; refusePrivateTargets?: boolean }) => {
+      if (opts.allowPrivateTargets && opts.refusePrivateTargets) throw usageError("Say --allow-private-targets or --refuse-private-targets, not both.");
+      const client = ctx.client();
+      const show = (s: { allowPrivateWebhookTargets: boolean }) => (s.allowPrivateWebhookTargets ? "Webhooks may go to private network addresses." : "Webhooks to private network addresses are refused.");
+      if (!opts.allowPrivateTargets && !opts.refusePrivateTargets) { const s = await client.notificationsSettingsGet({ signal: ctx.signal }); return ctx.out.result(s, show(s)); }
+      const res = await client.notificationsSettingsUpdate({ body: { allowPrivateWebhookTargets: !!opts.allowPrivateTargets }, dryRun: ctx.dryRun, signal: ctx.signal });
+      if ("dryRun" in res) return ctx.out.plan(res);
+      ctx.out.result(res, show(res));
+    });
+  ctx.supportsDryRun(settings);
+  helpAfter(settings, [`${nd} notify settings`, `${nd} notify settings --allow-private-targets`], [exitCodes.usage, exitCodes.forbidden], ["Without this, a webhook to a loopback, private (10.x, 172.16-31.x, 192.168.x), link-local or CGNAT address is refused when it is saved and again when it is sent, so a project admin cannot aim one at the server's internal services.", "Owner only; for a token, the `deploy` scope."].join("\n"));
+
   // ---- SMTP (the owner's)
   const ownerHelp = "Owner only; for a token, the `deploy` scope.";
   const smtp = notify.command("smtp").description("The SMTP settings email channels send through: show or change (owner only)")
