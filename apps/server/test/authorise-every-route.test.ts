@@ -78,6 +78,24 @@ const requests: Partial<Record<keyof typeof routes, (x: Seeded) => Req>> = {
   backupsGet: () => ({ params: { backup: "bak_aaaaaaaaaaaaaaaaaaaaaaaaaa" } }),
   backupsDelete: () => ({ params: { backup: "bak_aaaaaaaaaaaaaaaaaaaaaaaaaa" } }),
   servicesPublicAccess: (x) => ({ params: { project: x.s.project.slug, service: "main" }, body: { enabled: true } }),
+  // account storage (8.3): no project in the path, so the authorisation is the organisation's, except connecting, which is the app's project's
+  storageServicesGet: () => ({ params: { service: "main" } }),
+  storageServicesUpdate: () => ({ params: { service: "main" }, body: { memoryMb: 512 } }),
+  storageServicesDelete: () => ({ params: { service: "main" } }),
+  storageServicesAttach: (x) => ({ params: { service: "main" }, body: { project: x.s.project.slug, app: x.s.app.slug } }),
+  storageServicesDetach: (x) => ({ params: { service: "main", app: x.s.app.id } }),
+  storageServicesRestart: () => ({ params: { service: "main" } }),
+  storageServicesRestore: () => ({ params: { service: "main" }, body: { backup: "bak_aaaaaaaaaaaaaaaaaaaaaaaaaa" } }),
+  storageServicesPublicAccess: () => ({ params: { service: "main" }, body: { enabled: true } }),
+  storageBucketsGet: () => ({ params: { bucket: "uploads" } }),
+  storageBucketsUpdate: () => ({ params: { bucket: "uploads" }, body: { public: true } }),
+  storageBucketsDelete: () => ({ params: { bucket: "uploads" } }),
+  storageBucketsAttach: (x) => ({ params: { bucket: "uploads" }, body: { project: x.s.project.slug, app: x.s.app.slug } }),
+  storageBucketsDetach: (x) => ({ params: { bucket: "uploads", app: x.s.app.id } }),
+  storageBucketsObjectsList: () => ({ params: { bucket: "uploads" } }),
+  storageBucketsObjectsDownload: () => ({ params: { bucket: "uploads" }, query: { key: "a.txt" } }),
+  storageBucketsObjectsUpload: () => ({ params: { bucket: "uploads" }, body: { key: "a.txt" } }),
+  storageBucketsObjectsDelete: () => ({ params: { bucket: "uploads" }, body: { key: "a.txt" } }),
   bucketsList: (x) => ({ params: { project: x.s.project.slug } }),
   bucketsCreate: (x) => ({ params: { project: x.s.project.slug }, body: { name: "uploads" } }),
   bucketsGet: (x) => ({ params: { project: x.s.project.slug, bucket: "uploads" } }),
@@ -173,7 +191,8 @@ describe("every non-public route with path parameters", () => {
       expect(res.statusCode, res.body).not.toBe(500);
       const mine = authorizeCalls.filter((c) => c.operationId === operationId);
       expect(mine.length, `${operationId} answered ${res.statusCode} without authorising`).toBeGreaterThan(0);
-      const projectScoped = !["tokensRevoke", "backupsGet", "backupsDelete", "usersRemove", "usersTwoFactorReset", "envSharedDelete", "notificationsServerUpdate", "notificationsServerDelete", "notificationsServerTest"].includes(operationId);
+      const accountScoped = Object.keys(requests).filter((id) => id.startsWith("storage") && !/Attach|Detach/.test(id));
+      const projectScoped = !accountScoped.includes(operationId) && !["tokensRevoke", "backupsGet", "backupsDelete", "usersRemove", "usersTwoFactorReset", "envSharedDelete", "notificationsServerUpdate", "notificationsServerDelete", "notificationsServerTest"].includes(operationId);
       expect(mine.at(-1)!.target).toEqual({ organisationId: seeded.owner.organisationId, projectId: projectScoped ? seeded.s.project.id : null });
     });
 

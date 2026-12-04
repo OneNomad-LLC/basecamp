@@ -41,7 +41,7 @@ export async function envVarsFor(db: DbOrTx, encryptionKey: Buffer, appId: strin
   }
   // Attached data services (task 6.2), for production and previews alike. The user's own variable of that name wins.
   // Attached buckets (task 6.5) the same way: the storage endpoint is the public one, so it depends on `urls` (the server's mode).
-  for (const s of [...await serviceEnvFor(db, encryptionKey, appId), ...await bucketEnvFor(db, encryptionKey, appId, urls)]) if (!entries.some((e) => e.key === s.key)) entries.push(s);
+  for (const s of [...await serviceEnvFor(db, encryptionKey, appId, kind), ...await bucketEnvFor(db, encryptionKey, appId, urls, kind)]) if (!entries.some((e) => e.key === s.key)) entries.push(s);
   // Flags (task 8.6): where to read them and the app's read-only token for this kind of environment. Runtime only (a build needs neither), the token masked like a secret.
   if (urls.flagsBaseUrl) {
     const [owner] = await db.select({ id: app.id, organisationId: app.organisationId, projectId: app.projectId }).from(app).where(eq(app.id, appId));

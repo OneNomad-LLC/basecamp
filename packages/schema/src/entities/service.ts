@@ -5,7 +5,7 @@ import { actorSchema } from "./actor.ts";
 import { idSchema, timestamp } from "./common.ts";
 import { envVarSchema } from "./env-var.ts";
 
-// A data service: a Postgres or a Redis (run as Valkey, its BSD-licensed fork, which speaks the same protocol) that belongs to a project and is attached to apps in it.
+// A data service: a Postgres or a Redis (run as Valkey, its BSD-licensed fork, which speaks the same protocol) that belongs to the account and is attached to apps in any project.
 // The kind is an open list: a new kind adds a value here and a provisioner on the server, nothing else in the contract.
 
 export const serviceKinds = ["postgres", "redis"] as const;
@@ -29,7 +29,7 @@ export const defaultRedisVersion = "9";
 /** Redis's default memory limit; Postgres's is `serviceLimits.memoryDefaultMb`. */
 export const redisMemoryDefaultMb = 128;
 
-export const serviceLimits = { memoryMinMb: 128, memoryMaxMb: 16384, memoryDefaultMb: 256, perProject: 20 } as const;
+export const serviceLimits = { memoryMinMb: 128, memoryMaxMb: 16384, memoryDefaultMb: 256, perAccount: 50 } as const;
 
 /** The sentence every attach and detach carries, as env variables do. */
 export const serviceAttachNote = "This takes effect on the app's next deploy: the variable is added to (or removed from) the version that starts then. The running version is not touched.";
@@ -37,24 +37,39 @@ export const servicePublicWarning = "Anyone on the internet can now reach this d
 
 const variableName = envVarSchema.shape.key;
 
+/** Which of an app's environments a connection reaches. A preview of the app is an environment of its own. */
+export const connectionEnvironments = ["production", "preview"] as const;
+export type ConnectionEnvironment = (typeof connectionEnvironments)[number];
+export const connectionEnvironmentsSchema = z.array(z.enum(connectionEnvironments)).min(1).max(2)
+  .describe("Which environments of the app get the variables: `production`, `preview`, or both (the default).");
+export const sensitiveSchema = z.boolean().describe("Whether the injected values are secrets (the default). A secret is never shown again in the dashboard or the API.");
+
+/** A project a store is connected to: through at least one of its apps. */
+export const storageProjectSchema = z.object({ id: idSchema(idPrefixes.project), slug: z.string(), name: z.string() }).meta({ id: "StorageProject" });
+export type StorageProject = z.infer<typeof storageProjectSchema>;
+
 export const serviceAttachmentSchema = z.object({
   appId: idSchema(idPrefixes.app),
   app: z.string().describe("The app's slug."),
+  projectId: idSchema(idPrefixes.project).describe("The project the app is in."),
+  project: z.string().describe("That project's slug."),
   variable: z.string().describe("The environment variable the connection string is injected as."),
+  environments: connectionEnvironmentsSchema,
+  sensitive: z.boolean(),
 }).meta({ id: "ServiceAttachment" });
 export type ServiceAttachment = z.infer<typeof serviceAttachmentSchema>;
 
 export const serviceSchema = z.object({
   id: idSchema(idPrefixes.service),
-  projectId: idSchema(idPrefixes.project),
   kind: openEnum(serviceKinds),
   name: z.string(),
-  slug: z.string().describe("Unique in the project. It is also the host name apps use to reach the service on its private network."),
+  slug: z.string().describe("Unique in the account. It is also the host name apps use to reach the service on its private network."),
   version: z.string().describe("The major version, for example `18` (Postgres) or `9` (Redis, which runs Valkey 9)."),
   status: openEnum(serviceStatuses),
   statusReason: z.string().nullable().describe("Why it is `failed`; null otherwise."),
   memoryMb: z.number().int().describe("The container's memory limit."),
   publicAccess: z.boolean().describe("Whether the database's port is published on the server (off by default)."),
+  projects: z.array(storageProjectSchema).describe("The projects it is connected to: those with an app attached to it."),
   attachments: z.array(serviceAttachmentSchema),
   createdAt: timestamp,
   updatedAt: timestamp,
@@ -93,9 +108,16 @@ export type CreateServiceInput = z.infer<typeof createServiceInputSchema>;
 export const updateServiceInputSchema = z.object({ memoryMb }).meta({ id: "UpdateServiceInput" });
 
 export const attachServiceInputSchema = z.object({
-  app: z.string().min(1).max(100).describe("The app's slug or id, in the same project."),
+  app: z.string().min(1).max(100).describe("The app's slug or id, in the project the route names."),
   variable: variableName.optional().describe("The variable to inject. Default `DATABASE_URL` for Postgres, `REDIS_URL` for Redis."),
+  environments: connectionEnvironmentsSchema.optional(),
+  sensitive: sensitiveSchema.optional(),
 }).meta({ id: "AttachServiceInput" });
+
+/** Connecting from the account: the app can be in any project, so the project is named (unless the app is given by id). */
+export const accountAttachServiceInputSchema = attachServiceInputSchema.extend({
+  project: z.string().min(1).max(100).optional().describe("The project of the app (slug or id). Not needed when `app` is an id."),
+}).meta({ id: "AccountAttachServiceInput" });
 
 export const serviceAttachedSchema = z.object({
   service: serviceSchema,

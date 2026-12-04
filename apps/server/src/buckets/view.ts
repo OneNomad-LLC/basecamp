@@ -4,6 +4,8 @@ import type { Bucket, BucketAttachment } from "@onenomad/schema/entities/bucket"
 import { loadActorLabels, toActor } from "../auth/actors.ts";
 import type { DbOrTx } from "../db/client.ts";
 import { app, bucket, bucketAttachment, domain, environment, project, server } from "../db/schema.ts";
+import { environmentsOf } from "../services/view.ts";
+import { projectsOf } from "../storage/access.ts";
 import type { Deps } from "../http/deps.ts";
 import { urlFor } from "../projects/address.ts";
 import { ServerAddressError, hostnameColumns, hostnameOf, s3Hostname } from "../proxy/address.ts";
@@ -12,21 +14,25 @@ import { GarageError, type GarageOps } from "./garage-ops.ts";
 export type BucketRow = typeof bucket.$inferSelect;
 export type UrlConfig = Pick<Deps["config"], "appsDomain" | "ipTls"> & Partial<Pick<Deps["config"], "publicBaseUrl">>;
 
-/** The buckets as the API shows them, with their attachments: three queries however many rows. */
-export async function toBuckets(db: DbOrTx, rows: BucketRow[]): Promise<Bucket[]> {
+/** The buckets as the API shows them, with their attachments and the projects those put them in. `seen` is as for `toServices`. */
+export async function toBuckets(db: DbOrTx, rows: BucketRow[], seen: ReadonlySet<string> | null = null): Promise<Bucket[]> {
   if (rows.length === 0) return [];
   const [labels, attached] = await Promise.all([
     loadActorLabels(db, rows),
-    db.select({ bucketId: bucketAttachment.bucketId, appId: bucketAttachment.appId, prefix: bucketAttachment.prefix, accessKeyId: bucketAttachment.accessKeyId, slug: app.slug })
-      .from(bucketAttachment).innerJoin(app, eq(app.id, bucketAttachment.appId)).where(inArray(bucketAttachment.bucketId, rows.map((r) => r.id))),
+    db.select({ bucketId: bucketAttachment.bucketId, appId: bucketAttachment.appId, prefix: bucketAttachment.prefix, accessKeyId: bucketAttachment.accessKeyId, inProduction: bucketAttachment.inProduction, inPreview: bucketAttachment.inPreview, sensitive: bucketAttachment.sensitive, slug: app.slug, projectId: project.id, project: project.slug, projectName: project.name })
+      .from(bucketAttachment).innerJoin(app, eq(app.id, bucketAttachment.appId)).innerJoin(project, eq(project.id, app.projectId)).where(inArray(bucketAttachment.bucketId, rows.map((r) => r.id))),
   ]);
-  return rows.map((r) => ({
-    id: r.id as Bucket["id"], projectId: r.projectId as Bucket["projectId"], name: r.name, public: r.public, maxSizeMb: r.maxSizeMb,
-    status: r.status, statusReason: r.statusReason,
-    attachments: attached.filter((a) => a.bucketId === r.id).sort((a, b) => (a.slug < b.slug ? -1 : 1))
-      .map((a) => ({ appId: a.appId as BucketAttachment["appId"], app: a.slug, prefix: a.prefix, accessKeyId: a.accessKeyId })),
-    createdAt: r.createdAt.toISOString(), updatedAt: r.updatedAt.toISOString(), updatedBy: toActor(r, labels),
-  }));
+  return rows.map((r) => {
+    const mine = attached.filter((a) => a.bucketId === r.id && (!seen || seen.has(a.projectId)));
+    return {
+      id: r.id as Bucket["id"], name: r.name, public: r.public, maxSizeMb: r.maxSizeMb,
+      status: r.status, statusReason: r.statusReason,
+      projects: projectsOf(mine),
+      attachments: mine.sort((a, b) => (a.project + a.slug < b.project + b.slug ? -1 : 1))
+        .map((a) => ({ appId: a.appId as BucketAttachment["appId"], app: a.slug, projectId: a.projectId as BucketAttachment["projectId"], project: a.project, prefix: a.prefix, accessKeyId: a.accessKeyId, environments: environmentsOf(a), sensitive: a.sensitive })),
+      createdAt: r.createdAt.toISOString(), updatedAt: r.updatedAt.toISOString(), updatedBy: toActor(r, labels),
+    };
+  });
 }
 
 /** The name the storage answers on for this organisation's server, or null when the server has no address a name can be made from. */

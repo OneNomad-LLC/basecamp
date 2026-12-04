@@ -573,7 +573,7 @@ describe("the install guide: databases and buckets (task 6.7)", () => {
     expect(s).toContain(`only major is \`${redisVersions[0]}\``);
     expect(s).toContain(`${serviceLimits.memoryMinMb} to ${serviceLimits.memoryMaxMb}`);
     expect(s).toContain(`default is ${serviceLimits.memoryDefaultMb} for Postgres and ${redisMemoryDefaultMb} for Redis`);
-    expect(s).toContain(`A project may have ${serviceLimits.perProject} databases`);
+    expect(s).toContain(`An account may have ${serviceLimits.perAccount} databases`);
     expect(s).toContain("`DATABASE_URL`");
     expect(s).toContain("`REDIS_URL`");
     expect(s).toContain("Valkey 9");
@@ -590,7 +590,7 @@ describe("the install guide: databases and buckets (task 6.7)", () => {
     for (const name of vars) expect(s, name).toContain(`\`${name}\``);
     expect(bucketVariables({ prefix: "MEDIA", alias: "nd-x", endpoint: "e", accessKeyId: "k", secret: "v", public: false }, true).map((v) => v.key)).toEqual(["MEDIA_ENDPOINT", "MEDIA_REGION", "MEDIA_BUCKET", "MEDIA_ACCESS_KEY_ID", "MEDIA_SECRET_ACCESS_KEY", "MEDIA_FORCE_PATH_STYLE"]);
     expect(s).toContain(`\`S3_REGION\` is \`${GARAGE_REGION}\``);
-    expect(s).toContain(`at most ${bucketLimits.perProject} buckets a project`);
+    expect(s).toContain(`at most ${bucketLimits.perAccount} buckets an account`);
     expect(s).toMatch(/Use path-style addressing/);
     expect(s).toContain("Virtual-hosted style");
     expect(s).toContain("`S3_PUBLIC_URL/<key>`");
@@ -618,7 +618,7 @@ describe("the install guide: databases and buckets (task 6.7)", () => {
     for (const m of [...databases().matchAll(/`([a-z]+(?:_[a-z]+)+)`/g), ...buckets().matchAll(/`([a-z]+(?:_[a-z]+)+)`/g)]) {
       if (/^(list|get|create|attach|detach|restart|delete|run|restore)_[a-z]+$/.test(m[1]!)) expect(known.has(m[1]!), m[1]).toBe(true);
     }
-    expect(databases()).toContain("Databases page");
+    expect(databases()).toContain("Storage page");
     expect(buckets()).toContain("Storage page");
   });
 });

@@ -650,3 +650,28 @@ img.avatar { object-fit: cover; background: none; }
 .usage-table th, .usage-table td { padding: var(--space-1) var(--space-3); text-align: right; border-bottom: 1px solid var(--line); }
 .usage-table thead th { position: sticky; top: 0; background: var(--surface); color: var(--fg-2); font-weight: var(--weight-medium); }
 .usage-table tbody th { text-align: left; font-weight: var(--weight-regular); color: var(--fg-2); }
+
+/* ---------- storage: the side panel, the pickers and the list (8.3) ---------- */
+.scrim-side { display: flex; justify-content: flex-end; padding: 0; }
+.dialog-side { max-width: 460px; min-height: 100%; display: flex; flex-direction: column; border-width: 0 0 0 1px; border-radius: 0; animation: none; }
+.dialog-side .dialog-body { flex: 1; overflow-y: auto; }
+.dialog-side .dialog-foot { border-radius: 0; }
+.pick-list { display: flex; flex-direction: column; gap: var(--space-2); }
+.pick-card { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-4); border: 1px solid var(--line); border-radius: var(--radius-3); background: var(--surface); cursor: pointer; }
+.pick-card:has(input:checked) { border-color: var(--action); background: var(--surface-2); }
+.pick-card .tile { width: 32px; height: 32px; }
+.pick-text { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.pick-title { font-weight: var(--weight-medium); }
+.pick-scroll { max-height: 180px; overflow-y: auto; border: 1px solid var(--line); border-radius: var(--radius-3); }
+.pick-scroll .pick-card { border: 0; border-radius: 0; }
+.pick-scroll .pick-card + .pick-card { border-top: 1px solid var(--line); }
+.affix { display: flex; align-items: center; border: 1px solid var(--line-2); border-radius: var(--radius-3); background: var(--surface); }
+.affix:focus-within { border-color: var(--action); }
+.affix .input { border: 0; background: transparent; flex: 1; min-width: 0; }
+.affix .suffix { padding-right: var(--space-3); color: var(--fg-3); }
+.chips { display: flex; flex-wrap: wrap; gap: var(--space-1); align-items: center; }
+.store-row { grid-template-columns: minmax(0, 1.3fr) minmax(0, 1.2fr) 110px 110px 100px; min-height: 56px; }
+@media (max-width: 760px) {
+  .store-row { grid-template-columns: minmax(0, 1fr) 110px; }
+  .store-row > [data-c="projects"], .store-row > [data-c="created"], .store-row > [data-c="browse"] { display: none; }
+}

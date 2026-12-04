@@ -17,9 +17,10 @@ const svcId = newId(idPrefixes.service);
 const appId = newId(idPrefixes.app);
 const PASSWORD = "do-not-print-me-0000000000000000";
 const actor = { type: "user", userId: newId(idPrefixes.user), label: "a@example.com" };
-const attachment = { appId, app: "web", variable: "DATABASE_URL" };
+const projId = newId(idPrefixes.project);
+const attachment = { appId, app: "web", projectId: projId, project: "site", variable: "DATABASE_URL", environments: ["production", "preview"], sensitive: true };
 const serviceOf = (over: Record<string, unknown> = {}) => ({
-  id: svcId, projectId: newId(idPrefixes.project), kind: "postgres", name: "Main", slug: "main", version: "18", status: "running", statusReason: null, memoryMb: 256,
+  id: svcId, projects: [{ id: projId, slug: "site", name: "Site" }], kind: "postgres", name: "Main", slug: "main", version: "18", status: "running", statusReason: null, memoryMb: 256,
   publicAccess: false, attachments: [attachment], createdAt: stamp, updatedAt: stamp, updatedBy: actor, ...over,
 });
 const connection = (over: Record<string, unknown> = {}) => ({ host: "main", port: 5432, database: "app", user: "app", password: PASSWORD, url: `postgresql://app:${PASSWORD}@main:5432/app`, publicUrl: null, ...over });
@@ -43,23 +44,24 @@ async function fake(handler: (c: Call) => [number, unknown]) {
   return { cli, calls };
 }
 
-const base = "/v1/projects/site/services";
+const base = "/v1/storage/services";
 
 describe("db list", () => {
   it("shows name, kind, status, memory, public access and what it is attached to; --json is the API's list", async () => {
-    const body = { items: [serviceOf(), serviceOf({ id: newId(idPrefixes.service), slug: "old", version: "16", status: "failed", attachments: [], publicAccess: true })] };
-    const s = await fake(() => [200, body]);
+    const services = [serviceOf(), serviceOf({ id: newId(idPrefixes.service), slug: "old", version: "16", status: "failed", attachments: [], publicAccess: true })];
+    const s = await fake(() => [200, { services, buckets: [] }]);
     const r = await s.cli(["db", "list"]);
     expect(r.code, r.stderr).toBe(0);
-    expect(s.calls[0]).toMatchObject({ method: "GET", path: base });
-    expect(r.stdout).toMatch(/NAME\s+KIND\s+STATUS\s+MEMORY\s+PUBLIC\s+ATTACHED TO/);
+    expect(s.calls[0]).toMatchObject({ method: "GET", path: "/v1/storage" });
+    expect(s.calls[0]!.query.get("project")).toBe("site"); // --project narrows the list
+    expect(r.stdout).toMatch(/NAME\s+KIND\s+STATUS\s+MEMORY\s+PUBLIC\s+CONNECTED TO/);
     expect(r.stdout).toContain("postgres 18");
-    expect(r.stdout).toContain("web (DATABASE_URL)");
-    expect((await s.cli(["db", "list", "--json"])).json()).toEqual(body);
+    expect(r.stdout).toContain("site/web (DATABASE_URL)");
+    expect((await s.cli(["db", "list", "--json"])).json()).toEqual({ items: services });
   });
 
   it("says how to make the first one", async () => {
-    const s = await fake(() => [200, { items: [] }]);
+    const s = await fake(() => [200, { services: [], buckets: [] }]);
     expect((await s.cli(["db", "list"])).stdout).toContain(`${nd} db create`);
   });
 });
@@ -103,7 +105,7 @@ describe("db get", () => {
     expect(withIt.calls[0]).toMatchObject({ method: "GET", path: `${base}/main` });
     expect(r.stdout).toContain(`postgresql://app:${PASSWORD}@main:5432/app`);
     expect(r.stdout).toContain("sslmode=require");
-    expect(r.stdout).toContain("Attached to: web as DATABASE_URL");
+    expect(r.stdout).toContain("Connected to: site/web as DATABASE_URL");
     const without = await fake(() => [200, { ...serviceOf(), connection: null }]);
     const r2 = await without.cli(["db", "get", "main"]);
     expect(r2.stdout).not.toContain(PASSWORD);
@@ -117,10 +119,11 @@ describe("db attach and detach", () => {
     const s = await fake(() => [201, { service: serviceOf(), attachment, appliesOnNextDeploy: true, note: "This takes effect on the app's next deploy." }]);
     const r = await s.cli(["db", "attach", "main", "--app", "web"]);
     expect(r.code, r.stderr).toBe(0);
-    expect(s.calls[0]).toMatchObject({ method: "POST", path: `${base}/main/attachments`, body: { app: "web" } });
+    expect(s.calls[0]).toMatchObject({ method: "POST", path: `${base}/main/attachments`, body: { app: "web", project: "site" } });
     expect(r.stdout).toContain("next deploy");
-    await s.cli(["db", "attach", "main", "--app", "web", "--as", "PG_URL"]);
-    expect(s.calls[1]!.body).toEqual({ app: "web", variable: "PG_URL" });
+    await s.cli(["db", "attach", "main", "--app", "web", "--as", "PG_URL", "--environments", "production", "--not-secret"]);
+    expect(s.calls[1]!.body).toEqual({ app: "web", project: "site", variable: "PG_URL", environments: ["production"], sensitive: false });
+    expect((await s.cli(["db", "attach", "main", "--app", "web", "--environments", "staging"])).code).toBe(2);
     expect((await s.cli(["db", "attach", "main"])).code).toBe(2); // --app is required
   });
 
@@ -129,6 +132,7 @@ describe("db attach and detach", () => {
     const r = await s.cli(["db", "detach", "main", "--app", "web"]);
     expect(r.code, r.stderr).toBe(0);
     expect(s.calls[0]).toMatchObject({ method: "DELETE", path: `${base}/main/attachments/web` });
+    expect(s.calls[0]!.query.get("project")).toBe("site");
     expect((await s.cli(["db", "detach", "main", "--app", "web", "--dry-run"])).code).toBe(0);
     expect(s.calls[1]!.query.get("dryRun")).toBe("true");
     const clash = await fake(() => [409, apiError("conflict", { reason: "variable_taken" })]);

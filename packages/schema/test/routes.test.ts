@@ -1,4 +1,4 @@
-import { Validator } from "@seriousme/openapi-schema-validator";
+﻿import { Validator } from "@seriousme/openapi-schema-validator";
 import { describe, expect, it } from "vitest";
 import { generateOpenApi } from "@onenomad/schema/openapi";
 import { fillPath, toFastifyPath, dryRunPlanSchema } from "@onenomad/schema/routes/define";
@@ -22,6 +22,7 @@ import * as health from "@onenomad/schema/routes/health";
 import * as logs from "@onenomad/schema/routes/logs";
 import * as projects from "@onenomad/schema/routes/projects";
 import * as services from "@onenomad/schema/routes/services";
+import * as storage from "@onenomad/schema/routes/storage";
 import * as buckets from "@onenomad/schema/routes/buckets";
 import * as notifications from "@onenomad/schema/routes/notifications";
 import * as env from "@onenomad/schema/routes/env";
@@ -97,6 +98,7 @@ describe("route registry", () => {
         "cronCreate", "cronDelete", "cronList", "cronRun", "cronRuns", "cronSecretGet", "cronSecretRotate", "cronUpdate",
         "servicesAttach", "servicesCreate", "servicesDelete", "servicesDetach", "servicesGet", "servicesList", "servicesPublicAccess", "servicesRestart", "servicesRestore", "servicesUpdate",
         "bucketsAttach", "bucketsCreate", "bucketsDelete", "bucketsDetach", "bucketsGet", "bucketsList", "bucketsObjectsDelete", "bucketsObjectsDownload", "bucketsObjectsList", "bucketsObjectsUpload", "bucketsUpdate",
+        "storageList", "storageServicesCreate", "storageServicesGet", "storageServicesUpdate", "storageServicesDelete", "storageServicesAttach", "storageServicesDetach", "storageServicesRestart", "storageServicesPublicAccess", "storageServicesRestore", "storageBucketsCreate", "storageBucketsGet", "storageBucketsUpdate", "storageBucketsDelete", "storageBucketsAttach", "storageBucketsDetach", "storageBucketsObjectsList", "storageBucketsObjectsDownload", "storageBucketsObjectsUpload", "storageBucketsObjectsDelete",
         "backupsDelete", "backupsGet", "backupsList", "backupsRun", "backupsSettingsGet", "backupsSettingsUpdate", "backupsTestTarget", "serverDoctor",
         "notificationsCreate", "notificationsDelete", "notificationsDeliveries", "notificationsList", "notificationsServerCreate", "notificationsServerDelete", "notificationsServerDeliveries", "notificationsServerList", "notificationsServerTest", "notificationsServerUpdate", "notificationsSmtpDelete", "notificationsSmtpGet", "notificationsSettingsGet", "notificationsSettingsUpdate", "notificationsSmtpTest", "notificationsSmtpUpdate", "notificationsTest", "notificationsUpdate",
         "tokensCreate", "tokensList", "tokensRevoke", "tokensRevokeCurrent",
@@ -110,7 +112,7 @@ describe("route registry", () => {
   });
 
   it("registers every route defined in a routes file", () => {
-    const modules: Record<string, unknown>[] = [usage, account, invites, members, users, audit, auth, cron, flags, apps, backups, server, deployments, domains, environments, env, sharedEnv, github, health, logs, projects, services, buckets, notifications, rollback, tokens, uploads];
+    const modules: Record<string, unknown>[] = [usage, account, invites, members, users, audit, auth, cron, flags, apps, backups, server, deployments, domains, environments, env, sharedEnv, github, health, logs, projects, services, buckets, storage, notifications, rollback, tokens, uploads];
     let found = 0;
     for (const mod of modules) {
       for (const v of Object.values(mod)) {
@@ -129,7 +131,7 @@ describe("route registry", () => {
 });
 
 describe("one naming scheme", () => {
-  const resources = ["health", "server", "auth", "cli", "tokens", "projects", "apps", "uploads", "deployments", "env", "github", "domains", "environments", "audit", "cron", "flags", "services", "backups", "buckets", "notifications", "invites", "members", "users", "account", "usage"];
+  const resources = ["health", "server", "auth", "cli", "tokens", "projects", "apps", "uploads", "deployments", "env", "github", "domains", "environments", "audit", "cron", "flags", "services", "backups", "buckets", "storage", "notifications", "invites", "members", "users", "account", "usage"];
 
   it("names operations <resource><Action> in camelCase, from a resource the path is about", () => {
     for (const r of routeList) {
@@ -177,7 +179,7 @@ describe("route shapes", () => {
     // a deploy goes to production unless it names a preview by branch; any other environment field is refused, not ignored into a production deploy
     expect(routes.deploymentsCreate.body.safeParse({ uploadId: newId("upl"), environment: "preview" }).success).toBe(false);
     expect(routes.deploymentsCreate.body.safeParse({ uploadId: newId("upl") }).success).toBe(true);
-    expect(routes.deploymentsCreate.body.safeParse({ uploadId: newId("upl"), preview: { branch: "feature/ünï.x" } }).success).toBe(true);
+    expect(routes.deploymentsCreate.body.safeParse({ uploadId: newId("upl"), preview: { branch: "feature/Ã¼nÃ¯.x" } }).success).toBe(true);
     expect(routes.deploymentsCreate.body.safeParse({ uploadId: newId("upl"), preview: { branch: "" } }).success).toBe(false);
     expect(routes.deploymentsCreate.body.safeParse({ uploadId: newId("upl"), preview: { branch: "a\nb" } }).success).toBe(false);
     expect(routes.deploymentsCreate.body.safeParse({ uploadId: newId("upl"), preview: { branch: "x".repeat(256) } }).success).toBe(false);

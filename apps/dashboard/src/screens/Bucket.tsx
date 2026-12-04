@@ -1,21 +1,21 @@
 import { useEffect, useRef, useState } from "react";
-import { bucketAttachNote, bucketLimits, bucketPublicWarning, defaultBucketPrefix, type BucketDetail, type BucketObject } from "@onenomad/schema/entities/bucket";
-import type { App } from "@onenomad/schema/entities/app";
+import { bucketLimits, bucketPublicWarning, defaultBucketPrefix, type BucketDetail, type BucketObject } from "@onenomad/schema/entities/bucket";
 import { api, problemOf, useLoad, type Problem } from "../api.ts";
-import { baseName, bytes, crumbsOf, uploadFailure, uploadKey } from "../data.ts";
+import { baseName, bytes, crumbsOf, limitLabel, uploadFailure, uploadKey } from "../data.ts";
 import { ago } from "../format.ts";
 import { Link, navigate } from "../router.tsx";
-import { appPath, projectPath, Shell } from "../shell.tsx";
+import { appPath, Shell } from "../shell.tsx";
+import { useSession } from "../session.tsx";
 import { Icon, Menu, ProblemNote, Skeleton, toast } from "../ui.tsx";
 import { DangerCard } from "./ProjectSettings.tsx";
-import { ActionDialog, AppSelect, DataStatus, useProjectApps, useWhile, ValueRow } from "./data-parts.tsx";
+import { ActionDialog, DataStatus, useWhile, ValueRow } from "./data-parts.tsx";
 import { PlanDialog } from "./parts.tsx";
-import { limitLabel } from "./Storage.tsx";
+import { ConnectProjectDialog } from "./storage-parts.tsx";
 
-// One bucket: how to reach it, the apps it is attached to, public and size limit, the file browser (folders by prefix, a page at a time, upload by a signed
+// One bucket of the account: how to reach it, the apps it is connected to, in any project, public and size limit, the file browser (folders by prefix, a page at a time, upload by a signed
 // address, download, delete) and delete. Every change that costs something goes through the dry run first.
 
-type Params = { project: string; bucket: string };
+type Params = { bucket: string };
 
 interface Upload { id: number; file: File; key: string; state: "uploading" | "done" | "failed"; error?: string }
 
@@ -36,23 +36,23 @@ function Files({ params }: { params: Params }) {
   useEffect(() => {
     const ac = new AbortController();
     setLoading(true);
-    api.bucketsObjectsList({ params, query: { prefix, limit: 100 }, signal: ac.signal }).then(
+    api.storageBucketsObjectsList({ params, query: { prefix, limit: 100 }, signal: ac.signal }).then(
       (r) => { setFolders(r.folders); setItems(r.items); setCursor(r.nextCursor); setProblem(undefined); setLoading(false); },
       (e: unknown) => { if (!ac.signal.aborted) { setProblem(problemOf(e)); setLoading(false); } },
     );
     return () => ac.abort();
-  }, [params.project, params.bucket, prefix, tick]);
+  }, [params.bucket, prefix, tick]);
 
   const more = async () => {
     if (!cursor) return;
-    try { const r = await api.bucketsObjectsList({ params, query: { prefix, limit: 100, cursor } }); setItems((cur) => [...cur, ...r.items]); setCursor(r.nextCursor); } catch (e) { setProblem(problemOf(e)); }
+    try { const r = await api.storageBucketsObjectsList({ params, query: { prefix, limit: 100, cursor } }); setItems((cur) => [...cur, ...r.items]); setCursor(r.nextCursor); } catch (e) { setProblem(problemOf(e)); }
   };
 
   const send = async (u: Upload) => {
     const patch = (p: Partial<Upload>) => setUploads((cur) => cur.map((x) => (x.id === u.id ? { ...x, ...p } : x)));
     patch({ state: "uploading", error: undefined });
     try {
-      const signed = await api.bucketsObjectsUpload({ params, body: { key: u.key } });
+      const signed = await api.storageBucketsObjectsUpload({ params, body: { key: u.key } });
       const host = new URL(signed.url).host;
       let status: number | null = null;
       try { status = (await fetch(signed.url, { method: "PUT", body: u.file })).status; } catch { status = null; }
@@ -69,7 +69,7 @@ function Files({ params }: { params: Params }) {
   };
   const download = async (o: BucketObject) => {
     try {
-      const d = await api.bucketsObjectsDownload({ params, query: { key: o.key } });
+      const d = await api.storageBucketsObjectsDownload({ params, query: { key: o.key } });
       const a = document.createElement("a");
       a.href = d.url; a.target = "_blank"; a.rel = "noreferrer";
       a.click();
@@ -83,8 +83,8 @@ function Files({ params }: { params: Params }) {
       {deleting && (
         <PlanDialog title="Delete File" danger submitLabel="Delete File" busyLabel="Deleting…" onClose={() => setDeleting(undefined)}
           lede={<>Delete <span className="mono">{deleting.key}</span> from the bucket.</>}
-          plan={(signal) => api.bucketsObjectsDelete({ params, body: { key: deleting.key }, dryRun: true, signal })}
-          run={async () => { await api.bucketsObjectsDelete({ params, body: { key: deleting.key } }); toast(`${baseName(deleting.key)} is deleted.`); setDeleting(undefined); setTick((n) => n + 1); }} />
+          plan={(signal) => api.storageBucketsObjectsDelete({ params, body: { key: deleting.key }, dryRun: true, signal })}
+          run={async () => { await api.storageBucketsObjectsDelete({ params, body: { key: deleting.key } }); toast(`${baseName(deleting.key)} is deleted.`); setDeleting(undefined); setTick((n) => n + 1); }} />
       )}
       <div className="card-head">
         <h2 className="card-title">Files</h2>
@@ -140,24 +140,6 @@ function Files({ params }: { params: Params }) {
   );
 }
 
-function AttachDialog({ params, apps, onClose, onDone }: { params: Params; apps: App[] | undefined; onClose: () => void; onDone: (text: string) => void }) {
-  const [app, setApp] = useState("");
-  const [prefix, setPrefix] = useState("");
-  const bad = prefix !== "" && !/^[A-Z][A-Z0-9]*(_[A-Z0-9]+)*$/.test(prefix);
-  return (
-    <ActionDialog title="Attach to App" submit="Attach" busyLabel="Attaching…" onClose={onClose} canSubmit={!!app && !bad}
-      lede={<>The app gets its own access key for this bucket and the <span className="mono">S3_*</span> variables. {bucketAttachNote}</>}
-      run={async () => { const r = await api.bucketsAttach({ params, body: { app, ...(prefix ? { prefix } : {}) } }); onDone(`Attached to ${app}. ${r.note}`); }}>
-      <div className="field"><label className="label" htmlFor="bk-att-app">App</label><AppSelect id="bk-att-app" apps={apps} value={app} onChange={setApp} /></div>
-      <div className="field">
-        <label className="label" htmlFor="bk-att-prefix">Variable prefix <span className="fg-3">optional</span></label>
-        <input className="input mono" id="bk-att-prefix" autoComplete="off" spellCheck={false} placeholder={defaultBucketPrefix} value={prefix} onChange={(e) => setPrefix(e.target.value.toUpperCase())} aria-invalid={bad || undefined} />
-        <span className={bad ? "field-error" : "help"}>{bad ? "Capital letters, digits and single underscores, starting with a letter." : <>Default <span className="mono">{defaultBucketPrefix}</span>: <span className="mono">{defaultBucketPrefix}_ENDPOINT</span>, <span className="mono">{defaultBucketPrefix}_BUCKET</span>… An app attached to two buckets needs a prefix for each.</>}</span>
-      </div>
-    </ActionDialog>
-  );
-}
-
 function LimitDialog({ params, b, onClose, onDone }: { params: Params; b: BucketDetail; onClose: () => void; onDone: (text: string) => void }) {
   const [v, setV] = useState(b.maxSizeMb === null ? "" : String(b.maxSizeMb));
   const mb = v === "" ? null : Number(v);
@@ -165,7 +147,7 @@ function LimitDialog({ params, b, onClose, onDone }: { params: Params; b: Bucket
   return (
     <ActionDialog title="Size Limit" submit="Save" busyLabel="Saving…" onClose={onClose} canSubmit={ok && mb !== b.maxSizeMb}
       lede={<>The most <b>{b.name}</b> may hold. Uploads past it are refused; what is already there stays.</>}
-      run={async () => { await api.bucketsUpdate({ params, body: { maxSizeMb: mb } }); onDone(mb === null ? "The size limit is removed." : `The size limit is ${limitLabel(mb).replace(" limit", "")}.`); }}>
+      run={async () => { await api.storageBucketsUpdate({ params, body: { maxSizeMb: mb } }); onDone(mb === null ? "The size limit is removed." : `The size limit is ${limitLabel(mb).replace(" limit", "")}.`); }}>
       <div className="field">
         <label className="label" htmlFor="bk-limit-edit">Size limit (MiB)</label>
         <input className="input mono input-num" id="bk-limit-edit" inputMode="numeric" placeholder="No limit" value={v} onChange={(e) => setV(e.target.value.replace(/\D/g, ""))} aria-invalid={!ok || undefined} />
@@ -175,46 +157,42 @@ function LimitDialog({ params, b, onClose, onDone }: { params: Params; b: Bucket
   );
 }
 
-type Action = { kind: "attach" } | { kind: "detach"; app: string } | { kind: "public"; enable: boolean } | { kind: "limit" } | { kind: "delete" };
+type Action = { kind: "attach" } | { kind: "detach"; app: string; appId: string; project: string } | { kind: "public"; enable: boolean } | { kind: "limit" } | { kind: "delete" };
 
-export function BucketPage({ projectRef, bucketRef }: { projectRef: string; bucketRef: string }) {
-  const data = useLoad(async (signal) => {
-    const [project, bucket] = await Promise.all([api.projectsGet({ params: { project: projectRef }, signal }), api.bucketsGet({ params: { project: projectRef, bucket: bucketRef }, signal })]);
-    return { project, bucket };
-  }, [projectRef, bucketRef]);
-  const apps = useProjectApps(projectRef);
+export function BucketPage({ bucketRef }: { bucketRef: string }) {
+  const { user } = useSession();
+  const data = useLoad(async (signal) => ({ bucket: await api.storageBucketsGet({ params: { bucket: bucketRef }, signal }) }), [bucketRef]);
   const [action, setAction] = useState<Action>();
-  const project = data.data?.project;
   const b = data.data?.bucket;
   useWhile(b?.status === "creating", data.reload);
-  const params = { project: projectRef, bucket: bucketRef };
+  const params = { bucket: bucketRef };
   const done = (text: string) => { toast(text); setAction(undefined); data.reload(); };
   const running = b?.status === "running";
 
   return (
-    <Shell nav="Storage" project={project} title={b?.name ?? "Bucket"} crumbs={project ? [{ label: "Storage", to: `${projectPath(project)}/storage` }, { label: b?.name ?? bucketRef }] : undefined}>
+    <Shell nav="Storage" title={b?.name ?? "Bucket"} crumbs={[{ label: "Storage", to: "/storage" }, { label: b?.name ?? bucketRef }]}>
       {data.error && <ProblemNote problem={data.error} className="mb-4" />}
-      {!b || !project ? data.loading && <Skeleton rows={4} /> : (
+      {!b ? data.loading && <Skeleton rows={4} /> : (
         <div className="stack-6">
-          {action?.kind === "attach" && <AttachDialog params={params} apps={apps.apps} onClose={() => setAction(undefined)} onDone={done} />}
+          {action?.kind === "attach" && <ConnectProjectDialog store={{ type: "bucket", id: b.id, name: b.name, status: b.status }} onClose={() => setAction(undefined)} onDone={() => { setAction(undefined); data.reload(); }} />}
           {action?.kind === "limit" && <LimitDialog params={params} b={b} onClose={() => setAction(undefined)} onDone={done} />}
           {action?.kind === "detach" && (
-            <PlanDialog title="Detach Bucket" submitLabel="Detach" busyLabel="Detaching…" onClose={() => setAction(undefined)}
-              lede={<><b>{action.app}</b> loses its access key at once and its storage variables from its next deploy. The files stay in the bucket.</>}
-              plan={(signal) => api.bucketsDetach({ params: { ...params, app: action.app }, dryRun: true, signal })}
-              run={async () => { const r = await api.bucketsDetach({ params: { ...params, app: action.app } }); done(`${b.name} is detached from ${action.app}. ${r.note}`); }} />
+            <PlanDialog title="Disconnect Bucket" submitLabel="Disconnect" busyLabel="Disconnecting…" onClose={() => setAction(undefined)}
+              lede={<><b>{action.app}</b> ({action.project}) loses its access key at once and its storage variables from its next deploy. The files stay in the bucket.</>}
+              plan={(signal) => api.storageBucketsDetach({ params: { ...params, app: action.appId }, dryRun: true, signal })}
+              run={async () => { const r = await api.storageBucketsDetach({ params: { ...params, app: action.appId } }); done(`${b.name} is disconnected from ${action.app}. ${r.note}`); }} />
           )}
           {action?.kind === "public" && (
             <PlanDialog title={action.enable ? "Make Bucket Public" : "Make Bucket Private"} danger={action.enable} submitLabel={action.enable ? "Make Public" : "Make Private"} busyLabel="Saving…" onClose={() => setAction(undefined)}
               lede={action.enable ? bucketPublicWarning : "Objects are readable only with an access key or a signed address again, from this moment."}
-              plan={(signal) => api.bucketsUpdate({ params, body: { public: action.enable }, dryRun: true, signal })}
-              run={async () => { await api.bucketsUpdate({ params, body: { public: action.enable } }); done(action.enable ? `${b.name} is public.` : `${b.name} is private.`); }} />
+              plan={(signal) => api.storageBucketsUpdate({ params, body: { public: action.enable }, dryRun: true, signal })}
+              run={async () => { await api.storageBucketsUpdate({ params, body: { public: action.enable } }); done(action.enable ? `${b.name} is public.` : `${b.name} is private.`); }} />
           )}
           {action?.kind === "delete" && (
             <PlanDialog title="Delete Bucket" danger confirmName={b.name} submitLabel="Delete Bucket" busyLabel="Deleting…" onClose={() => setAction(undefined)}
-              lede={<>Delete <b>{b.name}</b> and every file in it.{b.attachments.length > 0 && <> It is attached to {b.attachments.map((a) => a.app).join(", ")}: they lose their storage.</>}</>}
-              plan={(signal) => api.bucketsDelete({ params, query: { force: b.attachments.length > 0 }, dryRun: true, signal })}
-              run={async () => { await api.bucketsDelete({ params, query: { force: b.attachments.length > 0 }, timeoutMs: 300_000 }); toast(`${b.name} is deleted.`); navigate(`${projectPath(project)}/storage`, { replace: true }); }} />
+              lede={<>Delete <b>{b.name}</b> and every file in it.{b.attachments.length > 0 && <> It is connected to {b.attachments.map((a) => `${a.project}/${a.app}`).join(", ")}: they lose their storage.</>}</>}
+              plan={(signal) => api.storageBucketsDelete({ params, query: { force: b.attachments.length > 0 }, dryRun: true, signal })}
+              run={async () => { await api.storageBucketsDelete({ params, query: { force: b.attachments.length > 0 }, timeoutMs: 300_000 }); toast(`${b.name} is deleted.`); navigate("/storage", { replace: true }); }} />
           )}
 
           <div className="page-head">
@@ -244,22 +222,22 @@ export function BucketPage({ projectRef, bucketRef }: { projectRef: string; buck
                   <ValueRow label={`${c.app} secret`} value={c.secretAccessKey} secret />
                 </div>
               ))}
-              <p className="help mt-2">Use path-style addressing: <span className="mono">endpoint/bucket/key</span>. An attached app gets all of this as <span className="mono">S3_*</span> variables. Access keys are shown to the owner and to project admins.</p>
+              <p className="help mt-2">Use path-style addressing: <span className="mono">endpoint/bucket/key</span>. A connected app gets all of this as <span className="mono">S3_*</span> variables. Access keys are shown to the owner and to project admins.</p>
             </div>
           </section>
 
-          <section className="card" aria-label="Attached apps">
+          <section className="card" aria-label="Connected projects">
             <div className="card-head">
-              <h2 className="card-title">Attached Apps</h2>
-              <div className="card-actions"><button className="btn" type="button" onClick={() => setAction({ kind: "attach" })} disabled={!running}><Icon name="plus" />Attach to App</button></div>
+              <h2 className="card-title">Connected Projects</h2>
+              <div className="card-actions"><button className="btn" type="button" onClick={() => setAction({ kind: "attach" })} disabled={!running}><Icon name="plus" />Connect Project</button></div>
             </div>
-            {b.attachments.length === 0 ? <div className="card-body fg-2">Not attached. Attach it to an app and the app gets <span className="mono">{defaultBucketPrefix}_ENDPOINT</span>, <span className="mono">{defaultBucketPrefix}_BUCKET</span> and its own keys from its next deploy.</div> : (
+            {b.attachments.length === 0 ? <div className="card-body fg-2">Not connected. Connect it to an app of any project and the app gets <span className="mono">{defaultBucketPrefix}_ENDPOINT</span>, <span className="mono">{defaultBucketPrefix}_BUCKET</span> and its own keys from its next deploy.</div> : (
               <div>
                 {b.attachments.map((a) => (
                   <div className="list-row att-row" key={a.appId}>
-                    <Link className="row-title truncate" to={appPath(project, { slug: a.app })}>{a.app}</Link>
-                    <span className="mono truncate">{a.prefix}_*</span>
-                    <Menu label={`Actions for ${a.app}`} items={[{ label: "Detach", icon: "x", danger: true, onSelect: () => setAction({ kind: "detach", app: a.app }) }]} />
+                    <Link className="row-title truncate" to={appPath({ slug: a.project }, { slug: a.app })}>{a.project} / {a.app}</Link>
+                    <span className="mono truncate">{a.prefix}_* · {a.environments.join(" and ")}{a.sensitive ? "" : " · plain"}</span>
+                    <Menu label={`Actions for ${a.app}`} items={[{ label: "Disconnect", icon: "x", danger: true, onSelect: () => setAction({ kind: "detach", app: a.app, appId: a.appId, project: a.project }) }]} />
                   </div>
                 ))}
               </div>
@@ -271,16 +249,16 @@ export function BucketPage({ projectRef, bucketRef }: { projectRef: string; buck
             <div className="card-body stack-4">
               <div className="list-row" style={{ gridTemplateColumns: "minmax(0,1fr) auto", padding: 0 }}>
                 <div><div className="medium">Size limit</div><div className="help">{limitLabel(b.maxSizeMb)}.</div></div>
-                <button className="btn" type="button" onClick={() => setAction({ kind: "limit" })} disabled={!running}>Change</button>
+                <button className="btn" type="button" onClick={() => setAction({ kind: "limit" })} disabled={!running || !user.isOwner}>Change</button>
               </div>
               <label className="choice-row card" htmlFor="bucket-public">
                 <span className="choice-text"><span className="choice-title">Public</span><span className="help">Every file readable by anyone at its address. Off by default.</span></span>
-                <input className="switch" id="bucket-public" type="checkbox" role="switch" checked={b.public} disabled={!running} onChange={(e) => setAction({ kind: "public", enable: e.target.checked })} />
+                <input className="switch" id="bucket-public" type="checkbox" role="switch" checked={b.public} disabled={!running || !user.isOwner} onChange={(e) => setAction({ kind: "public", enable: e.target.checked })} />
               </label>
             </div>
           </section>
 
-          <DangerCard title="Delete Bucket" body="Removes the bucket and every file in it, and the access keys of the apps attached to it." action="Delete Bucket" onClick={() => setAction({ kind: "delete" })} />
+          {user.isOwner && <DangerCard title="Delete Bucket" body="Removes the bucket and every file in it, and the access keys of the apps connected to it." action="Delete Bucket" onClick={() => setAction({ kind: "delete" })} />}
         </div>
       )}
     </Shell>

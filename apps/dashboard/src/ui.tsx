@@ -89,8 +89,8 @@ export function Skeleton({ rows = 3 }: { rows?: number }) {
 
 const FOCUSABLE = "a[href], button:not([disabled]), input:not([disabled]):not([type=hidden]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex=\"-1\"])";
 
-export function Dialog({ title, lede, children, foot, onClose, onSubmit, wide = false }: {
-  title: string; lede?: ReactNode; children: ReactNode; foot: ReactNode; onClose: () => void; onSubmit?: () => void; wide?: boolean;
+export function Dialog({ title, lede, children, foot, onClose, onSubmit, wide = false, side = false }: {
+  title: string; lede?: ReactNode; children: ReactNode; foot: ReactNode; onClose: () => void; onSubmit?: () => void; wide?: boolean; side?: boolean;
 }) {
   const ref = useRef<HTMLFormElement>(null);
   const closeRef = useRef(onClose);
@@ -115,8 +115,8 @@ export function Dialog({ title, lede, children, foot, onClose, onSubmit, wide = 
   }, []);
   const submit = (e: FormEvent) => { e.preventDefault(); onSubmit?.(); };
   return (
-    <div className="scrim" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <form ref={ref} className={`dialog${wide ? " dialog-wide" : ""}`} role="dialog" aria-modal="true" aria-labelledby="dlg-title" onSubmit={submit}>
+    <div className={`scrim${side ? " scrim-side" : ""}`} onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <form ref={ref} className={`dialog${wide ? " dialog-wide" : ""}${side ? " dialog-side" : ""}`}role="dialog" aria-modal="true" aria-labelledby="dlg-title" onSubmit={submit}>
         <div className="dialog-head">
           <h2 className="dialog-title" id="dlg-title">{title}</h2>
           {lede && <p className="lede">{lede}</p>}

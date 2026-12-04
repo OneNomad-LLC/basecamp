@@ -517,13 +517,13 @@ export const appEvent = pgTable("app_event", {
   index("app_event_org_idx").on(t.organisationId),
 ]);
 
-// A data service of a project (task 6.2): a Postgres container with its own volume. `kind` is an open list (redis joins in 6.3).
+// A data service of the account (task 6.2, account-wide from 8.3): a Postgres container with its own volume, connected to apps in any project through
+// service_attachment. `kind` is an open list (redis joins in 6.3). `slug` is unique in the organisation.
 // `credentials` is encrypted with the install key: JSON of what the provisioner for the kind needs (database, user, password, and for Postgres the TLS certificate and key).
 // `public_port` is the host port while public access is on, null otherwise. `status_reason` says why it is `failed`.
 export const service = pgTable("service", {
   id: text("id").primaryKey(),
   organisationId: orgId(),
-  projectId: text("project_id").notNull().references(() => project.id, { onDelete: "cascade" }),
   kind: text("kind").notNull(),
   name: text("name").notNull(),
   slug: text("slug").notNull(),
@@ -540,7 +540,7 @@ export const service = pgTable("service", {
   actorUserId: text("actor_user_id").references(() => user.id, { onDelete: "set null" }),
   actorTokenId: text("actor_token_id").references(() => token.id, { onDelete: "set null" }),
 }, (t) => [
-  uniqueIndex("service_project_slug_uq").on(t.projectId, t.slug),
+  uniqueIndex("service_org_slug_uq").on(t.organisationId, t.slug),
   index("service_org_idx").on(t.organisationId),
 ]);
 
@@ -550,6 +550,10 @@ export const serviceAttachment = pgTable("service_attachment", {
   appId: text("app_id").notNull().references(() => app.id, { onDelete: "cascade" }),
   organisationId: orgId(),
   variable: text("variable").notNull(),
+  // Which of the app's environments get the variable (8.3), and whether it is a secret (hidden in the dashboard and the API).
+  inProduction: boolean("in_production").notNull().default(true),
+  inPreview: boolean("in_preview").notNull().default(true),
+  sensitive: boolean("sensitive").notNull().default(true),
   createdAt: createdAt(),
 }, (t) => [
   primaryKey({ columns: [t.serviceId, t.appId] }),
@@ -601,13 +605,13 @@ export const backupSetting = pgTable("backup_setting", {
   updatedAt: timestamp("updated_at", { withTimezone: true, precision: 3 }).notNull().defaultNow(),
 });
 
-// A bucket of a project (task 6.5): S3-compatible storage in the server's one Garage container.
+// A bucket of the account (task 6.5, account-wide from 8.3): S3-compatible storage in the server's one Garage container, connected to apps in any project.
+// `name` is unique in the organisation.
 // `alias` is the bucket's global name in Garage (`nd-<random part of the id>`), the one apps and the public address use. `garage_id` is Garage's own id, set once it exists there.
 // `max_size_mb` is the quota, null for none. `public` turns on Garage's website mode for the whole bucket.
 export const bucket = pgTable("bucket", {
   id: text("id").primaryKey(),
   organisationId: orgId(),
-  projectId: text("project_id").notNull().references(() => project.id, { onDelete: "cascade" }),
   name: text("name").notNull(),
   alias: text("alias").notNull(),
   garageId: text("garage_id"),
@@ -621,7 +625,7 @@ export const bucket = pgTable("bucket", {
   actorUserId: text("actor_user_id").references(() => user.id, { onDelete: "set null" }),
   actorTokenId: text("actor_token_id").references(() => token.id, { onDelete: "set null" }),
 }, (t) => [
-  uniqueIndex("bucket_project_name_uq").on(t.projectId, t.name),
+  uniqueIndex("bucket_org_name_uq").on(t.organisationId, t.name),
   uniqueIndex("bucket_alias_uq").on(t.alias),
   index("bucket_org_idx").on(t.organisationId),
 ]);
@@ -635,6 +639,10 @@ export const bucketAttachment = pgTable("bucket_attachment", {
   prefix: text("prefix").notNull(),
   accessKeyId: text("access_key_id").notNull(),
   secret: text("secret").notNull(),
+  // As service_attachment: which environments get the variables, and whether the connection settings are secrets (the access key and secret always are). Attachments made before 8.3 are not.
+  inProduction: boolean("in_production").notNull().default(true),
+  inPreview: boolean("in_preview").notNull().default(true),
+  sensitive: boolean("sensitive").notNull().default(false),
   createdAt: createdAt(),
 }, (t) => [
   primaryKey({ columns: [t.bucketId, t.appId] }),

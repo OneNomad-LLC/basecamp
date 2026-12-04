@@ -166,7 +166,7 @@ beforeAll(async () => {
   const k = await dataOps.createKey("test");
   await dataOps.allowKey(garageId, k.accessKeyId);
   creds = { accessKeyId: k.accessKeyId, secret: k.secret, region: GARAGE_REGION };
-  await t.db.insert(bucket).values({ id: "bkt_restore_test", organisationId: owner.organisationId, projectId: s.project.id, name: "uploads", alias, garageId, status: "running", actorType: "user", actorUserId: owner.userId });
+  await t.db.insert(bucket).values({ id: "bkt_restore_test", organisationId: owner.organisationId, name: "uploads", alias, garageId, status: "running", actorType: "user", actorUserId: owner.userId });
   const put = await s3Fetch((await garageAddress(suffix, net, defaultReach()))!.s3Url, creds, { method: "PUT", path: `/${alias}/photos/cat.txt`, body: Buffer.from("a cat, as an object") });
   expect(put.status).toBe(200);
   bucketPath = `/${alias}/photos/cat.txt`;
@@ -201,7 +201,7 @@ afterAll(async () => {
 describe("backing up everything a restore needs", () => {
   it("takes the platform database, the Postgres service, the storage and the sources, copies them off the server, and puts the key in none of them", async () => {
     const platform = await runBackup("platform");
-    const database = await runBackup("shop/main");
+    const database = await runBackup("main");
     const buckets = await runBackup("buckets");
     const sources = await runBackup("sources");
     for (const b of [platform, database, buckets, sources]) expect(b, JSON.stringify(b)).toMatchObject({ status: "succeeded", remote: { status: "uploaded", error: null } });
@@ -254,7 +254,7 @@ describe("restoring a new server", () => {
 
     const report = await restoreServer(env, { source: from, key: t.deps.key, force: false }, log);
     expect(report.platform?.backupId).toMatch(/^bak_/);
-    expect(report.services).toEqual([{ project: "shop", service: "main", kind: "postgres", status: "running", data: "restored" }]);
+    expect(report.services).toEqual([{ service: "main", kind: "postgres", status: "running", data: "restored" }]);
     expect(report.buckets).toBe("restored");
     expect(report.sourcesRestored).toBe(1);
     expect(report.apps).toEqual([{ app: "shop/web", how: "queued from uploaded source" }]);
@@ -306,7 +306,7 @@ describe("restoring a new server", () => {
     expect(key.equals(t.deps.key)).toBe(true);
 
     const report = await restoreServer(envOf(db, url, dataDir, keyFile), { source: { s3: offTarget }, key, force: false }, log);
-    expect(report.services).toEqual([{ project: "shop", service: "main", kind: "postgres", status: "running", data: "restored" }]);
+    expect(report.services).toEqual([{ service: "main", kind: "postgres", status: "running", data: "restored" }]);
     expect(report.buckets).toBe("restored");
     expect(report.apps).toEqual([{ app: "shop/web", how: "queued from uploaded source" }]);
     expect(await pets()).toBe("fido,rex,tom");

@@ -17,9 +17,10 @@ const bktId = newId(idPrefixes.bucket);
 const appId = newId(idPrefixes.app);
 const SECRET = "do-not-print-me-0000000000000000";
 const actor = { type: "user", userId: newId(idPrefixes.user), label: "a@example.com" };
-const attachment = { appId, app: "web", prefix: "S3", accessKeyId: "GKabc" };
+const projId = newId(idPrefixes.project);
+const attachment = { appId, app: "web", projectId: projId, project: "site", prefix: "S3", accessKeyId: "GKabc", environments: ["production", "preview"], sensitive: true };
 const bucketOf = (over: Record<string, unknown> = {}) => ({
-  id: bktId, projectId: newId(idPrefixes.project), name: "uploads", public: false, maxSizeMb: null, status: "running", statusReason: null,
+  id: bktId, projects: [{ id: projId, slug: "site", name: "Site" }], name: "uploads", public: false, maxSizeMb: null, status: "running", statusReason: null,
   attachments: [attachment], createdAt: stamp, updatedAt: stamp, updatedBy: actor, ...over,
 });
 const access = { endpoint: "https://s3.example.com", region: "garage", bucket: "nd-abc", publicUrl: null, usage: { objects: 3, bytes: 3 * 1024 * 1024 } };
@@ -43,23 +44,24 @@ async function fake(handler: (c: Call) => [number, unknown]) {
   return { cli, calls };
 }
 
-const base = "/v1/projects/site/buckets";
+const base = "/v1/storage/buckets";
 
 describe("buckets list", () => {
   it("shows name, access, status, limit and what it is attached to; --json is the API's list", async () => {
-    const body = { items: [bucketOf(), bucketOf({ id: newId(idPrefixes.bucket), name: "assets", public: true, maxSizeMb: 500, attachments: [] })] };
-    const s = await fake(() => [200, body]);
+    const buckets = [bucketOf(), bucketOf({ id: newId(idPrefixes.bucket), name: "assets", public: true, maxSizeMb: 500, attachments: [] })];
+    const s = await fake(() => [200, { services: [], buckets }]);
     const r = await s.cli(["buckets", "list"]);
     expect(r.code, r.stderr).toBe(0);
-    expect(s.calls[0]).toMatchObject({ method: "GET", path: base });
-    expect(r.stdout).toMatch(/NAME\s+ACCESS\s+STATUS\s+LIMIT\s+ATTACHED TO/);
-    expect(r.stdout).toContain("web (S3_*)");
+    expect(s.calls[0]).toMatchObject({ method: "GET", path: "/v1/storage" });
+    expect(s.calls[0]!.query.get("project")).toBe("site");
+    expect(r.stdout).toMatch(/NAME\s+ACCESS\s+STATUS\s+LIMIT\s+CONNECTED TO/);
+    expect(r.stdout).toContain("site/web (S3_*)");
     expect(r.stdout).toContain("500 MiB");
-    expect((await s.cli(["buckets", "list", "--json"])).json()).toEqual(body);
+    expect((await s.cli(["buckets", "list", "--json"])).json()).toEqual({ items: buckets });
   });
 
   it("says how to make the first one", async () => {
-    const s = await fake(() => [200, { items: [] }]);
+    const s = await fake(() => [200, { services: [], buckets: [] }]);
     expect((await s.cli(["buckets", "list"])).stdout).toContain(`${nd} buckets create`);
   });
 });
@@ -128,11 +130,13 @@ describe("buckets attach and detach", () => {
     const s = await fake(() => [201, { bucket: bucketOf(), attachment, variables: ["S3_ENDPOINT", "S3_BUCKET"], appliesOnNextDeploy: true, note: "This takes effect on the app's next deploy." }]);
     const r = await s.cli(["buckets", "attach", "uploads", "--app", "web"]);
     expect(r.code, r.stderr).toBe(0);
-    expect(s.calls[0]).toMatchObject({ method: "POST", path: `${base}/uploads/attachments`, body: { app: "web" } });
+    expect(s.calls[0]).toMatchObject({ method: "POST", path: `${base}/uploads/attachments`, body: { app: "web", project: "site" } });
     expect(r.stdout).toContain("S3_ENDPOINT, S3_BUCKET");
     expect(r.stdout).toContain("next deploy");
     await s.cli(["buckets", "attach", "uploads", "--app", "web", "--as", "MEDIA"]);
-    expect(s.calls[1]!.body).toEqual({ app: "web", prefix: "MEDIA" });
+    expect(s.calls[1]!.body).toEqual({ app: "web", project: "site", prefix: "MEDIA" });
+    await s.cli(["buckets", "attach", "uploads", "--app", "web", "--environments", "preview,production", "--not-secret"]);
+    expect(s.calls[2]!.body).toEqual({ app: "web", project: "site", environments: ["preview", "production"], sensitive: false });
     expect((await s.cli(["buckets", "attach", "uploads"])).code).toBe(2); // --app is required
   });
 
@@ -141,6 +145,7 @@ describe("buckets attach and detach", () => {
     const r = await s.cli(["buckets", "detach", "uploads", "--app", "web"]);
     expect(r.code, r.stderr).toBe(0);
     expect(s.calls[0]).toMatchObject({ method: "DELETE", path: `${base}/uploads/attachments/web` });
+    expect(s.calls[0]!.query.get("project")).toBe("site");
     expect((await s.cli(["buckets", "detach", "uploads", "--app", "web", "--dry-run"])).code).toBe(0);
     expect(s.calls[1]!.query.get("dryRun")).toBe("true");
     const clash = await fake(() => [409, apiError("conflict", { reason: "bucket_prefix_taken", prefix: "S3" })]);

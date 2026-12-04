@@ -28,6 +28,11 @@ describe("dashboard coverage of the API (F22)", () => {
   it("has each covered route called, through the SDK, in the screens it names", () => {
     const missing: string[] = [];
     for (const [id, c] of Object.entries(coverage)) {
+      if ("supersededBy" in c) {
+        const twin = coverage[c.supersededBy];
+        if (!twin || !("screens" in twin)) missing.push(`${id}: its twin ${c.supersededBy} is not covered by a screen`);
+        continue;
+      }
       if (!("screens" in c)) continue;
       if (c.screens.length === 0) missing.push(`${id}: no screen named`);
       for (const file of c.screens) if (!read(file).includes(`api.${id}(`)) missing.push(`${id}: no api.${id}( in ${file}`);

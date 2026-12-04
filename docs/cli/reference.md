@@ -1700,13 +1700,13 @@ Add --json for one JSON document on stdout; errors are `{"error":{code,message,h
 
 ### `camp db`
 
-Databases of a project: create a Postgres or a Redis, attach it to an app, see how to connect
+Databases of the account: create a Postgres or a Redis, connect it to apps in any project, see how to connect
 
 Usage: `camp db [options] [command]`
 
 #### `camp db list`
 
-List the project's databases with their status and the apps they are attached to
+List the account's databases with their status and the projects and apps they are connected to (you see those connected to your projects)
 
 Usage: `camp db list [options]`
 
@@ -1715,7 +1715,7 @@ Examples:
   camp db list
   camp db list --json
 
-The project comes from --project, then CAMP_PROJECT.
+Databases belong to the account, so no project is needed; --project (or CAMP_PROJECT) only names the project of an app given by its slug, or narrows `list` to one project.
 
 Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
   4  refused: the token lacks a scope or your role does not allow it
@@ -1725,7 +1725,7 @@ Add --json for one JSON document on stdout; errors are `{"error":{code,message,h
 
 #### `camp db create`
 
-Create a database: its own container and volume on a private network, not reachable from the internet
+Create a database in the account: its own container and volume on a private network, not reachable from the internet
 
 Usage: `camp db create [options] <name>`
 
@@ -1747,7 +1747,7 @@ Examples:
   camp db create main --dry-run
 
 It is created in the background (`creating`, then `running`; `failed` says why). Nothing can reach it from outside the server unless the owner turns on public access.
-The project comes from --project, then CAMP_PROJECT. Creating, changing, restarting and deleting need a project admin (or the owner); attaching and detaching need a developer. For a token: the `deploy` scope, and `delete` to delete.
+Databases belong to the account, so no project is needed; --project (or CAMP_PROJECT) only names the project of an app given by its slug, or narrows `list` to one project. Creating, changing, restarting and deleting need the owner; connecting and disconnecting need a developer of the app's project. For a token: the `deploy` scope, and `delete` to delete.
 
 Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
   2  usage error: unknown command, missing argument or bad flag
@@ -1760,7 +1760,7 @@ Add --json for one JSON document on stdout; errors are `{"error":{code,message,h
 
 #### `camp db get`
 
-One database: status, the apps it is attached to and, if you may read secrets, the connection string
+One database: status, the apps it is connected to and, if you may read secrets, the connection string
 
 Usage: `camp db get [options] <name>`
 
@@ -1773,7 +1773,7 @@ Examples:
   camp db get main
   camp db get main --json
 
-Without the right to read secrets, `connection` is null. The project comes from --project, then CAMP_PROJECT.
+Without the right to read secrets, `connection` is null. Databases belong to the account, so no project is needed; --project (or CAMP_PROJECT) only names the project of an app given by its slug, or narrows `list` to one project.
 
 Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
   4  refused: the token lacks a scope or your role does not allow it
@@ -1799,7 +1799,7 @@ Options:
 Examples:
   camp db update main --memory 512
 
-The project comes from --project, then CAMP_PROJECT. Creating, changing, restarting and deleting need a project admin (or the owner); attaching and detaching need a developer. For a token: the `deploy` scope, and `delete` to delete.
+Databases belong to the account, so no project is needed; --project (or CAMP_PROJECT) only names the project of an app given by its slug, or narrows `list` to one project. Creating, changing, restarting and deleting need the owner; connecting and disconnecting need a developer of the app's project. For a token: the `deploy` scope, and `delete` to delete.
 
 Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
   2  usage error: unknown command, missing argument or bad flag
@@ -1823,7 +1823,7 @@ Arguments:
 Examples:
   camp db restart main
 
-Also takes a database that `failed` back to creating. The project comes from --project, then CAMP_PROJECT. Creating, changing, restarting and deleting need a project admin (or the owner); attaching and detaching need a developer. For a token: the `deploy` scope, and `delete` to delete.
+Also takes a database that `failed` back to creating. Databases belong to the account, so no project is needed; --project (or CAMP_PROJECT) only names the project of an app given by its slug, or narrows `list` to one project. Creating, changing, restarting and deleting need the owner; connecting and disconnecting need a developer of the app's project. For a token: the `deploy` scope, and `delete` to delete.
 
 Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
   4  refused: the token lacks a scope or your role does not allow it
@@ -1853,7 +1853,7 @@ Examples:
   camp db rm main --dry-run
 
 Cannot be undone, and there is no backup unless one was made. A terminal asks you to type the name; with no terminal, or with --json, it never asks and needs --yes (without it: usage error, exit 2). The dry run names what would be lost.
-The project comes from --project, then CAMP_PROJECT. Creating, changing, restarting and deleting need a project admin (or the owner); attaching and detaching need a developer. For a token: the `deploy` scope, and `delete` to delete.
+Databases belong to the account, so no project is needed; --project (or CAMP_PROJECT) only names the project of an app given by its slug, or narrows `list` to one project. Creating, changing, restarting and deleting need the owner; connecting and disconnecting need a developer of the app's project. For a token: the `deploy` scope, and `delete` to delete.
 
 Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
   2  usage error: unknown command, missing argument or bad flag
@@ -1865,7 +1865,7 @@ Add --json for one JSON document on stdout; errors are `{"error":{code,message,h
 
 #### `camp db attach`
 
-Give an app the database's connection string (as DATABASE_URL, or --as), from its next deploy
+Connect a database to an app in any project: it gets the connection string (as DATABASE_URL, or --as), from its next deploy
 
 Usage: `camp db attach [options] <name>`
 
@@ -1875,16 +1875,18 @@ Arguments:
 
 Options:
 
-- `--app <app>`: the app's slug or id, in the same project (required)
+- `--app <app>`: the app's id, or its slug with --project (required)
 - `--as <variable>`: the variable to inject (default DATABASE_URL)
+- `--environments <list>`: production, preview or both, separated by a comma (default both)
+- `--not-secret`: inject the connection string as a plain variable instead of a secret
 
 ````text
 Examples:
-  camp db attach main --app web
-  camp db attach analytics --app web --as ANALYTICS_URL
+  camp db attach main --app web --project shop
+  camp db attach analytics --app app_... --as ANALYTICS_URL --environments production
 
-The connection string is a secret variable of the app: production and previews both get it (they share the database), the app's builds do not. A variable you set yourself with the same name wins. One database may be attached to several apps, and an app may have several databases under different names.
-The project comes from --project, then CAMP_PROJECT. Creating, changing, restarting and deleting need a project admin (or the owner); attaching and detaching need a developer. For a token: the `deploy` scope, and `delete` to delete.
+The connection string is a secret variable of the app (--not-secret makes it plain): the environments named get it (both unless --environments), the app's builds do not. A variable you set yourself with the same name wins. One database may be attached to several apps, and an app may have several databases under different names.
+Databases belong to the account, so no project is needed; --project (or CAMP_PROJECT) only names the project of an app given by its slug, or narrows `list` to one project. Creating, changing, restarting and deleting need the owner; connecting and disconnecting need a developer of the app's project. For a token: the `deploy` scope, and `delete` to delete.
 
 Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
   2  usage error: unknown command, missing argument or bad flag
@@ -1907,13 +1909,13 @@ Arguments:
 
 Options:
 
-- `--app <app>`: the app's slug or id (required)
+- `--app <app>`: the app's id, or its slug with --project (required)
 
 ````text
 Examples:
-  camp db detach main --app web
+  camp db detach main --app web --project shop
 
-The project comes from --project, then CAMP_PROJECT. Creating, changing, restarting and deleting need a project admin (or the owner); attaching and detaching need a developer. For a token: the `deploy` scope, and `delete` to delete.
+Databases belong to the account, so no project is needed; --project (or CAMP_PROJECT) only names the project of an app given by its slug, or narrows `list` to one project. Creating, changing, restarting and deleting need the owner; connecting and disconnecting need a developer of the app's project. For a token: the `deploy` scope, and `delete` to delete.
 
 Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
   4  refused: the token lacks a scope or your role does not allow it
@@ -1942,7 +1944,7 @@ Examples:
   camp db public main --off
 
 On: the port is published at a random high port of the server; from outside only TLS connections are accepted (the string says sslmode=require, the certificate is self-signed). Only the owner may turn it on (a token needs `secrets:read` too).
-The project comes from --project, then CAMP_PROJECT.
+Databases belong to the account, so no project is needed; --project (or CAMP_PROJECT) only names the project of an app given by its slug, or narrows `list` to one project.
 
 Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
   2  usage error: unknown command, missing argument or bad flag
@@ -1973,8 +1975,8 @@ Examples:
   camp db restore main --backup bak_... --dry-run
   camp db restore main --backup bak_... --yes
 
-Data written since the backup is lost for the tables the backup has; the dry run says so. If the restore fails, nothing changes. Attached apps keep running. A terminal asks you to type the name; with no terminal it needs --yes. Needs a project admin or the owner (a token: the `deploy` scope).
-The project comes from --project, then CAMP_PROJECT.
+Data written since the backup is lost for the tables the backup has; the dry run says so. If the restore fails, nothing changes. Connected apps keep running. A terminal asks you to type the name; with no terminal it needs --yes. Needs the owner or a project admin of a connected project (a token: the `deploy` scope).
+Databases belong to the account, so no project is needed; --project (or CAMP_PROJECT) only names the project of an app given by its slug, or narrows `list` to one project.
 
 Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
   2  usage error: unknown command, missing argument or bad flag
@@ -1999,7 +2001,7 @@ Examples:
   camp db psql main
 
 Prints the command; it does not run it, because the server has no way to open a session for you. Only a database with public access on has an address outside the server.
-The project comes from --project, then CAMP_PROJECT.
+Databases belong to the account, so no project is needed; --project (or CAMP_PROJECT) only names the project of an app given by its slug, or narrows `list` to one project.
 
 Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
   2  usage error: unknown command, missing argument or bad flag
@@ -2010,13 +2012,13 @@ Add --json for one JSON document on stdout; errors are `{"error":{code,message,h
 
 ### `camp buckets`
 
-Buckets of a project: file storage with an S3 API, attached to apps
+Buckets of the account: file storage with an S3 API, connected to apps in any project
 
 Usage: `camp buckets [options] [command]`
 
 #### `camp buckets list`
 
-List the project's buckets with their status and the apps they are attached to
+List the account's buckets with their status and the projects and apps they are connected to (you see those connected to your projects)
 
 Usage: `camp buckets list [options]`
 
@@ -2025,7 +2027,7 @@ Examples:
   camp buckets list
   camp buckets list --json
 
-The project comes from --project, then CAMP_PROJECT.
+Buckets belong to the account, so no project is needed; --project (or CAMP_PROJECT) only names the project of an app given by its slug, or narrows `list` to one project.
 
 Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
   4  refused: the token lacks a scope or your role does not allow it
@@ -2041,7 +2043,7 @@ Usage: `camp buckets create [options] <name>`
 
 Arguments:
 
-- `<name>`: lowercase letters, digits and dashes; unique in the project
+- `<name>`: lowercase letters, digits and dashes; unique in the account
 
 Options:
 
@@ -2055,7 +2057,7 @@ Examples:
   camp buckets create uploads --dry-run
 
 It is created in the background (`creating`, then `running`; `failed` says why). A public bucket's objects can be read by anyone who knows their address.
-The project comes from --project, then CAMP_PROJECT. Creating, changing and deleting need a project admin (or the owner); attaching and detaching need a developer. For a token: the `deploy` scope, and `delete` to delete.
+Buckets belong to the account, so no project is needed; --project (or CAMP_PROJECT) only names the project of an app given by its slug, or narrows `list` to one project. Creating, changing and deleting need the owner; connecting and disconnecting need a developer of the app's project. For a token: the `deploy` scope, and `delete` to delete.
 
 Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
   2  usage error: unknown command, missing argument or bad flag
@@ -2068,7 +2070,7 @@ Add --json for one JSON document on stdout; errors are `{"error":{code,message,h
 
 #### `camp buckets get`
 
-One bucket: status, endpoint, region, what it holds, the apps it is attached to and, if you may read secrets, their access keys
+One bucket: status, endpoint, region, what it holds, the apps it is connected to and, if you may read secrets, their access keys
 
 Usage: `camp buckets get [options] <name>`
 
@@ -2081,7 +2083,7 @@ Examples:
   camp buckets get uploads
   camp buckets get uploads --json
 
-Without the right to read secrets, `credentials` is null. The project comes from --project, then CAMP_PROJECT.
+Without the right to read secrets, `credentials` is null. Buckets belong to the account, so no project is needed; --project (or CAMP_PROJECT) only names the project of an app given by its slug, or narrows `list` to one project.
 
 Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
   4  refused: the token lacks a scope or your role does not allow it
@@ -2113,7 +2115,7 @@ Examples:
   camp buckets update uploads --no-limit
 
 Public is all or nothing for the whole bucket, there is no listing, and private again closes it at once.
-The project comes from --project, then CAMP_PROJECT. Creating, changing and deleting need a project admin (or the owner); attaching and detaching need a developer. For a token: the `deploy` scope, and `delete` to delete.
+Buckets belong to the account, so no project is needed; --project (or CAMP_PROJECT) only names the project of an app given by its slug, or narrows `list` to one project. Creating, changing and deleting need the owner; connecting and disconnecting need a developer of the app's project. For a token: the `deploy` scope, and `delete` to delete.
 
 Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
   2  usage error: unknown command, missing argument or bad flag
@@ -2135,7 +2137,7 @@ Arguments:
 
 Options:
 
-- `--force`: delete even though apps are attached (their keys stop working at once)
+- `--force`: delete even though apps are connected (their keys stop working at once)
 - `--yes`: do not ask first (a terminal asks you to type the name; with no terminal it never asks)
 
 ````text
@@ -2144,8 +2146,8 @@ Examples:
   camp buckets rm uploads --force --yes
   camp buckets rm uploads --dry-run
 
-Cannot be undone, and there is no copy unless a backup was made. Refused while apps are attached unless --force. A terminal asks you to type the name; with no terminal, or with --json, it never asks and needs --yes (without it: usage error, exit 2). The dry run names how many objects and how much data would be lost.
-The project comes from --project, then CAMP_PROJECT. Creating, changing and deleting need a project admin (or the owner); attaching and detaching need a developer. For a token: the `deploy` scope, and `delete` to delete.
+Cannot be undone, and there is no copy unless a backup was made. Refused while apps are connected unless --force. A terminal asks you to type the name; with no terminal, or with --json, it never asks and needs --yes (without it: usage error, exit 2). The dry run names how many objects and how much data would be lost.
+Buckets belong to the account, so no project is needed; --project (or CAMP_PROJECT) only names the project of an app given by its slug, or narrows `list` to one project. Creating, changing and deleting need the owner; connecting and disconnecting need a developer of the app's project. For a token: the `deploy` scope, and `delete` to delete.
 
 Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
   2  usage error: unknown command, missing argument or bad flag
@@ -2157,7 +2159,7 @@ Add --json for one JSON document on stdout; errors are `{"error":{code,message,h
 
 #### `camp buckets attach`
 
-Give an app an access key and the S3_* variables for a bucket, from its next deploy
+Connect a bucket to an app in any project: an access key and the S3_* variables, from its next deploy
 
 Usage: `camp buckets attach [options] <name>`
 
@@ -2167,16 +2169,18 @@ Arguments:
 
 Options:
 
-- `--app <app>`: the app's slug or id, in the same project (required)
+- `--app <app>`: the app's id, or its slug with --project (required)
 - `--as <prefix>`: what the variables start with (default S3, giving S3_ENDPOINT, S3_BUCKET, ...)
+- `--environments <list>`: production, preview or both, separated by a comma (default both)
+- `--not-secret`: inject the endpoint, region and bucket name as plain variables instead of secrets (the keys always are secrets)
 
 ````text
 Examples:
-  camp buckets attach uploads --app web
-  camp buckets attach media --app web --as MEDIA
+  camp buckets attach uploads --app web --project shop
+  camp buckets attach media --app app_... --as MEDIA --environments production
 
 The endpoint is the public one (https://s3.<your domain>), path style, region garage, so a URL the app signs works in a browser too. The `AWS_*` variables are added only with the default prefix and only when the app sets none of its own. A variable you set yourself wins. The bucket's CORS rule is set to the app's addresses. An app may have several buckets under different prefixes.
-The project comes from --project, then CAMP_PROJECT. Creating, changing and deleting need a project admin (or the owner); attaching and detaching need a developer. For a token: the `deploy` scope, and `delete` to delete.
+Buckets belong to the account, so no project is needed; --project (or CAMP_PROJECT) only names the project of an app given by its slug, or narrows `list` to one project. Creating, changing and deleting need the owner; connecting and disconnecting need a developer of the app's project. For a token: the `deploy` scope, and `delete` to delete.
 
 Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
   2  usage error: unknown command, missing argument or bad flag
@@ -2199,13 +2203,13 @@ Arguments:
 
 Options:
 
-- `--app <app>`: the app's slug or id (required)
+- `--app <app>`: the app's id, or its slug with --project (required)
 
 ````text
 Examples:
-  camp buckets detach uploads --app web
+  camp buckets detach uploads --app web --project shop
 
-The running version of the app loses access at once, because its key is deleted. The project comes from --project, then CAMP_PROJECT. Creating, changing and deleting need a project admin (or the owner); attaching and detaching need a developer. For a token: the `deploy` scope, and `delete` to delete.
+The running version of the app loses access at once, because its key is deleted. Buckets belong to the account, so no project is needed; --project (or CAMP_PROJECT) only names the project of an app given by its slug, or narrows `list` to one project. Creating, changing and deleting need the owner; connecting and disconnecting need a developer of the app's project. For a token: the `deploy` scope, and `delete` to delete.
 
 Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
   4  refused: the token lacks a scope or your role does not allow it

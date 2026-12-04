@@ -129,14 +129,14 @@ afterAll(async () => {
 describe("a Postgres service", () => {
   it("is backed up to a dump pg_restore reads, and restored: the data changed since is replaced by what was backed up", async () => {
     await psql("create table pets(name text); insert into pets values ('rex'), ('tom'), ('fido')");
-    const b = await runBackup("shop/main");
-    expect(b, JSON.stringify(b)).toMatchObject({ kind: "service", target: "shop/main", serviceId: svcId, sourceVersion: "17", status: "succeeded", trigger: "manual", remote: { status: "none" }, error: null });
+    const b = await runBackup("main");
+    expect(b, JSON.stringify(b)).toMatchObject({ kind: "service", target: "main", serviceId: svcId, sourceVersion: "17", status: "succeeded", trigger: "manual", remote: { status: "none" }, error: null });
     expect(b.sizeBytes).toBeGreaterThan(100);
     expect(b.location).toBe(`backups/service/${b.id}.dump`);
     expect((await stat(fileOf(b))).size).toBe(b.sizeBytes);
     if (process.platform !== "win32") expect((await stat(fileOf(b))).mode & 0o777).toBe(0o600);
     expect(await listDump(fileOf(b))).toContain("TABLE DATA public pets");
-    expect(JSON.parse(await readFile(fileOf(b).replace(/\.dump$/, ".json"), "utf8"))).toMatchObject({ id: b.id, kind: "service", serviceSlug: "main", projectSlug: "shop", serviceId: svcId, sourceVersion: "17", database: "app", user: "app", sizeBytes: b.sizeBytes });
+    expect(JSON.parse(await readFile(fileOf(b).replace(/\.dump$/, ".json"), "utf8"))).toMatchObject({ id: b.id, kind: "service", serviceSlug: "main", serviceId: svcId, sourceVersion: "17", database: "app", user: "app", sizeBytes: b.sizeBytes });
 
     await psql("delete from pets; insert into pets values ('new'); create table later(x int)");
     expect(await pets()).toBe("new");
@@ -159,7 +159,7 @@ describe("a Postgres service", () => {
     const id = newId(idPrefixes.backup);
     const rel = `backups/service/${id}.dump`;
     await writeFile(join(t.deps.config.dataDir, rel), "this is not a dump");
-    await t.db.insert(backup).values({ id, organisationId: owner.organisationId, kind: "service", target: "shop/main", serviceId: svcId, sourceVersion: "17", trigger: "manual", status: "succeeded", startedAt: new Date(), finishedAt: new Date(), sizeBytes: 18, localPath: rel });
+    await t.db.insert(backup).values({ id, organisationId: owner.organisationId, kind: "service", target: "main", serviceId: svcId, sourceVersion: "17", trigger: "manual", status: "succeeded", startedAt: new Date(), finishedAt: new Date(), sizeBytes: 18, localPath: rel });
     const res = await t.call(routes.servicesRestore, { as: owner, params: { project: "shop", service: "main" }, body: { backup: id as never } });
     expect(res.statusCode, res.body).toBe(500);
     expect(res.json().message).toMatch(/changed nothing/);
@@ -170,12 +170,12 @@ describe("a Postgres service", () => {
     // the service goes away under the backup: the dump cannot reach it
     const [row] = await t.db.select().from(service).where(eq(service.id, svcId));
     await docker().getContainer(`nd-svc-${row!.id}`).stop({ t: 1 });
-    const b = await runBackup("shop/main");
+    const b = await runBackup("main");
     expect(b).toMatchObject({ status: "failed", location: null });
     expect(b.error).toMatch(/pg_dump failed|Could not|could not/i);
     const events = await t.db.select().from(appEvent).where(and(eq(appEvent.type, "backup.failed"), eq(appEvent.subjectId, b.id)));
     expect(events).toHaveLength(1);
-    expect(events[0]).toMatchObject({ organisationId: owner.organisationId, handledAt: null, detail: { stage: "dump", target: "shop/main" } });
+    expect(events[0]).toMatchObject({ organisationId: owner.organisationId, handledAt: null, detail: { stage: "dump", target: "main" } });
     await docker().getContainer(`nd-svc-${row!.id}`).start();
     await until(async () => (await docker().getContainer(`nd-svc-${row!.id}`).inspect()).State.Health?.Status === "healthy", "the service to come back", 60_000);
   }, 300_000);

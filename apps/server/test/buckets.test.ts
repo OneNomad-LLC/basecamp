@@ -1,6 +1,7 @@
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
-import { bucketObjectListSchema, bucketObjectUrlSchema, bucketAttachedSchema, bucketDetachedSchema, bucketDetailSchema, bucketListSchema, bucketSchema } from "@onenomad/schema/entities/bucket";
+import { bucketLimits, bucketObjectListSchema, bucketObjectUrlSchema, bucketAttachedSchema, bucketDetachedSchema, bucketDetailSchema, bucketListSchema, bucketSchema } from "@onenomad/schema/entities/bucket";
+import { storageListSchema } from "@onenomad/schema/entities/storage";
 import type { ProjectRole } from "@onenomad/schema/entities/project-role";
 import { dryRunPlanSchema } from "@onenomad/schema/routes/define";
 import { routes } from "@onenomad/schema/routes/registry";
@@ -89,7 +90,9 @@ describe("creating", () => {
     expect(row!.alias).toBe(`nd-${b.id.slice(4, 20)}`);
     expect((await jobs()).map((j) => j.payload)).toEqual([{ bucketId: b.id }]);
     expect(await actions()).toEqual(["bucket.create"]);
-    expect(bucketListSchema.parse((await t.call(routes.bucketsList, { as: owner, params })).json()).items.map((x) => x.id)).toEqual([b.id]);
+    // a bucket is the account's: the project lists it once an app of the project is connected to it, the account's list has it at once
+    expect(bucketListSchema.parse((await t.call(routes.bucketsList, { as: owner, params })).json()).items).toEqual([]);
+    expect(storageListSchema.parse((await t.call(routes.storageList, { as: owner })).json()).buckets.map((x) => x.id)).toEqual([b.id]);
   });
 
   it("takes public and a size limit, and refuses a taken name, a bad name and a limit of nothing", async () => {
@@ -102,12 +105,12 @@ describe("creating", () => {
     expect(await t.db.select().from(bucket)).toHaveLength(1);
   });
 
-  it("allows 20 buckets a project and refuses the 21st", async () => {
-    const { owner, s } = await seed();
-    for (let i = 0; i < 20; i++) await t.db.insert(bucket).values({ id: `bkt_${String(i).padStart(26, "a")}`, organisationId: owner.organisationId, projectId: s.project.id, name: `n${i}`, alias: `nd-n${i}`, actorType: "user", actorUserId: owner.userId });
+  it("allows a limited number of buckets an account and refuses one more", async () => {
+    const { owner } = await seed();
+    for (let i = 0; i < bucketLimits.perAccount; i++) await t.db.insert(bucket).values({ id: `bkt_${String(i).padStart(26, "a")}`, organisationId: owner.organisationId, name: `n${i}`, alias: `nd-n${i}`, actorType: "user", actorUserId: owner.userId });
     const res = await create(owner);
     expect(res.statusCode).toBe(409);
-    expect(res.json().detail).toMatchObject({ reason: "too_many_buckets", limit: 20 });
+    expect(res.json().detail).toMatchObject({ reason: "too_many_buckets", limit: bucketLimits.perAccount });
   });
 
   it("changes nothing on a dry run, and says the first bucket starts the storage", async () => {
@@ -126,32 +129,41 @@ describe("creating", () => {
 });
 
 describe("who may", () => {
-  it("lets a project admin create, change and delete, and refuses a developer and a viewer", async () => {
-    const { member } = await seed();
+  it("lets the owner create, change and delete, and refuses a project admin, a developer and a viewer (the account's buckets are the owner's)", async () => {
+    const { owner, member } = await seed();
     const admin = await member("admin");
     const developer = await member("developer");
     const viewer = await member("viewer");
-    expect((await create(developer)).statusCode).toBe(403);
-    expect((await create(viewer)).statusCode).toBe(403);
-    const b = await made(admin);
-    expect((await update(developer, { public: true })).statusCode).toBe(403);
-    expect((await remove(developer)).statusCode).toBe(403);
-    expect((await update(admin, { public: true })).statusCode).toBe(200);
-    expect((await remove(admin)).statusCode).toBe(200);
+    for (const who of [admin, developer, viewer]) {
+      expect((await create(who)).statusCode).toBe(403);
+      expect((await t.call(routes.storageBucketsCreate, { as: who, body: { name: "uploads" } })).statusCode).toBe(403);
+    }
+    const b = await made(owner);
+    await attach(owner);
+    for (const who of [admin, developer]) {
+      expect((await update(who, { public: true })).statusCode).toBe(403);
+      expect((await remove(who)).statusCode).toBe(403);
+      expect((await t.call(routes.storageBucketsDelete, { as: who, params: { bucket: "uploads" } })).statusCode).toBe(403);
+    }
+    expect((await update(owner, { public: true })).statusCode).toBe(200);
+    expect((await remove(owner, "uploads", { force: true })).statusCode).toBe(200);
     expect(await t.db.select().from(bucket).where(eq(bucket.id, b.id))).toHaveLength(0);
   });
 
-  it("lets a viewer list and read, a developer attach and detach, and a viewer not", async () => {
+  it("lets a viewer list and read a bucket connected to the project, a developer connect and disconnect, and a viewer not", async () => {
     const { owner, member } = await seed();
     await made(owner);
     const viewer = await member("viewer");
     const developer = await member("developer");
+    expect((await get(viewer)).statusCode).toBe(404); // not connected to the viewer's project yet: they cannot see it
     expect((await t.call(routes.bucketsList, { as: viewer, params })).statusCode).toBe(200);
-    expect((await get(viewer)).statusCode).toBe(200);
     expect((await attach(viewer)).statusCode).toBe(403);
     expect((await attach(developer)).statusCode).toBe(201);
+    expect((await get(viewer)).statusCode).toBe(200);
+    expect(bucketListSchema.parse((await t.call(routes.bucketsList, { as: viewer, params })).json()).items).toHaveLength(1);
     expect((await detach(viewer)).statusCode).toBe(403);
     expect((await detach(developer)).statusCode).toBe(200);
+    expect((await get(viewer)).statusCode).toBe(404);
   });
 
   it("keeps a person with no role in the project out", async () => {
@@ -354,7 +366,7 @@ describe("what an app gets", () => {
   it("receives the endpoint, region, bucket and keys for production and previews, secrets marked, and nothing once detached", async () => {
     const { owner, s } = await seed();
     await made(owner, { name: "uploads", public: true });
-    await attach(owner);
+    await attach(owner, { app: "web", sensitive: false });
     const [row] = await t.db.select().from(bucket);
     const [att] = await t.db.select().from(bucketAttachment);
     const secret = decrypt(att!.secret, t.deps.key);
@@ -416,7 +428,7 @@ describe("deleting", () => {
     await attach(owner);
     const refused = await remove(owner);
     expect(refused.statusCode).toBe(409);
-    expect(refused.json().detail).toMatchObject({ reason: "bucket_attached", apps: ["web"] });
+    expect(refused.json().detail).toMatchObject({ reason: "bucket_attached", apps: ["shop/web"] });
 
     const dry = await remove(owner, "uploads", { dryRun: true, force: true });
     expect(dry.statusCode, dry.body).toBe(200);
@@ -436,7 +448,7 @@ describe("deleting", () => {
     expect(garage.buckets.size).toBe(0);
     expect(garage.keys.size).toBe(0);
     const [event] = await t.db.select().from(auditEvent).where(eq(auditEvent.action, "bucket.delete"));
-    expect(event!.detail).toMatchObject({ name: "uploads", objects: 3, bytes: 3 * 1024 * 1024, apps: ["web"] });
+    expect(event!.detail).toMatchObject({ name: "uploads", objects: 3, bytes: 3 * 1024 * 1024, apps: ["shop/web"] });
   });
 
   it("deletes a bucket that was never attached without force, and a failed one that never reached Garage", async () => {
@@ -463,7 +475,7 @@ describe("deleting", () => {
     expect((await remove(owner)).statusCode).toBe(200);
   });
 
-  it("goes with its project, which a dry run lists, and its key goes when the app is deleted", async () => {
+  it("stays when its project is deleted (the apps are disconnected), and its key goes when the app is deleted", async () => {
     const { owner, s } = await seed();
     await made(owner);
     await attach(owner);
@@ -472,10 +484,10 @@ describe("deleting", () => {
     expect(garage.keys.size).toBe(0);
     expect(await t.db.select().from(bucket)).toHaveLength(1);
     const dry = await t.call(routes.projectsDelete, { as: owner, params: { project: "shop" }, query: { dryRun: true } });
-    expect(dryRunPlanSchema.parse(dry.json()).wouldDo.map((w) => `${w.action} ${w.target}`)).toContain("delete bucket shop/uploads");
+    expect(dryRunPlanSchema.parse(dry.json()).wouldDo.map((w) => w.action)).not.toContain("delete bucket");
     expect((await t.call(routes.projectsDelete, { as: owner, params: { project: "shop" } })).statusCode).toBe(200);
-    expect(await t.db.select().from(bucket)).toHaveLength(0);
-    expect(garage.buckets.size).toBe(0);
+    expect(await t.db.select().from(bucket)).toHaveLength(1); // the account's bucket is not the project's to take with it
+    expect(garage.buckets.size).toBe(1);
     expect(await t.db.select().from(project).where(eq(project.id, s.project.id))).toHaveLength(0);
     expect(await t.db.select().from(app).where(eq(app.id, s.app.id))).toHaveLength(0);
   });
@@ -519,6 +531,7 @@ describe("the file browser", () => {
   it("gives a viewer the list and a download address, a developer an upload address, and only an admin delete", async () => {
     const { owner, member } = await seed();
     await made(owner);
+    await attach(owner);
     garage.files.set("a.txt", 5);
     const [viewer, developer, admin] = [await member("viewer"), await member("developer"), await member("admin")];
     expect((await list(viewer)).statusCode).toBe(200);

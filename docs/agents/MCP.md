@@ -45,9 +45,9 @@ The tools are the same for every client. Each is one or two calls of the same AP
 | `list_all_domains` | none | the custom domains of every project the caller can see, or of one project: project, app, DNS status, certificate |
 | `list_cron_jobs` | none | an app's cron jobs with their next run and latest run |
 | `list_cron_runs` | none | one cron job's runs, newest first, with outcome, status and duration |
-| `list_databases` | none | a project's databases (Postgres, Redis) with status, memory and the apps they are attached to |
+| `list_databases` | none | the account's databases (Postgres, Redis) with status, memory and the projects and apps they are connected to; `project` narrows it |
 | `get_database` | none | one database. Its `connection` (host, port, user, password, connection string) is null unless the token may read secrets (`secrets:read`, or the owner or a project admin behind it) |
-| `list_buckets` | none | a project's buckets (S3-compatible storage), public or private, with the apps they are attached to |
+| `list_buckets` | none | the account's buckets (S3-compatible storage), public or private, with the projects and apps they are connected to; `project` narrows it |
 | `list_objects` | none | one folder of a bucket: its folders and objects, a page at a time |
 | `redeploy` | `deploy` | build and deploy again from an earlier deployment's source, with the app's current settings and variables |
 | `sync_from_git` | `deploy` | deploy the latest commit of a GitHub app |

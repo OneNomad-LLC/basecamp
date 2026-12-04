@@ -1,5 +1,22 @@
 import { describe, expect, it } from "vitest";
-import { backupKindNote, backupStatusLabel, backupTone, baseName, bytes, confirmed, crumbsOf, dataTone, kindInfo, maskUrl, memory, newestFirst, remoteLabel, uploadFailure, uploadKey } from "./data.ts";
+import { backupKindNote, backupStatusLabel, backupTone, baseName, bytes, confirmed, connectionName, crumbsOf, dataTone, defaultPrefix, kindInfo, maskUrl, memory, newestFirst, remoteLabel, uploadFailure, uploadKey, validPrefix } from "./data.ts";
+
+describe("connecting a store to an app", () => {
+  it("keeps today's names when the prefix is the type's own, and builds DATABASE_URL or STORAGE_URL from a typed one", () => {
+    expect([defaultPrefix("postgres"), defaultPrefix("redis"), defaultPrefix("bucket")]).toEqual(["DATABASE", "REDIS", "S3"]);
+    expect(connectionName("postgres", "DATABASE")).toBeNull();
+    expect(connectionName("redis", "REDIS")).toBeNull();
+    expect(connectionName("bucket", "S3")).toBeNull();
+    expect(connectionName("postgres", "STORAGE")).toEqual({ variable: "STORAGE_URL" });
+    expect(connectionName("redis", "DATABASE")).toEqual({ variable: "DATABASE_URL" });
+    expect(connectionName("bucket", "MEDIA")).toEqual({ prefix: "MEDIA" });
+  });
+
+  it("accepts capital letters, digits and single underscores, starting with a letter", () => {
+    for (const ok of ["STORAGE", "DATABASE", "MY_DB2"]) expect(validPrefix(ok), ok).toBe(true);
+    for (const bad of ["", "storage", "1DB", "A__B", "A_", "_A"]) expect(validPrefix(bad), bad).toBe(false);
+  });
+});
 
 describe("data screens' helpers", () => {
   it("writes sizes", () => {

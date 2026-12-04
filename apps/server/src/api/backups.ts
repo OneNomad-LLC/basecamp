@@ -1,6 +1,6 @@
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
-import { and, desc, eq, or } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { restoreNote, type Backup, type BackupSettings } from "@onenomad/schema/entities/backup";
 import type { Service } from "@onenomad/schema/entities/service";
 import { ApiException, apiError } from "@onenomad/schema/errors";
@@ -9,16 +9,17 @@ import { recordAudit, routeAuditAction } from "../audit.ts";
 import { encrypt } from "../crypto.ts";
 import type { Db } from "../db/client.ts";
 import { afterCursor, pageOfRows } from "../db/paging.ts";
-import { app, backup, backupSetting, service, serviceAttachment } from "../db/schema.ts";
+import { app, backup, backupSetting, serviceAttachment } from "../db/schema.ts";
 import { restoreService } from "../backups/dump.ts";
 import { loadSettings, queueBackups, removeBackup, resolveTargets, s3TargetOf, type BackupRow, type SettingRow } from "../backups/run.ts";
 import { testTarget } from "../backups/s3.ts";
 import { serviceNetworkName } from "../docker/services.ts";
 import { validationFailed } from "../http/errors.ts";
-import type { Registrar } from "../http/handle.ts";
-import { findProject } from "../projects/lookup.ts";
+import type { Ctx, Registrar } from "../http/handle.ts";
 import { readCredentials } from "../services/env.ts";
 import { postgresImage } from "../services/postgres.ts";
+import { needOnConnected, openScope } from "../storage/access.ts";
+import { findService } from "./services.ts";
 
 // Backups (task 6.4): all of it is the owner's (the routes are organisation-wide and `routeRoles` says owner), except restoring one database, which a
 // project admin may do for a database of their project. The files and the dump itself are in src/backups/.
@@ -136,13 +137,15 @@ export default (handle: Registrar) => {
     return { id: row.id as Backup["id"], deleted: true as const };
   });
 
-  handle(routes.servicesRestore, async (ctx) => {
+  // A database belongs to the account (task 8.3): restoring is asked from one of its projects (`servicesRestore`, a project admin) or from the account
+  // (`storageServicesRestore`, the owner, or a project admin of a project it is connected to).
+  const restoreOne = async (ctx: Ctx<typeof routes.servicesRestore | typeof routes.storageServicesRestore>) => {
     const { db, key, config } = ctx.deps;
-    const proj = await findProject(db, ctx.principal!.organisationId, ctx.params.project);
-    const principal = await ctx.authorize({ organisationId: proj.organisationId, projectId: proj.id });
-    const [svc] = await db.select().from(service).where(and(eq(service.projectId, proj.id), or(eq(service.id, ctx.params.service), eq(service.slug, ctx.params.service))));
-    if (!svc) throw notFound();
-    const [row] = await db.select().from(backup).where(and(eq(backup.id, ctx.body.backup), eq(backup.organisationId, proj.organisationId)));
+    const asker = await openScope(ctx);
+    const { principal } = asker;
+    const { row: svc, visible } = await findService(ctx, asker);
+    if (!asker.proj) await needOnConnected(db, principal, routes.servicesRestore, visible);
+    const [row] = await db.select().from(backup).where(and(eq(backup.id, ctx.body.backup), eq(backup.organisationId, principal.organisationId)));
     if (!row) throw notFound();
     const unusable = (message: string, hint: string) => new ApiException(apiError("conflict", { reason: "backup_unusable" }, { message, hint }));
     if (svc.status !== "running") throw new ApiException(apiError("conflict", { reason: "service_busy", status: svc.status }, { message: `The service ${svc.slug} is ${svc.status}, not running.`, hint: "Wait until it is running, then restore." }));
@@ -152,7 +155,7 @@ export default (handle: Registrar) => {
     if (Number(row.sourceVersion) > Number(svc.version)) throw unusable(`That backup is from Postgres ${row.sourceVersion}, newer than this database's ${svc.version}, which cannot read it.`, "Restore it into a database of the same or a newer major.");
     const file = join(config.dataDir, row.localPath);
     if (!(await stat(file).then((s) => s.isFile(), () => false))) throw unusable("The backup's file is no longer on the server.", "It may have been deleted by hand. Pick another backup.");
-    const where = `${proj.slug}/${svc.slug}`;
+    const where = svc.slug;
     if (ctx.dryRun) {
       const apps = await db.select({ app: app.slug }).from(serviceAttachment).innerJoin(app, eq(app.id, serviceAttachment.appId)).where(eq(serviceAttachment.serviceId, svc.id));
       return ctx.plan({
@@ -168,7 +171,9 @@ export default (handle: Registrar) => {
     } catch (e) {
       throw new ApiException(apiError("internal", { cause: "restore_failed" }, { message: `The restore failed and changed nothing: ${e instanceof Error ? e.message : "unknown error"}`, hint: "Check that the service is running and the backup file is intact, then try again." }));
     }
-    await recordAudit(db, { by: principal, action: routeAuditAction.servicesRestore!, target: { type: "service", id: svc.id }, organisationId: proj.organisationId, projectId: proj.id, ip: ctx.ip, detail: { name: svc.name, slug: svc.slug, project: proj.slug, backup: row.id, backupStartedAt: row.startedAt.toISOString() } });
+    await recordAudit(db, { by: principal, action: routeAuditAction.servicesRestore!, target: { type: "service", id: svc.id }, organisationId: principal.organisationId, projectId: asker.proj?.id ?? null, ip: ctx.ip, detail: { name: svc.name, slug: svc.slug, ...(asker.proj && { project: asker.proj.slug }), backup: row.id, backupStartedAt: row.startedAt.toISOString() } });
     return { id: svc.id as Service["id"], backup: row.id as Backup["id"], restored: true as const, durationMs: Date.now() - started, note: restoreNote };
-  });
+  };
+  handle(routes.servicesRestore, restoreOne);
+  handle(routes.storageServicesRestore, restoreOne);
 };
