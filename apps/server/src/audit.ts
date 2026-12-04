@@ -26,6 +26,7 @@ export const auditActions = [
   "service.create", "service.update", "service.delete", "service.attach", "service.detach", "service.restart", "service.public_access", "service.restore",
   "backup.run", "backup.delete", "backup.settings", "server.restore", "key.export",
   "bucket.create", "bucket.update", "bucket.delete", "bucket.attach", "bucket.detach",
+  "invite.create", "invite.revoke", "invite.accept", "member.set", "member.remove", "user.remove", "account.password_change", "account.sessions_revoke",
 ] as const;
 export type AuditAction = (typeof auditActions)[number];
 
@@ -122,6 +123,19 @@ export const routeAuditAction = {
   backupsTestTarget: "backup.settings",
   backupsGet: null,
   backupsDelete: "backup.delete",
+  invitesCreate: "invite.create",
+  invitesList: null,
+  invitesRevoke: "invite.revoke",
+  invitesPreview: null, // a read, with no signed-in person
+  invitesAccept: "invite.accept",
+  membersList: null,
+  membersSet: "member.set",
+  membersRemove: "member.remove",
+  usersList: null,
+  usersRemove: "user.remove",
+  accountPasswordChange: "account.password_change",
+  accountSessionsList: null,
+  accountSessionsRevokeOthers: "account.sessions_revoke",
 } as const satisfies Record<OperationId, AuditAction | null>;
 
 /** The server-only admin command: no session or token, so it names the organisation's owner. Recorded with origin "server". */

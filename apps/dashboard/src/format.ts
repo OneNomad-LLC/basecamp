@@ -57,6 +57,8 @@ const auditPhrases: Record<string, string> = {
   "environment.remove": "Removed a preview",
   "cron.create": "Added a cron job", "cron.update": "Changed a cron job", "cron.delete": "Deleted a cron job", "cron.run": "Ran a cron job now",
   "cron.secret_reveal": "Showed the cron secret", "cron.secret_rotate": "Made a new cron secret",
+  "invite.create": "Invited someone", "invite.revoke": "Revoked an invite", "invite.accept": "Accepted an invite", "member.set": "Changed a member's role", "member.remove": "Removed a member",
+  "user.remove": "Removed a user", "account.password_change": "Changed their password", "account.sessions_revoke": "Signed out their other sessions",
 };
 export const auditPhrase = (action: string): string => auditPhrases[action] ?? action;
 
@@ -65,6 +67,7 @@ export const auditGroups: { label: string; prefix: string }[] = [
   { label: "Deployments", prefix: "deployment." }, { label: "Apps", prefix: "app." }, { label: "Projects", prefix: "project." },
   { label: "Variables", prefix: "env." }, { label: "Domains", prefix: "domain." }, { label: "Previews", prefix: "environment." }, { label: "Cron", prefix: "cron." },
   { label: "Tokens", prefix: "token." }, { label: "GitHub", prefix: "github." }, { label: "Sign-in", prefix: "auth." },
+  { label: "Invites", prefix: "invite." }, { label: "Members", prefix: "member." },
 ];
 
 export const inProgress = new Set(["queued", "building", "starting", "checking"]);
@@ -136,8 +139,25 @@ export const scopeLabels: Record<string, string> = {
   "secrets:read": "Read secret values",
   "tokens:manage": "Manage tokens",
   "audit:read": "Read the audit log",
+  "members:manage": "Manage people",
 };
 export const scopeLabel = (scope: string) => scopeLabels[scope] ?? scope;
+
+/** What each project role may do (the SOW's role table, in a line). */
+export const roleHelp: Record<string, string> = {
+  admin: "Everything in the project, including its people, domains and databases.",
+  developer: "Deploy, roll back, change variables and cron jobs. Not people, domains or deleting.",
+  viewer: "See apps, deployments, logs and domains. Nothing can be changed.",
+};
+export const roleLabel = (role: string): string => (role in roleHelp ? role.charAt(0).toUpperCase() + role.slice(1) : role);
+
+/** The roles a person may give someone: the owner any, an admin developer and viewer only. */
+export const assignableRoles = (isOwner: boolean): string[] => (isOwner ? ["admin", "developer", "viewer"] : ["developer", "viewer"]);
+
+/** Whether `me` may change or remove `member` on a project: the owner anyone, an admin only a developer or viewer, nobody else. */
+export function canManageMember(me: { isOwner: boolean; role: string | null }, member: { role: string }): boolean {
+  return me.isOwner || (me.role === "admin" && member.role !== "admin");
+}
 
 /** A stable hue for a person's avatar, from their id. */
 export function hue(id: string): number {

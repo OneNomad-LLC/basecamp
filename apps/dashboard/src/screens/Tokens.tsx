@@ -20,6 +20,7 @@ const scopeHelp: Record<string, string> = {
   "secrets:read": "See secret environment variables and database passwords.",
   "tokens:manage": "Create, list and revoke access tokens, never with more access than this one has.",
   "audit:read": "Read the audit log: who changed what, and when.",
+  "members:manage": "Invite people, change roles and remove members, within what this person may manage.",
 };
 const elevated = new Set<string>(elevatedTokenScopes);
 const DAY = 86_400_000;

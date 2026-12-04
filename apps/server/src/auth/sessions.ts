@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { and, eq, gt, isNull, lt, sql } from "drizzle-orm";
+import { and, desc, eq, gt, isNull, lt, ne, sql } from "drizzle-orm";
 import { idPrefixes, newId } from "@onenomad/schema/ids";
 import type { DbOrTx } from "../db/client.ts";
 import { hashSecret } from "./hash.ts";
@@ -71,6 +71,29 @@ export async function getSession(db: DbOrTx, rawToken: string): Promise<SessionW
 export async function revokeSession(db: DbOrTx, rawToken: string): Promise<void> {
   await db.update(session).set({ revokedAt: new Date() })
     .where(and(eq(session.tokenHash, hashSecret(rawToken)), isNull(session.revokedAt)));
+}
+
+/** The id of the session this cookie value belongs to, for "every other session". Null for an unknown or revoked one. */
+export async function sessionIdOf(db: DbOrTx, rawToken: string): Promise<string | null> {
+  const [row] = await db.select({ id: session.id }).from(session).where(and(eq(session.tokenHash, hashSecret(rawToken)), isNull(session.revokedAt)));
+  return row?.id ?? null;
+}
+
+/** Sessions that still work (not revoked, not past their absolute or idle limit), newest first. */
+export async function listLiveSessions(db: DbOrTx, userId: string, now: Date = new Date()) {
+  const idleCutoff = new Date(now.getTime() - SESSION_IDLE_LIFETIME_MS);
+  return db.select().from(session).where(and(
+    eq(session.userId, userId), isNull(session.revokedAt), gt(session.expiresAt, now),
+    gt(sql`coalesce(${session.lastUsedAt}, ${session.createdAt})`, idleCutoff),
+  )).orderBy(desc(session.createdAt), desc(session.id));
+}
+
+/** Ends every live session of the user but `exceptId`. Returns how many it ended. */
+export async function revokeOtherSessions(db: DbOrTx, userId: string, exceptId: string | null): Promise<number> {
+  const ended = await db.update(session).set({ revokedAt: new Date() })
+    .where(and(eq(session.userId, userId), isNull(session.revokedAt), gt(session.expiresAt, new Date()), exceptId ? ne(session.id, exceptId) : undefined))
+    .returning({ id: session.id });
+  return ended.length;
 }
 
 export async function revokeAllSessionsForUser(db: DbOrTx, userId: string): Promise<void> {

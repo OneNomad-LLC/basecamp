@@ -5,11 +5,11 @@ import { getSetupStatus } from "../../auth/setup.ts";
 import type { Deps } from "../deps.ts";
 import { resolvePrincipal } from "../principal.ts";
 import { registerDashboard } from "./dashboard.ts";
-import { ASSET_PREFIX, cliLoginPage, homePage, loginPage, setupDonePage, setupNeededPage, setupPage } from "./html.ts";
+import { ASSET_PREFIX, cliLoginPage, homePage, invitePage, loginPage, setupDonePage, setupNeededPage, setupPage } from "./html.ts";
 
 // The plain setup, sign-in and approval pages (task 1.35). When the built dashboard is there (dashboard.ts), it answers / and
 // /login instead; /setup and /cli-login stay plain.
-// Routes: GET /, /setup, /login, /cli-login, and the scripts and stylesheet under /_plain/. None is under /v1.
+// Routes: GET /, /setup, /invite, /login, /cli-login, and the scripts and stylesheet under /_plain/. None is under /v1.
 // The scripts and stylesheet are real files in ./static, read once at start-up (a missing file stops the
 // server starting). The HTML is built from strings in html.ts, because it needs the product name from brand.
 
@@ -52,6 +52,9 @@ export function registerPages(app: FastifyInstance, deps: Deps): void {
     const { needed } = await getSetupStatus(deps.db);
     return send(reply, needed ? setupPage() : setupDonePage());
   });
+
+  // The invite link opens here, signed in or not: the page asks the API what the invite offers.
+  app.get("/invite", (_request, reply) => send(reply, invitePage()));
 
   // Only a browser session counts here. A bearer header on a page request is ignored.
   const hasSession = async (request: Parameters<typeof resolvePrincipal>[0]) =>

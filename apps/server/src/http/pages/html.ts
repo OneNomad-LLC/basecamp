@@ -67,6 +67,38 @@ ${formError}
 </form>`,
 });
 
+// The invite link's page (F2): the secret is in the address after `#`, the script reads it, asks what the invite offers, and takes a password.
+// Two shapes: a new email sets a password (with confirmation); an email that already has a login signs in with its own to accept.
+export const invitePage = () => doc({
+  title: "Accept your invite",
+  script: "invite",
+  main: `<h1>You are invited</h1>
+<p class="lede" id="invite-lede" hidden></p>
+<section id="no-token" tabindex="-1" hidden>
+<p class="notice">This page needs the invite link. The link is missing from the address.</p>
+<p>Open the link you were sent, or ask whoever invited you for a new one.</p>
+</section>
+<section id="invalid-link" tabindex="-1" hidden>
+<p class="notice">This invite link has already been used, was revoked or has expired.</p>
+<p>Ask whoever invited you for a new link.</p>
+</section>
+<form id="invite-form" novalidate hidden>
+<p>Projects: <span id="invite-projects"></span></p>
+${field({ id: "email", label: "Your email", type: "email", autocomplete: "username", extra: "readonly" })}
+<p class="hint" id="existing-note" hidden>This email already has a login here. Enter its password to add these projects to it.</p>
+${field({
+    id: "password", label: "Password", type: "password", autocomplete: "new-password",
+    hint: `At least ${PASSWORD_MIN_LENGTH} characters. A few random words joined together works well. No other rules.`,
+    extra: `data-min="${PASSWORD_MIN_LENGTH}"`,
+  })}
+<div id="confirm-field">
+${field({ id: "confirm", label: "Password again", type: "password", autocomplete: "new-password" })}
+</div>
+${formError}
+<div class="actions"><button type="submit" class="primary" id="invite-submit">Create account</button></div>
+</form>`,
+});
+
 export const setupDonePage = () => doc({
   title: "Already set up",
   main: `<h1>Setup is already complete</h1>
@@ -102,6 +134,7 @@ const scopeWords: Record<TokenScope, { name: string; line: string }> = {
   "secrets:read": { name: "Read secret values", line: "See the values of secrets, such as passwords and keys." },
   "tokens:manage": { name: "Manage tokens", line: "Create, list and revoke access tokens, never with more access than this one has." },
   "audit:read": { name: "Read the audit log", line: "See who changed what, and when." },
+  "members:manage": { name: "Manage people", line: "Invite people, change roles and remove members of the projects you may manage." },
 };
 
 const defaultList = defaultTokenScopes
