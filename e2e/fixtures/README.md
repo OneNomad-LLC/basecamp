@@ -9,3 +9,4 @@ Tiny apps used by the build-planning tests (`apps/server/src/build/plan.test.ts`
 - `env-app/` and `env-app-auto/`: print an environment variable while building and serve two at run time, one plain and one secret (the Dockerfile version and the automatic-builder version).
 - `pm-npm/`, `pm-pnpm/`, `pm-yarn/`, `pm-bun/`: the same app with one dependency (`ms`) and each package manager's lockfile, no `packageManager` field. The build writes the user agent of the package manager that ran it, and the app answers with it (`apps/server/test/package-managers.test.ts`).
 - `broken/`: a Node app whose build step fails on purpose.
+- `flags-app/`: a Node app that reads its shared variables and a flag through `@onenomad/flags` (installed from `flags.tgz`, a packed copy the end-to-end test puts in; `e2e/phase-8.test.ts`).

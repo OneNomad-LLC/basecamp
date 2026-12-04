@@ -1,0 +1,6 @@
+{
+  "name": "flags-app",
+  "private": true,
+  "type": "module",
+  "dependencies": { "@onenomad/flags": "file:./flags.tgz" }
+}
