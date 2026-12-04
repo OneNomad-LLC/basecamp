@@ -75,7 +75,7 @@ export function DepRow({ d, project, app, branch, onRollback, onCancel, onRedepl
 export const canRedeploy = (d: Deployment) => !inProgress.has(d.status) && !d.rolledBackFrom;
 
 const stepTone = (s: string) => ({ succeeded: "ok", failed: "failed", running: "running", skipped: "skipped" })[s] ?? "waiting";
-const stepIcon = (tone: string) => ({ ok: "check", failed: "x", running: "loader-circle", skipped: "minus" })[tone] ?? "circle-dashed";
+const stepIcon = (tone: string) => ({ ok: "check", failed: "exclamation", running: "loader-circle", skipped: "minus" })[tone] ?? "circle-dashed";
 
 /** The steps, each opening onto its own log lines (`LogLine.step`). The running step is open, else the failed one. */
 export function Steps({ d, log }: { d: Deployment; log: LogState }) {
@@ -233,7 +233,7 @@ export function FailureDiagnosis({ d, project, app }: { d: Deployment; project: 
   return (
     <section className="diag" aria-labelledby="diag-title">
       <div className="diag-main">
-        <Icon name="circle-x" />
+        <Icon name="circle-alert" />
         <div>
           <h2 className="diag-title" id="diag-title">{failureTitle(f.kind, f.step)}</h2>
           <p><Prose text={f.reason} link={(id) => deploymentPath(project, app, id)} /></p>

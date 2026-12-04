@@ -38,7 +38,7 @@ export function headline(statuses: (string | null | undefined)[]): string | null
 export function Ring({ status }: { status: string | null }) {
   if (!status) return <span className="ring" role="img" aria-label="Not deployed"><Icon name="circle-dashed" className="icon-sm" /></span>;
   const tone = statusTone(status);
-  const name = { live: "check", failed: "x", building: "loader-circle" }[tone] ?? "circle";
+  const name = { live: "check", failed: "exclamation", building: "loader-circle" }[tone] ?? "circle";
   return <span className="ring" data-s={tone} role="img" aria-label={statusLabel(status)}><Icon name={name} className="icon-sm" /></span>;
 }
 

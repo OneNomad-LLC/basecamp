@@ -4,4 +4,7 @@ export const icons: Record<string, string> = {"layout-grid":"<rect width=\"7\" h
 icons.folder = "<path d=\"M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z\" />";
 icons.file = "<path d=\"M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z\" /><path d=\"M14 2v5a1 1 0 0 0 1 1h5\" />";
 icons.upload = "<path d=\"M12 3v12\" /><path d=\"m17 8-5-5-5 5\" /><path d=\"M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4\" />";
+// An error is always a red exclamation point, never an X: this is the mark of circle-alert without its circle, for places
+// that already draw a circle (a step's state, a status ring).
+icons.exclamation = "<line x1=\"12\" x2=\"12\" y1=\"5\" y2=\"13\" /><line x1=\"12\" x2=\"12.01\" y1=\"19\" y2=\"19\" />";
 icons.download = "<path d=\"M12 15V3\" /><path d=\"M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4\" /><path d=\"m7 10 5 5 5-5\" />";

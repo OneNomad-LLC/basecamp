@@ -93,7 +93,7 @@ export function DeploymentDetail({ projectRef, appRef, deploymentId, tab }: { pr
           <FailureDiagnosis d={d} project={project} app={app} />
 
           {f && d.status === "cancelled" && (
-            <div className="alert-card"><Icon name="circle-x" /><div><span className="medium">Cancelled.</span> <span className="fg-2"><Prose text={f.reason} /></span></div></div>
+            <div className="alert-card"><Icon name="circle-alert" /><div><span className="medium">Cancelled.</span> <span className="fg-2"><Prose text={f.reason} /></span></div></div>
           )}
 
           {d.status === "live" && (
