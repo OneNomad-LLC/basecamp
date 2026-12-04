@@ -56,6 +56,9 @@ export const conflictReasons = [
   "variable_taken", // the app already gets a variable of that name from another service (`variable`)
   "service_busy", // the service is still being set up or changed (`status`): wait for it, then try again
   "never_public", // this kind of service (Redis) is never published on the server: it is reached on the private network only
+  "backup_running", // the backup has not finished (`status`): wait for it
+  "backup_unusable", // the backup cannot be restored here: it failed, its file is gone, it is of another database or of a newer Postgres major (the message says which)
+  "no_backup_target", // no off-server target is saved
 ] as const;
 export type ConflictReason = (typeof conflictReasons)[number];
 

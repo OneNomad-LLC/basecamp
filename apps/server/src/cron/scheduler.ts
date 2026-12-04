@@ -43,10 +43,11 @@ export interface Scheduler {
   stop(): Promise<void>;
 }
 
-async function takeLease(db: Db, holder: string, now: Date): Promise<"held" | "taken" | "no"> {
-  const [before] = await db.select().from(schedulerLease).where(eq(schedulerLease.name, LEASE_NAME));
+/** Takes or renews the named lease (the cron scheduler's, and the backup scheduler's own). */
+export async function takeLease(db: Db, holder: string, now: Date, name = LEASE_NAME): Promise<"held" | "taken" | "no"> {
+  const [before] = await db.select().from(schedulerLease).where(eq(schedulerLease.name, name));
   const expiresAt = new Date(now.getTime() + LEASE_MS);
-  const rows = await db.insert(schedulerLease).values({ name: LEASE_NAME, holder, expiresAt })
+  const rows = await db.insert(schedulerLease).values({ name, holder, expiresAt })
     .onConflictDoUpdate({ target: schedulerLease.name, set: { holder, expiresAt }, setWhere: or(eq(schedulerLease.holder, holder), lt(schedulerLease.expiresAt, now)) })
     .returning({ holder: schedulerLease.holder });
   if (rows.length === 0) return "no";
