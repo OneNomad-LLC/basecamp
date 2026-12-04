@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { brand } from "@onenomad/schema/brand";
 import { api, useLoad } from "../api.ts";
+import { formatBytes, formatPercent } from "../chart.ts";
 import { ago, statusLabel } from "../format.ts";
 import { Link } from "../router.tsx";
 import { appPath, Shell } from "../shell.tsx";
@@ -14,7 +15,9 @@ export function ProjectApps({ projectRef }: { projectRef: string }) {
   const [creating, setCreating] = useState(false);
   const data = useLoad(async (signal) => {
     const project = await api.projectsGet({ params: { project: projectRef }, signal });
-    return { project, apps: await loadApps(project, signal) };
+    // The usage line is an extra: the list is whole without it.
+    const usage = await api.usageProject({ params: { project: projectRef }, signal }).then((u) => new Map(u.items.map((i) => [i.appId, i.latest])), () => new Map<string, null>());
+    return { project, apps: await loadApps(project, signal), usage };
   }, [projectRef]);
   const project = data.data?.project;
   const newApp = <button className="btn btn-ghost" type="button" onClick={() => setCreating(true)} disabled={!project}><Icon name="plus" /><span>New Empty App</span></button>;
@@ -55,6 +58,7 @@ export function ProjectApps({ projectRef }: { projectRef: string }) {
                   </div>
                   <div className="proj-meta">
                     <div className="proj-line"><Icon name="settings" className="icon-sm" /><span className="truncate">Port <span className="num">{app.port}</span> · {app.memoryLimitMb} MB · health {app.healthCheckPath}</span></div>
+                    {data.data!.usage.get(app.id) && <div className="proj-line fg-2"><Icon name="activity" className="icon-sm" /><span className="truncate">CPU {formatPercent(data.data!.usage.get(app.id)!.cpuPercent)} · memory {formatBytes(data.data!.usage.get(app.id)!.memoryBytes)}</span></div>}
                     {latest
                       ? <div className="proj-line fg-2"><ActorMark actor={latest.createdBy} /><span className="truncate">{statusLabel(latest.status)} · {ago(latest.createdAt)}</span></div>
                       : <div className="proj-line fg-2"><Icon name="terminal" className="icon-sm" /><span className="truncate">Not deployed yet</span></div>}
