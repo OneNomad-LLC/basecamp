@@ -5,8 +5,8 @@ import type { ProjectRole } from "@onenomad/schema/entities/project-role";
 import { sharedEnvVarDeletedSchema, sharedEnvVarListSchema, sharedEnvVarsChangedSchema } from "@onenomad/schema/entities/shared-env-var";
 import { dryRunPlanSchema } from "@onenomad/schema/routes/define";
 import { routes } from "@onenomad/schema/routes/registry";
-import { decrypt } from "../src/crypto.ts";
-import { auditEvent, project, projectMember, sharedEnvVar } from "../src/db/schema.ts";
+import { decrypt, encrypt } from "../src/crypto.ts";
+import { auditEvent, cronSecret, project, projectMember, sharedEnvVar } from "../src/db/schema.ts";
 import { envVarsFor, snapshotEnv } from "../src/projects/env-vars.ts";
 import { seedProject, seedServer } from "./db.ts";
 import { withTestApp, type Credentials } from "./app.ts";
@@ -101,6 +101,15 @@ describe("shared variables", () => {
       expect((await envVarsFor(t.db, t.deps.key, web, "preview")).vars.map((v) => v.key)).toEqual(["SECRETY"]);
       // an app of a project that is not linked gets nothing
       expect((await envVarsFor(t.db, t.deps.key, docs, "production")).vars).toEqual([]);
+    });
+
+    it("what is attached to the app wins over a shared variable: a shared CRON_SECRET does not replace the app's own", async () => {
+      const { owner, web } = await seed();
+      await t.db.insert(cronSecret).values({ appId: web, organisationId: owner.organisationId, secret: encrypt("the-apps-own", t.deps.key) });
+      await set(owner, { key: "CRON_SECRET", value: "account-wide", secret: true });
+      const prod = await envVarsFor(t.db, t.deps.key, web, "production");
+      expect(prod.vars.find((v) => v.key === "CRON_SECRET")).toMatchObject({ value: "the-apps-own" });
+      expect(prod.vars.find((v) => v.key === "CRON_SECRET")!.shared).toBeUndefined();
     });
 
     it("a change to a shared value changes the set's hash; deleting the variable or the project link removes it", async () => {

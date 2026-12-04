@@ -28,12 +28,6 @@ export interface EnvEntry {
 export async function envVarsFor(db: DbOrTx, encryptionKey: Buffer, appId: string, kind: EnvironmentKind, urls: UrlConfig = {}): Promise<{ vars: EnvEntry[]; hash: string }> {
   const rows = await db.select().from(envVar).where(and(eq(envVar.appId, appId), eq(envVar.kind, kind)));
   const entries = rows.map((r): EnvEntry => ({ key: r.key, value: r.secret ? decrypt(r.value, encryptionKey) : r.value, secret: r.secret }));
-  // Shared variables (task 8.2) linked to the app's project and to this kind of environment; the app's own variable of the same name wins.
-  const shared = await db.select({ key: sharedEnvVar.key, value: sharedEnvVar.value, secret: sharedEnvVar.secret }).from(sharedEnvVar)
-    .innerJoin(sharedEnvVarProject, eq(sharedEnvVarProject.variableId, sharedEnvVar.id))
-    .innerJoin(app, eq(app.projectId, sharedEnvVarProject.projectId))
-    .where(and(eq(app.id, appId), sql`${kind} = any(${sharedEnvVar.environments})`));
-  for (const s of shared) if (!entries.some((e) => e.key === s.key)) entries.push({ key: s.key, value: s.secret ? decrypt(s.value, encryptionKey) : s.value, secret: s.secret, shared: true });
   // The app's cron secret (task 5.4) rides along as CRON_SECRET, unless the user has a variable of that name: theirs wins, so an app that
   // already checks its own secret keeps working. It is not a user variable: the env API never lists it. Production only: cron calls production.
   if (kind === "production" && !entries.some((e) => e.key === CRON_SECRET_ENV)) {
@@ -43,6 +37,13 @@ export async function envVarsFor(db: DbOrTx, encryptionKey: Buffer, appId: strin
   // Attached data services (task 6.2), for production and previews alike. The user's own variable of that name wins.
   // Attached buckets (task 6.5) the same way: the storage endpoint is the public one, so it depends on `urls` (the server's mode).
   for (const s of [...await serviceEnvFor(db, encryptionKey, appId), ...await bucketEnvFor(db, encryptionKey, appId, urls)]) if (!entries.some((e) => e.key === s.key)) entries.push(s);
+  // Shared variables (task 8.2) linked to the app's project and to this kind of environment, last: anything set for this app wins, its own variables
+  // and what is attached to it (the cron secret, a database's or bucket's variables), so an account-wide name cannot point an app away from its own data.
+  const shared = await db.select({ key: sharedEnvVar.key, value: sharedEnvVar.value, secret: sharedEnvVar.secret }).from(sharedEnvVar)
+    .innerJoin(sharedEnvVarProject, eq(sharedEnvVarProject.variableId, sharedEnvVar.id))
+    .innerJoin(app, eq(app.projectId, sharedEnvVarProject.projectId))
+    .where(and(eq(app.id, appId), sql`${kind} = any(${sharedEnvVar.environments})`));
+  for (const s of shared) if (!entries.some((e) => e.key === s.key)) entries.push({ key: s.key, value: s.secret ? decrypt(s.value, encryptionKey) : s.value, secret: s.secret, shared: true });
   const vars = entries
     .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
   const hash = createHmac("sha256", encryptionKey).update(JSON.stringify(vars.map((v) => [v.key, v.value, v.secret]))).digest("hex");
