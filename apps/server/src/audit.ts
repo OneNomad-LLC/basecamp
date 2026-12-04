@@ -22,6 +22,7 @@ export const auditActions = [
   "github.connect_start", "github.connect", "github.install", "github.uninstall", "github.disconnect",
   "domain.add", "domain.verify", "domain.remove",
   "environment.remove",
+  "cron.create", "cron.update", "cron.delete", "cron.run", "cron.secret_reveal", "cron.secret_rotate",
 ] as const;
 export type AuditAction = (typeof auditActions)[number];
 
@@ -83,6 +84,14 @@ export const routeAuditAction = {
   environmentsList: null,
   environmentsRemove: "environment.remove",
   auditList: null,
+  cronList: null,
+  cronCreate: "cron.create",
+  cronUpdate: "cron.update",
+  cronDelete: "cron.delete",
+  cronRun: "cron.run",
+  cronRuns: null,
+  cronSecretGet: "cron.secret_reveal", // a read, but it shows a secret
+  cronSecretRotate: "cron.secret_rotate",
 } as const satisfies Record<OperationId, AuditAction | null>;
 
 /** The server-only admin command: no session or token, so it names the organisation's owner. Recorded with origin "server". */

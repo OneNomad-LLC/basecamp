@@ -339,3 +339,82 @@ export const githubDelivery = pgTable("github_delivery", {
   event: text("event").notNull(),
   createdAt: createdAt(), // when it arrived
 }, (t) => [index("github_delivery_created_idx").on(t.createdAt)]);
+
+// Cron jobs (F15, task 5.4). A schedule calls a path on the app's live production version.
+export const cronJob = pgTable("cron_job", {
+  id: text("id").primaryKey(),
+  organisationId: orgId(),
+  appId: text("app_id").notNull().references(() => app.id, { onDelete: "cascade" }),
+  schedule: text("schedule").notNull(), // 5-field expression, as given
+  timeZone: text("time_zone").notNull().default("UTC"),
+  path: text("path").notNull(),
+  enabled: boolean("enabled").notNull().default(true),
+  source: text("source").$type<"api" | "vercel.json">().notNull().default("api"),
+  timeoutSeconds: integer("timeout_seconds").notNull().default(60),
+  // When the scheduler calls it next. Null while disabled. The scheduler moves it before it calls, so a job is never claimed twice.
+  nextRunAt: tstz("next_run_at"),
+  createdAt: createdAt(),
+  updatedAt: timestamp("updated_at", { withTimezone: true, precision: 3 }).notNull().defaultNow(),
+  actorType: text("actor_type").$type<"user" | "token">().notNull(),
+  actorUserId: text("actor_user_id").references(() => user.id, { onDelete: "set null" }),
+  actorTokenId: text("actor_token_id").references(() => token.id, { onDelete: "set null" }),
+}, (t) => [
+  index("cron_job_app_idx").on(t.appId),
+  index("cron_job_due_idx").on(t.nextRunAt).where(sql`${t.enabled}`),
+  index("cron_job_org_idx").on(t.organisationId),
+]);
+
+// One row per call, skipped call or missed call. `created_at` is when the row was made (the page cursor) and what retention counts from.
+export const cronRun = pgTable("cron_run", {
+  id: text("id").primaryKey(),
+  organisationId: orgId(),
+  jobId: text("job_id").notNull().references(() => cronJob.id, { onDelete: "cascade" }),
+  scheduledFor: timestamp("scheduled_for", { withTimezone: true, precision: 3 }).notNull(),
+  startedAt: timestamp("started_at", { withTimezone: true, precision: 3 }).notNull(),
+  finishedAt: timestamp("finished_at", { withTimezone: true, precision: 3 }),
+  durationMs: integer("duration_ms"),
+  statusCode: integer("status_code"),
+  outcome: text("outcome").notNull(), // running, succeeded, failed, timed_out, skipped, missed
+  error: text("error"),
+  trigger: text("trigger").$type<"schedule" | "manual">().notNull(),
+  createdAt: createdAt(),
+}, (t) => [
+  index("cron_run_job_created_idx").on(t.jobId, t.createdAt.desc()),
+  index("cron_run_created_idx").on(t.createdAt),
+  // One run in progress per job: the database, not the scheduler's memory, says "no overlapping runs".
+  uniqueIndex("cron_run_one_running_uq").on(t.jobId).where(sql`${t.outcome} = 'running'`),
+]);
+
+// The app's secret, in the crypto.ts form (v1:...). Made with the app's first job. It is not an env_var row: the user's variables stay theirs.
+export const cronSecret = pgTable("cron_secret", {
+  appId: text("app_id").primaryKey().references(() => app.id, { onDelete: "cascade" }),
+  organisationId: orgId(),
+  secret: text("secret").notNull(),
+  createdAt: createdAt(),
+  rotatedAt: tstz("rotated_at"),
+}, (t) => [index("cron_secret_org_idx").on(t.organisationId)]);
+
+// Which server process runs the scheduler. A process takes the row when it is free or expired and renews it each tick, so a second
+// server process would wait. Version 1 has one process; the lease is what makes a second safe.
+export const schedulerLease = pgTable("scheduler_lease", {
+  name: text("name").primaryKey(),
+  holder: text("holder").notNull(),
+  expiresAt: tstz("expires_at").notNull(),
+});
+
+// Things that happened which a person may want to hear about. Task 7.x reads the rows with `handled_at` null and sends them.
+// `subject_id` is the row it is about (a cron run); `detail` is short facts, never a secret.
+export const appEvent = pgTable("app_event", {
+  id: text("id").primaryKey(),
+  organisationId: orgId(),
+  projectId: text("project_id").notNull().references(() => project.id, { onDelete: "cascade" }),
+  appId: text("app_id").references(() => app.id, { onDelete: "cascade" }),
+  type: text("type").notNull(), // cron.failed
+  subjectId: text("subject_id"),
+  detail: jsonb("detail").$type<Record<string, unknown>>().notNull().default({}),
+  createdAt: createdAt(),
+  handledAt: tstz("handled_at"),
+}, (t) => [
+  index("app_event_unhandled_idx").on(t.createdAt).where(sql`${t.handledAt} is null`),
+  index("app_event_org_idx").on(t.organisationId),
+]);

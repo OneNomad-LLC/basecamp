@@ -49,6 +49,7 @@ export const conflictReasons = [
   "github_access_lost", // GitHub no longer lets this server read the repository (the app was uninstalled or its access removed)
   "github_access_removed", // the GitHub App was uninstalled from the account that owns the repository
   "too_many_previews", // the app already has the most previews allowed (`limit`): remove one first
+  "too_many_cron_jobs", // the app already has the most cron jobs allowed (`limit`): delete one first
   "not_a_preview", // the environment is production, which goes when the app is deleted
 ] as const;
 export type ConflictReason = (typeof conflictReasons)[number];
@@ -140,7 +141,7 @@ export const errorDetailSchemas = {
     deploymentId: id.optional(),
     liveDeploymentId: id.nullable().optional(),
     targetDeploymentId: id.optional(),
-    limit: z.number().int().optional().describe("For `too_many_previews`: how many previews an app may have."),
+    limit: z.number().int().optional().describe("For `too_many_previews` and `too_many_cron_jobs`: how many an app may have."),
   }),
   rate_limited: z.object({ retryAfterSeconds: z.number().int().positive() }),
   upload_unsafe: z.object({

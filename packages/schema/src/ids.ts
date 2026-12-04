@@ -28,6 +28,7 @@ export const idPrefixes = {
   sourceUpload: "upl",
   envVar: "evr",
   gitInstallation: "gin",
+  event: "evt",
 } as const;
 
 export type IdPrefix = (typeof idPrefixes)[keyof typeof idPrefixes];

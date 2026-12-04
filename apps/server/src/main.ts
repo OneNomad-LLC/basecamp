@@ -7,6 +7,7 @@ import { serverRecordFor, syncServerRecord } from "./auth/setup.ts";
 import { closeDb, createDb, migrateDb } from "./db/client.ts";
 import { loadOrCreateKey } from "./crypto.ts";
 import { pruneDanglingLayers } from "./docker/images.ts";
+import { startScheduler } from "./cron/scheduler.ts";
 import { runWorker } from "./jobs/queue.ts";
 import { logError, reasonOf, serverLoggerOptions, type Logger } from "./logger.ts";
 import { createProxyReadiness } from "./proxy/readiness.ts";
@@ -76,16 +77,22 @@ async function main() {
     housekeeping: async () => { await pruneAuthRows(db, deps.clock()); },
   });
 
+  // Cron jobs (F15): one timer in this process, with a database lease so a second server process would wait.
+  const stopCalls = new AbortController();
+  const cron = startScheduler({ db, key, clock: deps.clock, holder: `${hostname()}-${process.pid}`, log: app.log, signal: stopCalls.signal });
+
   let stopping = false;
   const shutdown = async (signal: string) => {
     if (stopping) return;
     stopping = true;
     app.log.info(`${signal} received: stopping`);
     stopWorker.abort();
+    stopCalls.abort(); // cuts short the cron calls in progress: each is recorded as failed
     stopSweep?.();
     try {
       await app.close(); // stops accepting requests, ends open streams
       await worker; // running jobs see the abort and finish
+      await cron.stop();
       await closeDb(db);
       process.exit(0);
     } catch (e) {
