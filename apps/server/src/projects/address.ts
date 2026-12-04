@@ -41,7 +41,7 @@ export async function appUrls(db: DbOrTx, config: UrlConfig, appIds: string[]): 
     .innerJoin(project, eq(project.id, app.projectId))
     .innerJoin(server, eq(server.id, app.serverId))
     .innerJoin(environment, eq(environment.id, deployment.environmentId))
-    .where(and(inArray(deployment.appId, appIds), eq(deployment.status, "live"))).orderBy(desc(deployment.createdAt));
+    .where(and(inArray(deployment.appId, appIds), eq(deployment.status, "live"), eq(environment.kind, "production"))).orderBy(desc(deployment.createdAt));
   for (const d of live) {
     if (found.has(d.appId)) continue; // the newest live deployment wins
     try {

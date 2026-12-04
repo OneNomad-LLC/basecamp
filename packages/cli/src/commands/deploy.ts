@@ -40,10 +40,14 @@ export function parseDuration(raw: string): number {
 
 // --- which app -----------------------------------------------------------------------------------------------------
 
+/** Where the deploy goes, for the sentences that say so. */
+const where = (flags: { preview?: string }) => (flags.preview !== undefined ? `in the preview of branch ${flags.preview}` : "in production");
+
 interface Flags {
   app?: string;
   create?: boolean;
   prod?: boolean;
+  preview?: string;
   wait: boolean;
   timeout: string;
   includeSecrets?: boolean;
@@ -166,14 +170,14 @@ async function dryRun(ctx: Context, dir: string, flags: Flags, plan: PackPlan, l
       server.app = { id: target.app.id, slug: target.app.slug, project: target.project, chosenBy: target.how };
       const upload = await client.uploadsCreate({ params: { project: target.project, app: target.app.id }, body: { file: new Uint8Array(0), filename: "dry-run.tar.gz" }, dryRun: true, signal: ctx.signal });
       server.plans.push(upload);
-      wouldDo.push({ action: "upload archive", target: target.app.slug }, { action: "create deployment (production)", target: target.app.slug }, { action: "build, start, check health, switch traffic", target: target.app.url ?? target.app.slug });
-      summary += ` Then it would deploy to app ${target.app.slug} in production.`;
+      wouldDo.push({ action: "upload archive", target: target.app.slug }, { action: `create deployment (${flags.preview !== undefined ? `preview of ${flags.preview}` : "production"})`, target: target.app.slug }, { action: "build, start, check health, switch traffic", target: target.app.url ?? target.app.slug });
+      summary += ` Then it would deploy to app ${target.app.slug} ${where(flags)}.`;
       server.note = "The server cannot plan the deployment itself without an uploaded archive (deploymentsCreate needs an upload id), so only the upload step is planned here. The build is described by the steps above.";
     } else {
       server.app = { slug: null, wouldCreate: target.name, project: target.project };
       server.plans.push(target.createPlan);
-      wouldDo.push({ action: "create app", target: target.name }, { action: "upload archive", target: target.name }, { action: "create deployment (production)", target: target.name });
-      summary += ` Then it would create app ${target.name} and deploy to it in production.`;
+      wouldDo.push({ action: "create app", target: target.name }, { action: "upload archive", target: target.name }, { action: `create deployment (${flags.preview !== undefined ? `preview of ${flags.preview}` : "production"})`, target: target.name });
+      summary += ` Then it would create app ${target.name} and deploy to it ${where(flags)}.`;
       server.note = "The app does not exist yet, so the server cannot plan the upload or the deployment until it does.";
     }
   } catch (e) {
@@ -221,7 +225,8 @@ export default function register(program: Command, ctx: Context): void {
     .argument("[dir]", "the folder to deploy (default: the current folder)")
     .option("--app <app>", "the app to deploy to, by slug or id (default: the folder's saved link, else the project's only app)")
     .option("--create", "with --app: create the app if it does not exist (never created otherwise)")
-    .option("--prod", "deploy to production: the default, and the only environment today (accepted so the command printed after a failure works as written)")
+    .option("--prod", "deploy to production: the default (accepted so the command printed after a failure works as written)")
+    .option("--preview <branch>", "deploy to this branch's preview instead of production: its own address, the preview variables, production untouched (made on the first deploy)")
     .option("--no-wait", "return as soon as the deployment is created; print its id and how to check on it")
     .option("--timeout <duration>", `stop waiting for the deployment after this long: 90s, 15m, 2h; the deployment itself carries on`, DEFAULT_TIMEOUT)
     .option("--include-secrets", "also upload the files that may hold secrets: .env files, .npmrc with a login, private keys and the like (left out by default; --dry-run lists them)")
@@ -236,6 +241,8 @@ export default function register(program: Command, ctx: Context): void {
       throw usageError(`"${dirArg ?? "."}" is not a folder.`, `Give the folder that holds the app, for example \`${nd} deploy ./my-app\`, or run it inside that folder.`);
     }
     if (flags.create && !flags.app) throw usageError("--create needs --app <name>: it says which app to create.", `For example \`${nd} deploy --app my-app --create\`.`);
+    if (flags.preview !== undefined && flags.prod) throw usageError("--preview and --prod name different environments: give one.", `For example \`${nd} deploy --preview feature/login\`.`);
+    if (flags.preview !== undefined && !flags.preview.trim()) throw usageError("--preview needs a branch name.", `For example \`${nd} deploy --preview feature/login\`.`);
     const timeoutMs = parseDuration(flags.timeout);
 
     const stored = readLink(dir);
@@ -249,7 +256,7 @@ export default function register(program: Command, ctx: Context): void {
     const target = await resolveTarget(ctx, dir, flags, link);
     if (!target.app) throw new Error("unreachable: only a dry run returns no app");
     const { app, project } = target;
-    ctx.out.info(`Deploying ${dir} to app ${app.slug} (${target.how}) in production.`);
+    ctx.out.info(`Deploying ${dir} to app ${app.slug} (${target.how}) ${where(flags)}.`);
 
     reportPlan(ctx, plan);
     assertFits(plan);
@@ -267,7 +274,7 @@ export default function register(program: Command, ctx: Context): void {
         body: { file: createReadStream(join(work, "source.tar.gz")), filename: "source.tar.gz" },
         signal: ctx.signal,
       });
-      deployment = await client.deploymentsCreate({ params: { project, app: app.id }, body: { uploadId: upload.id }, signal: ctx.signal });
+      deployment = await client.deploymentsCreate({ params: { project, app: app.id }, body: { uploadId: upload.id, ...(flags.preview !== undefined ? { preview: { branch: flags.preview } } : {}) }, signal: ctx.signal });
     } finally {
       await rm(work, { recursive: true, force: true });
     }
@@ -321,6 +328,7 @@ export default function register(program: Command, ctx: Context): void {
       `${nd} deploy ./site --app web       # deploy another folder to the app "web"`,
       `${nd} deploy --app web --create     # create the app "web" if it is missing, then deploy`,
       `${nd} deploy --dry-run              # list what would be sent and what the server would do; send nothing`,
+      `${nd} deploy --preview feature/x    # deploy the folder to the preview of a branch; prints that preview's URL`,
       `${nd} deploy --no-wait --json       # start it and return the deployment id at once`,
       `# An agent with no person present (token in CAMP_TOKEN, server in CAMP_SERVER):`,
       `${nd} deploy ./site --app web --create --json   # exit 0: the last line is {"event":"end","data":{"ok":true}}`,
@@ -358,8 +366,9 @@ export default function register(program: Command, ctx: Context): void {
       "  setting; if it is exceeded the server's own error is shown.",
       "",
       "ENVIRONMENTS",
-      "  Only production exists today. --prod is accepted and changes nothing; leaving it out deploys to production too.",
-      "  There are no preview deployments yet, and there is no --message: the deployment record has no place for one.",
+      "  Production by default (--prod says so). --preview <branch> deploys to that branch's preview: an environment of its own, made on the first deploy,",
+      "  with its own stable address, the preview variables (`env set --preview`) and no effect on production. The last line of stdout is the preview's URL.",
+      `  \`${nd} previews list\` shows them and \`${nd} previews rm <branch>\` removes one. A preview is deployed again rather than rolled back. There is no --message: the deployment record has no place for one.`,
       "",
       "WAITING",
       `  Follows until the deployment is live, failed, cancelled or replaced, for at most --timeout (default ${DEFAULT_TIMEOUT}: enough for an install and`,

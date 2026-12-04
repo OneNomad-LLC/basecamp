@@ -21,6 +21,7 @@ export const auditActions = [
   "env.set", "env.delete",
   "github.connect_start", "github.connect", "github.install", "github.disconnect",
   "domain.add", "domain.verify", "domain.remove",
+  "environment.remove",
 ] as const;
 export type AuditAction = (typeof auditActions)[number];
 
@@ -79,6 +80,8 @@ export const routeAuditAction = {
   domainsAdd: "domain.add",
   domainsVerify: "domain.verify",
   domainsRemove: "domain.remove",
+  environmentsList: null,
+  environmentsRemove: "environment.remove",
 } as const satisfies Record<OperationId, AuditAction | null>;
 
 /** The server-only admin command: no session or token, so it names the organisation's owner. Recorded with origin "server". */

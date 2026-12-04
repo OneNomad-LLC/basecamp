@@ -20,7 +20,7 @@ export type Environment = z.infer<typeof environmentSchema>;
 export const MAX_PREVIEWS_PER_APP = 20;
 
 /** A branch name as given (free text: slashes, dots, unicode), without control characters. */
-export const branchNameSchema = z.string().min(1).max(255).regex(/^[^\u0000-\u001f\u007f]+$/, "A branch name has no control characters.");
+export const branchNameSchema = z.string().min(1).max(255).refine((s) => [...s].every((c) => c.charCodeAt(0) > 0x1f && c.charCodeAt(0) !== 0x7f), "A branch name has no control characters.");
 
 /** An environment as the API lists it: production, or one preview per branch. */
 export const environmentViewSchema = environmentSchema.extend({

@@ -21,8 +21,9 @@ const minutes = (ms: number) => (ms % 3_600_000 === 0 ? `${ms / 3_600_000}h` : m
 
 export const brief = (d: Deployment) => ({ id: d.id, status: d.status, url: d.url });
 
-const servingText = (id: string | null) =>
-  id ? `Production is unaffected: deployment ${id} is still serving.` : "No earlier deployment is recorded as serving, so nothing in production changed.";
+const servingText = (id: string | null, preview = false) =>
+  preview ? `Production is unaffected${id ? `, and the preview keeps serving deployment ${id}` : ""}.`
+  : id ? `Production is unaffected: deployment ${id} is still serving.` : "No earlier deployment is recorded as serving, so nothing in production changed.";
 
 export interface OutcomeInput {
   client: Client;
@@ -78,13 +79,13 @@ export async function followToOutcome(ctx: Context, input: OutcomeInput): Promis
         const url = final.url;
         if (!url) ctx.out.warn(`Deployment ${final.id} is live but the server gave no address for it. \`${nd} apps get ${app.slug}\` shows it.`);
         stream.event("deployed", { deployment: final, url });
-        if (!ctx.json) ctx.out.info(`Deployed ${final.id} to production (app ${app.slug}).`);
+        if (!ctx.json) ctx.out.info(`Deployed ${final.id} to ${final.environmentKind === "preview" ? "a preview" : "production"} (app ${app.slug}).`);
         return stream.end("finished", url ?? undefined);
       }
       case "cancelled": {
         const serving = failure?.servingDeploymentId ?? null;
         stream.event("cancelled", { deployment: final, failure, servingDeploymentId: serving });
-        if (!ctx.json) ctx.out.info(`Deployment ${final.id} was cancelled${failure?.reason ? `: ${failure.reason}` : "."} It is not an error to fix. ${servingText(serving)}`);
+        if (!ctx.json) ctx.out.info(`Deployment ${final.id} was cancelled${failure?.reason ? `: ${failure.reason}` : "."} It is not an error to fix. ${servingText(serving, final.environmentKind === "preview")}`);
         return stream.end("cancelled");
       }
       case "superseded": {
@@ -107,7 +108,7 @@ export async function followToOutcome(ctx: Context, input: OutcomeInput): Promis
           [
             f ? `Deployment ${final.id} failed at the "${f.step}" step: ${f.reason}` : final.status === "failed" ? `Deployment ${final.id} failed, and the server recorded no reason.` : `Deployment ${final.id} ended with the status "${final.status}", which this version of ${nd} does not know. It is not live, so the deploy is treated as failed.`,
             ...(f?.logsHidden ? ["The last log lines are hidden: a token needs the logs:read scope to read logs."] : last.length ? ["Last log lines:", ...last.map((l) => `  ${l}`)] : []),
-            servingText(serving),
+            servingText(serving, final.environmentKind === "preview"),
           ].join("\n"),
           f ? `${f.nextAction}${f.command && !f.nextAction.includes(f.command) ? ` Command: \`${f.command}\`` : ""}` : `Look at the log with \`${showState(final.id)}\`.`,
           { deploymentId: final.id, status: final.status, failure: f, servingDeploymentId: serving },

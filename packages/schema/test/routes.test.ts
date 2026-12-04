@@ -7,6 +7,7 @@ import * as auth from "@onenomad/schema/routes/auth";
 import * as apps from "@onenomad/schema/routes/apps";
 import * as deployments from "@onenomad/schema/routes/deployments";
 import * as domains from "@onenomad/schema/routes/domains";
+import * as environments from "@onenomad/schema/routes/environments";
 import * as health from "@onenomad/schema/routes/health";
 import * as logs from "@onenomad/schema/routes/logs";
 import * as projects from "@onenomad/schema/routes/projects";
@@ -77,6 +78,7 @@ describe("route registry", () => {
         "envDelete", "envList", "envSet", "envSetMany",
         "githubDisconnect", "githubManifestStart", "githubRepositories", "githubStatus",
         "domainsAdd", "domainsList", "domainsRemove", "domainsVerify",
+        "environmentsList", "environmentsRemove",
         "tokensCreate", "tokensList", "tokensRevoke", "tokensRevokeCurrent",
         "uploadsCreate",
       ].sort(),
@@ -84,7 +86,7 @@ describe("route registry", () => {
   });
 
   it("registers every route defined in a routes file", () => {
-    const modules: Record<string, unknown>[] = [auth, apps, deployments, domains, env, github, health, logs, projects, rollback, tokens, uploads];
+    const modules: Record<string, unknown>[] = [auth, apps, deployments, domains, environments, env, github, health, logs, projects, rollback, tokens, uploads];
     let found = 0;
     for (const mod of modules) {
       for (const v of Object.values(mod)) {
@@ -103,7 +105,7 @@ describe("route registry", () => {
 });
 
 describe("one naming scheme", () => {
-  const resources = ["health", "auth", "cli", "tokens", "projects", "apps", "uploads", "deployments", "env", "github", "domains"];
+  const resources = ["health", "auth", "cli", "tokens", "projects", "apps", "uploads", "deployments", "env", "github", "domains", "environments"];
 
   it("names operations <resource><Action> in camelCase, from a resource the path is about", () => {
     for (const r of routeList) {
@@ -118,7 +120,7 @@ describe("one naming scheme", () => {
   it("names path parameters after the thing they name: project, app, deployment, token, kind, key (never ...Id)", () => {
     const seen = new Set<string>();
     for (const r of routeList) for (const name of Object.keys(r.params.shape)) seen.add(name);
-    expect([...seen].sort()).toEqual(["app", "deployment", "domain", "key", "kind", "project", "token"]);
+    expect([...seen].sort()).toEqual(["app", "deployment", "domain", "environment", "key", "kind", "project", "token"]);
     for (const r of routeList) for (const m of r.path.matchAll(/{(w+)}/g)) expect(Object.keys(r.params.shape), r.operationId).toContain(m[1]);
   });
 
@@ -148,10 +150,15 @@ describe("route shapes", () => {
   it("validates request bodies and applies defaults", () => {
     expect(routes.appsCreate.body.parse({ name: "web" })).toMatchObject({ name: "web", port: 3000 });
     expect(routes.authSetup.body.safeParse({ setupToken: "x", email: "a@b.co", password: "short" }).success).toBe(false);
-    // only production exists, so a deploy does not name an environment (it would be a field the server can only refuse)
-    expect(routes.deploymentsCreate.body.safeParse({ uploadId: newId("upl"), environment: "preview" }).success).toBe(false); // refused, not ignored into a production deploy
+    // a deploy goes to production unless it names a preview by branch; any other environment field is refused, not ignored into a production deploy
+    expect(routes.deploymentsCreate.body.safeParse({ uploadId: newId("upl"), environment: "preview" }).success).toBe(false);
     expect(routes.deploymentsCreate.body.safeParse({ uploadId: newId("upl") }).success).toBe(true);
-    expect(Object.keys(routes.deploymentsCreate.body.shape)).toEqual(["uploadId", "fromDeploymentId"]);
+    expect(routes.deploymentsCreate.body.safeParse({ uploadId: newId("upl"), preview: { branch: "feature/ünï.x" } }).success).toBe(true);
+    expect(routes.deploymentsCreate.body.safeParse({ uploadId: newId("upl"), preview: { branch: "" } }).success).toBe(false);
+    expect(routes.deploymentsCreate.body.safeParse({ uploadId: newId("upl"), preview: { branch: "a\nb" } }).success).toBe(false);
+    expect(routes.deploymentsCreate.body.safeParse({ uploadId: newId("upl"), preview: { branch: "x".repeat(256) } }).success).toBe(false);
+    expect(routes.deploymentsCreate.body.safeParse({ uploadId: newId("upl"), preview: { branch: "x", extra: 1 } }).success).toBe(false);
+    expect(Object.keys(routes.deploymentsCreate.body.shape)).toEqual(["uploadId", "preview", "fromDeploymentId"]);
     // exactly one of them: a new upload, or the source of an earlier deployment
     expect(routes.deploymentsCreate.body.safeParse({ fromDeploymentId: newId("dep") }).success).toBe(true);
     expect(routes.deploymentsCreate.body.safeParse({}).success).toBe(false);

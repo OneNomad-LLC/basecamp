@@ -7,7 +7,7 @@ import { containerName } from "../deploy/names.ts";
 import { isFinal } from "../deploy/statuses.ts";
 import { sleep } from "../sleep.ts";
 import type { DbOrTx } from "../db/client.ts";
-import { deployment } from "../db/schema.ts";
+import { deployment, environment } from "../db/schema.ts";
 import { inspectContainer } from "../docker/containers.ts";
 import type { Registrar } from "../http/handle.ts";
 import { closeLog, followLogs, followRuntimeLogs, logExpired, readLogs, readRuntimeLogs, toLogLine, type LogTarget } from "../logs/store.ts";
@@ -134,8 +134,8 @@ export default (handle: Registrar) => {
 
 /** The name of the container serving the app's live deployment, or the "nothing running" conflict. */
 async function liveContainer(db: DbOrTx, appId: string): Promise<string> {
-  const [live] = await db.select({ id: deployment.id }).from(deployment)
-    .where(and(eq(deployment.appId, appId), eq(deployment.status, "live"))).orderBy(desc(deployment.createdAt)).limit(1);
+  const [live] = await db.select({ id: deployment.id }).from(deployment).innerJoin(environment, eq(environment.id, deployment.environmentId))
+    .where(and(eq(deployment.appId, appId), eq(deployment.status, "live"), eq(environment.kind, "production"))).orderBy(desc(deployment.createdAt)).limit(1);
   if (!live) throw noRunningVersion();
   const name = containerName(live.id);
   if (!(await inspectContainer(name))) throw noRunningVersion();

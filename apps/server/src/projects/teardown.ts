@@ -57,16 +57,16 @@ export interface TeardownEnv {
   stopWaitMs?: number;
 }
 
-const JOB_TYPES = ["build", "deploy"];
+const JOB_TYPES = ["fetch_source", "build", "deploy"];
 const payloadIn = (ids: string[]) => sql`${job.payload}->>'deploymentId' in (${sql.join(ids.map((id) => sql`${id}`), sql`, `)})`;
 
-/** Step 0. Returns once no build or deploy job of the app is running. */
-async function stopInFlightWork(db: Db, appId: string, deploymentIds: string[], waitMs: number): Promise<void> {
+/** With `environmentId`, only that environment's work is stopped (a preview's removal); without, the whole app's. */
+export async function stopInFlightWork(db: Db, appId: string, deploymentIds: string[], waitMs: number, environmentId?: string): Promise<void> {
   if (deploymentIds.length === 0) return;
   await db.transaction(async (tx) => {
-    await tx.select({ id: environment.id }).from(environment).where(eq(environment.appId, appId)).orderBy(environment.id).for("update");
+    await tx.select({ id: environment.id }).from(environment).where(environmentId ? eq(environment.id, environmentId) : eq(environment.appId, appId)).orderBy(environment.id).for("update");
     await tx.update(deployment).set({ status: "cancelled", finishedAt: sql`now()` })
-      .where(and(eq(deployment.appId, appId), inArray(deployment.status, IN_PROGRESS)));
+      .where(and(eq(deployment.appId, appId), environmentId ? eq(deployment.environmentId, environmentId) : undefined, inArray(deployment.status, IN_PROGRESS)));
   });
   const mine = and(inArray(job.type, JOB_TYPES), payloadIn(deploymentIds));
   for (const j of await db.select({ id: job.id }).from(job).where(and(mine, inArray(job.status, ["queued", "running"])))) await cancelJob(db, j.id);

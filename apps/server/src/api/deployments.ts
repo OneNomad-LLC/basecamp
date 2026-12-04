@@ -24,6 +24,7 @@ import { cancelJob } from "../jobs/queue.ts";
 import { appendLog, closeLog } from "../logs/store.ts";
 import { afterCursor, pageOfRows } from "../db/paging.ts";
 import { findProjectAndApp, type AppRow } from "../projects/lookup.ts";
+import { ensurePreviewEnvironment, previewUrl } from "../projects/previews.ts";
 
 export type DeploymentRow = typeof deployment.$inferSelect;
 
@@ -132,11 +133,13 @@ export default (handle: Registrar) => {
     const { db, clock } = ctx.deps;
     const { project: proj, app: theApp } = await findProjectAndApp(db, ctx.principal!.organisationId, ctx.params.project, ctx.params.app);
     const principal = await ctx.authorize({ organisationId: theApp.organisationId, projectId: proj.id });
-    const { uploadId, fromDeploymentId } = ctx.body;
-    const kind = "production"; // the only environment there is in this version; the request does not name one
+    const { uploadId, fromDeploymentId, preview } = ctx.body;
+    const kind = preview ? "preview" : "production";
     const upload = await resolveSource(db, ctx.deps.config.dataDir, theApp, { uploadId, fromDeploymentId });
-    const [env] = await db.select().from(environment).where(and(eq(environment.appId, theApp.id), eq(environment.kind, kind)));
-    if (!env) {
+    const [found] = await db.select().from(environment).where(and(
+      eq(environment.appId, theApp.id), eq(environment.kind, kind), preview ? eq(environment.branch, preview.branch) : undefined,
+    ));
+    if (!found && !preview) {
       throw new ApiException(apiError("conflict", { reason: "no_environment", environment: kind }, {
         message: "This app has no production environment.",
         hint: "This should not happen. Create the app again, or contact the server owner.",
@@ -144,7 +147,8 @@ export default (handle: Registrar) => {
     }
 
     if (ctx.dryRun) {
-      const address = urlFor(ctx.deps.config, await routeHostname(db, { appId: theApp.id, environmentId: env.id }));
+      // A preview that does not exist yet is made by the real deploy, not by the plan: its address is worked out from the branch.
+      const address = found ? urlFor(ctx.deps.config, await routeHostname(db, { appId: theApp.id, environmentId: found.id })) : await previewUrl(ctx.deps, theApp, preview!.branch);
       const [busy] = await db.select({ id: deployment.id }).from(deployment)
         .where(and(eq(deployment.appId, theApp.id), inArray(deployment.status, BUILDING))).limit(1);
       return ctx.plan({
@@ -157,6 +161,7 @@ export default (handle: Registrar) => {
       });
     }
 
+    const env = found ?? await ensurePreviewEnvironment(ctx.deps, theApp, preview!.branch);
     const id = newId(idPrefixes.deployment);
     // Row, audit and build job commit together: a failure in any leaves nothing behind.
     const row = await db.transaction(async (tx) => {
@@ -169,7 +174,7 @@ export default (handle: Registrar) => {
       }).returning();
       await recordAudit(tx, {
         by: principal, action: routeAuditAction.deploymentsCreate, target: { type: "deployment", id }, organisationId: theApp.organisationId,
-        projectId: proj.id, detail: { app: theApp.slug, project: proj.slug, uploadId: upload.id, ...(fromDeploymentId ? { fromDeploymentId } : {}), environment: kind }, ip: ctx.ip,
+        projectId: proj.id, detail: { app: theApp.slug, project: proj.slug, uploadId: upload.id, ...(fromDeploymentId ? { fromDeploymentId } : {}), environment: kind, ...(preview ? { branch: preview.branch } : {}) }, ip: ctx.ip,
       });
       await enqueueBuild(tx, { id, organisationId: theApp.organisationId });
       return created!;

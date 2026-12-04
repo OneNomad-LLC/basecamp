@@ -61,6 +61,8 @@ const requests: Partial<Record<keyof typeof routes, (x: Seeded) => Req>> = {
   domainsAdd: (x) => ({ params: appParams(x), body: { hostname: "shop.example.com" } }),
   domainsVerify: (x) => ({ params: { ...appParams(x), domain: "shop.example.com" } }),
   domainsRemove: (x) => ({ params: { ...appParams(x), domain: "shop.example.com" } }),
+  environmentsList: (x) => ({ params: appParams(x) }),
+  environmentsRemove: (x) => ({ params: { ...appParams(x), environment: x.s.env.id } }),
   uploadsCreate: (x) => ({ params: appParams(x) }),
   tokensRevoke: (x) => ({ params: { token: x.tokenId } }),
 };

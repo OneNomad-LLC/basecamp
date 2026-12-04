@@ -114,6 +114,11 @@ export async function chooseTarget(db: DbOrTx, theApp: AppRow, deploymentId: str
 
   if (deploymentId !== undefined) {
     const t = rows.find((r) => r.id === deploymentId);
+    if (!t) {
+      const [other] = await db.select({ kind: environment.kind }).from(deployment).innerJoin(environment, eq(environment.id, deployment.environmentId))
+        .where(and(eq(deployment.id, deploymentId), eq(deployment.appId, theApp.id)));
+      if (other?.kind === "preview") throw unusable("preview", `Deployment ${deploymentId} belongs to a preview. Previews are not rolled back: deploy the branch again.`, `Deploy the folder again with \`${nd} deploy --preview <branch>\`. Rollback is for production.`, { deploymentId });
+    }
     if (!t) throw unusable("not_in_this_app", `Deployment ${deploymentId} is not a deployment of this app's production environment.`, SEE_LIST, { deploymentId });
     if (t.id === current?.id) throw already(t);
     if (!wasLive(t) || t.status !== "superseded") {

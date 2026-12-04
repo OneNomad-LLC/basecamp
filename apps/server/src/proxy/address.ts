@@ -24,7 +24,10 @@ function hostLabel(parts: string[], slugParts = 2): string {
   const cleaned = parts.map(clean);
   const joined = cleaned.filter(Boolean).join("-");
   const dashed = parts.slice(0, slugParts).some((p) => p.includes("-"));
-  if (joined && joined.length <= MAX_LABEL && !dashed && cleaned.every((c, i) => c === parts[i])) return joined;
+  // A preview's label is never plain when it ends like a hashed one ("-" and eight hex digits): a branch named after the hash of a
+  // production label cannot then equal it.
+  const looksHashed = parts.length > slugParts && new RegExp(`-[0-9a-f]{${HASH_LENGTH}}$`).test(joined);
+  if (joined && joined.length <= MAX_LABEL && !dashed && !looksHashed && cleaned.every((c, i) => c === parts[i])) return joined;
   const hash = createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, HASH_LENGTH);
   const base = joined.slice(0, MAX_LABEL - HASH_LENGTH - 1).replace(/-+$/, "");
   return base ? `${base}-${hash}` : hash;

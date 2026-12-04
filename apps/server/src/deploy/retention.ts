@@ -169,7 +169,7 @@ export async function applyRetention(db: Db, scope: { environmentId: string }, o
           }
           const ids = removable.filter((r) => r.image === image).map((r) => r.id);
           const cleared = ids.length
-            ? await tx.update(deployment).set({ image: null })
+            ? await tx.update(deployment).set({ image: null, envSnapshot: null }) // no image, no rollback: the encrypted variables go too
               .where(and(inArray(deployment.id, ids), eq(deployment.image, image), inArray(deployment.status, RETIRED)))
               .returning({ id: deployment.id })
             : [];

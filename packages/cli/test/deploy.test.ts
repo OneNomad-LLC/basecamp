@@ -71,6 +71,7 @@ async function world(script: Script = {}) {
   let connections = 0;
   let gets = 0;
   const created: ReturnType<typeof depOf>[] = [];
+  const bodies: Record<string, unknown>[] = [];
   const s = await startFakeServer(async (req, res) => {
     const u = new URL(req.url ?? "/", "http://x");
     const path = u.pathname;
@@ -111,6 +112,7 @@ async function world(script: Script = {}) {
       if (method === "POST") {
         const d = depOf(apps[0]!.id, newId(idPrefixes.deployment), "queued");
         created.push(d);
+        bodies.push(JSON.parse(body.toString()) as Record<string, unknown>);
         return sendJson(res, 202, d);
       }
       return sendJson(res, 200, { items: script.newest ?? [], nextCursor: null });
@@ -132,7 +134,7 @@ async function world(script: Script = {}) {
   const cli = (argv: string[], options: { env?: Record<string, string | undefined>; cwd?: string } = {}): Promise<Result> =>
     runCli(argv, { env: { CAMP_SERVER: s.url, CAMP_TOKEN: TOKEN, ...options.env }, ...(options.cwd && { cwd: options.cwd }) });
   const calls = (method: string, re: RegExp) => seen.filter((r) => r.method === method && re.test(r.path));
-  return { cli, seen, uploads, created, calls, apps, url: s.url, connections: () => connections };
+  return { cli, seen, uploads, created, bodies, calls, apps, url: s.url, connections: () => connections };
 }
 
 /** A project folder to deploy. */
@@ -248,6 +250,38 @@ describe("a good deploy", () => {
       expect(r.code).toBe(0);
     }
     expect(w.created).toHaveLength(2);
+    expect(w.bodies.every((b) => !("preview" in b))).toBe(true);
+  });
+
+  it("--preview <branch> sends the branch as given, says it is a preview, and prints the preview's URL alone on stdout", async () => {
+    const PREVIEW_URL = "https://web-my-site-feature-x-1a2b3c4d.example.test";
+    const web = appOf("Web");
+    const w = await world({ stream: goodRun, apps: [web], gets: (_n, id) => depOf(web.id, id, "live", { environmentKind: "preview", url: PREVIEW_URL }) });
+    const r = await w.cli(["deploy", site(), "--preview", "feature/ünï x"]);
+    expect(r.code, r.stderr).toBe(0);
+    expect(r.stdout).toBe(`${PREVIEW_URL}\n`);
+    expect(w.bodies[0]).toMatchObject({ preview: { branch: "feature/ünï x" } });
+    expect(r.stderr).toContain("in the preview of branch feature/ünï x.");
+    expect(r.stderr).toMatch(/Deployed dep_\w+ to a preview \(app web\)\./);
+  });
+
+  it("--preview and --prod together, or a blank branch, are refused before anything is sent", async () => {
+    const w = await world({ stream: goodRun });
+    for (const extra of [["--preview", "x", "--prod"], ["--preview", "  "]]) {
+      const r = await w.cli(["deploy", site(), ...extra]);
+      expect(r.code, extra.join(" ")).toBe(exitCodes.usage);
+    }
+    expect(w.seen).toEqual([]);
+  });
+
+  it("--dry-run --preview names the preview in the plan and sends nothing that changes anything", async () => {
+    const w = await world({ stream: goodRun });
+    const r = await w.cli(["deploy", site(), "--preview", "feature/x", "--dry-run", "--json"]);
+    expect(r.code, r.stderr).toBe(0);
+    const doc = r.json() as { summary: string; wouldDo: { action: string }[] };
+    expect(doc.summary).toContain("in the preview of branch feature/x");
+    expect(doc.wouldDo.map((a) => a.action)).toContain("create deployment (preview of feature/x)");
+    expect(w.created).toHaveLength(0);
   });
 
   it("writes the link once, says so once, and the next deploy from that folder needs no flags", async () => {
@@ -693,10 +727,10 @@ describe("arguments", () => {
     expect(apps.json<{ next: string }>().next).toBe(`${nd} deploy --prod`);
   });
 
-  it("--help says what --prod means today, why .env is left out, the exit codes and the JSON events", async () => {
+  it("--help says what --prod and --preview mean, why .env is left out, the exit codes and the JSON events", async () => {
     const r = await runCli(["deploy", "--help"]);
     expect(r.code).toBe(0);
-    for (const text of ["--prod", "Only production exists today", "leaked secret", "secrets management arrive", ".campignore", "--no-wait", "--timeout", "--create", "--dry-run", "NOT cancelled", `"event":"deployed"`, "Exit codes", "10  timed out", "no --message"]) {
+    for (const text of ["--prod", "--preview <branch>", "previews rm <branch>", "leaked secret", "secrets management arrive", ".campignore", "--no-wait", "--timeout", "--create", "--dry-run", "NOT cancelled", `"event":"deployed"`, "Exit codes", "10  timed out", "no --message"]) {
       expect(r.stdout, text).toContain(text);
     }
   });

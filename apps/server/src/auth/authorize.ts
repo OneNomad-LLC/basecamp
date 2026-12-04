@@ -100,6 +100,8 @@ export const routeRoles: Record<OperationId, NeededRole | null> = {
   domainsAdd: "admin",
   domainsVerify: "admin",
   domainsRemove: "admin",
+  environmentsList: "viewer",
+  environmentsRemove: "developer", // SOW: a developer may delete a preview; production goes with the app (admin)
 };
 
 // Elevated scopes also raise the role floor, so a policy line cannot accidentally let a developer
