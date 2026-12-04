@@ -8,7 +8,7 @@ import { create } from "tar";
 import { deploymentSchema } from "@onenomad/schema/entities/deployment";
 import { idPrefixes, newId } from "@onenomad/schema/ids";
 import { eq, sql } from "drizzle-orm";
-import { app, deployment, envVar, environment, job, sourceUpload } from "../db/schema.ts";
+import { app, cronSecret, deployment, envVar, environment, job, sourceUpload } from "../db/schema.ts";
 import { encrypt } from "../crypto.ts";
 import { envVarsFor, varsOfSnapshot } from "../projects/env-vars.ts";
 import { docker } from "../docker/client.ts";
@@ -123,6 +123,34 @@ describe("build job", () => {
     expect(jobs).toHaveLength(1);
     expect(jobs[0]).toMatchObject({ payload: { deploymentId: id }, concurrencyGroup: null, status: "queued", organisationId: s.orgId });
     expect(existsSync(join(s.dataDir, "builds", id))).toBe(false);
+  }, 120_000);
+
+  it("reads vercel.json crons: keeps the valid ones on the deployment, warns about the rest in the log, and makes the cron secret", async () => {
+    const s = await seedApp();
+    const dir = await mkdtemp(join(tmpdir(), "nd-vercelsrc-"));
+    dataDirs.push(dir);
+    await writeFile(join(dir, "Dockerfile"), 'FROM busybox:1.36\nCMD ["sh", "-c", "exec sleep 1"]\n');
+    await writeFile(join(dir, "vercel.json"), JSON.stringify({ crons: [{ path: "/api/ok", schedule: "0 5 * * *" }, { path: "no-slash", schedule: "0 5 * * *" }, { path: "/api/late", schedule: "70 * * * *" }] }));
+    const id = await seedDeployment(s, dir);
+    images.push(imageTag(s.appId, id));
+    await run(s, id);
+
+    const r = await row(id);
+    expect(r.status).toBe("starting");
+    expect(r.configSnapshot).toMatchObject({ vercelCrons: [{ path: "/api/ok", schedule: "0 5 * * *" }], port: 3000 });
+    const text = (await readLogs({ dataDir: s.dataDir, deploymentId: id })).map((l) => l.text);
+    expect(text.filter((l) => /^Warning: vercel\.json crons\[/.test(l))).toHaveLength(2);
+    expect(text.some((l) => l.includes("Found 1 cron job in vercel.json"))).toBe(true);
+    expect(await t.db.select().from(cronSecret).where(eq(cronSecret.appId, s.appId))).toHaveLength(1);
+  }, 120_000);
+
+  it("a build with no vercel.json keeps an empty list (so jobs from an earlier file are removed) and makes no cron secret", async () => {
+    const s = await seedApp();
+    const id = await seedDeployment(s, fixture("dockerfile-app"));
+    images.push(imageTag(s.appId, id));
+    await run(s, id);
+    expect((await row(id)).configSnapshot).toMatchObject({ vercelCrons: [] });
+    expect(await t.db.select().from(cronSecret).where(eq(cronSecret.appId, s.appId))).toHaveLength(0);
   }, 120_000);
 
   async function setVars(s: Seeded, vars: Record<string, { value: string; secret?: boolean }>) {

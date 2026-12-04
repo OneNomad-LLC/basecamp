@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import { and, count, desc, eq, inArray } from "drizzle-orm";
 import { ApiException, apiError } from "@onenomad/schema/errors";
 import { CRON_SECRET_ENV, cronLimits, cronSecretNote, type CronJob } from "@onenomad/schema/entities/cron";
@@ -11,6 +10,7 @@ import { decrypt, encrypt } from "../crypto.ts";
 import { afterCursor, pageOfRows } from "../db/paging.ts";
 import { cronJob, cronRun, cronSecret, envVar } from "../db/schema.ts";
 import { isValidTimeZone, nextRun, parseSchedule, ScheduleError } from "../cron/schedule.ts";
+import { newCronSecret } from "../cron/secret.ts";
 import { liveTarget, startRun } from "../cron/runner.ts";
 import { toCronJob, toCronRun, type CronJobRow } from "../cron/view.ts";
 import { validationFailed, type Issue } from "../http/errors.ts";
@@ -29,7 +29,6 @@ async function open(ctx: Ctx<CronRoute>) {
 
 const actorOf = (p: Principal) => ({ actorType: p.kind === "token" ? "token" as const : "user" as const, actorUserId: p.userId, actorTokenId: p.kind === "token" ? p.tokenId : null });
 const notFound = () => new ApiException(apiError("not_found"));
-const newSecret = () => `cron_${randomBytes(32).toString("base64url")}`;
 
 /** A schedule and zone that parse and that run sometime: or the issues, as the request's. */
 function scheduleIssues(schedule: string, timeZone: string, now: Date): Issue[] {
@@ -106,7 +105,7 @@ export default (handle: Registrar) => {
         id, organisationId: app.organisationId, appId: app.id, schedule, timeZone, path, enabled, timeoutSeconds, source: "api",
         nextRunAt: enabled ? nextRun(schedule, timeZone, now) : null, createdAt: now, updatedAt: now, ...actorOf(principal),
       }).returning();
-      await tx.insert(cronSecret).values({ appId: app.id, organisationId: app.organisationId, secret: encrypt(newSecret(), ctx.deps.key), createdAt: now }).onConflictDoNothing();
+      await tx.insert(cronSecret).values({ appId: app.id, organisationId: app.organisationId, secret: encrypt(newCronSecret(), ctx.deps.key), createdAt: now }).onConflictDoNothing();
       await recordAudit(tx, {
         by: principal, action: routeAuditAction.cronCreate!, target: { type: "cron_job", id }, organisationId: app.organisationId, projectId: proj.id, ip: ctx.ip,
         detail: { app: app.slug, project: proj.slug, schedule, timeZone, path, enabled },
@@ -230,7 +229,7 @@ export default (handle: Registrar) => {
         warnings: [cronSecretNote],
       });
     }
-    const plain = newSecret();
+    const plain = newCronSecret();
     const now = clock();
     await db.transaction(async (tx) => {
       await tx.insert(cronSecret).values({ appId: app.id, organisationId: app.organisationId, secret: encrypt(plain, ctx.deps.key), createdAt: now, rotatedAt: now })

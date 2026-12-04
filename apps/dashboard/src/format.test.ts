@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { auditGroups, auditPhrase, ago, duration, failureTitle, safeNext, scopeLabel, statusLabel, statusTone, stepLabel } from "./format.ts";
+import { cronPreview, inZone, auditGroups, auditPhrase, ago, duration, failureTitle, safeNext, scopeLabel, statusLabel, statusTone, stepLabel } from "./format.ts";
 
 const now = Date.parse("2026-12-03T12:00:00.000Z");
 
@@ -37,6 +37,26 @@ describe("format", () => {
     expect(auditPhrase("env.set")).toBe("Set a variable");
     expect(auditPhrase("warp.engage")).toBe("warp.engage");
     expect(auditGroups.every((g) => g.prefix.endsWith("."))).toBe(true);
+  });
+
+  it("words the cron audit actions and the outcomes of a run", () => {
+    for (const a of ["cron.create", "cron.update", "cron.delete", "cron.run", "cron.secret_reveal", "cron.secret_rotate"]) expect(auditPhrase(a), a).not.toBe(a);
+    expect(auditGroups.some((g) => g.prefix === "cron.")).toBe(true);
+    expect([statusTone("succeeded"), statusTone("timed_out"), statusTone("running"), statusTone("skipped")]).toEqual(["live", "failed", "building", "skipped"]);
+    expect([statusLabel("timed_out"), statusLabel("missed")]).toEqual(["Timed out", "Missed"]);
+  });
+
+  it("previews the next runs of a schedule on the chosen zone's clock, and says what is wrong with one that is not valid", () => {
+    const from = new Date("2026-12-03T10:00:00.000Z");
+    const p = cronPreview("0 9 * * *", "Europe/London", from, 3);
+    expect("runs" in p && p.runs.map((d) => d.toISOString())).toEqual(["2026-12-04T09:00:00.000Z", "2026-12-05T09:00:00.000Z", "2026-12-06T09:00:00.000Z"]);
+    const ny = cronPreview("0 9 * * *", "America/New_York", from, 1);
+    expect("runs" in ny && ny.runs[0]!.toISOString()).toBe("2026-12-03T14:00:00.000Z");
+    expect(cronPreview("61 * * * *", "UTC", from)).toHaveProperty("error");
+    expect(cronPreview("* * * * *", "Mars/Base", from)).toHaveProperty("error");
+    expect(cronPreview("0 0 31 2 *", "UTC", from)).toHaveProperty("error");
+    expect(cronPreview("  ", "UTC", from)).toEqual({ error: "" });
+    expect(inZone("2026-12-04T14:00:00.000Z", "America/New_York")).toBe("Fri 4 Dec 09:00");
   });
 
   it("keeps the sign-in redirect on this server", () => {

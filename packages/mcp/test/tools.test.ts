@@ -60,7 +60,7 @@ describe("tool list", () => {
     expect(by.rollback!.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: true, idempotentHint: false });
     expect(by.set_env_vars!.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: false, idempotentHint: true });
     expect(by.redeploy!.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: false, idempotentHint: false });
-    for (const name of ["rollback", "cancel_deployment", "remove_domain", "remove_preview", "delete_env_var"]) {
+    for (const name of ["rollback", "cancel_deployment", "remove_domain", "remove_preview", "delete_env_var", "delete_cron_job"]) {
       expect(by[name]!.annotations?.destructiveHint, name).toBe(true);
       expect(by[name]!.description, name).toContain("dry_run: true");
     }
@@ -120,6 +120,23 @@ describe("calls", () => {
     const p = await (await connect(planned.client)).callTool({ name: "delete_env_var", arguments: { project: "p", app: "a", environment: "production", key: "K", dry_run: true } });
     expect(planned.seen[0]!.query.get("dryRun")).toBe("true");
     expect(p.structuredContent).toMatchObject({ dryRun: true, plan: { summary: "Would delete K" } });
+  });
+
+  it("the cron tools send the snake_case input as the API's body, and never reach the secret routes", async () => {
+    const jobId = newId(idPrefixes.cronJob);
+    const job = { id: jobId, appId, schedule: "@daily", timeZone: "UTC", path: "/x", enabled: true, source: "api", timeoutSeconds: 60, nextRunAt: T, lastRun: null, createdAt: T, updatedAt: T, updatedBy: { type: "user", userId: user, label: "o@example.com" }, note: null };
+    const { client, seen } = stub(() => [200, job]);
+    const mcp = await connect(client);
+    const c = await mcp.callTool({ name: "create_cron_job", arguments: { project: "p", app: "a", schedule: "@daily", path: "/x", time_zone: "Europe/London", timeout_seconds: 30 } });
+    expect(c.isError).toBeFalsy();
+    expect(seen[0]).toMatchObject({ method: "POST", path: "/v1/projects/p/apps/a/cron", body: { schedule: "@daily", path: "/x", timeZone: "Europe/London", timeoutSeconds: 30 } });
+    await mcp.callTool({ name: "update_cron_job", arguments: { project: "p", app: "a", job_id: jobId, enabled: false } });
+    expect(seen[1]).toMatchObject({ method: "PATCH", path: `/v1/projects/p/apps/a/cron/${jobId}`, body: { enabled: false } });
+    await mcp.callTool({ name: "delete_cron_job", arguments: { project: "p", app: "a", job_id: jobId, dry_run: true } });
+    expect(seen[2]).toMatchObject({ method: "DELETE" });
+    expect(seen[2]!.query.get("dryRun")).toBe("true");
+    expect(createTools().map((t) => t.name).filter((n) => n.includes("cron"))).toEqual(["list_cron_jobs", "create_cron_job", "update_cron_job", "delete_cron_job", "run_cron_job", "list_cron_runs"]);
+    expect(createTools().flatMap((t) => t.ops).filter((o) => o.startsWith("cronSecret"))).toEqual([]);
   });
 
   it("redeploy without an id uses the newest deployment's source", async () => {

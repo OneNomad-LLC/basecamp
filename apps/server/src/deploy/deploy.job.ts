@@ -27,6 +27,7 @@ import { ACTIVE, IN_PROGRESS, RETIRED } from "./statuses.ts";
 import { appOfRoute, reapRoutes, repointLiveRoutes, routeBackToLive, type RouteOps } from "./routes.ts";
 import { syncDomainRoutes } from "../domains/routes.ts";
 import { tryReport } from "../github/report.ts";
+import { storedVercelCrons, syncVercelCrons } from "../cron/vercel-json.ts";
 import { diagnose, type ContainerFacts, type Diagnosis, type DiagnoseFacts, type HealthCheckFacts } from "./diagnose.ts";
 import { loadBaseFacts, settingsOf, type BaseFacts } from "./facts.ts";
 import { waitUntilHealthy, type HealthOptions } from "./health.ts";
@@ -596,6 +597,20 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
   // The app's custom domains follow its live version, before the old container stops (a rollback goes through here too).
   await syncDomainRoutes(db, routeOps.caddy, { appId: theApp.id }).catch((e) => ctx.log?.warn({ deploymentId, reason: reasonOf(e) }, "The app's custom domains could not be moved to this version; they are repaired by the next deploy, a verify, or a server start."));
   await log("switch_traffic", "system", `Traffic for ${hostname} now goes to this version.${superseded.length ? " The previous version stops after a short grace period." : ""}`);
+  // vercel.json crons (5.5): the app's jobs from that file follow the version that is live. A failure here never fails the deployment.
+  const vercelCrons = storedVercelCrons(dep.configSnapshot);
+  if (vercelCrons) {
+    try {
+      const [env] = await db.select({ kind: environment.kind }).from(environment).where(eq(environment.id, dep.environmentId));
+      if (env?.kind === "production") {
+        const mine = { appId: theApp.id, organisationId: theApp.organisationId, actorType: dep.actorType, actorUserId: dep.actorUserId, actorTokenId: dep.actorTokenId };
+        for (const note of await syncVercelCrons(db, mine, vercelCrons, new Date())) await log("switch_traffic", "system", note);
+      }
+    } catch (e) {
+      ctx.log?.warn({ deploymentId, reason: reasonOf(e) }, "The cron jobs from vercel.json could not be set up.");
+      await log("switch_traffic", "system", "Warning: the cron jobs from vercel.json could not be set up. Deploy again to retry.").catch(() => undefined);
+    }
+  }
   await closeLog(target);
   if (superseded.length > 0) await sleep(ctx.graceMs ?? DEFAULT_GRACE_MS, signal);
   // If the process dies before this, the old container keeps running until the next deploy of this app or the next

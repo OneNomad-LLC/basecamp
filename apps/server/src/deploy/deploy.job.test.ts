@@ -12,7 +12,7 @@ import { deploymentSchema } from "@onenomad/schema/entities/deployment";
 import { idPrefixes, newId } from "@onenomad/schema/ids";
 import { seedOrganisation, seedProject, seedServer, seedUser, withTestDb } from "../../test/db.ts";
 import { DEPLOY_JOB_TYPE } from "../build/build.job.ts";
-import { app, deployment, domain, environment, job, project, server } from "../db/schema.ts";
+import { app, cronJob, deployment, domain, environment, job, project, server } from "../db/schema.ts";
 import { docker } from "../docker/client.ts";
 import { inspectContainer, listContainers, removeContainer, runContainer } from "../docker/containers.ts";
 import { buildImage, ensureImagePulled, removeImage } from "../docker/images.ts";
@@ -568,6 +568,40 @@ describe("deleting an app while a deploy of it is in flight (B5)", () => {
     expect(await getRoute(host, { adminUrl })).toBeNull();
     expect(await listContainers({ appId: s.appId })).toHaveLength(0);
   }, 90_000);
+});
+
+describe("vercel.json crons (5.5)", () => {
+  const withCrons = async (id: string, crons: { path: string; schedule: string }[]) => {
+    const cur = await row(id);
+    await t.db.update(deployment).set({ configSnapshot: { ...cur.configSnapshot, vercelCrons: crons } }).where(eq(deployment.id, id));
+  };
+  const jobsOf = async (appId: string) => (await t.db.select().from(cronJob).where(eq(cronJob.appId, appId))).map((j) => `${j.source} ${j.path} ${j.schedule} ${j.timeZone}`).sort();
+
+  it("creates the jobs when the deployment goes live; the next deploy removes one, changes one, and leaves an api job alone", async () => {
+    const s = await seedApp();
+    const first = await seedDeployment(s, images.a);
+    await withCrons(first, [{ path: "/api/a", schedule: "0 5 * * *" }, { path: "/api/b", schedule: "*/15 * * * *" }, { path: "/api/c", schedule: "@hourly" }]);
+    await t.db.insert(cronJob).values({ id: newId(idPrefixes.cronJob), organisationId: s.orgId, appId: s.appId, schedule: "@daily", path: "/mine", source: "api", actorType: "user", actorUserId: s.userId });
+    await run(s, first);
+    expect((await row(first)).status).toBe("live");
+    expect(await jobsOf(s.appId)).toEqual(["api /mine @daily UTC", "vercel.json /api/a 0 5 * * * UTC", "vercel.json /api/b */15 * * * * UTC", "vercel.json /api/c @hourly UTC"]);
+    expect((await logsOf(s, first)).some((l) => l.step === "switch_traffic" && l.text === "Cron jobs from vercel.json: 3 added, 0 changed, 0 removed.")).toBe(true);
+
+    const second = await seedDeployment(s, images.b);
+    await withCrons(second, [{ path: "/api/a", schedule: "0 5 * * *" }, { path: "/api/b", schedule: "*/30 * * * *" }]);
+    await run(s, second);
+    expect((await row(second)).status).toBe("live");
+    expect(await jobsOf(s.appId)).toEqual(["api /mine @daily UTC", "vercel.json /api/a 0 5 * * * UTC", "vercel.json /api/b */30 * * * * UTC"]);
+  }, 120_000);
+
+  it("a deployment that kept no crons (built before this) leaves the jobs as they are", async () => {
+    const s = await seedApp();
+    const first = await seedDeployment(s, images.a);
+    await t.db.insert(cronJob).values({ id: newId(idPrefixes.cronJob), organisationId: s.orgId, appId: s.appId, schedule: "@daily", path: "/kept", source: "vercel.json", actorType: "user", actorUserId: s.userId });
+    await run(s, first);
+    expect((await row(first)).status).toBe("live");
+    expect(await jobsOf(s.appId)).toEqual(["vercel.json /kept @daily UTC"]);
+  }, 120_000);
 });
 
 describe("a second deploy", () => {
