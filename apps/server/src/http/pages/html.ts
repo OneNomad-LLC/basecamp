@@ -94,6 +94,10 @@ ${field({
 <div id="confirm-field">
 ${field({ id: "confirm", label: "Password again", type: "password", autocomplete: "new-password" })}
 </div>
+<div id="code-field" hidden>
+<p class="hint">This account uses two-factor sign-in. Enter the 6-digit code from your authenticator app, or one of your recovery codes.</p>
+${field({ id: "code", label: "Code from your authenticator app, or a recovery code", type: "text", autocomplete: "one-time-code", extra: 'spellcheck="false" autocapitalize="none"' })}
+</div>
 ${formError}
 <div class="actions"><button type="submit" class="primary" id="invite-submit">Create account</button></div>
 </form>`,
@@ -117,8 +121,14 @@ export const loginPage = () => doc({
   script: "login",
   main: `<h1>Sign in</h1>
 <form id="login-form" novalidate>
+<div id="password-step">
 ${field({ id: "email", label: "Email", type: "email", autocomplete: "username" })}
 ${field({ id: "password", label: "Password", type: "password", autocomplete: "current-password" })}
+</div>
+<div id="code-step" hidden>
+<p class="hint">This account uses two-factor sign-in. Enter the 6-digit code from your authenticator app, or one of your recovery codes.</p>
+${field({ id: "code", label: "Code from your authenticator app, or a recovery code", type: "text", autocomplete: "one-time-code", extra: 'spellcheck="false" autocapitalize="none"' })}
+</div>
 ${formError}
 <div class="actions"><button type="submit" class="primary">Sign in</button></div>
 </form>`,

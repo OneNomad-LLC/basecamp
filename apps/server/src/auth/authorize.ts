@@ -56,6 +56,7 @@ export const routeRoles: Record<OperationId, NeededRole | null> = {
   healthGet: null,
   authSetup: null,
   authSignIn: null,
+  authSignInTwoFactor: null,
   authSignOut: null,
   authMe: null,
   cliLoginStart: null,
@@ -152,9 +153,14 @@ export const routeRoles: Record<OperationId, NeededRole | null> = {
   membersRemove: "admin",
   usersList: "owner",
   usersRemove: "owner",
+  usersTwoFactorReset: "owner",
   accountPasswordChange: null, // your own account
   accountSessionsList: null,
   accountSessionsRevokeOthers: null,
+  accountTwoFactorStart: null,
+  accountTwoFactorConfirm: null,
+  accountTwoFactorDisable: null,
+  accountTwoFactorRecoveryCodes: null,
 };
 
 // Elevated scopes also raise the role floor, so a policy line cannot accidentally let a developer

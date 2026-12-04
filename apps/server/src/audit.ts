@@ -27,6 +27,7 @@ export const auditActions = [
   "backup.run", "backup.delete", "backup.settings", "server.restore", "key.export",
   "bucket.create", "bucket.update", "bucket.delete", "bucket.attach", "bucket.detach", "bucket.object_upload", "bucket.object_delete",
   "invite.create", "invite.revoke", "invite.accept", "member.set", "member.remove", "user.remove", "account.password_change", "account.sessions_revoke",
+  "account.two_factor_start", "account.two_factor_enable", "account.two_factor_disable", "account.recovery_codes_regenerate", "auth.recovery_code_used", "user.two_factor_reset",
 ] as const;
 export type AuditAction = (typeof auditActions)[number];
 
@@ -41,6 +42,7 @@ export const routeAuditAction = {
   healthGet: null,
   authSetup: "auth.setup",
   authSignIn: "auth.sign_in",
+  authSignInTwoFactor: "auth.sign_in",
   authSignOut: "auth.sign_out",
   authMe: null,
   cliLoginStart: null,
@@ -137,9 +139,14 @@ export const routeAuditAction = {
   membersRemove: "member.remove",
   usersList: null,
   usersRemove: "user.remove",
+  usersTwoFactorReset: "user.two_factor_reset",
   accountPasswordChange: "account.password_change",
   accountSessionsList: null,
   accountSessionsRevokeOthers: "account.sessions_revoke",
+  accountTwoFactorStart: "account.two_factor_start", // nothing is on until the code is confirmed (see accountTwoFactorConfirm)
+  accountTwoFactorConfirm: "account.two_factor_enable",
+  accountTwoFactorDisable: "account.two_factor_disable",
+  accountTwoFactorRecoveryCodes: "account.recovery_codes_regenerate",
 } as const satisfies Record<OperationId, AuditAction | null>;
 
 /** The server-only admin command: no session or token, so it names the organisation's owner. Recorded with origin "server". */

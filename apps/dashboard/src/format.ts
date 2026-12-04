@@ -67,6 +67,7 @@ const auditPhrases: Record<string, string> = {
   "bucket.object_upload": "Uploaded a file to a bucket", "bucket.object_delete": "Deleted a file from a bucket",
   "invite.create": "Invited someone", "invite.revoke": "Revoked an invite", "invite.accept": "Accepted an invite", "member.set": "Changed a member's role", "member.remove": "Removed a member",
   "user.remove": "Removed a user", "account.password_change": "Changed their password", "account.sessions_revoke": "Signed out their other sessions",
+  "account.two_factor_start": "Started setting up two-factor sign-in", "account.two_factor_enable": "Turned on two-factor sign-in", "account.two_factor_disable": "Turned off two-factor sign-in", "account.recovery_codes_regenerate": "Made new recovery codes", "auth.recovery_code_used": "Signed in with a recovery code", "user.two_factor_reset": "Reset a user's two-factor sign-in",
 };
 export const auditPhrase = (action: string): string => auditPhrases[action] ?? action;
 

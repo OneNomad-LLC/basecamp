@@ -2,7 +2,7 @@ import { z } from "zod";
 import { createInviteInputSchema, inviteCreatedSchema, invitePreviewSchema, inviteSchema } from "../entities/invite.ts";
 import { idSchema } from "../entities/common.ts";
 import { idPrefixes } from "../ids.ts";
-import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH, userResultSchema } from "./auth.ts";
+import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH, twoFactorCodeSchema, userResultSchema } from "./auth.ts";
 import { access, defineRoute, deleted } from "./define.ts";
 
 // Invites: a single-use link (seven days) that creates a login, or adds an existing login to projects. No email is sent: the link is in
@@ -59,8 +59,8 @@ export const accept = defineRoute({
   path: "/v1/invites/accept",
   summary: `Use an invite link. For a new email this creates the login with the password given (${PASSWORD_MIN_LENGTH} to ${PASSWORD_MAX_LENGTH} characters). For an email that already has a login, the password must be that login's: it joins the projects. Either way the person is signed in. A project they already belong to keeps its role.`,
   access: access.public,
-  body: z.object({ token: inviteToken, password: z.string().min(1).max(PASSWORD_MAX_LENGTH) }),
+  body: z.object({ token: inviteToken, password: z.string().min(1).max(PASSWORD_MAX_LENGTH), code: twoFactorCodeSchema.optional().describe("For an account with two-factor sign-in on: the code from the authenticator app, or a recovery code. Without it the answer is `two_factor_required`.") }),
   successStatus: 201,
   response: userResultSchema,
-  errors: ["invite_invalid", "invalid_credentials"],
+  errors: ["invite_invalid", "invalid_credentials", "two_factor_required", "two_factor_invalid", "two_factor_locked"],
 });

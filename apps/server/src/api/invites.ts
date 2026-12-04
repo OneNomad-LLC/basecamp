@@ -166,7 +166,7 @@ export default (handle: Registrar) => {
     // A known account's password is guessed here as much as at sign-in: one budget for both.
     const found = await findLiveInvite(db, ctx.body.token, clock());
     ctx.rateLimit({ key: `auth.sign_in:${found.email}`, ...limits.password });
-    const { user: person, sessionToken, expiresAt } = await acceptInvite(db, { rawToken: ctx.body.token, password: ctx.body.password, ip: ctx.ip, clock });
+    const { user: person, sessionToken, expiresAt } = await acceptInvite(db, { rawToken: ctx.body.token, password: ctx.body.password, code: ctx.body.code, key: ctx.deps.key, ip: ctx.ip, clock });
     setSessionCookie(ctx.reply, config, sessionToken, expiresAt);
     return { user: toUser(person) };
   });

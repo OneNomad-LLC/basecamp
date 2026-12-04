@@ -41,6 +41,24 @@ const defaults = {
     message: "The email or password is wrong.",
     hint: "Check both and try again. If the owner forgot their password, reset it on the server.",
   },
+  two_factor_required: {
+    status: 401,
+    message: "This account needs a two-factor code.",
+    hint: "Enter the 6-digit code from your authenticator app, or one of your recovery codes.",
+  },
+  two_factor_invalid: {
+    status: 401,
+    message: "The code is wrong, or it was already used.",
+    hint: "Wait for the next code in your authenticator app and try again, or use a recovery code. A code works once.",
+  },
+  two_factor_locked: {
+    status: 429,
+    message: "Too many wrong codes. Two-factor sign-in is locked for this account for a while.",
+    hint: (d) =>
+      typeof d.retryAfterSeconds === "number"
+        ? `Try again in ${Math.ceil(d.retryAfterSeconds / 60)} minutes, or ask the owner to reset your two-factor sign-in.`
+        : "Try again in 15 minutes, or ask the owner to reset your two-factor sign-in.",
+  },
   token_invalid: {
     status: 401,
     message: "The token is not valid. It may be mistyped, revoked or expired.",

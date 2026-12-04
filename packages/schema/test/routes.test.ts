@@ -78,7 +78,7 @@ describe("route registry", () => {
     expect(Object.keys(routes).sort()).toEqual(
       [
         "appsCreate", "appsDelete", "appsGet", "appsImport", "appsList", "appsSync", "appsUpdate", "auditList",
-        "authMe", "authSetup", "authSignIn", "authSignOut",
+        "authMe", "authSetup", "authSignIn", "authSignInTwoFactor", "authSignOut",
         "cliLoginApprove", "cliLoginLookup", "cliLoginPoll", "cliLoginStart",
         "deploymentsCancel", "deploymentsCreate", "deploymentsGet", "deploymentsList", "deploymentsLogs", "deploymentsLogsStream",
         "healthGet",
@@ -94,8 +94,8 @@ describe("route registry", () => {
         "backupsDelete", "backupsGet", "backupsList", "backupsRun", "backupsSettingsGet", "backupsSettingsUpdate", "backupsTestTarget",
         "tokensCreate", "tokensList", "tokensRevoke", "tokensRevokeCurrent",
         "invitesAccept", "invitesCreate", "invitesList", "invitesPreview", "invitesRevoke",
-        "membersList", "membersRemove", "membersSet", "usersList", "usersRemove",
-        "accountPasswordChange", "accountSessionsList", "accountSessionsRevokeOthers",
+        "membersList", "membersRemove", "membersSet", "usersList", "usersRemove", "usersTwoFactorReset",
+        "accountPasswordChange", "accountSessionsList", "accountSessionsRevokeOthers", "accountTwoFactorStart", "accountTwoFactorConfirm", "accountTwoFactorDisable", "accountTwoFactorRecoveryCodes",
         "uploadsCreate",
       ].sort(),
     );
