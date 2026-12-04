@@ -100,6 +100,7 @@ export const routeRoles: Record<OperationId, NeededRole | null> = {
   githubBranches: "admin", // as githubRepositories
   githubInspect: "admin",
   githubDisconnect: "owner",
+  domainsListAll: null, // the endpoint filters with filterVisibleProjectIds
   domainsList: "viewer", // SOW: members see a domain, a change needs admin
   domainsAdd: "admin",
   domainsVerify: "admin",

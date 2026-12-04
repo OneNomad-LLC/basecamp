@@ -371,6 +371,14 @@ export function createTools(opts: McpOptions = {}): ToolDef[] {
       },
     }),
     tool({
+      name: "list_all_domains", title: "List domains across projects", ops: ["domainsListAll"], input: z.object({ project: project.optional() }),
+      description: "List the custom domains of every project the caller can see (or of one project), each with its project, app, environment, DNS status (`pending` or `verified`), certificate state and when it was added. Use list_domains for one app's DNS records.",
+      run: async (a, { client, signal }) => {
+        const l = await client.domainsListAll({ ...(a.project && { query: { project: a.project } }), signal });
+        return read(l, `${plural(l.items.length, "domain")}${l.items.length ? `: ${l.items.map((d) => `${d.hostname} (${d.project.slug}/${d.app.slug}, ${d.status})`).join(", ")}` : ""}.`);
+      },
+    }),
+    tool({
       name: "add_domain", title: "Add a custom domain", ops: ["domainsAdd"], input: z.object({ project, app, hostname: z.string().min(1).describe("For example shop.example.com: lowercase, no wildcard, no IP address.") }),
       description: "Add a custom domain to an app's production environment. It starts `pending`. The answer holds the DNS `record` to create at the DNS provider (and, for a subdomain, an `alternative` CNAME); after it exists, call verify_domain. Needs the `domains` scope and a project admin. A name that belongs to another app answers `conflict`.",
       run: async (a, { client, signal }) => written(await client.domainsAdd({ params: { project: a.project, app: a.app }, body: { hostname: a.hostname }, dryRun: dry(a), signal }),

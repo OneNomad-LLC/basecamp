@@ -75,6 +75,7 @@ export const routeList = [
   github.inspect,
   github.disconnect,
   domains.list,
+  domains.listAll,
   domains.add,
   domains.verify,
   domains.remove,

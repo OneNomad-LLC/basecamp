@@ -1107,7 +1107,7 @@ Add --json for one JSON document on stdout; errors are `{"error":{code,message,h
 
 #### `camp domains list`
 
-List the app's custom domains with their status
+List custom domains: the app's, or every project's when no app is chosen
 
 Usage: `camp domains list [options]`
 
@@ -1118,8 +1118,10 @@ Options:
 ````text
 Examples:
   camp domains list
+  camp domains ls --project shop
   camp domains list --app web --json
 
+With --app, or in a folder linked to an app, it lists that app's domains with the DNS record each needs. With neither it lists every domain on the projects you can see (--project narrows it to one): project, app, environment, DNS status, certificate state and the day it was added.
 Which app: --app <slug>, else the one linked to this folder by `deploy`; at a terminal, else the project's only app (it says so). With no terminal it never guesses for a change. The project comes from --project, then CAMP_PROJECT.
 Needs a project admin (or the owner) and, for a token, the `domains` scope.
 

@@ -3,7 +3,7 @@ import { request } from "node:http";
 import { createServer } from "node:net";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { domainListSchema, domainSchema, domainVerifiedSchema } from "@onenomad/schema/entities/domain";
+import { accountDomainListSchema, domainListSchema, domainSchema, domainVerifiedSchema } from "@onenomad/schema/entities/domain";
 import type { ProjectRole } from "@onenomad/schema/entities/project-role";
 import { dryRunPlanSchema } from "@onenomad/schema/routes/define";
 import { routes } from "@onenomad/schema/routes/registry";
@@ -284,6 +284,34 @@ describe("removing a domain", () => {
     expect((await remove(owner, "shop.example.com")).statusCode).toBe(404);
     expect((await add(owner, "shop.example.com")).statusCode).toBe(201);
   }, 60_000);
+});
+
+describe("the account list", () => {
+  const listAll = (as: Credentials, query: { project?: string } = {}) => t.call(routes.domainsListAll, { as, query });
+
+  it("lists the domains of the projects the caller can see, with project, app, environment and state, and can narrow to one project", async () => {
+    const { owner, member } = await seed();
+    await add(owner, "shop.example.com");
+    await add(owner, "www.example.com");
+    const other = await seedDeployable(t.db, owner.organisationId, { projectSlug: "blog", appSlug: "site" });
+    await t.db.update(server).set({ address: SERVER_IP }).where(eq(server.id, other.app.serverId));
+    await add(owner, "blog.example.com", {}, { project: "blog", app: "site" });
+    dnsA["www.example.com"] = [SERVER_IP];
+    await verify(owner, "www.example.com");
+
+    const all = accountDomainListSchema.parse((await listAll(owner)).json()).items;
+    expect(all.map((d) => d.hostname)).toEqual(["blog.example.com", "shop.example.com", "www.example.com"]);
+    expect(all.find((d) => d.hostname === "shop.example.com")).toMatchObject({ project: { slug: "shop" }, app: { slug: "web" }, environment: "production", status: "pending", certificate: "pending" });
+    expect(all.find((d) => d.hostname === "www.example.com")).toMatchObject({ status: "verified", certificate: "none" }); // IP mode: plain http
+    expect(accountDomainListSchema.parse((await listAll(owner, { project: "blog" })).json()).items.map((d) => d.hostname)).toEqual(["blog.example.com"]);
+
+    // A member of one project sees only that project's domains; a stranger sees none; naming a project they cannot reach is not found.
+    const viewer = await member("viewer");
+    expect(accountDomainListSchema.parse((await listAll(viewer)).json()).items.map((d) => d.project.slug)).toEqual(["shop", "shop"]);
+    expect((await listAll(viewer, { project: "blog" })).statusCode).toBe(404);
+    const stranger = await t.signedIn({ organisationId: owner.organisationId, isOwner: false });
+    expect(accountDomainListSchema.parse((await listAll(stranger)).json()).items).toEqual([]);
+  });
 });
 
 describe("who may", () => {

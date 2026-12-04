@@ -89,7 +89,7 @@ describe("route registry", () => {
         "appsRollback", "appsLogs", "appsLogsStream",
         "envDelete", "envList", "envSet", "envSetMany",
         "githubBranches", "githubDisconnect", "githubInspect", "githubManifestStart", "githubRepositories", "githubStatus",
-        "domainsAdd", "domainsList", "domainsRemove", "domainsVerify",
+        "domainsAdd", "domainsList", "domainsListAll", "domainsRemove", "domainsVerify",
         "environmentsList", "environmentsRemove",
         "cronCreate", "cronDelete", "cronList", "cronRun", "cronRuns", "cronSecretGet", "cronSecretRotate", "cronUpdate",
         "servicesAttach", "servicesCreate", "servicesDelete", "servicesDetach", "servicesGet", "servicesList", "servicesPublicAccess", "servicesRestart", "servicesRestore", "servicesUpdate",

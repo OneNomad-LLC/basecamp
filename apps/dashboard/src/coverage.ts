@@ -70,6 +70,7 @@ export const coverage: Record<OperationId, Coverage> = {
   deploymentsLogsStream: on("screens/parts.tsx"),
   domainsAdd: on("screens/AppDomains.tsx"),
   domainsList: on("screens/AppDomains.tsx"),
+  domainsListAll: on("screens/AccountDomains.tsx"),
   domainsRemove: on("screens/AppDomains.tsx"),
   domainsVerify: on("screens/AppDomains.tsx"),
   envDelete: on("screens/AppVariables.tsx"),

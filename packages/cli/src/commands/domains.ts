@@ -2,6 +2,7 @@ import { domainProblem, type Domain } from "@onenomad/schema/entities/domain";
 import type { Command } from "commander";
 import { canPrompt, confirmByName, needsPrompt } from "../confirm.ts";
 import { exitCodes, usageError } from "../errors.ts";
+import { linkApplies, usableLink } from "../folder-link.ts";
 import { helpAfter, nd } from "../help.ts";
 import type { Context } from "../main.ts";
 import { renderTable } from "../output.ts";
@@ -101,8 +102,17 @@ export default function register(program: Command, ctx: Context): void {
     ].join("\n"),
   );
 
-  const list = target(domains.command("list").description("List the app's custom domains with their status"))
+  const list = target(domains.command("list").alias("ls").description("List custom domains: the app's, or every project's when no app is chosen"))
     .action(async (opts: Flags) => {
+      const link = opts.app === undefined ? usableLink(ctx, ctx.cwd) : null;
+      if (opts.app === undefined && !(link && linkApplies(ctx, link))) {
+        // No app named and none linked to this folder: every domain the caller can see (one project's with --project).
+        const res = await ctx.client().domainsListAll({ ...(ctx.config.project && { query: { project: ctx.config.project } }), signal: ctx.signal });
+        if (res.items.length === 0) return ctx.out.result(res, `No custom domains. Add one: \`${nd} domains add shop.example.com --app <app>\``);
+        const table = renderTable(["NAME", "PROJECT", "APP", "ENV", "DNS", "CERTIFICATE", "ADDED"], res.items.map((d) => [d.hostname, d.project.slug, d.app.slug, d.environment, d.status, d.certificate, d.createdAt.slice(0, 10)]), ctx.out.style);
+        const pending = res.items.filter((d) => d.status !== "verified").length;
+        return ctx.out.result(res, pending ? `${table}\n${pending} not verified yet: run \`${nd} domains verify <name> --project <project> --app <app>\`.` : table);
+      }
       const { project, app } = await resolveAppOrOnly(ctx, opts.app);
       const res = await ctx.client().domainsList({ params: { project, app }, signal: ctx.signal });
       if (res.items.length === 0) return ctx.out.result(res, `No custom domains. Add one: \`${nd} domains add shop.example.com\``);
@@ -110,7 +120,8 @@ export default function register(program: Command, ctx: Context): void {
       const table = renderTable(["NAME", "STATUS", "RECORD", "URL"], res.items.map((d) => [d.hostname, d.status, `${d.record.type} ${d.record.value}`, d.url]), ctx.out.style);
       ctx.out.result(res, pending.length ? `${table}\n${pending.length} not verified yet: create the record shown, then run \`${nd} domains verify <name>\`.` : table);
     });
-  helpAfter(list, [`${nd} domains list`, `${nd} domains list --app web --json`], [exitCodes.forbidden, exitCodes.notFound], targetHelp);
+  helpAfter(list, [`${nd} domains list`, `${nd} domains ls --project shop`, `${nd} domains list --app web --json`], [exitCodes.forbidden, exitCodes.notFound],
+    ["With --app, or in a folder linked to an app, it lists that app's domains with the DNS record each needs. With neither it lists every domain on the projects you can see (--project narrows it to one): project, app, environment, DNS status, certificate state and the day it was added.", targetHelp].join("\n"));
 
   const rm = target(domains.command("rm").description("Remove a custom domain: it stops answering at once"))
     .argument("<name>", "the domain")

@@ -57,6 +57,25 @@ export type Domain = z.infer<typeof domainSchema>;
 
 export const domainListSchema = z.object({ items: z.array(domainSchema) }).meta({ id: "DomainList" });
 
+export const domainCertificates = ["none", "pending", "managed"] as const;
+
+/** A domain in the account-wide list: where it belongs (project, app, environment) and its state, without the DNS record (the app's Domains page has that). */
+export const accountDomainSchema = z.object({
+  id: idSchema(idPrefixes.domain),
+  hostname: z.string(),
+  project: z.object({ id: idSchema(idPrefixes.project), slug: z.string(), name: z.string() }),
+  app: z.object({ id: idSchema(idPrefixes.app), slug: z.string(), name: z.string() }),
+  environment: z.literal("production").describe("A custom domain always serves the app's production environment."),
+  status: openEnum(domainStatuses).describe("The DNS state: `pending` until the name points at this server, then `verified`."),
+  certificate: z.enum(domainCertificates).describe("`pending` until the domain is verified; `managed` once it is, when the server gets certificates on its own (a domain, or an IP address with TLS); `none` when the server serves plain http."),
+  url: z.string(),
+  verifiedAt: timestamp.nullable(),
+  createdAt: timestamp,
+}).meta({ id: "AccountDomain" });
+export type AccountDomain = z.infer<typeof accountDomainSchema>;
+
+export const accountDomainListSchema = z.object({ items: z.array(accountDomainSchema) }).meta({ id: "AccountDomainList" });
+
 export const addDomainInputSchema = z.object({
   hostname: hostnameSchema.describe("The name to serve the app on, for example shop.example.com. Lowercase ASCII; no wildcard, no IP address."),
 }).meta({ id: "AddDomainInput" });

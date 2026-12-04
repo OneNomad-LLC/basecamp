@@ -24,7 +24,7 @@ function Dns({ record, alternative }: { record: DnsRecord; alternative: DnsRecor
   return <div className="stack-4">{row(record, 0)}{alternative && <><div className="help">Or, for a subdomain, point it at the app's automatic address, which follows the server if its address changes:</div>{row(alternative, 1)}</>}</div>;
 }
 
-function AddDomainDialog({ project, app, onClose, onAdded }: { project: string; app: string; onClose: () => void; onAdded: () => void }) {
+export function AddDomainDialog({ project, app, onClose, onAdded }: { project: string; app: string; onClose: () => void; onAdded: () => void }) {
   const [host, setHost] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<Problem>();

@@ -1,16 +1,18 @@
-import { and, asc, eq, or } from "drizzle-orm";
+import { and, asc, eq, inArray, or } from "drizzle-orm";
 import { ApiException, apiError } from "@onenomad/schema/errors";
 import { idPrefixes, newId } from "@onenomad/schema/ids";
 import { routes } from "@onenomad/schema/routes/registry";
 import { recordAudit, routeAuditAction } from "../audit.ts";
-import { domain } from "../db/schema.ts";
+import { filterVisibleProjectIds, loadMemberProjectIds } from "../auth/authorize.ts";
+import { app as appTable, domain, project as projectTable } from "../db/schema.ts";
 import { checkDomain, systemResolver } from "../domains/dns.ts";
 import { syncDomainRoutes } from "../domains/routes.ts";
 import { dnsTargets, toDomain } from "../domains/view.ts";
+import { urlFor } from "../projects/address.ts";
 import { removeDomainRoute } from "../proxy/caddy.ts";
 import { validationFailed } from "../http/errors.ts";
 import type { Ctx, Registrar } from "../http/handle.ts";
-import { findProjectAndApp } from "../projects/lookup.ts";
+import { findProject, findProjectAndApp } from "../projects/lookup.ts";
 
 type DomainRoute = typeof routes.domainsList | typeof routes.domainsAdd | typeof routes.domainsVerify | typeof routes.domainsRemove;
 
@@ -45,6 +47,38 @@ const taken = () => new ApiException(apiError("conflict", { reason: "domain_take
 
 
 export default (handle: Registrar) => {
+  // Every domain of the projects the caller can see: no DNS targets here (they need the app's server), so a server without an IPv4 address still lists.
+  handle(routes.domainsListAll, async (ctx) => {
+    const { db, config } = ctx.deps;
+    const principal = ctx.principal!;
+    const orgId = principal.organisationId;
+    let ids: string[];
+    if (ctx.query.project) {
+      const proj = await findProject(db, orgId, ctx.query.project);
+      await ctx.authorize({ organisationId: orgId, projectId: proj.id });
+      ids = [proj.id];
+    } else {
+      const all = (await db.select({ id: projectTable.id }).from(projectTable).where(eq(projectTable.organisationId, orgId))).map((r) => r.id);
+      ids = filterVisibleProjectIds(principal, all, await loadMemberProjectIds(db, principal));
+    }
+    if (!ids.length) return { items: [] };
+    const rows = await db.select({ d: domain, p: projectTable, a: appTable }).from(domain)
+      .innerJoin(appTable, eq(appTable.id, domain.appId)).innerJoin(projectTable, eq(projectTable.id, appTable.projectId))
+      .where(inArray(appTable.projectId, ids)).orderBy(asc(domain.hostname));
+    return {
+      items: rows.map(({ d, p, a }) => {
+        const url = urlFor(config, d.hostname);
+        return {
+          id: d.id as `dom_${string}`, hostname: d.hostname,
+          project: { id: p.id as `prj_${string}`, slug: p.slug, name: p.name }, app: { id: a.id as `app_${string}`, slug: a.slug, name: a.name },
+          environment: "production" as const, status: d.status,
+          certificate: d.status !== "verified" ? "pending" as const : url.startsWith("https:") ? "managed" as const : "none" as const,
+          url, verifiedAt: d.verifiedAt?.toISOString() ?? null, createdAt: d.createdAt.toISOString(),
+        };
+      }),
+    };
+  });
+
   handle(routes.domainsList, async (ctx) => {
     const { db, config } = ctx.deps;
     const { app } = await open(ctx);

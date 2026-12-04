@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { addDomainInputSchema, domainListSchema, domainSchema, domainVerifiedSchema } from "../entities/domain.ts";
+import { accountDomainListSchema, addDomainInputSchema, domainListSchema, domainSchema, domainVerifiedSchema } from "../entities/domain.ts";
 import { idPrefixes } from "../ids.ts";
 import { access, defineRoute, deleted } from "./define.ts";
 import { appParams } from "./apps.ts";
@@ -16,6 +16,16 @@ export const list = defineRoute({
   access: access.authenticated,
   params: appParams,
   response: domainListSchema,
+});
+
+export const listAll = defineRoute({
+  operationId: "domainsListAll",
+  method: "GET",
+  path: "/v1/domains",
+  summary: "List the custom domains of every project you can reach (or of one, with `project`), each with its project, app, environment, DNS status, certificate state and when it was added. To add, verify or remove one, use the app's domain routes.",
+  access: access.authenticated,
+  query: z.object({ project: z.string().min(1).max(100).optional().describe("Only this project's domains (slug or id).") }),
+  response: accountDomainListSchema,
 });
 
 export const add = defineRoute({

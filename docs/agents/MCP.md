@@ -42,6 +42,7 @@ The tools are the same for every client. Each is one or two calls of the same AP
 | `list_environments` | none | production and the previews of an app, with their addresses |
 | `list_env_vars` | none | an app's variables by name. A secret's value is `null` unless the token has `secrets:read` (or the person behind it is the owner or a project admin) |
 | `list_domains` | none | an app's custom domains |
+| `list_all_domains` | none | the custom domains of every project the caller can see, or of one project: project, app, DNS status, certificate |
 | `list_cron_jobs` | none | an app's cron jobs with their next run and latest run |
 | `list_cron_runs` | none | one cron job's runs, newest first, with outcome, status and duration |
 | `list_databases` | none | a project's databases (Postgres, Redis) with status, memory and the apps they are attached to |

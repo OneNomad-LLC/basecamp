@@ -88,6 +88,7 @@ export const routeAuditAction = {
   githubInspect: null,
   githubDisconnect: "github.disconnect",
   domainsList: null,
+  domainsListAll: null,
   domainsAdd: "domain.add",
   domainsVerify: "domain.verify",
   domainsRemove: "domain.remove",

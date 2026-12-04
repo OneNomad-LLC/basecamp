@@ -169,3 +169,15 @@ describe("domains rm", () => {
     expect((await f.cli(["domains", "rm", "nope.example.com", "--yes", "--app", "web"])).code).toBe(5);
   });
 });
+
+describe("domains list across projects", () => {
+  it("with no app lists every domain on the projects you can see, narrowed by --project, one row each", async () => {
+    const item = { id: newId(idPrefixes.domain), hostname: "shop.example.com", project: { id: newId(idPrefixes.project), slug: "site", name: "Site" }, app: { id: appId, slug: "web", name: "Web" }, environment: "production", status: "pending", certificate: "pending", url: "http://shop.example.com", verifiedAt: null, createdAt: stamp };
+    const s = await fake(() => [200, { items: [item] }]);
+    const r = await s.cli(["domains", "ls"]);
+    expect(r.stdout.split("\n")[0]).toMatch(/^NAME\s+PROJECT\s+APP\s+ENV\s+DNS\s+CERTIFICATE\s+ADDED$/);
+    expect(r.stdout).toMatch(/shop\.example\.com\s+site\s+web\s+production\s+pending\s+pending\s+2026-01-01/);
+    expect(s.calls[0]).toMatchObject({ method: "GET", path: "/v1/domains" });
+    expect(s.calls[0]!.query.get("project")).toBe("site"); // the fake always passes --project site
+  });
+});
