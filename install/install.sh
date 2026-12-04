@@ -1300,25 +1300,24 @@ keep_installer() { # a copy of this script in the install directory, for camp-ad
 # too when a target is set), waited for. When the server cannot do it (it is not healthy), a plain pg_dump of the same database to
 # <data dir>/backups/nomad-<time>.dump, as an update has always done. Sets BACKUP_FILE (a path on this host).
 take_backup() {
-  BACKUP_FILE=""
+  BACKUP_FILE=""; ROLLBACK_FILE=""
   if [ "$(docker inspect -f '{{.State.Health.Status}}' "$SERVER" 2>/dev/null || true)" = healthy ]; then
     out="$(docker exec "$SERVER" node src/admin/cli.ts backup --json </dev/null 2>/dev/null || true)"
     f="$(json_field "$out" file)"
     case "$f" in /var/lib/nomad/*) [ -s "$DATA_DIR/data/${f#/var/lib/nomad/}" ] && BACKUP_FILE="$DATA_DIR/data/${f#/var/lib/nomad/}" ;; esac
-    [ -n "$BACKUP_FILE" ] || warn "The server could not make the backup itself; saving the database with pg_dump instead."
+    [ -n "$BACKUP_FILE" ] || warn "The server could not make the backup itself."
   fi
-  if [ -z "$BACKUP_FILE" ]; then
-    wait_healthy "$POSTGRES" || fail_now backup $EX_BACKUP "Postgres is not healthy, so the database cannot be saved before the upgrade." "Nothing was changed. Read the log above (docker logs ${POSTGRES}), then run this again."
-    mkdir -p "$DATA_DIR/backups" && chmod 700 "$DATA_DIR/backups"
-    dump="$DATA_DIR/backups/nomad-$(date +%Y%m%d-%H%M%S).dump"
-    if ! ( umask 077; docker exec "$POSTGRES" pg_dump -U nomad -d nomad -Fc </dev/null > "$dump" ) || [ ! -s "$dump" ]; then
-      rm -f "$dump"
-      fail_now backup $EX_BACKUP "The database could not be saved before the upgrade." "Nothing was changed: the old server is still running. Check free disk space in $DATA_DIR and 'docker logs ${POSTGRES}', then run this again."
-    fi
-    BACKUP_FILE="$dump"
+  # The file a rollback restores is always the installer's own pg_dump of THIS install's Postgres container, found by its name: it never
+  # depends on the server finding the right container (two installs on one Docker), and it is taken just before the switch.
+  wait_healthy "$POSTGRES" || fail_now backup $EX_BACKUP "Postgres is not healthy, so the database cannot be saved before the upgrade." "Nothing was changed. Read the log above (docker logs ${POSTGRES}), then run this again."
+  mkdir -p "$DATA_DIR/backups" && chmod 700 "$DATA_DIR/backups"
+  ROLLBACK_FILE="$DATA_DIR/backups/nomad-$(date +%Y%m%d-%H%M%S).dump"
+  if ! ( umask 077; docker exec "$POSTGRES" pg_dump -U nomad -d nomad -Fc </dev/null > "$ROLLBACK_FILE" ) || [ ! -s "$ROLLBACK_FILE" ]; then
+    rm -f "$ROLLBACK_FILE"
+    fail_now backup $EX_BACKUP "The database could not be saved before the upgrade." "Nothing was changed: the old server is still running. Check free disk space in $DATA_DIR and 'docker logs ${POSTGRES}', then run this again."
   fi
-  [ -s "$BACKUP_FILE" ] || fail_now backup $EX_BACKUP "The backup file $BACKUP_FILE is missing or empty." "Nothing was changed. Check free disk space in $DATA_DIR, then run this again."
-  ok "database saved to $BACKUP_FILE"
+  [ -n "$BACKUP_FILE" ] || BACKUP_FILE="$ROLLBACK_FILE"
+  ok "database saved to $BACKUP_FILE (and, for a rollback, to $ROLLBACK_FILE)"
 }
 
 # Puts the database back from `$1`, in one transaction: the new version's schema changes are dropped with the rest, then the dump's own
@@ -1371,11 +1370,11 @@ roll_back() { # why
   # (its start-up would reconcile routes with what it sees there).
   docker update --restart=no "$SERVER" </dev/null >/dev/null 2>&1 || true
   docker rm -f "$SERVER" </dev/null >/dev/null 2>&1 || true
-  if ! restore_database "$BACKUP_FILE"; then
+  if ! restore_database "$ROLLBACK_FILE"; then
     upgrade_fail upgrade_rollback_failed $EX_ROLLBACK_FAILED "The new server did not start ($1), and the database could not be put back from the backup." \
-      "The server is stopped; the apps still run. The backup is $BACKUP_FILE. Put it back by hand: docker cp $BACKUP_FILE ${POSTGRES}:/tmp/b.dump, then in ${POSTGRES} drop the schemas public and drizzle and run pg_restore --no-owner on it (docs/agents/INSTALL.md, section on upgrades). Then set CAMP_IMAGE=$UP_OLD_REF in $ENV_FILE and run docker compose -p $NAME --env-file $ENV_FILE -f $INSTALL_DIR/compose.yml up -d --no-deps server." false
+      "The server is stopped; the apps still run. The saved copy is $ROLLBACK_FILE. Put it back by hand: docker cp $ROLLBACK_FILE ${POSTGRES}:/tmp/b.dump, then in ${POSTGRES} drop the schemas public and drizzle and run pg_restore --no-owner on it (docs/agents/INSTALL.md, section on upgrades). Then set CAMP_IMAGE=$UP_OLD_REF in $ENV_FILE and run docker compose -p $NAME --env-file $ENV_FILE -f $INSTALL_DIR/compose.yml up -d --no-deps server." false
   fi
-  ok "database put back from $BACKUP_FILE"
+  ok "database put back from $ROLLBACK_FILE"
   docker tag "$LOCAL_IMAGE:previous" "$UP_OLD_REF" </dev/null >/dev/null 2>&1 || true
   env_set CAMP_IMAGE "$UP_OLD_REF"
   [ ! -f "$INSTALL_DIR/compose.yml.pre-upgrade" ] || cp "$INSTALL_DIR/compose.yml.pre-upgrade" "$INSTALL_DIR/compose.yml"
@@ -1386,7 +1385,7 @@ roll_back() { # why
       "Nothing is lost and the apps kept answering. The new server's last log lines are above (and in the JSON). Fix the cause, or ask for a fixed release, then run the upgrade again. The backup is kept: $BACKUP_FILE." true
   fi
   upgrade_fail upgrade_rollback_failed $EX_ROLLBACK_FAILED "The new server did not start ($1), the database was put back, but the old server did not come up either." \
-    "The apps still run. Read 'docker logs ${SERVER}'. The old image is $LOCAL_IMAGE:previous; the database is back to $BACKUP_FILE's state. Run docker compose -p $NAME --env-file $ENV_FILE -f $INSTALL_DIR/compose.yml up -d --no-deps server after fixing the cause." false
+    "The apps still run. Read 'docker logs ${SERVER}'. The old image is $LOCAL_IMAGE:previous; the database is back to $ROLLBACK_FILE's state. Run docker compose -p $NAME --env-file $ENV_FILE -f $INSTALL_DIR/compose.yml up -d --no-deps server after fixing the cause." false
 }
 
 upgrade_main() {

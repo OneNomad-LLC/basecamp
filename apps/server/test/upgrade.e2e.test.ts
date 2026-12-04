@@ -52,7 +52,7 @@ const n = { ok: 0, bad: 0, closed: 0, samples: [] };
 const one = () => new Promise((done) => {
   const r = http.request({ host: TARGET, port: 80, path: "/", headers: { host: HOST }, agent: false, timeout: 8000 }, (x) => {
     const c = []; x.on("data", (d) => c.push(d));
-    x.on("end", () => { const b = Buffer.concat(c).toString(); if (x.statusCode === 200 && b === BODY) n.ok++; else { n.bad++; if (n.samples.length < 5) n.samples.push(x.statusCode + " " + b.slice(0, 80)); } done(); });
+    x.on("end", () => { const b = Buffer.concat(c).toString(); if (x.statusCode === 200 && b === BODY) n.ok++; else { n.bad++; n.firstBad = n.firstBad || Date.now(); n.lastBad = Date.now(); if (n.samples.length < 5) n.samples.push(x.statusCode + " " + b.slice(0, 80)); } done(); });
   });
   r.on("timeout", () => r.destroy(new Error("timeout")));
   r.on("error", (e) => { if (e.code === "ECONNRESET" || e.message === "socket hang up") n.closed++; else { n.bad++; if (n.samples.length < 5) n.samples.push(e.code || e.message); } done(); });
@@ -235,7 +235,9 @@ slowDescribe("upgrade: a new version while an app answers, a refused downgrade, 
     const diag = () => {
       const routes = docker(["exec", names.server, "node", "-e", `fetch(process.env.CAMP_CADDY_ADMIN_URL + "/config/apps/http/servers/nd/routes", { headers: { origin: new URL(process.env.CAMP_CADDY_ADMIN_URL).origin } }).then((r) => r.json()).then((j) => console.log(JSON.stringify(j.map((r) => r["@id"]))))`]).stdout.trim();
       const logs = docker(["logs", "--tail", "30", names.server]);
-      return `${JSON.stringify(tally)}\ndeployments: ${sql("select string_agg(status, ',') from deployment")}\nroutes: ${routes}\nserver log: ${(logs.stdout + logs.stderr).slice(-2500)}`;
+      const bk = (up.json.upgrade as { backup: string }).backup.replace("/tmp/", "/t/");
+      const dump = docker(["run", "--rm", "-v", "/tmp:/t", "postgres:17.6-alpine", "sh", "-c", `ls -la ${bk}; pg_restore --no-owner -f - ${bk} | grep -A3 -E '^COPY public.(deployment|project|app) '`]);
+      return `${JSON.stringify(tally)}\nbackup ${bk}: ${dump.stdout.slice(0, 1500)} ${dump.stderr.slice(0, 300)}\ndeployments: ${sql("select string_agg(status, ',') from deployment")}\nroutes: ${routes}\ncaddy log: ${(() => { const c = docker(["logs", "--since", "3m", names.caddy]); return (c.stdout + c.stderr).split("\n").filter((l) => !/health|tls|cert/.test(l)).slice(-25).join("\n"); })()}\nnow: ${Date.now()}\nserver log: ${(logs.stdout + logs.stderr).slice(-2500)}`;
     };
     expect(tally.bad, diag()).toBe(0);
     expect(tally.closed, JSON.stringify(tally)).toBe(0);
