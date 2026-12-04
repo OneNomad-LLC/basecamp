@@ -38,6 +38,7 @@ The tools are the same for every client. Each is one or two calls of the same AP
 | `get_app` | none | one app: its settings and address |
 | `get_app_usage` | none | an app's CPU, memory against its limit, network, block IO and disk, sampled every minute: the series for the last hour, day or 7 days, its latest and its peak (production, or `environment` all or one preview) |
 | `get_app_metrics` | none | an app's requests as the proxy saw them: count, status 2xx to 5xx, bytes, and median, 95th and 99th percentile time to answer, over the last hour to 30 days, with the busiest routes (`:id` for ids). For seeing that a deploy broke or slowed a route. Nothing about visitors is kept |
+| `get_app_insights` | none | an app's Speed Insights from real visitors' browsers: the 75th percentile of LCP, INP, CLS, FCP and TTFB and the Real Experience Score (0 to 100), by day, route, device and deployment, over 1 to 90 days. For seeing that a deploy made a page slower. `enabled: false` means the switch is off. Nothing about visitors is kept |
 | `get_account_metrics` | none | the same for every project the token can see: totals over time, and each project's requests, 5xx and 95th percentile, busiest first |
 | `list_deployments` | none | an app's deployments, newest first |
 | `get_deployment` | none | one deployment: status, the four steps, and when it failed `failure` with the step, a stable `kind` (for example `wrong_port`), the reason, `nextAction` and one fixing command. Without the `logs:read` scope the last log lines are hidden |
@@ -63,6 +64,7 @@ The tools are the same for every client. Each is one or two calls of the same AP
 | `create_project` | `deploy` | create a project |
 | `create_app` | `deploy` | create an app that takes uploaded folders |
 | `update_app` | `deploy` | change an app's name, port, health check, limits or build settings. It reaches the running app on the next deploy |
+| `set_app_insights` | `deploy` | turn Speed Insights on or off for an app: on routes `/_basecamp/insights/*` on every address of the app to the server and gives the script tag to add to its pages; off removes the route. Idempotent |
 | `set_env_vars` | `deploy` | set variables, secrets included. Changing a secret that already exists needs `secrets:read` (or an owner or project admin behind the token) |
 | `delete_env_var` | `deploy` | delete a variable (a secret needs the same as above) |
 | `list_shared_env_vars` | none | the account's shared variables by name, with where they apply and the projects they are linked to. A secret's value is always `null` |

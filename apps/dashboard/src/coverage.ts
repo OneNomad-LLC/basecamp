@@ -12,6 +12,9 @@ const see = (supersededBy: OperationId): Coverage => ({ supersededBy });
 /** Task 9.1 built the request metrics API; the Observability pages are task 9.2. */
 const later9_2: Coverage = { leftOut: "The Observability pages come with task 9.2." };
 
+/** Task 9.3 built the Speed Insights API; its pages are task 9.4. */
+const later9_4: Coverage = { leftOut: "The Speed Insights pages come with task 9.4." };
+
 export const coverage: Record<OperationId, Coverage> = {
   accountPasswordChange: on("screens/Account.tsx"),
   accountSessionsList: on("screens/Account.tsx"),
@@ -157,6 +160,8 @@ export const coverage: Record<OperationId, Coverage> = {
   usageHost: on("screens/UsageCharts.tsx"),
   metricsApp: later9_2,
   metricsOverview: later9_2,
+  insightsApp: later9_4,
+  insightsSet: later9_4,
   usageProject: on("screens/ProjectApps.tsx"),
   storageList: on("screens/AccountStorage.tsx", "screens/Storage.tsx"),
   storageServicesAttach: on("screens/storage-parts.tsx"),

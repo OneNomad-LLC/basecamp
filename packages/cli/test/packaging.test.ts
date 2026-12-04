@@ -156,3 +156,41 @@ describe.skipIf(!enabled)("the packed flags SDK", () => {
   });
 });
 
+// The Speed Insights package goes into other people's apps, so it is packed and installed on its own: no dependencies, the script inlined, React only a peer of the component.
+describe.skipIf(!enabled)("the packed insights package", () => {
+  const root = enabled ? mkdtempSync(join(tmpdir(), "nd-packaging-insights-")) : "";
+  let tarball = "";
+  const tarOut = (file: string, flags: string, ...members: string[]) =>
+    execFileSync("tar", [`-${flags}f`, basename(file), ...members], { cwd: dirname(file), encoding: "utf8" });
+
+  beforeAll(() => {
+    execSync("pnpm --filter @onenomad/schema --filter @onenomad/insights build", { cwd: repo, stdio: "pipe" });
+    execSync(`pnpm pack --pack-destination ${quote(root)}`, { cwd: join(repo, "packages", "insights"), stdio: "pipe" });
+    tarball = join(root, readdirSync(root).find((f) => f.endsWith(".tgz"))!);
+    writeFileSync(join(root, "package.json"), JSON.stringify({ name: "app", private: true, type: "module" }));
+    execSync(`npm install --no-audit --no-fund --loglevel=error ${quote(tarball)}`, { cwd: root, stdio: "pipe" });
+  }, 600_000);
+
+  afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+  it("has no dependencies, React as an optional peer, only compiled files, and does not reach for the schema package", () => {
+    const m = JSON.parse(tarOut(tarball, "xzO", "package/package.json")) as Record<string, unknown>;
+    expect(m["dependencies"] ?? {}).toEqual({});
+    expect(m["peerDependencies"]).toEqual({ react: ">=18" });
+    expect(m["peerDependenciesMeta"]).toEqual({ react: { optional: true } });
+    expect(m["exports"]).toEqual({ ".": { types: "./dist/index.d.ts", default: "./dist/index.js" }, "./react": { types: "./dist/react.d.ts", default: "./dist/react.js" } });
+    const files = tarOut(tarball, "tz").split(/\r?\n/).filter(Boolean);
+    for (const entry of files) expect(entry).toMatch(/^package\/(package\.json|LICENSE|README\.md|dist\/.+\.(js|d\.ts))$/);
+    for (const f of ["index.js", "react.js", "collector.js"]) expect(tarOut(tarball, "xzO", `package/dist/${f}`)).not.toContain("@onenomad/schema");
+  });
+
+  it("is a few kilobytes, imports from a plain install without React, and carries the script the server serves", () => {
+    expect(tarOut(tarball, "xzO", "package/dist/collector.js").length).toBeLessThan(4500);
+    const script = `
+      import { collectorSource, scriptTag } from "@onenomad/insights";
+      console.log(JSON.stringify({ tag: scriptTag(), measures: collectorSource.includes("PerformanceObserver"), cookie: /cookie/i.test(collectorSource) }));`;
+    writeFileSync(join(root, "check.mjs"), script);
+    expect(JSON.parse(execFileSync(process.execPath, ["check.mjs"], { cwd: root, encoding: "utf8" }))).toEqual({ tag: '<script defer src="/_basecamp/insights/script.js"></script>', measures: true, cookie: false });
+  });
+});
+

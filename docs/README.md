@@ -10,6 +10,7 @@ For people and for AI agents who install, use or connect to Nomad Basecamp.
 - [agents/MCP.md](agents/MCP.md): connect an agent client (Claude Code, Claude Desktop, Cursor, VS Code, Codex) over MCP, remotely or with `camp mcp`.
 - [guides/vercel.md](guides/vercel.md): move a Next.js app from Vercel.
 - [guides/flags.md](guides/flags.md): feature flags: make one, read it from a Next.js app with `@onenomad/flags`.
+- [guides/speed-insights.md](guides/speed-insights.md): Speed Insights: real visitors' Core Web Vitals and a score per app, with `@onenomad/insights`; the score formula and what is kept.
 - [../packages/cli/agent-guide.md](../packages/cli/agent-guide.md): the short guide for an AI agent that `camp agent-guide` prints.
 
 ## Reference

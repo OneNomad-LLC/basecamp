@@ -189,6 +189,25 @@ describe("calls", () => {
     expect((await mcp.callTool({ name: "get_app_metrics", arguments: { project: "p", app: "a", range: "90d" } })).isError).toBe(true);
   });
 
+  it("get_app_insights passes the range, environment and device and says the score and the slowest routes; set_app_insights switches it and plans with dry_run", async () => {
+    const figs = { samples: 120, score: 87, rating: "needs-improvement", lcp: 2100, inp: 180, cls: 0.08, fcp: 1400, ttfb: 420 };
+    const tag = '<script defer src="/_basecamp/insights/script.js"></script>';
+    const answer = { enabled: true, scriptTag: tag, range: "30d", from: "2026-11-05", to: "2026-12-04", environment: "preview", device: "mobile", totals: figs, devices: { mobile: figs, desktop: null }, days: [], routes: [{ route: "/pricing", ...figs, score: 42 }, { route: "/", ...figs }], deployments: [] };
+    const { client, seen } = stub((s) => (s.method === "PATCH" ? [200, { enabled: true, scriptTag: tag }] : [200, answer]));
+    const mcp = await connect(client);
+    const got = await mcp.callTool({ name: "get_app_insights", arguments: { project: "p", app: "a", range: "30d", environment: "preview", device: "mobile" } });
+    expect(seen[0]).toMatchObject({ method: "GET", path: "/v1/projects/p/apps/a/insights" });
+    expect(Object.fromEntries(seen[0]!.query)).toEqual({ range: "30d", device: "mobile", environment: "preview" });
+    expect(text(got)).toContain("120 page views, Real Experience Score 87 (needs-improvement): LCP 2100 ms");
+    expect(text(got)).toContain("Slowest routes: /pricing score 42 (120 views)");
+    const set = await mcp.callTool({ name: "set_app_insights", arguments: { project: "p", app: "a", enabled: true } });
+    expect(seen[1]).toMatchObject({ method: "PATCH", path: "/v1/projects/p/apps/a/insights", body: { enabled: true } });
+    expect(text(set)).toContain(tag);
+    await mcp.callTool({ name: "set_app_insights", arguments: { project: "p", app: "a", enabled: false, dry_run: true } });
+    expect(seen[2]!.query.get("dryRun")).toBe("true");
+    expect((await mcp.callTool({ name: "get_app_insights", arguments: { project: "p", app: "a", range: "1h" } })).isError).toBe(true);
+  });
+
   it("the data tools call the services, backups and buckets routes with the API's own shapes, and keep the password out of the text", async () => {
     const svc = { id: newId(idPrefixes.service), projects: [], kind: "postgres", name: "main", slug: "main", version: "18", status: "running", statusReason: null, memoryMb: 256, publicAccess: false, attachments: [], createdAt: T, updatedAt: T, updatedBy: { type: "user", userId: user, label: "o@example.com" } };
     const detail = { ...svc, connection: { host: "main", port: 5432, database: "main", user: "main", password: SECRET, url: `postgresql://main:${SECRET}@main:5432/main`, publicUrl: null } };

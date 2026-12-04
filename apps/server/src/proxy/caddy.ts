@@ -14,7 +14,8 @@ export type CaddyOptions = { adminUrl?: string; timeoutMs?: number };
  * `skewId` is the id the build stamped on its assets (Next.js's deployment id), `deploymentId` is the deployment row.
  */
 export type PreviousVersion = { upstream: string; deploymentId: string; skewId: string };
-export type Route = { hostname: string; upstream: string; deploymentId: string; previous?: PreviousVersion };
+/** `insights`: Speed Insights is on for the app (task 9.3), so `/_basecamp/insights/*` on this address goes to the server instead of the app. */
+export type Route = { hostname: string; upstream: string; deploymentId: string; previous?: PreviousVersion; insights?: boolean };
 
 const SERVER_PATH = "/config/apps/http/servers/nd";
 const ID_PREFIX = "nd-route-";
@@ -28,13 +29,27 @@ type CaddyRoute = {
   "@id": string;
   match: [{ host: [string] }];
   // The vars handler carries the deployment ID: Caddy rejects unknown fields on a route, but vars takes any key.
-  handle: [{ handler: "vars"; nd_deployment: string; nd_previous?: PreviousVersion }, Proxy | { handler: "subroute"; routes: { handle: [Proxy] }[] }];
+  handle: [{ handler: "vars"; nd_deployment: string; nd_previous?: PreviousVersion; nd_insights?: boolean }, Proxy | { handler: "subroute"; routes: { handle: [Proxy] }[] }];
   terminal: true;
 };
 
 const proxy = (dial: string, extra: Partial<Proxy> = {}): Proxy => ({ handler: "reverse_proxy", upstreams: [{ dial }], ...extra });
 
+export const INSIGHTS_ROUTE_PATH = "/_basecamp/insights/*";
+/** Where Caddy reaches the server (CAMP_SERVER_DIAL, set by the installer: the server's address on the admin network). Unset: no insights route can be made. */
+export const serverDial = (): string | undefined => process.env[`${brand.envPrefix}SERVER_DIAL`] || undefined;
+
 const toCaddy = (r: Route, prefix: string): CaddyRoute => {
+  const dial = r.insights ? serverDial() : undefined;
+  const c = toCaddyApp(r, prefix);
+  if (!dial) return c;
+  // The server answers its own paths on the app's address (the script and the intake); everything else goes where it went before.
+  const inner = c.handle[1];
+  const wrapped = { handler: "subroute", routes: [{ match: [{ path: [INSIGHTS_ROUTE_PATH] }], handle: [proxy(dial)], terminal: true }, { handle: [inner], terminal: true }] };
+  return { ...c, handle: [{ ...c.handle[0], nd_insights: true }, wrapped] } as unknown as CaddyRoute;
+};
+
+const toCaddyApp = (r: Route, prefix: string): CaddyRoute => {
   const base: Omit<CaddyRoute, "handle"> = { "@id": routeId(r.hostname, prefix), match: [{ host: [r.hostname] }], terminal: true };
   const vars = { handler: "vars", nd_deployment: r.deploymentId } as const;
   if (!r.previous) return { ...base, handle: [vars, proxy(r.upstream)] };
@@ -56,10 +71,12 @@ const toCaddy = (r: Route, prefix: string): CaddyRoute => {
 };
 
 const fromCaddy = (c: CaddyRoute): Route => {
-  const main = c.handle[1];
+  const insights = c.handle[0].nd_insights === true;
+  // With insights on, the app's own handler is the second branch of the wrapping subroute (toCaddy).
+  const main = insights ? (c.handle[1] as unknown as { routes: { handle: [CaddyRoute["handle"][1]] }[] }).routes[1]!.handle[0] : c.handle[1];
   const upstream = main.handler === "subroute" ? main.routes[main.routes.length - 1]!.handle[0].upstreams[0].dial : main.upstreams[0].dial;
   const previous = c.handle[0].nd_previous;
-  return { hostname: c.match[0].host[0], upstream, deploymentId: c.handle[0].nd_deployment, ...(previous ? { previous } : {}) };
+  return { hostname: c.match[0].host[0], upstream, deploymentId: c.handle[0].nd_deployment, ...(previous ? { previous } : {}), ...(insights ? { insights } : {}) };
 };
 
 function failure(what: string, cause: string): ApiException {

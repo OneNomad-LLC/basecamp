@@ -43,7 +43,7 @@ describe("dashboard coverage of the API (F22)", () => {
   it("leaves out only routes with a reason, and keeps that list short", () => {
     const left = Object.entries(coverage).filter(([, c]) => "leftOut" in c);
     expect(left.every(([, c]) => "leftOut" in c && c.leftOut.length > 20)).toBe(true);
-    expect(left.length).toBeLessThanOrEqual(17); // two of these are the metrics routes, until task 9.2 builds their screens
+    expect(left.length).toBeLessThanOrEqual(19); // two of these are the metrics routes, until task 9.2 builds their screens, and two the insights routes until 9.4
   });
 
   it("does not call a route it has left out", () => {

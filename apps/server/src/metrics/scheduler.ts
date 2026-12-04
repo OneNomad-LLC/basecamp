@@ -24,7 +24,8 @@ const PRUNE_EVERY_MS = 10 * 60_000;
 const HOSTS_REFRESH_MS = 60_000;
 const UNKNOWN_HOST_RETRY_MS = 15_000;
 
-export interface Target { appId: string; environmentId: string }
+/** `deploymentId` is the deployment the route serves now (Speed Insights notes it with each report). */
+export interface Target { appId: string; environmentId: string; deploymentId?: string }
 export type HostResolver = (host: string, now: number) => Promise<Target | null>;
 
 /**
@@ -39,7 +40,7 @@ export function createHostResolver(db: Db, caddy: CaddyOptions): HostResolver {
     const ids = [...new Set(routes.map((r) => r.deploymentId))];
     const rows = ids.length ? await db.select({ id: deployment.id, appId: deployment.appId, environmentId: deployment.environmentId }).from(deployment).where(inArray(deployment.id, ids)) : [];
     const byId = new Map(rows.map((d) => [d.id, d]));
-    hosts = new Map(routes.flatMap((r) => { const d = byId.get(r.deploymentId); return d ? [[r.hostname.toLowerCase(), { appId: d.appId, environmentId: d.environmentId }] as const] : []; }));
+    hosts = new Map(routes.flatMap((r) => { const d = byId.get(r.deploymentId); return d ? [[r.hostname.toLowerCase(), { appId: d.appId, environmentId: d.environmentId, deploymentId: d.id }] as const] : []; }));
     loadedAt = now;
   }
   return async (host, now) => {

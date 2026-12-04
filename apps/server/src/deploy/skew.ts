@@ -2,7 +2,7 @@ import { and, eq, gt, sql } from "drizzle-orm";
 import type { DbOrTx } from "../db/client.ts";
 import { app, deployment } from "../db/schema.ts";
 import { inspectContainer } from "../docker/containers.ts";
-import type { PreviousVersion, Route } from "../proxy/caddy.ts";
+import { serverDial, type PreviousVersion, type Route } from "../proxy/caddy.ts";
 import { frameworkOf, settingsOf } from "./facts.ts";
 import { containerName } from "./names.ts";
 
@@ -47,12 +47,12 @@ export async function keptDeployment(db: DbOrTx, environmentId: string): Promise
   return kept;
 }
 
-/** The route `current` is served on, with its kept previous version when there is one. */
+/** The route `current` is served on, with its kept previous version when there is one, and the Speed Insights path when the app has it on (task 9.3) and the server knows its own address. */
 export async function routeFor(db: DbOrTx, hostname: string, current: DeploymentRow, theApp: AppRow): Promise<Route> {
   const previous = await previousOf(current, await keptDeployment(db, current.environmentId), theApp);
-  return { hostname, upstream: `${containerName(current.id)}:${settingsOf(current, theApp).port}`, deploymentId: current.id, ...(previous ? { previous } : {}) };
+  return { hostname, upstream: `${containerName(current.id)}:${settingsOf(current, theApp).port}`, deploymentId: current.id, ...(previous ? { previous } : {}), ...(theApp.insightsEnabled && serverDial() ? { insights: true } : {}) };
 }
 
 /** Two routes for the same address that differ in nothing a request can see. */
 export const sameRoute = (a: Route | null, b: Route): boolean =>
-  !!a && a.upstream === b.upstream && a.deploymentId === b.deploymentId && JSON.stringify(a.previous ?? null) === JSON.stringify(b.previous ?? null);
+  !!a && a.upstream === b.upstream && a.deploymentId === b.deploymentId && JSON.stringify(a.previous ?? null) === JSON.stringify(b.previous ?? null) && !!a.insights === !!b.insights;
