@@ -909,6 +909,9 @@ Options:
 
 - `--app <app>`: app slug or id (default: the app linked to this folder)
 - `--preview`: the preview environment (shared by all previews) instead of production
+- `--shared`: an account-level shared variable instead of an app's own (the owner's; see below)
+- `--projects <slugs>`: with --shared: the projects it is linked to, comma separated (replaces the current links)
+- `--environments <list>`: with --shared: where it applies, production and/or preview, comma separated (default production)
 
 ````text
 Examples:
@@ -918,6 +921,7 @@ Examples:
 Which app: --app <slug>, else the one linked to this folder by `deploy`; at a terminal, else the project's only app (it says so). With no terminal it never guesses for a change. The project comes from --project, then CAMP_PROJECT.
 Which environment: production, or --preview (every preview of the app shares one set).
 A change takes effect on the next deploy; the running version is not touched.
+With --shared the variable is account-level (the owner's): set once, linked to the projects named by --projects (comma separated slugs; it replaces the current links) and applied to production, preview or both (--environments production,preview; default production). Every app of a linked project gets it at its next deploy; an app's own variable of the same name wins. A shared secret's value is never shown again. --app, --project and --preview do not apply to it.
 Needs at least the developer role. A plain value is shown. A secret shows `(secret, hidden)` unless the caller is an owner, a project admin, or holds the `secrets:read` scope, in which case its value is shown (and is in --json as `value`; hidden is `null`). Treat that output as secret.
 
 Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
@@ -941,6 +945,9 @@ Options:
 
 - `--app <app>`: app slug or id (default: the app linked to this folder)
 - `--preview`: the preview environment (shared by all previews) instead of production
+- `--shared`: an account-level shared variable instead of an app's own (the owner's; see below)
+- `--projects <slugs>`: with --shared: the projects it is linked to, comma separated (replaces the current links)
+- `--environments <list>`: with --shared: where it applies, production and/or preview, comma separated (default production)
 - `--secret`: mark it secret: encrypted at rest, and its value shown only to those who may read secrets
 - `--from-file <path>`: read the value from this file instead of standard input
 
@@ -956,6 +963,7 @@ Leave --secret out to keep what the variable is now (a new one is plain). Changi
 Which app: --app <slug>, else the one linked to this folder by `deploy`; at a terminal, else the project's only app (it says so). With no terminal it never guesses for a change. The project comes from --project, then CAMP_PROJECT.
 Which environment: production, or --preview (every preview of the app shares one set).
 A change takes effect on the next deploy; the running version is not touched.
+With --shared the variable is account-level (the owner's): set once, linked to the projects named by --projects (comma separated slugs; it replaces the current links) and applied to production, preview or both (--environments production,preview; default production). Every app of a linked project gets it at its next deploy; an app's own variable of the same name wins. A shared secret's value is never shown again. --app, --project and --preview do not apply to it.
 --dry-run checks the value and shows what would change; nothing is saved.
 
 Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
@@ -980,6 +988,9 @@ Options:
 
 - `--app <app>`: app slug or id (default: the app linked to this folder)
 - `--preview`: the preview environment (shared by all previews) instead of production
+- `--shared`: an account-level shared variable instead of an app's own (the owner's; see below)
+- `--projects <slugs>`: with --shared: the projects it is linked to, comma separated (replaces the current links)
+- `--environments <list>`: with --shared: where it applies, production and/or preview, comma separated (default production)
 - `--secret`: mark every variable in the file secret
 
 ````text
@@ -993,6 +1004,7 @@ The file's values are never printed, and a bad line is reported by its number on
 Which app: --app <slug>, else the one linked to this folder by `deploy`; at a terminal, else the project's only app (it says so). With no terminal it never guesses for a change. The project comes from --project, then CAMP_PROJECT.
 Which environment: production, or --preview (every preview of the app shares one set).
 A change takes effect on the next deploy; the running version is not touched.
+With --shared the variable is account-level (the owner's): set once, linked to the projects named by --projects (comma separated slugs; it replaces the current links) and applied to production, preview or both (--environments production,preview; default production). Every app of a linked project gets it at its next deploy; an app's own variable of the same name wins. A shared secret's value is never shown again. --app, --project and --preview do not apply to it.
 
 Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
   2  usage error: unknown command, missing argument or bad flag
@@ -1016,6 +1028,9 @@ Options:
 
 - `--app <app>`: app slug or id (default: the app linked to this folder)
 - `--preview`: the preview environment (shared by all previews) instead of production
+- `--shared`: an account-level shared variable instead of an app's own (the owner's; see below)
+- `--projects <slugs>`: with --shared: the projects it is linked to, comma separated (replaces the current links)
+- `--environments <list>`: with --shared: where it applies, production and/or preview, comma separated (default production)
 - `--yes`: do not ask first (a terminal asks you to type the name; with no terminal it never asks)
 
 ````text
@@ -1028,6 +1043,7 @@ Removing a variable cannot be undone (its value is gone). A terminal asks you to
 Which app: --app <slug>, else the one linked to this folder by `deploy`; at a terminal, else the project's only app (it says so). With no terminal it never guesses for a change. The project comes from --project, then CAMP_PROJECT.
 Which environment: production, or --preview (every preview of the app shares one set).
 A change takes effect on the next deploy; the running version is not touched.
+With --shared the variable is account-level (the owner's): set once, linked to the projects named by --projects (comma separated slugs; it replaces the current links) and applied to production, preview or both (--environments production,preview; default production). Every app of a linked project gets it at its next deploy; an app's own variable of the same name wins. A shared secret's value is never shown again. --app, --project and --preview do not apply to it.
 
 Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
   2  usage error: unknown command, missing argument or bad flag

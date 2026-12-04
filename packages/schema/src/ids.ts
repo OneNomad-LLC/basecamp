@@ -29,6 +29,7 @@ export const idPrefixes = {
   job: "job",
   sourceUpload: "upl",
   envVar: "evr",
+  sharedEnvVar: "sev",
   gitInstallation: "gin",
   event: "evt",
 } as const;

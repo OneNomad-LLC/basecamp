@@ -4,6 +4,7 @@ import * as auth from "./auth.ts";
 import * as apps from "./apps.ts";
 import * as backups from "./backups.ts";
 import * as server from "./server.ts";
+import * as sharedEnv from "./shared-env.ts";
 import * as cron from "./cron.ts";
 import * as deployments from "./deployments.ts";
 import * as domains from "./domains.ts";
@@ -67,6 +68,10 @@ export const routeList = [
   env.set,
   env.setMany,
   env.remove,
+  sharedEnv.list,
+  sharedEnv.set,
+  sharedEnv.setMany,
+  sharedEnv.remove,
   rollback,
   github.manifestStart,
   github.status,

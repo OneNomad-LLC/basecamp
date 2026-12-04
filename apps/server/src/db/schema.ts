@@ -223,6 +223,27 @@ export const envVar = pgTable("env_var", {
   index("env_var_org_idx").on(t.organisationId),
 ]);
 
+// A variable set once for the account and linked to projects (shared_env_var_project): every app of a linked project gets it at deploy
+// unless it has its own of that name. Stored as env_var is: `value` is the plain text, or for a secret the crypto.ts form.
+export const sharedEnvVar = pgTable("shared_env_var", {
+  id: text("id").primaryKey(),
+  organisationId: orgId(),
+  key: text("key").notNull(),
+  value: text("value").notNull(),
+  secret: boolean("secret").notNull().default(false),
+  environments: text("environments").array().$type<EnvironmentKind[]>().notNull(),
+  createdAt: createdAt(),
+  updatedAt: timestamp("updated_at", { withTimezone: true, precision: 3 }).notNull().defaultNow(),
+  actorType: text("actor_type").$type<"user" | "token">().notNull(),
+  actorUserId: text("actor_user_id").references(() => user.id, { onDelete: "set null" }),
+  actorTokenId: text("actor_token_id").references(() => token.id, { onDelete: "set null" }),
+}, (t) => [uniqueIndex("shared_env_var_org_key_uq").on(t.organisationId, t.key)]);
+
+export const sharedEnvVarProject = pgTable("shared_env_var_project", {
+  variableId: text("variable_id").notNull().references(() => sharedEnvVar.id, { onDelete: "cascade" }),
+  projectId: text("project_id").notNull().references(() => project.id, { onDelete: "cascade" }),
+}, (t) => [primaryKey({ columns: [t.variableId, t.projectId] }), index("shared_env_var_project_project_idx").on(t.projectId)]);
+
 // A custom domain of an app's production environment. The hostname is unique across the install: one name serves one app.
 export const domain = pgTable("domain", {
   id: text("id").primaryKey(),

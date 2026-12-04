@@ -24,6 +24,7 @@ import * as services from "@onenomad/schema/routes/services";
 import * as buckets from "@onenomad/schema/routes/buckets";
 import * as notifications from "@onenomad/schema/routes/notifications";
 import * as env from "@onenomad/schema/routes/env";
+import * as sharedEnv from "@onenomad/schema/routes/shared-env";
 import * as github from "@onenomad/schema/routes/github";
 import * as rollback from "@onenomad/schema/routes/rollback";
 import * as tokens from "@onenomad/schema/routes/tokens";
@@ -87,7 +88,7 @@ describe("route registry", () => {
         "healthGet",
         "projectsCreate", "projectsDelete", "projectsGet", "projectsImport", "projectsList", "projectsUpdate",
         "appsRollback", "appsLogs", "appsLogsStream",
-        "envDelete", "envList", "envSet", "envSetMany",
+        "envDelete", "envList", "envSet", "envSetMany", "envSharedDelete", "envSharedList", "envSharedSet", "envSharedSetMany",
         "githubBranches", "githubDisconnect", "githubInspect", "githubManifestStart", "githubRepositories", "githubStatus",
         "domainsAdd", "domainsList", "domainsListAll", "domainsRemove", "domainsVerify",
         "environmentsList", "environmentsRemove",
@@ -107,7 +108,7 @@ describe("route registry", () => {
   });
 
   it("registers every route defined in a routes file", () => {
-    const modules: Record<string, unknown>[] = [usage, account, invites, members, users, audit, auth, cron, apps, backups, server, deployments, domains, environments, env, github, health, logs, projects, services, buckets, notifications, rollback, tokens, uploads];
+    const modules: Record<string, unknown>[] = [usage, account, invites, members, users, audit, auth, cron, apps, backups, server, deployments, domains, environments, env, sharedEnv, github, health, logs, projects, services, buckets, notifications, rollback, tokens, uploads];
     let found = 0;
     for (const mod of modules) {
       for (const v of Object.values(mod)) {

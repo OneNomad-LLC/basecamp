@@ -59,6 +59,7 @@ const requests: Partial<Record<keyof typeof routes, (x: Seeded) => Req>> = {
   envList: (x) => ({ params: { ...appParams(x), kind: "production" } }),
   envSet: (x) => ({ params: { ...appParams(x), kind: "production" }, body: { key: "A", value: "1" } }),
   envSetMany: (x) => ({ params: { ...appParams(x), kind: "production" }, body: { variables: [{ key: "A", value: "1" }] } }),
+  envSharedDelete: () => ({ params: { key: "A" } }),
   envDelete: (x) => ({ params: { ...appParams(x), kind: "production", key: "A" } }),
   domainsList: (x) => ({ params: appParams(x) }),
   domainsAdd: (x) => ({ params: appParams(x), body: { hostname: "shop.example.com" } }),
@@ -140,7 +141,7 @@ const call = (route: Route, as: SignedIn, req: Req, dryRun: boolean) => t.call(r
   query: { ...req.query, ...(dryRun && route.method !== "GET" ? { dryRun: true } : {}) } as never,
 });
 
-const watched = ["invite", "user", "session", "project", "app", "environment", "deployment", "token", "audit_event", "job", "source_upload", "project_member", "env_var", "domain", "cron_job", "cron_run", "cron_secret", "service", "service_attachment", "bucket", "bucket_attachment", "backup"];
+const watched = ["invite", "user", "session", "project", "app", "environment", "deployment", "token", "audit_event", "job", "source_upload", "project_member", "env_var", "shared_env_var", "domain", "cron_job", "cron_run", "cron_secret", "service", "service_attachment", "bucket", "bucket_attachment", "backup"];
 async function snapshot(): Promise<string> {
   const out: Record<string, unknown> = {};
   for (const table of watched) out[table] = (await t.db.execute(sql.raw(`select * from "${table}" t order by to_jsonb(t)::text`))).rows;
@@ -163,7 +164,7 @@ describe("every non-public route with path parameters", () => {
       expect(res.statusCode, res.body).not.toBe(500);
       const mine = authorizeCalls.filter((c) => c.operationId === operationId);
       expect(mine.length, `${operationId} answered ${res.statusCode} without authorising`).toBeGreaterThan(0);
-      const projectScoped = !["tokensRevoke", "backupsGet", "backupsDelete", "usersRemove", "usersTwoFactorReset", "notificationsServerUpdate", "notificationsServerDelete", "notificationsServerTest"].includes(operationId);
+      const projectScoped = !["tokensRevoke", "backupsGet", "backupsDelete", "usersRemove", "usersTwoFactorReset", "envSharedDelete", "notificationsServerUpdate", "notificationsServerDelete", "notificationsServerTest"].includes(operationId);
       expect(mine.at(-1)!.target).toEqual({ organisationId: seeded.owner.organisationId, projectId: projectScoped ? seeded.s.project.id : null });
     });
 

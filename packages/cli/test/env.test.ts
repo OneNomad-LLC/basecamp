@@ -251,6 +251,39 @@ describe("env rm", () => {
   });
 });
 
+describe("env --shared", () => {
+  const shared = (key: string, over: Record<string, unknown> = {}) => ({
+    id: newId(idPrefixes.sharedEnvVar), key, value: PLAIN_VALUE, secret: false, environments: ["production"], projects: [{ id: newId(idPrefixes.project), slug: "site", name: "Site" }],
+    createdAt: stamp, updatedAt: stamp, updatedBy: { type: "user", userId: newId(idPrefixes.user), label: "ada@example.com" }, ...over,
+  });
+  const handler = (c: Call): [number, unknown] => {
+    if (c.method === "GET") return [200, { items: [shared("A"), shared("B", { value: null, secret: true, environments: ["production", "preview"] })] }];
+    if (c.method === "DELETE") return [200, { id: newId(idPrefixes.sharedEnvVar), key: "A", deleted: true, appliesOnNextDeploy: true, note }];
+    const bodies = (c.body as { variables?: Array<{ key: string }> }).variables ?? [c.body as { key: string }];
+    return [200, { items: bodies.map((b) => shared(b.key, { value: null })), appliesOnNextDeploy: true, note }];
+  };
+
+  it("lists, sets with its environments and projects, imports, and removes, never printing a value", async () => {
+    const s = await fake(handler);
+    const l = await s.cli(["env", "list", "--shared"]);
+    expect(s.calls[0]).toMatchObject({ method: "GET", path: "/v1/env/shared" });
+    expect(l.stdout).toContain("(secret, hidden)");
+    expect(l.stdout).toContain("production,preview");
+    const r = await s.cli(["env", "set", "API_KEY", "--shared", "--secret", "--projects", "site, blog", "--environments", "production,preview"], { stdin: `${SECRET_VALUE}\n` });
+    expect(r.code, r.stderr).toBe(0);
+    expect(s.calls[1]).toMatchObject({ method: "POST", path: "/v1/env/shared", body: { key: "API_KEY", value: SECRET_VALUE, secret: true, projects: ["site", "blog"], environments: ["production", "preview"] } });
+    expect(r.stdout + r.stderr).not.toContain(SECRET_VALUE);
+    const dir = makeTempDir();
+    writeFileSync(join(dir, ".env"), "ONE=1\nTWO=2\n");
+    const i = await s.cli(["env", "import", ".env", "--shared", "--projects", "site"], { cwd: dir });
+    expect(i.code, i.stderr).toBe(0);
+    expect(s.calls[2]).toMatchObject({ method: "PATCH", path: "/v1/env/shared", body: { variables: [{ key: "ONE", value: "1", environments: ["production"], projects: ["site"] }, { key: "TWO" }] } });
+    const d = await s.cli(["env", "rm", "A", "--shared", "--yes"]);
+    expect(s.calls[3]).toMatchObject({ method: "DELETE", path: "/v1/env/shared/A" });
+    expect(d.stdout).toContain("Removed the shared variable A");
+  });
+});
+
 describe("parseDotenv", () => {
   it("reads comments, export, quotes, escapes, inline comments and multi-line values", () => {
     const r = parseDotenv(

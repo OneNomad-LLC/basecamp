@@ -94,6 +94,10 @@ export const routeRoles: Record<OperationId, NeededRole | null> = {
   envSet: "developer", // "env vars"; an existing secret needs more, decided in the handler
   envSetMany: "developer",
   envDelete: "developer",
+  envSharedList: null, // any signed-in caller: the handler narrows to the shared variables linked to projects the caller may see
+  envSharedSet: "owner", // reaches every app of the linked projects: the owner's
+  envSharedSetMany: "owner",
+  envSharedDelete: "owner",
   githubManifestStart: "owner", // GitConnection: owner
   githubStatus: null, // no secret in it; any signed-in caller
   githubRepositories: "admin", // owner or a project admin: decided in the handler, since the route is not about one project
