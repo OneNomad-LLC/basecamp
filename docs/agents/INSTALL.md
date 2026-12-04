@@ -20,7 +20,7 @@ You are an AI agent with a shell on a fresh Linux server, or SSH access to one. 
   - At least 10 GB free where Docker keeps images, and 1 GB free for the data directory.
   - Ports 80 and 443 free on the server, and reachable from the internet. If the provider has a cloud firewall, ports 80 and 443 must be open in it.
 - The server's public IPv4 address. Ask the person if you do not know it. Do not guess.
-- For HTTPS, a domain the person owns and can add two DNS records to (section 3.2). Without one, the install is by IP address over plain HTTP.
+- For HTTPS, a domain the person owns and can add two DNS records to (section 3.2). Without one, the install is by IP address, with HTTPS from a short-lived Let's Encrypt certificate for the address (section 3.1), or plain HTTP where Let's Encrypt cannot reach the server.
 - The person, available once, a few minutes after the install finishes.
 
 ## How this file is marked
@@ -69,7 +69,7 @@ Nothing is published. There is no server image to pull and no package on npm. So
 
 The path that will work once publishing is decided is in the section "Published install (not available yet)". It is one `curl | sh` line and one `npm install -g`.
 
-The public address comes in two forms: `http://` plus the server's IPv4 address (IP mode), or `https://` plus a domain the person owns, with automatic certificates (domain mode). No port, no IPv6. Section 3 says what each needs and what happens otherwise. If the person gave you a domain, read section 3.2 before you start.
+The public address comes in three forms: `https://` plus the server's IPv4 address (IP mode with HTTPS, the default), `http://` plus the server's IPv4 address (IP mode, plain HTTP on purpose), or `https://` plus a domain the person owns, with automatic certificates (domain mode). No port, no IPv6. Section 3 says what each needs and what happens otherwise. If the person gave you a domain, read section 3.2 before you start.
 
 ## 1. Checks first
 
@@ -180,12 +180,12 @@ All of `install.sh`, `compose.yml`, `camp-admin` and `apps/server/Dockerfile` mu
 
 ### 1.5 The installer's dry run
 
-The dry run runs every check the real install runs and prints what the install would do. It changes nothing and installs nothing. Set the address first: it is the server's public IPv4 address, in IP mode. For a domain, skip these two exports and set the variables in section 3.2 instead (`PUBLIC_URL` is then `https://<domain>` and `DOMAIN_FLAGS` is `--server-ip <the address>`); the rest of this section is the same, and the dry run also checks DNS.
+The dry run runs every check the real install runs and prints what the install would do. It changes nothing and installs nothing. Set the address first: it is `https://` and the server's public IPv4 address, in IP mode (`http://` instead asks for plain HTTP, section 3.1). For a domain, skip these two exports and set the variables in section 3.2 instead (`PUBLIC_URL` is then `https://<domain>` and `DOMAIN_FLAGS` is `--server-ip <the address>`); the rest of this section is the same, and the dry run also checks DNS.
 
 ```sh
 # on the server
 export SERVER_IP="<the server's public IPv4 address>"
-export PUBLIC_URL="http://$SERVER_IP"
+export PUBLIC_URL="https://$SERVER_IP"
 export DOMAIN_FLAGS=""
 export RUN_DIR="$HOME/nd-install-run"
 mkdir -p -m 700 "$RUN_DIR"
@@ -194,7 +194,7 @@ echo "exit $?"
 printf '%s\n' "$RESULT"
 ```
 
-`$RUN_DIR` is a folder only you can read (mode 700), in your home folder: the installer's output files go there, not to `/tmp`, where their names are guessable and other users could read them. Stdout is exactly one JSON object. Progress goes to stderr, which the command above saves in `$RUN_DIR/dry-run.log`. A dry run takes no lock, so it works while a real run is going (it says so on stderr). A passing run (this one was run in `ubuntu:24.04`, with Docker not installed, which is the normal state of a fresh server):
+`$RUN_DIR` is a folder only you can read (mode 700), in your home folder: the installer's output files go there, not to `/tmp`, where their names are guessable and other users could read them. Stdout is exactly one JSON object. Progress goes to stderr, which the command above saves in `$RUN_DIR/dry-run.log`. A dry run takes no lock, so it works while a real run is going (it says so on stderr). A passing run (this one was run in `ubuntu:24.04`, with Docker not installed, which is the normal state of a fresh server). The captures in this section and in section 2 were made with `--public-url http://203.0.113.7`, before IP mode had HTTPS. With `https://203.0.113.7` the lines that differ are: `publicUrl` is `https://203.0.113.7`; the result also has `"mode":"ip"`, `"tls":"acme-ip"`, `appsAddress`, `serverIp`, `tlsIssuer` and `dnsCheck` (the fields of the table in section 2); the log says `ok    public address: https://203.0.113.7 (ip mode, with a certificate for the address)`; and the plan gains two steps, one for the certificate and one for waiting up to 60 seconds for it and falling back to http if it does not come:
 
 ```text
 exit 0
@@ -278,7 +278,7 @@ exit 13
 |---|---|
 | `--dry-run` | runs every check, prints the plan, changes nothing |
 | `--json` | one JSON object on stdout; progress on stderr |
-| `--public-url` | the address people use: `http://<IPv4>` (IP mode) or `https://<domain>` (domain mode); no port, no IPv6, no `http://` with a domain, no `https://` with an address (exit 2). Always pass it (section 3) |
+| `--public-url` | the address people use: `https://<IPv4>` (IP mode with HTTPS, the default), `http://<IPv4>` (IP mode, plain HTTP on purpose) or `https://<domain>` (domain mode); no port, no IPv6, no `http://` with a domain (exit 2). Always pass it (section 3) |
 | `--server-ip` | domain mode only: the server's public IPv4 address, which both DNS records must point at. Needed unless the address on the server's default route is a public one (exit 19 otherwise) |
 | `--acme-email` | domain mode only: a contact address for the certificate authority. Optional |
 | `--image` | use a published server image. Not available today |
@@ -369,8 +369,9 @@ On success the exit code is 0 and `$RESULT` is one JSON object (this is real; th
 | `ok` | `true` on success. On failure: `{"ok":false,"error":{"code","message","hint"}}`, the exit code is not 0, and there are no other fields. |
 | `publicUrl` | the address the server uses. Check that it is the one you passed. |
 | `mode` | `ip` or `domain`. |
+| `tls` | how the server is reached: `acme-ip` (`https://<IPv4>`, the address's certificate is in place), `http-fallback` (https was tried, no certificate arrived within 60 seconds, so `publicUrl` is `http://<IPv4>`: warn the person, fix the cause, run again), `none` (`http://<IPv4>` was asked for) or `acme-domain`. A dry run says what it will try. |
 | `appsAddress` | the pattern of an app's address, for example `https://<app>-<project>[-<hash>].deploy.example.com`. Never build one yourself. |
-| `serverIp`, `tlsIssuer`, `dnsCheck` | domain mode: the address the DNS records must point at; `acme`, `acme-staging` or `internal`; `passed`, or `skipped` (only with `internal`). All `null` in IP mode. |
+| `serverIp`, `tlsIssuer`, `dnsCheck` | domain mode: the address the DNS records must point at; `acme`, `acme-staging` or `internal`; `passed`, or `skipped` (only with `internal`). In IP mode `serverIp` and `dnsCheck` are `null`, and `tlsIssuer` is set when `tls` is `acme-ip`, else `null`. |
 | `setupUrl` | the one-time link for the owner, or `null` when setup is already complete. It is a secret until the person has used it. |
 | `setupComplete` | `false`: an owner does not exist yet. `true`: one does. |
 | `keyFile` | where the encryption key is. Back it up (section 11). |
@@ -398,22 +399,32 @@ If the exit code is not 0, read `$RESULT` (it holds `error.code`, `error.message
 
 ## 3. The public address
 
-Always pass `--public-url`. The installer can guess the address from the server's routing table, but on a cloud server with a private network address it guesses wrong, and a wrong address is hard to notice. The form of the address is the mode, and there are two:
+Always pass `--public-url`. The installer can guess the address from the server's routing table, but on a cloud server with a private network address it guesses wrong, and a wrong address is hard to notice. The form of the address is the mode. A server with no domain is IP mode, and it has two forms (HTTPS is the default, plain HTTP is a choice); a server with a domain is domain mode:
 
-| | IP mode | Domain mode |
-|---|---|---|
-| `--public-url` | `http://<IPv4>`, for example `http://203.0.113.9` | `https://<domain>`, for example `https://deploy.example.com` |
-| Other flags | none | `--server-ip <IPv4>` (the server's public address; optional only when the address on its default route is public), `--acme-email <address>` (optional) |
-| The dashboard | plain HTTP | HTTPS; plain HTTP is redirected to it |
-| An app's address | `http://<app>-<project>[-<hash>].<ip with dashes>.sslip.io` | `https://<app>-<project>[-<hash>].<domain>` (one label below the domain) |
-| Certificates | none | one per name from Let's Encrypt, made by Caddy |
-| DNS you must set | none (sslip.io resolves the app names) | two A records, see 3.2 |
+| | IP mode, HTTPS | IP mode, plain HTTP | Domain mode |
+|---|---|---|---|
+| `--public-url` | `https://<IPv4>`, for example `https://203.0.113.9` (also what you get with no flag) | `http://<IPv4>`, for example `http://203.0.113.9` | `https://<domain>`, for example `https://deploy.example.com` |
+| Other flags | none | none | `--server-ip <IPv4>` (the server's public address; optional only when the address on its default route is public), `--acme-email <address>` (optional) |
+| The dashboard | `https://<IPv4>` with a short-lived Let's Encrypt certificate for the address; plain HTTP on the address is redirected to it once the certificate is in. If the certificate does not arrive, the install falls back to the next column with a warning (`"tls":"http-fallback"`) | plain HTTP | HTTPS; plain HTTP is redirected to it |
+| An app's address | `https://<app>-<project>[-<hash>].<ip with dashes>.sslip.io`; plain `http://` answers on the same name with no redirect | `http://<app>-<project>[-<hash>].<ip with dashes>.sslip.io` | `https://<app>-<project>[-<hash>].<domain>` (one label below the domain) |
+| Certificates | the address's (about 6 days, renewed by Caddy) and one per app name (90 days) from Let's Encrypt | none | one per name from Let's Encrypt, made by Caddy |
+| DNS you must set | none (sslip.io resolves the app names) | none | two A records, see 3.2 |
 
-Both forms work end to end. In both, never build an address yourself: read it from the deploy's output (section 7). The `-<hash>` part, 8 hex characters of a hash of the two slugs, appears when the app's slug or the project's slug contains a dash (as `sample-app` does), so two different apps never get the same address. The label is the same in both modes, so moving a server from one to the other moves an address and never renames one. The API's `url` on a deployment and on an app is always the address to fetch: `http://` in IP mode, `https://` in domain mode.
+All three work end to end. In all, never build an address yourself: read it from the deploy's output (section 7). The `-<hash>` part, 8 hex characters of a hash of the two slugs, appears when the app's slug or the project's slug contains a dash (as `sample-app` does), so two different apps never get the same address. The label is the same in every mode, so moving a server from one to another moves an address and never renames one. The API's `url` on a deployment and on an app is always the address to fetch: `https://` in domain mode, `http://` in plain IP mode, and in IP mode with HTTPS `https://` once Caddy holds the certificate for that name and `http://` until then (it answers either way).
 
 ### 3.1 IP mode
 
-`http://` followed by the server's public IPv4 address. No port. This is exactly what it has always been. Apps resolve through a public service (sslip.io), which learns the name asked about and nothing else; the machine that fetches an app needs to resolve `*.sslip.io`. The dashboard and the owner's password travel over plain HTTP: the person should use a network they trust, and the session cookie is not marked `Secure`.
+The server's public IPv4 address, `https://` (the default) or `http://` (plain HTTP on purpose). No port. Apps resolve through a public service (sslip.io), which learns the name asked about and nothing else; the machine that fetches an app needs to resolve `*.sslip.io`.
+
+**With HTTPS (the default).** Caddy asks Let's Encrypt for a short-lived certificate for the server's own address (Let's Encrypt's `shortlived` profile: valid about 6 days, which Caddy renews by itself) and serves `https://<IPv4>`. The installer waits up to 60 seconds for it, as domain mode waits for its certificate, but a missing certificate is **not a failure** here: Let's Encrypt cannot reach every server (a firewall in front of ports 80 and 443 is the usual reason), so the installer warns, switches the server back to `http://<IPv4>`, and exits 0 with `"tls":"http-fallback"` and `publicUrl` set to the `http://` address. Running the installer again retries; only an `http://` address given with `--public-url` is kept as a choice. Tell the person which one they got: in the JSON, `"tls"` is `acme-ip` (https works) or `http-fallback` (plain HTTP, with the warning). Ports 80 and 443 must reach the server from the internet; Caddy's data volume `nomad_caddy_data` keeps the certificates and the account.
+
+Apps in this mode get an ordinary 90-day certificate each from Let's Encrypt for their `sslip.io` name, the first time they are deployed, and plain HTTP keeps answering on the same name with no redirect, so an app is reachable while its certificate is pending. `sslip.io` is shared by everyone who uses it and its names share one large Let's Encrypt limit (250,000 certificates a week at the time of writing, from sslip.io's own page), so a certificate is sometimes refused or late: the deploy does not fail for it. The deploy waits up to 30 seconds for the certificate, says so in its log (`Waiting up to 30 seconds for the certificate for <address>`), and reports the address as `http://` if it did not come; the server asks Caddy every 30 seconds and the address switches to `https://` in the API as soon as the certificate is there. A custom domain added to an app gets its certificate the same way. `CAMP_TLS_ISSUER` (`acme`, `acme-staging`, `internal`) works as in domain mode, for the address's certificate too.
+
+What the person should know: an `https://<IPv4>` page shows a normal padlock, the owner's password and the session travel over TLS, and the session cookie is `Secure`. Limits: the address's certificate depends on Caddy renewing every few days (if Let's Encrypt is unreachable for about six days, HTTPS on the address fails until it renews; plain HTTP on the address then answers again, because the redirect exists only while the certificate does); IPv6-only servers are not supported; and `sslip.io` is a third party that learns the app names asked about.
+
+**A server installed by IP address before this** (saved as `http://<IPv4>`) moves to HTTPS on the next installer run, whether or not that run passes `--public-url http://<IPv4>` (older runs always passed it, so on such a server it is not taken as a choice; a run after this one that passes it is), the same way and with the same fallback (it is an update like any other, section 9 "Updating"). The server restarts with the `https://` address, Caddy switches on certificates, and the apps already live keep their `sslip.io` names, which get certificates (`url` reports `https://` as each arrives). Plain HTTP on the server's address then redirects to `https://<IPv4>`; anything that was given `http://<IPv4>` (a browser bookmark, `camp login http://<IPv4>`) must be given the `https://` address: a redirect to another origin makes an HTTP client drop the `Authorization` header (UNVERIFIED for the `camp` CLI), so log in again with `camp login https://<IPv4>`. The owner's session cookie belongs to its address, so the owner signs in again.
+
+**Plain HTTP (`--public-url http://<IPv4>`).** No certificates anywhere. The dashboard and the owner's password travel over plain HTTP: the person should use a network they trust, and the session cookie is not marked `Secure`. It is for a server where HTTPS cannot work or is not wanted; the installer remembers the choice (it saves `CAMP_IP_PLAIN=1` in the env file).
 
 ### 3.2 Domain mode
 
@@ -507,11 +518,11 @@ UNVERIFIED: neither was run on a real server. The first works on DigitalOcean on
 
 The address can be changed later by running the installer again with a different `--public-url` (section 3.3 for the move to a domain). It recreates the server container, and the setup link, if setup is not complete, changes with it. Do not change it after the person has set up unless the address was wrong or the person asked for a domain.
 
-Not supported, refused with exit 2 (`usage`; the dry run reports it like any failed check): a port in the address, an IPv6 address, `http://` with a domain name (a domain is only supported with HTTPS: browsers send people to `https://` anyway, and always for `.dev` names), and `https://` with an IP address (a certificate is issued for a name). Phase 2 adds custom domains for single apps, wildcard certificates and HTTPS for an install by IP address.
+Not supported, refused with exit 2 (`usage`; the dry run reports it like any failed check): a port in the address, an IPv6 address, and `http://` with a domain name (a domain is only supported with HTTPS: browsers send people to `https://` anyway, and always for `.dev` names). Wildcard certificates for a domain come in a later version.
 
 ## 4. Verify
 
-Check the server through the public address, from the server:
+Check the server through the public address, from the server. Use the result's `publicUrl`: if `tls` is `http-fallback` it is the `http://` form of the address you passed (section 3.1), so set `PUBLIC_URL` to it first.
 
 ```sh
 # on the server
@@ -577,7 +588,7 @@ Hand the person the setup link, which is in `$SETUP_URL`. You print it to the pe
 
 Say exactly this, with the link filled in:
 
-> Nomad Basecamp is installed. To finish, open this link in your browser: `<the setup link>`. It asks for an email address and a password: those become the owner account. Choose a password you do not use anywhere else. [IP mode only, add: This server has no HTTPS yet and the page loads over plain http, so use a network you trust. In domain mode, leave that out: the page is HTTPS.] Do not tell me the password; I do not need it and must not have it. The link works once and expires in 24 hours. If it stops working, tell me and I will make a new one. Tell me when you are done.
+> Nomad Basecamp is installed. To finish, open this link in your browser: `<the setup link>`. It asks for an email address and a password: those become the owner account. Choose a password you do not use anywhere else. [Only if the result says `"tls":"http-fallback"` or `"tls":"none"`, add: The page loads over plain http, so use a network you trust. When `tls` is `acme-ip`, or in domain mode, leave that out: the page is HTTPS.] Do not tell me the password; I do not need it and must not have it. The link works once and expires in 24 hours. If it stops working, tell me and I will make a new one. Tell me when you are done.
 
 Rules, with no exceptions:
 
@@ -1014,7 +1025,7 @@ Run the command, read the exit code, find the row. Where a row says "stop", chan
 |---|---|---|---|
 | 0 | | success, or a dry run where every check passed | go on |
 | 1 | | unexpected failure | read the last 40 lines of the log. If they name a network problem (could not resolve, timed out, connection reset), run the same command once more. Otherwise stop |
-| 2 | `usage`, `existing_data` | bad flag, a `--public-url` that has a port, is an IPv6 address, is `http://` with a domain or `https://` with an address, a `--server-ip` or `--acme-email` that is malformed or given for an IP-mode install, or the flags conflict with an existing install | read `error.message`. Unknown option: remove it. Data directory differs: run without `--data-dir`. A bad `--public-url`: pass `http://<IPv4>` or `https://<domain>` (section 3). "already installed with ... not ..." for `CAMP_INSTALL_ADMIN_NET`, a port or the name: run without that variable (the installer keeps the saved one). `existing_data` means a database volume exists but `/opt/nomad/.env` does not: stop and ask the person. Do not run the `down -v` command in its hint: it deletes the database |
+| 2 | `usage`, `existing_data` | bad flag, a `--public-url` that has a port, is an IPv6 address, or is `http://` with a domain, a `--server-ip` or `--acme-email` that is malformed or given for an IP-mode install, or the flags conflict with an existing install | read `error.message`. Unknown option: remove it. Data directory differs: run without `--data-dir`. A bad `--public-url`: pass `https://<IPv4>`, `http://<IPv4>` or `https://<domain>` (section 3). "already installed with ... not ..." for `CAMP_INSTALL_ADMIN_NET`, a port or the name: run without that variable (the installer keeps the saved one). `existing_data` means a database volume exists but `/opt/nomad/.env` does not: stop and ask the person. Do not run the `down -v` command in its hint: it deletes the database |
 | 10 | `not_root` | not running as root | add `sudo` |
 | 11 | `unsupported_os` | not Ubuntu 22.04, 24.04 or Debian 12 | stop: tell the person which system the server runs |
 | 12 | `unsupported_arch` | not x86-64 or arm64 | stop |
@@ -1064,7 +1075,7 @@ Run the command, read the exit code, find the row. Where a row says "stop", chan
 | Health passes on the server, but not from another machine | The provider's cloud firewall is closed (it is outside the server). `ufw` is not the cause: Docker's published ports bypass it (section 1.3) | ask the person to allow inbound TCP 80 and 443 in the provider's console. Do not touch `ufw` or `iptables` |
 | Installer exit 15, `ss` shows nginx or apache | Port in use by another web server | stop; ask the person. This installer needs the machine's ports 80 and 443 for itself |
 | Installer exit 17 | Docker from a distribution package is too old | see the row above |
-| `publicUrl` is a private address, or stderr says `the address found ... is a private one` | The server is behind NAT, which most clouds are | get the public address from the person and pass `--public-url http://<it>` |
+| `publicUrl` is a private address, or stderr says `the address found ... is a private one` | The server is behind NAT, which most clouds are | get the public address from the person and pass `--public-url https://<it>` |
 | Installer exit 22 and the output names `10.255.77.0/29` | The private admin network clashes with another Docker network or route | choose a free `/29` prefix, three bytes, for example `10.254.99`, and run `sudo env CAMP_INSTALL_ADMIN_NET=10.254.99 sh "$CHECKOUT/install/install.sh" ...` with the other flags as before. The failed first attempt did not start anything, so the new range simply replaces the saved one (the run says so: this was run for real, against a range that another Docker network held). Once the server has started, the installer keeps the range in `/opt/nomad/.env`: a later run without the variable keeps it, and a later run with a different one is refused with exit 2 (to change it on purpose: stop the containers with `docker compose -p nomad --env-file /opt/nomad/.env down`, which keeps the data, edit `CAMP_ADMIN_NET` in that file, and run the installer again). Check what is in use first: `docker network ls` and `ip -4 route` |
 | Installer run a second time | Not a failure | it is safe. It keeps the database password and key, restarts only what changed, and prints a new setup link only if setup is not complete. When setup is complete it says so (`setupComplete` is `true`, `setupUrl` is `null`) and its last lines name the next step: `camp-admin token create --name <name>`. Real output with nothing to change: `"changed":[]`. A new link replaces the old one |
 | The person lost the setup link | | `sudo camp-admin setup-link --json`, and give them the new `url`. The old one stops working |
@@ -1082,18 +1093,18 @@ Run the command, read the exit code, find the row. Where a row says "stop", chan
 | `camp logs --deployment <id>` exits 5 with `log_removed` | The server keeps the logs of recent deployments only; retention removed this old one's log to save disk | nothing to fix. The deployment, its status and its failure are still there: `camp deployments get <id>` |
 | The server itself runs out of memory while building, even within the limits above | A 4 GB server has little room for a very large build | ask the person before changing the server. If they agree, add swap. UNVERIFIED: `sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile` |
 | `camp` stack trace with `EPIPE` | You piped `camp --help` into `head` | harmless; write to a file instead |
-| Setup page shows "Not secure" | An IP-mode install: the page is plain http | expected; HTTPS needs a domain (section 3.2). Tell the person (section 5). In domain mode it means the certificate is not a public one (`CAMP_TLS_ISSUER` is `internal` or `acme-staging`) |
+| Setup page shows "Not secure" | An IP-mode install that is on plain http: the result says `"tls":"http-fallback"` (Let's Encrypt did not give the address a certificate: check that ports 80 and 443 reach the server from the internet, read Caddy's log as in section 9 "Certificates", then run the installer again) or `"tls":"none"` (`--public-url http://<IPv4>` was given) | for `http-fallback`, fix the cause and run the installer again; otherwise expected (HTTPS needs `--public-url https://<IPv4>` or a domain, section 3). Tell the person (section 5). In domain mode it means the certificate is not a public one (`CAMP_TLS_ISSUER` is `internal` or `acme-staging`) |
 | An app address does not resolve | IP mode: your machine cannot resolve `sslip.io`. Domain mode: the wildcard record `*.<domain>` is missing, or not visible from your machine yet | IP mode: use `--resolve` (section 7) or another machine. Domain mode: `getent ahostsv4 <the app's name>` must print the server's address; if it does not, the person fixes the wildcard record |
 | Domain mode: `curl` to an app says the certificate is not trusted or the connection is reset at the handshake | The certificate for that name does not exist yet, or the server uses a test authority | `failure.kind` of the app's last deploy tells; `CAMP_TLS_ISSUER` in `/opt/nomad/.env` tells which authority (read the line, never print the file) |
 | `camp deploy` exit 6, folder too big or empty | Over 50,000 files, 256 MB per file or 2 GB | deploy a smaller folder. `camp` leaves out `.git`, `node_modules` and files that may hold secrets (`.env`, private keys, `.npmrc` with a login) already; the deploy says which |
 
 #### Updating
 
-To move to a newer version, put the newer source in the checkout (section 1.4) and run the installer again with the same flags (section 2). It keeps the database password and the key. When the new server image differs from the running one, the installer first saves the database to `<data dir>/backups/nomad-<date>-<time>.dump` (`/var/lib/nomad/backups` on a normal server; a folder only root can read, files mode 600; the newest 5 are kept), says `Updating the server: <old image> -> <new image>`, and only then replaces the server, whose start runs database migrations forward with no way back. A run with nothing to change dumps nothing. If the dump fails it stops with exit 29 and the old server is still running. If the new version would change Postgres to another major version, which cannot read the old data, it stops before changing anything, with exit 28: do not work around that, tell the person. A dump holds every value in the database: never print it, and move it off the server only to where the person says. This guide does not script a restore.
+To move to a newer version, put the newer source in the checkout (section 1.4) and run the installer again with the same flags (section 2). It keeps the database password and the key. A server installed by IP address before IP mode had HTTPS moves to HTTPS on this run (section 3.1). When the new server image differs from the running one, the installer first saves the database to `<data dir>/backups/nomad-<date>-<time>.dump` (`/var/lib/nomad/backups` on a normal server; a folder only root can read, files mode 600; the newest 5 are kept), says `Updating the server: <old image> -> <new image>`, and only then replaces the server, whose start runs database migrations forward with no way back. A run with nothing to change dumps nothing. If the dump fails it stops with exit 29 and the old server is still running. If the new version would change Postgres to another major version, which cannot read the old data, it stops before changing anything, with exit 28: do not work around that, tell the person. A dump holds every value in the database: never print it, and move it off the server only to where the person says. This guide does not script a restore.
 
 #### Certificates
 
-For installer exit 32 and `failure.kind` `certificate_not_issued`. Check these in order, and stop at the first that is wrong; the first two are the person's to fix.
+For installer exit 32, `failure.kind` `certificate_not_issued`, and an IP-mode install that fell back to http (`"tls":"http-fallback"`, whose first two steps are the same minus DNS: sslip.io's names resolve by themselves). Check these in order, and stop at the first that is wrong; the first two are the person's to fix.
 
 1. DNS. From the server, `getent ahostsv4 <the name>` must print the server's address, for the dashboard's name and for the app's name (the message and `failure.reason` name it). A missing wildcard record is the usual cause for an app. A proxied ("orange cloud") record is the other: it resolves, but to the provider's address, not the server's.
 2. The firewalls. Ports 80 and 443 must reach the server from the internet: the cloud provider's firewall (outside the server, and the one you cannot see from it), then nothing else (`ufw` does not apply to Docker's published ports, section 1.3).
@@ -1130,7 +1141,7 @@ The server keeps an encryption key in the file named by `keyFile` in the install
 
 ### Security notes: what this version does not protect against
 
-The plain-HTTP warning applies to IP mode only: in IP mode the dashboard, the owner's password, tokens and every request to an app cross the network unencrypted, and anyone on the path can read or change them. In domain mode the dashboard and the apps are HTTPS with certificates a browser trusts (Let's Encrypt), the session cookie is `Secure`, and the dashboard sends `Strict-Transport-Security` for 30 days. What domain mode adds to what is exposed: ports 80 and 443 answer for the domain's names, so the DNS records make the server's address public knowledge, and every app address ever given a certificate is listed in public certificate transparency logs (a name cannot be kept secret). The app containers still run unencrypted behind Caddy on the server's private Docker network.
+The plain-HTTP warning applies to IP mode only, and in IP mode only when the install is on plain http (`"tls"` is `http-fallback` or `none`): then the dashboard, the owner's password, tokens and every request to an app cross the network unencrypted, and anyone on the path can read or change them. In IP mode with HTTPS (`"tls":"acme-ip"`) the dashboard is HTTPS with a certificate for the server's address, so the owner's password and the session travel over TLS and the session cookie is `Secure`; an app's own address is HTTPS once its certificate is in, and plain http also answers on it until then and after (no redirect), so a client that is given the `http://` form sends its requests unencrypted. In domain mode the dashboard and the apps are HTTPS with certificates a browser trusts (Let's Encrypt), the session cookie is `Secure`, and the dashboard sends `Strict-Transport-Security` for 30 days. What domain mode adds to what is exposed: ports 80 and 443 answer for the domain's names, so the DNS records make the server's address public knowledge, and every app address ever given a certificate is listed in public certificate transparency logs (a name cannot be kept secret). The app containers still run unencrypted behind Caddy on the server's private Docker network.
 
 An accepted risk, decided for this first version: the apps you deploy run on the same server and the same Docker network as the platform, and nothing stops them from looking around.
 
@@ -1145,7 +1156,7 @@ An accepted risk, decided for this first version: the apps you deploy run on the
 
 Tell the person all of this, in plain words:
 
-1. The dashboard address (`publicUrl`) and the sample app's address (`$APP_URL`). In IP mode say the dashboard is plain http (HTTPS needs a domain: section 3.2). In domain mode say that each new app's first deploy waits for a certificate, and that Let's Encrypt limits how many certificates a domain can get in a week (section 3.2).
+1. The dashboard address (`publicUrl`) and the sample app's address (`$APP_URL`). In IP mode say whether the dashboard is https (`"tls":"acme-ip"`) or plain http (`"http-fallback"` or `"none"`; HTTPS then needs the fix in section 9 or a domain: section 3.2), and that an app's address is `http://` until its own certificate is in. In domain mode say that each new app's first deploy waits for a certificate, and that Let's Encrypt limits how many certificates a domain can get in a week (section 3.2).
 2. That **the server needs a backup off this server**, and what a usable backup is. The key alone is not enough. A usable backup has four things, and the command below makes all four in one private folder: the database (a `pg_dump` of the Docker volume `nomad_pgdata`), the secrets folder (it holds the encryption key `keyFile`; without the key every stored secret is lost), the data folder (uploads and logs), and the env file `/opt/nomad/.env` (it holds the database password; without it the database volume cannot be opened). Make the backup, then tell the person where it is and that it must be copied off this server. Do not copy it anywhere without being told where. It holds every secret: never print it.
 3. Your token: its name (`install-agent`), its id, its scopes (`deploy`, `logs:read`, `rollback`), that it covers all projects, and that it never expires. Say that only the owner can revoke it.
 4. What you deployed: the project `sample`, the app `sample-app`, which version is live (v2, after the rollback), and the folder `$HOME/sample-app` with `.camp/link.json` in it.

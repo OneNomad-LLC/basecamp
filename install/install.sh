@@ -23,6 +23,7 @@ MIN_DATA_DISK_MB=1024  # free space where the data directory goes
 MIN_DOCKER_MAJOR=24
 READY_WAIT_SECONDS=180
 CERT_WAIT_SECONDS=120  # domain mode: how long the dashboard's certificate may take (one issuance, and Caddy's first retry)
+IP_CERT_WAIT_SECONDS=60  # IP mode with HTTPS: how long the address's certificate may take (about a second when Let's Encrypt can reach this server) before falling back to http
 KEEP_DUMPS=5           # database dumps kept in <data dir>/backups, newest first
 
 # Deployment-time names and paths. The CAMP_INSTALL_* variables exist so the script can be tested; an
@@ -98,15 +99,23 @@ containers, then prints a one-time setup link for the owner. Never asks a questi
 Options:
   --dry-run            Run every check and print what would be done. Changes nothing, installs nothing.
   --json               Print one JSON object on stdout at the end. Progress goes to stderr.
-  --public-url <url>   The address people will use. Two forms, which decide the mode:
-                         http://<IPv4>       for example http://203.0.113.7. Plain HTTP; apps get
-                                             http://<app>-<project>.<ip with dashes>.sslip.io
+  --public-url <url>   The address people will use. Three forms, which decide the mode:
+                         https://<IPv4>      for example https://203.0.113.7. The default for a server with no domain
+                                             (leave --public-url out). A short-lived Let's Encrypt certificate for the
+                                             address; apps get https://<app>-<project>.<ip with dashes>.sslip.io with
+                                             ordinary certificates, and plain http keeps answering on the same names.
+                                             Needs ports 80 and 443 open to the internet. If the certificate does not
+                                             arrive in time the install falls back to http://<IPv4> with a warning
+                                             (not a failure), and the next run tries https again.
+                         http://<IPv4>       Plain HTTP on purpose, no certificates; apps get
+                                             http://<app>-<project>.<ip with dashes>.sslip.io. Kept on later runs.
                          https://<domain>    for example https://deploy.example.com. HTTPS with automatic
                                              certificates; apps get https://<app>-<project>.<domain> (one label below
                                              the domain). Needs two DNS records pointing here (see --server-ip) and
                                              ports 80 and 443 open to the internet.
-                       No port, no IPv6 address, no http:// with a domain (a domain is only supported with HTTPS)
-                       and no https:// with an address. Default: http://<this server's address on its default route>.
+                       No port, no IPv6 address and no http:// with a domain (a domain is only supported with HTTPS).
+                       Default: https://<this server's address on its default route>. A run without --public-url on a server
+                       saved as http://<IPv4> by an older version moves it to https the same way.
   --server-ip <ipv4>   Domain mode only: this server's public IPv4 address, which both DNS records must point at.
                        Default: the address on the default route, if it is a public one; else this flag is required.
   --acme-email <addr>  Domain mode only: a contact address for the certificate authority (expiry warnings). Default none.
@@ -117,17 +126,23 @@ Options:
   -h, --help           Show this help.
 
 Setting (environment variable, saved in /opt/nomad/.env, may change on any run):
-  CAMP_TLS_ISSUER        Domain mode: where certificates come from. acme (the default: Let's Encrypt), acme-staging
+  CAMP_TLS_ISSUER        Domain mode and IP mode with HTTPS: where certificates come from. acme (the default: Let's Encrypt),
+                       acme-staging
                        (Let's Encrypt's rehearsal directory: certificates no browser trusts, a much higher rate limit)
                        or internal (Caddy's own authority: no DNS check, no outside traffic; for tests and for trying it
                        without DNS; browsers will not trust the certificates).
 
 JSON output on success (stdout):
-  {"ok":true,"publicUrl":"...","mode":"ip"|"domain","appsAddress":"...","serverIp":"...or null","tlsIssuer":"...or null",
-   "dnsCheck":"passed"|"skipped"|null,"setupUrl":"...or null","setupComplete":false,"keyFile":"...","dataDir":"...",
-   "version":"...","changed":["..."]}      (a dry run adds "dryRun":true and "plan":[...], and has no setupUrl)
+  {"ok":true,"publicUrl":"...","mode":"ip"|"domain","tls":"acme-ip"|"http-fallback"|"none"|"acme-domain","appsAddress":"...",
+   "serverIp":"...or null","tlsIssuer":"...or null","dnsCheck":"passed"|"skipped"|null,"setupUrl":"...or null",
+   "setupComplete":false,"keyFile":"...","dataDir":"...","version":"...","changed":["..."]}
+                       (a dry run adds "dryRun":true and "plan":[...], has no setupUrl, and says what it will try in "tls")
+  tls says how the server is reached: acme-ip (https://<IPv4>, the address's certificate is in place), http-fallback (https
+  was tried, no certificate arrived in time, so publicUrl is http://<IPv4>: run again to retry), none (http on purpose) or
+  acme-domain. publicUrl is the address that works now.
   appsAddress is the pattern of an app's address: https://<app>-<project>[-<hash>].<domain>, or
-  http://<app>-<project>[-<hash>].<ip with dashes>.sslip.io.
+  https://<app>-<project>[-<hash>].<ip with dashes>.sslip.io in IP mode with HTTPS (an app's address is http:// until its
+  own certificate is in, and answers on both), or http://<app>-<project>[-<hash>].<ip with dashes>.sslip.io.
 On failure:
   {"ok":false,"error":{"code":"...","message":"...","hint":"..."}}   and the exit code below.
 A dry run reports every failing check (the first one is "error", the rest are in "otherFailures").
@@ -135,8 +150,8 @@ A dry run reports every failing check (the first one is "error", the rest are in
 Exit codes:
    0  success (or a dry run where every check passed)
    1  unexpected failure: read the messages above it
-   2  bad usage (a --public-url that has a port, is an IPv6 address, is http:// with a domain or https:// with an
-      address, for one), or the flags conflict with an existing install
+   2  bad usage (a --public-url that has a port, is an IPv6 address or is http:// with a domain, for one), or the
+      flags conflict with an existing install
   10  not running as root: run it with sudo
   11  unsupported operating system (supported: Ubuntu 22.04 and 24.04, Debian 12)
   12  unsupported CPU architecture (supported: x86-64 and arm64)
@@ -169,7 +184,8 @@ compose.yml; starts Postgres, the server and Caddy; waits for the server's healt
 automatic builder image; installs camp-admin into /usr/local/bin; prints the setup link. The only network
 traffic is Docker's apt repository, image pulls, and the builder image. Nothing is reported anywhere. (In IP mode
 app addresses resolve through the public sslip.io DNS service: a lookup of a name, nothing about this server is sent.
-In domain mode this server asks DNS about the domain, and Caddy asks Let's Encrypt for one certificate per name.)
+In domain mode this server asks DNS about the domain, and Caddy asks Let's Encrypt for one certificate per name. In IP mode with
+HTTPS Caddy asks Let's Encrypt for the address's certificate and one per app name.)
 
 The server expects Docker to itself: when it starts it removes unused image layers on this Docker, which would
 also touch layers other software sharing this Docker keeps. Do not install it on a shared Docker.
@@ -591,7 +607,7 @@ resolve_public_url() {
     else
       PUBLIC_URL="http://$addr"
       if private_ip "$addr"; then
-        warn "the address found, $addr, is a private one. If this server sits behind NAT (many clouds do), run again with --public-url http://<its public address>."
+        warn "the address found, $addr, is a private one. If this server sits behind NAT (many clouds do), run again with --public-url https://<its public address>."
       fi
     fi
   fi
@@ -602,13 +618,15 @@ resolve_public_url() {
   PUBLIC_URL="${PUBLIC_URL%/}"
   SCHEME="${PUBLIC_URL%%://*}"
   PUBLIC_HOST="${PUBLIC_URL#*://}"; PUBLIC_HOST="${PUBLIC_HOST%%[/?#]*}"
-  # Two forms work, and the form is the mode (see the settings in docs/agents/INSTALL.md, section 3):
-  #   http://<IPv4>     IP mode: plain HTTP, apps at <app>-<project>.<ip with dashes>.sslip.io. Exactly as it always was.
+  # The form is the mode (see the settings in docs/agents/INSTALL.md, section 3):
+  #   https://<IPv4>    IP mode with HTTPS (IP_TLS=1): a certificate for the address, apps at https://<app>-<project>.<ip with dashes>.sslip.io.
+  #                     This is the default for a server with no domain.
+  #   http://<IPv4>     IP mode, plain HTTP on purpose (IP_PLAIN=1, saved so a re-run keeps it) when given with --public-url. From the
+  #                     saved URL of an install made before HTTPS, or of one that fell back to http, it means the default: try https.
   #   https://<domain>  domain mode: HTTPS with automatic certificates, apps at <app>-<project>.<domain>.
-  # Not a port (the addresses the server reports carry none), not IPv6, not http:// with a name (a domain is only supported with
-  # HTTPS) and not https:// with an address (a certificate is issued for a name).
-  supported="Two forms work: http://<IPv4 address>, for example --public-url http://203.0.113.7, and https://<domain>, for example --public-url https://deploy.example.com. Ports and IPv6 addresses come in a later version."
-  bad=""; MODE=ip
+  # Not a port (the addresses the server reports carry none), not IPv6 and not http:// with a name (a domain is only supported with HTTPS).
+  supported="Three forms work: https://<IPv4 address>, for example --public-url https://203.0.113.7 (the default), http://<IPv4 address> for plain HTTP, for example --public-url http://203.0.113.7, and https://<domain>, for example --public-url https://deploy.example.com. Ports and IPv6 addresses come in a later version."
+  bad=""; MODE=ip; IP_TLS=0; IP_PLAIN=""; IP_FELL_BACK=0
   case "$PUBLIC_HOST" in
     \[*) bad="is an IPv6 address, which the installer does not support yet" ;;
     *:*) bad="has a port, and the addresses this version reports carry no port" ;;
@@ -620,7 +638,13 @@ resolve_public_url() {
     *)
       if [ -n "$bad" ]; then :
       elif ipv4_ok "$PUBLIC_HOST"; then
-        [ "$SCHEME" = http ] || bad="is an https:// address of an IP address, and a certificate is issued for a name, not an address. Use http://$PUBLIC_HOST, or give a domain name"
+        IP_TLS=1
+        # An install an older version made (its env file has no CAMP_IP_PLAIN yet, and saved http://<this address>) was told to use http by
+        # the flag every run passed: that is the upgrade this is, not a choice, so the flag does not keep it on http. The next run's flag is.
+        old_ip_install=0
+        if [ -f "$ENV_FILE" ] && ! grep -q '^CAMP_IP_PLAIN=' "$ENV_FILE" && [ "$(env_get CAMP_PUBLIC_BASE_URL)" = "http://$PUBLIC_HOST" ]; then old_ip_install=1; fi
+        if [ "$SCHEME" = http ] && { [ "$(env_get CAMP_IP_PLAIN)" = 1 ] || { [ -n "$PUBLIC_URL_FLAG" ] && [ "$old_ip_install" = 0 ]; }; }; then IP_TLS=0; IP_PLAIN=1; fi
+        [ "$IP_TLS" = 0 ] || SCHEME=https
       else
         MODE=domain
         PUBLIC_HOST="$(printf '%s' "$PUBLIC_HOST" | tr '[:upper:]' '[:lower:]')"
@@ -633,11 +657,12 @@ resolve_public_url() {
   esac
   if [ -n "$bad" ]; then
     check_fail usage $EX_USAGE "The public address \"$PUBLIC_URL\" ${bad}." "$supported"
-    PUBLIC_URL="http://unknown"; PUBLIC_HOST="unknown"; MODE=ip
+    PUBLIC_URL="http://unknown"; PUBLIC_HOST="unknown"; MODE=ip; IP_TLS=0; IP_PLAIN=""
   else
     PUBLIC_URL="${SCHEME}://${PUBLIC_HOST}"
   fi
-  ok "public address: ${PUBLIC_URL} (${MODE} mode)"
+  if [ "$IP_TLS" = 1 ]; then ok "public address: ${PUBLIC_URL} (ip mode, with a certificate for the address)"
+  else ok "public address: ${PUBLIC_URL} (${MODE} mode)"; fi
 }
 
 # A DNS name: lower-case letters, digits and hyphens, labels of 1 to 63 characters that neither start nor end with a hyphen, at
@@ -667,8 +692,9 @@ resolve_mode_settings() {
   SERVER_IP=""; ACME_EMAIL=""; DNS_CHECK=""
   if [ "$MODE" = ip ]; then
     [ -z "$SERVER_IP_FLAG" ] || check_fail usage $EX_USAGE "--server-ip is for a domain install (--public-url https://<domain>), and this one is by IP address." "Leave it out: the address in --public-url is this server's address."
-    [ -z "$ACME_EMAIL_FLAG" ] || check_fail usage $EX_USAGE "--acme-email is for a domain install (--public-url https://<domain>), and this one is by IP address." "Leave it out: an install by IP address gets no certificates."
+    [ -z "$ACME_EMAIL_FLAG" ] || check_fail usage $EX_USAGE "--acme-email is for a domain install (--public-url https://<domain>), and this one is by IP address." "Leave it out."
     APPS_ADDRESS="http://<app>-<project>[-<hash>].$(printf '%s' "$PUBLIC_HOST" | tr . -).sslip.io"
+    [ "$IP_TLS" = 0 ] || APPS_ADDRESS="https://${APPS_ADDRESS#http://}"
     return
   fi
   APPS_ADDRESS="https://<app>-<project>[-<hash>].${PUBLIC_HOST}"
@@ -924,6 +950,7 @@ CAMP_HTTPS_PORT=$HTTPS_PORT
 CAMP_ADMIN_NET=$ADMIN_NET
 CAMP_PRUNE_IMAGE_LAYERS=$PRUNE_LAYERS
 CAMP_TLS_ISSUER=$TLS_ISSUER
+CAMP_IP_PLAIN=$IP_PLAIN
 CAMP_SERVER_IP=$SERVER_IP
 CAMP_ACME_EMAIL=$ACME_EMAIL
 CAMP_BUILDER_APPARMOR=$BUILDER_APPARMOR
@@ -1053,9 +1080,10 @@ process.exit(1);
 # is why the DNS record and port 80 matter). Waiting here, with the server's own probe (the one that gates a deploy), means the
 # setup link this run prints works the moment it is shown, and a problem is named now and not by a browser's error page.
 wait_certificate() {
-  [ "$MODE" = domain ] || return 0
-  step "Waiting for the certificate for ${PUBLIC_HOST} (up to ${CERT_WAIT_SECONDS} seconds the first time)"
-  docker exec -e CAMP_CERT_HOST="$PUBLIC_HOST" -e CAMP_CERT_WAIT="$CERT_WAIT_SECONDS" "$SERVER" node -e '
+  [ "$MODE" = domain ] || [ "$IP_TLS" = 1 ] || return 0
+  secs="${1:-$CERT_WAIT_SECONDS}"
+  step "Waiting for the certificate for ${PUBLIC_HOST} (up to ${secs} seconds the first time)"
+  docker exec -e CAMP_CERT_HOST="$PUBLIC_HOST" -e CAMP_CERT_WAIT="$secs" "$SERVER" node -e '
 import("./src/http/env.ts").then(async ({ readSettings }) => {
   const s = readSettings(process.env);
   const { waitUntilHealthy } = await import("./src/deploy/health.ts");
@@ -1066,16 +1094,31 @@ import("./src/http/env.ts").then(async ({ readSettings }) => {
 ' </dev/null >&2
 }
 
+# IP mode with HTTPS, and the address got no certificate in time. Let's Encrypt cannot reach every server (a firewall in front of ports 80
+# and 443 is the usual reason), and the install is otherwise fine over http, so this is a warning and not a failure: the saved URL becomes
+# http and the server is recreated to read it (it then serves plain http again, apps included). Only a http:// given with --public-url on
+# purpose is kept as a choice (CAMP_IP_PLAIN), so the next run tries https again.
+fall_back_to_http() {
+  warn "no certificate for ${PUBLIC_HOST} arrived within ${IP_CERT_WAIT_SECONDS} seconds, so this server stays on http://${PUBLIC_HOST} for now. Let's Encrypt cannot reach every server: check that ports 80 and 443 reach this server from the internet (the cloud provider's firewall: this installer cannot see it), and Caddy's own account of why: docker logs ${CADDY} 2>&1 | grep -i -E 'obtain|acme|error' | tail -n 20. Run this installer again to retry: it is safe to repeat."
+  IP_TLS=0; IP_FELL_BACK=1; PUBLIC_URL="http://${PUBLIC_HOST}"; APPS_ADDRESS="http://${APPS_ADDRESS#https://}"
+  sed -i "s|^CAMP_PUBLIC_BASE_URL=.*|CAMP_PUBLIC_BASE_URL=${PUBLIC_URL}|" "$ENV_FILE"
+  compose up -d server || fail_now start $EX_START "Could not restart the server on http after the certificate did not arrive." "Read the output above, then run this again."
+  wait_healthy "$SERVER" || fail_now not_ready $EX_NOT_READY "The server did not become healthy within ${READY_WAIT_SECONDS} seconds after falling back to http." "Read the server's log above (docker logs ${SERVER}), then run this again."
+  set_control_route || fail_now not_ready $EX_NOT_READY "Caddy did not accept the route to the server." "Check 'docker logs ${CADDY}' and 'docker logs ${SERVER}', then run this again."
+}
+
 json_field() { # json key  (string values only)
   printf '%s' "$1" | sed -n "s/.*\"$2\":\"\\([^\"]*\\)\".*/\\1/p" | head -n 1
 }
 
 # The mode's part of the JSON output, shared by a real run and a dry run.
 mode_json() {
-  tls_json=null
-  if [ "$MODE" = domain ]; then tls_json="$(json_or_null "$TLS_ISSUER")"; fi
-  printf '"mode":"%s","appsAddress":"%s","serverIp":%s,"tlsIssuer":%s,"dnsCheck":%s' \
-    "$MODE" "$(json_str "$APPS_ADDRESS")" "$(json_or_null "$SERVER_IP")" "$tls_json" "$(json_or_null "$DNS_CHECK")"
+  tls_json=null; tls_kind=none
+  if [ "$MODE" = domain ]; then tls_json="$(json_or_null "$TLS_ISSUER")"; tls_kind=acme-domain
+  elif [ "${IP_TLS:-0}" = 1 ]; then tls_json="$(json_or_null "$TLS_ISSUER")"; tls_kind=acme-ip
+  elif [ "${IP_FELL_BACK:-0}" = 1 ]; then tls_kind=http-fallback; fi
+  printf '"mode":"%s","tls":"%s","appsAddress":"%s","serverIp":%s,"tlsIssuer":%s,"dnsCheck":%s' \
+    "$MODE" "$tls_kind" "$(json_str "$APPS_ADDRESS")" "$(json_or_null "$SERVER_IP")" "$tls_json" "$(json_or_null "$DNS_CHECK")"
 }
 
 finish() { # setup_url setup_complete version changed
@@ -1198,6 +1241,10 @@ main() {
       plan "domain mode: Caddy serves HTTPS on port 443 and redirects port 80 to it; it gets one certificate per name (${PUBLIC_HOST} now, each app's address when the app is first deployed) from ${TLS_ISSUER}, kept in the volume ${NAME}_caddy_data; apps are served at ${APPS_ADDRESS}"
       plan "wait up to ${CERT_WAIT_SECONDS}s for the certificate for ${PUBLIC_HOST}; if the server is already set up and was installed by IP address, its apps move to their new addresses when it restarts (their old addresses stop answering)"
     fi
+    if [ "$IP_TLS" = 1 ]; then
+      plan "IP mode with HTTPS: Caddy gets Let's Encrypt's short-lived certificate for ${PUBLIC_HOST} (from ${TLS_ISSUER}, kept in the volume ${NAME}_caddy_data) and serves https://${PUBLIC_HOST}, redirecting http on that address to it once the certificate is in; apps are served at ${APPS_ADDRESS}, each with an ordinary certificate, and plain http keeps answering on the same names with no redirect"
+      plan "wait up to ${IP_CERT_WAIT_SECONDS}s for the certificate for ${PUBLIC_HOST}; if it does not arrive (Let's Encrypt cannot reach every server), warn and fall back to http://${PUBLIC_HOST}: not a failure, and the next run tries https again. An install by IP address that is already set up moves to https the same way, and the CLI and browsers that use http://${PUBLIC_HOST} are redirected"
+    fi
     plan "prepare the automatic builder image (downloads BuildKit and Railpack, once)"
     plan "install camp-admin to $BIN_DIR/camp-admin"
     plan "print the setup link (or say setup is complete)"
@@ -1242,9 +1289,13 @@ main() {
     fail_now builder $EX_BUILDER "Could not prepare the automatic builder image." "Read the output above (it needs to download from Docker Hub, ghcr.io and GitHub), then run this again: it is safe to repeat."
   ok "builder image ready"
 
-  wait_certificate || fail_now certificate $EX_CERT "The server is running, but no certificate for ${PUBLIC_HOST} was issued within ${CERT_WAIT_SECONDS} seconds, so https://${PUBLIC_HOST} does not work yet." \
-    "Check, in this order: that ports 80 and 443 reach this server from the internet (the cloud provider's firewall: this installer cannot see it); that ${PUBLIC_HOST} still resolves to ${SERVER_IP} from outside, with a DNS only record; and Caddy's own account of why: 'docker logs ${CADDY} 2>&1 | grep -i -E \"obtain|acme|error\" | tail -n 20' (a rate limit is named there). Then run this again: it is safe to repeat, and it only retries the certificate. Nothing else is wrong with the install."
-  [ "$MODE" != domain ] || ok "certificate for ${PUBLIC_HOST} in place"
+  if [ "$IP_TLS" = 1 ]; then
+    if wait_certificate "$IP_CERT_WAIT_SECONDS"; then ok "certificate for ${PUBLIC_HOST} in place"; else fall_back_to_http; fi
+  else
+    wait_certificate || fail_now certificate $EX_CERT "The server is running, but no certificate for ${PUBLIC_HOST} was issued within ${CERT_WAIT_SECONDS} seconds, so https://${PUBLIC_HOST} does not work yet." \
+      "Check, in this order: that ports 80 and 443 reach this server from the internet (the cloud provider's firewall: this installer cannot see it); that ${PUBLIC_HOST} still resolves to ${SERVER_IP} from outside, with a DNS only record; and Caddy's own account of why: 'docker logs ${CADDY} 2>&1 | grep -i -E \"obtain|acme|error\" | tail -n 20' (a rate limit is named there). Then run this again: it is safe to repeat, and it only retries the certificate. Nothing else is wrong with the install."
+    [ "$MODE" != domain ] || ok "certificate for ${PUBLIC_HOST} in place"
+  fi
 
   step "Installing camp-admin"
   mkdir -p "$BIN_DIR"

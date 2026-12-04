@@ -11,6 +11,7 @@ import { runWorker } from "./jobs/queue.ts";
 import { logError, reasonOf, serverLoggerOptions, type Logger } from "./logger.ts";
 import { createProxyReadiness } from "./proxy/readiness.ts";
 import { ensureBaseConfig, listRoutes } from "./proxy/caddy.ts";
+import { startCertificateSweep } from "./proxy/certs.ts";
 import { cookieSettings } from "./http/cookie.ts";
 import type { Deps } from "./http/deps.ts";
 import { readSettings, SettingsError } from "./http/env.ts";
@@ -30,7 +31,8 @@ async function main() {
   // An unreachable Caddy is not fatal: the API still works, health says "degraded", and the check below
   // sets Caddy up as soon as it answers.
   const logRef: { current?: Logger } = {}; // the server's logger, once it exists
-  const tls = s.appsDomain ? { domain: s.appsDomain, issuer: s.tlsIssuer, email: s.acmeEmail } : null;
+  const ipAddress = new URL(s.publicBaseUrl).hostname;
+  const tls = s.appsDomain ? { domain: s.appsDomain, issuer: s.tlsIssuer, email: s.acmeEmail } : s.ipTls ? { ip: ipAddress, issuer: s.tlsIssuer, email: s.acmeEmail } : null;
   // Before Caddy is set up: a server that is already set up has its record follow the install (a re-run with another public URL).
   await syncServerRecord(db, serverRecordFor(s));
   const proxy = createProxyReadiness({ ensure: () => ensureBaseConfig({ adminUrl: s.caddyAdminUrl }, tls), log: () => logRef.current });
@@ -40,7 +42,7 @@ async function main() {
     db, key, clock: () => new Date(),
     config: {
       dataDir: s.dataDir, publicBaseUrl: s.publicBaseUrl, caddyAdminUrl: s.caddyAdminUrl, caddyHttpUrl: s.caddyHttpUrl, appsNetwork: s.appsNetwork,
-      appsDomain: s.appsDomain, serverIp: s.serverIp, caddyHttpsUrl: s.caddyHttpsUrl, tlsIssuer: s.tlsIssuer,
+      appsDomain: s.appsDomain, ipTls: s.ipTls, serverIp: s.serverIp, caddyHttpsUrl: s.caddyHttpsUrl, tlsIssuer: s.tlsIssuer,
       cookie: cookieSettings(s.publicBaseUrl), maxUploadBytes: s.maxUploadBytes, trustProxy: s.trustProxy,
       sseHeartbeatMs: SSE_HEARTBEAT_MS, dashboardDir: s.dashboardDir,
       githubWebUrl: s.githubWebUrl, githubApiUrl: s.githubApiUrl,
@@ -59,6 +61,7 @@ async function main() {
   deps.log = app.log;
   await loadJobFiles(fileURLToPath(new URL(".", import.meta.url)), deps);
   logRef.current = app.log;
+  const stopSweep = s.ipTls && s.caddyHttpsUrl ? startCertificateSweep({ caddy: { adminUrl: s.caddyAdminUrl }, httpsUrl: s.caddyHttpsUrl, ip: ipAddress, trusted: s.tlsIssuer === "acme" }, () => logRef.current) : undefined;
   if (!proxy.isReady()) app.log.warn({ reason: proxy.lastReason() }, `Caddy is not reachable at ${s.caddyAdminUrl}. The server is starting anyway; health will say degraded until it answers.`);
 
   // Before the worker claims any job, so no build of ours is running: removing an image keeps its untagged layers
@@ -79,6 +82,7 @@ async function main() {
     stopping = true;
     app.log.info(`${signal} received: stopping`);
     stopWorker.abort();
+    stopSweep?.();
     try {
       await app.close(); // stops accepting requests, ends open streams
       await worker; // running jobs see the abort and finish

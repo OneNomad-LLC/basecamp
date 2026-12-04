@@ -19,6 +19,7 @@ import { appendLog, closeLog, lastLines, readRuntimeLogs, type LogStep, type Log
 import { logError, reasonOf, type Logger } from "../logger.ts";
 import { routeHostname } from "../proxy/address.ts";
 import { getRoute, removeRoute, setRoute, type Route } from "../proxy/caddy.ts";
+import { waitForCertificate } from "../proxy/certs.ts";
 import { envRecord, secretValues, varsOfSnapshot } from "../projects/env-vars.ts";
 import { sleep } from "../sleep.ts";
 import { containerName } from "./names.ts";
@@ -69,8 +70,10 @@ const RUNTIME_TAIL = 20;
  */
 export const CERTIFICATE_WAIT_MS = 120_000;
 const PROXY_PROBE_MS = 10_000;
+/** IP mode with HTTPS: how long a deploy waits, after the app answers over http, for its https name to get a certificate. It is never a failure: http answers meanwhile and the address is reported as http until the certificate is in. */
+const IP_CERTIFICATE_WAIT_MS = 30_000;
 
-type DeployConfig = Pick<Deps["config"], "dataDir" | "caddyAdminUrl" | "caddyHttpUrl" | "appsNetwork" | "appsDomain" | "caddyHttpsUrl" | "tlsIssuer">;
+type DeployConfig = Pick<Deps["config"], "dataDir" | "caddyAdminUrl" | "caddyHttpUrl" | "appsNetwork" | "appsDomain" | "ipTls" | "caddyHttpsUrl" | "tlsIssuer">;
 /** Reading what a failed container and its log say may take this long before the deployment is failed without it. */
 const EVIDENCE_TIMEOUT_MS = 20_000;
 
@@ -101,6 +104,9 @@ export interface DeployContext {
    * brand-new address's certificate to be issued. Unset: IP mode, plain HTTP, `caddyHttpUrl` as before.
    */
   appsDomain?: string | null;
+  /** IP mode with HTTPS (needs `caddyHttpsUrl`): after the http check, wait `ipCertificateWaitMs` (default 30 s) for the name's certificate; a late one does not fail the deploy. */
+  ipTls?: boolean;
+  ipCertificateWaitMs?: number;
   caddyHttpsUrl?: string | null;
   /** `acme` (a publicly trusted issuer) also requires the certificate's chain to be trusted; `internal` and `acme-staging` only require it to be for the app's name. */
   tlsIssuer?: "acme" | "acme-staging" | "internal";
@@ -141,7 +147,7 @@ export type DeployTuning = Partial<Pick<DeployContext, "graceMs" | "stopTimeoutS
 export function deployContextFor(deps: Pick<Deps, "db" | "log"> & Partial<Pick<Deps, "key">> & { deployTuning?: DeployTuning; config: DeployConfig }): DeployContext & { waitMs?: number } {
   return {
     db: deps.db, dataDir: deps.config.dataDir, caddyAdminUrl: deps.config.caddyAdminUrl, caddyHttpUrl: deps.config.caddyHttpUrl ?? null,
-    appsDomain: deps.config.appsDomain ?? null, caddyHttpsUrl: deps.config.caddyHttpsUrl ?? null, tlsIssuer: deps.config.tlsIssuer ?? "acme",
+    appsDomain: deps.config.appsDomain ?? null, ipTls: deps.config.ipTls ?? false, caddyHttpsUrl: deps.config.caddyHttpsUrl ?? null, tlsIssuer: deps.config.tlsIssuer ?? "acme",
     appsNetwork: deps.config.appsNetwork ?? DEFAULT_APPS_NETWORK, reach: defaultReach(),
     ...(deps.log ? { log: deps.log } : {}), ...(deps.key ? { encryptionKey: deps.key } : {}),
     ...deps.deployTuning,
@@ -376,6 +382,14 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
               : `the proxy answered HTTP ${probe.saw.status}`;
             throw new RouteNotServing(saw, probe.saw === "no_certificate" ? { host: hostname, waitedSeconds: probe.waitedSeconds } : null);
           }
+        }
+        // IP mode with HTTPS: the name gets its certificate in seconds, or not for a while (sslip.io shares a rate limit). Either way the
+        // app answers over http, so this only decides which address is reported, and a late certificate does not fail the deploy.
+        if (ctx.ipTls && ctx.caddyHttpsUrl) {
+          const waitMs = ctx.ipCertificateWaitMs ?? IP_CERTIFICATE_WAIT_MS;
+          await log("switch_traffic", "system", `Waiting up to ${Math.round(waitMs / 1000)} seconds for the certificate for ${hostname}.`);
+          const secure = await waitForCertificate({ httpsUrl: ctx.caddyHttpsUrl, host: hostname, trusted: ctx.tlsIssuer === "acme", waitMs, signal });
+          await log("switch_traffic", "system", secure ? `The certificate for ${hostname} is in place: the app is served over https.` : `No certificate for ${hostname} yet (a rate limit or a slow authority): the app answers over http at ${hostname} meanwhile, and over https once Caddy has the certificate.`);
         }
         const old = await tx.update(deployment).set({ status: "superseded" })
           .where(and(eq(deployment.environmentId, dep.environmentId), eq(deployment.status, "live"))).returning({ id: deployment.id });

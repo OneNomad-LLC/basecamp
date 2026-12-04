@@ -2,15 +2,18 @@ import { and, desc, eq, inArray } from "drizzle-orm";
 import type { DbOrTx } from "../db/client.ts";
 import { app, deployment, environment, project, server } from "../db/schema.ts";
 import type { Deps } from "../http/deps.ts";
+import { httpsReady } from "../proxy/certs.ts";
 import { AddressNotFoundError, ServerAddressError, hostnameColumns, hostnameOf, routeHostname } from "../proxy/address.ts";
 
-type UrlConfig = Pick<Deps["config"], "appsDomain">;
+type UrlConfig = Pick<Deps["config"], "appsDomain" | "ipTls">;
 
 /**
  * The address a client fetches for an app environment, with no port or trailing slash: https on a server with a domain
  * (its certificates are automatic), plain http on one installed by IP address. The mode decides, not the public URL.
+ * A server installed by IP address with HTTPS gets certificates too, but one can be late or refused (sslip.io shares a rate
+ * limit), so a name is https only while Caddy holds its certificate (see proxy/certs.ts) and http, which also answers, before.
  */
-export const urlFor = (config: UrlConfig, hostname: string): string => `${config.appsDomain ? "https" : "http"}://${hostname}`;
+export const urlFor = (config: UrlConfig, hostname: string): string => `${config.appsDomain || (config.ipTls && httpsReady(hostname)) ? "https" : "http"}://${hostname}`;
 
 /**
  * The app environment's address, or null when none can be made (the server's address is a domain name, which the deploy
