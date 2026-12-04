@@ -11,6 +11,7 @@ import { throttledNextCacheUpkeep } from "./deploy/next-cache.ts";
 import { startScheduler } from "./cron/scheduler.ts";
 import { reconcileBuckets } from "./buckets/provision.job.ts";
 import { BACKUP_GROUP } from "./backups/run.ts";
+import { clearRestoring, isRestoring } from "./backups/maintenance.ts";
 import { startBackupScheduler } from "./backups/scheduler.ts";
 import { runWorker } from "./jobs/queue.ts";
 import { logError, reasonOf, serverLoggerOptions, type Logger } from "./logger.ts";
@@ -32,6 +33,7 @@ async function main() {
   const s = readSettings(process.env);
   const db = createDb(s.databaseUrl);
   await migrateDb(db);
+  clearRestoring(s.dataDir); // a whole-server restore leaves its flag until this start (backups/maintenance.ts); this is the start with the restored key
   const key = loadOrCreateKey(s.keyFile);
   // An unreachable Caddy is not fatal: the API still works, health says "degraded", and the check below
   // sets Caddy up as soon as it answers.
@@ -79,7 +81,7 @@ async function main() {
   const nextCacheUpkeep = throttledNextCacheUpkeep(db, { log: app.log });
   const stopWorker = new AbortController();
   const worker = runWorker({
-    db, workerId: `${hostname()}-${process.pid}`, pollIntervalMs: JOB_POLL_INTERVAL_MS, concurrency: MAX_JOBS_AT_ONCE, groupLimits: { [BUILD_GROUP]: MAX_BUILDS_AT_ONCE, [BACKUP_GROUP]: 1 }, signal: stopWorker.signal, log: app.log,
+    db, workerId: `${hostname()}-${process.pid}`, pollIntervalMs: JOB_POLL_INTERVAL_MS, concurrency: MAX_JOBS_AT_ONCE, groupLimits: { [BUILD_GROUP]: MAX_BUILDS_AT_ONCE, [BACKUP_GROUP]: 1 }, signal: stopWorker.signal, log: app.log, paused: () => isRestoring(s.dataDir),
     housekeeping: async () => { await pruneAuthRows(db, deps.clock()); await nextCacheUpkeep(); },
   });
 

@@ -4,6 +4,9 @@
 #   camp-admin setup-link [--json]
 #   camp-admin token create --name <name> [--project <id|slug>] [--expires <date>] [--json]
 #   camp-admin status [--json]
+#   camp-admin key export [--out <path>]
+#   camp-admin key offsite enable --passphrase-stdin | disable
+#   camp-admin restore --from <folder|s3://bucket/prefix> --key-file <path> [--passphrase-stdin] [--force] (restarts the server when it succeeds)
 #   camp-admin --help
 #
 # Arguments go through unchanged. Running it needs access to Docker on this host (root or the docker
@@ -24,9 +27,21 @@ running=$(docker inspect -f '{{.State.Running}}' "$CAMP_SERVER_CONTAINER" 2>/dev
   exit 126
 }
 
-# A TTY only when one is attached, so piping and --json output stay clean.
+# A TTY only when one is attached, so piping and --json output stay clean. Standard input is passed on only when it is piped
+# (the secrets of `key offsite enable` and `restore` are read from it, never from the command line).
 tty=""
 if [ -t 0 ] && [ -t 1 ]; then tty="-t"; fi
+stdin=""
+if [ ! -t 0 ]; then stdin="-i"; fi
 # The container's working directory is apps/server (task 1.36's Dockerfile must set it).
 # shellcheck disable=SC2086
-exec docker exec $tty "$CAMP_SERVER_CONTAINER" node src/admin/cli.ts "$@"
+if [ "${1:-}" != "restore" ]; then exec docker exec $tty $stdin "$CAMP_SERVER_CONTAINER" node src/admin/cli.ts "$@"; fi
+
+# A whole-server restore replaces the database and the key under the running server, so the server is started again when it has succeeded
+# (the restore keeps it from serving until then). On a failure it is left as it is: the command says what to do.
+# shellcheck disable=SC2086
+docker exec $tty $stdin "$CAMP_SERVER_CONTAINER" node src/admin/cli.ts "$@" || exit $?
+case " $* " in *" --help "*|*" -h "*) exit 0 ;; esac
+echo "camp-admin: restarting the server to finish the restore ..." >&2
+docker restart "$CAMP_SERVER_CONTAINER" >/dev/null
+echo "camp-admin: the server is starting. It builds the apps again in the background; follow them in the dashboard." >&2

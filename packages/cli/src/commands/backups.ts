@@ -45,7 +45,7 @@ export default function register(program: Command, ctx: Context): void {
   const backups = program.command("backups").description("Backups of the platform's database and every Postgres database: list, run, delete, schedule, off-server copy (owner only)");
 
   const list = backups.command("list").description("List backups, newest first")
-    .option("--kind <kind>", "platform or service")
+    .option("--kind <kind>", "platform, service, buckets or sources")
     .option("--service <id>", "only this database's (svc_...)")
     .option("--status <status>", "running, succeeded or failed");
   addPageFlags(list).action(async (opts: Flags) => {
@@ -62,7 +62,7 @@ export default function register(program: Command, ctx: Context): void {
   helpAfter(list, [`${nd} backups list`, `${nd} backups list --kind service --status failed`], [exitCodes.forbidden, exitCodes.validation], ownerHelp);
 
   const run = backups.command("run").description("Back up now: the platform's database and every Postgres database, or one")
-    .argument("[target]", "`platform`, or a database as project/database; leave out for all")
+    .argument("[target]", "`platform`, `buckets`, `sources`, or a database as project/database; leave out for all")
     .action(async (target: string | undefined) => {
       const res = await ctx.client().backupsRun({ body: { ...(target && { target }) }, dryRun: ctx.dryRun, signal: ctx.signal });
       if ("dryRun" in res) return ctx.out.plan(res);

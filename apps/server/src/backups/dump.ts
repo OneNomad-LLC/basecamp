@@ -86,6 +86,28 @@ export async function dumpPlatform(db: PlatformDb, file: string): Promise<void> 
   }
 }
 
+/**
+ * Puts a dump back into the platform's own database, inside its container: `pg_restore --clean --if-exists --no-owner --single-transaction` (the same
+ * rules as a service: one transaction, so a failure changes nothing). The server must not be serving meanwhile (the whole-server restore sees to it).
+ */
+export async function restorePlatform(db: PlatformDb, file: string): Promise<void> {
+  try {
+    const container = docker().getContainer(await findPlatformContainer(db));
+    await container.putArchive(Readable.from(tar.create({ cwd: dirname(file), portable: true }, [basename(file)])) as NodeJS.ReadableStream, { path: "/tmp" });
+    const exec = await container.exec({
+      Cmd: ["pg_restore", "--clean", "--if-exists", "--no-owner", "--single-transaction", "-U", db.user, "-d", db.database, `/tmp/${basename(file)}`],
+      Env: [`PGPASSWORD=${db.password}`, `PGOPTIONS=-c lock_timeout=${RESTORE_LOCK_TIMEOUT}`], AttachStdout: true, AttachStderr: true,
+    });
+    const stderr = await collect(await exec.start({ Detach: false, Tty: false }));
+    const { ExitCode } = await exec.inspect();
+    const rm = await container.exec({ Cmd: ["rm", "-f", `/tmp/${basename(file)}`] });
+    await rm.start({ Detach: true });
+    if (ExitCode !== 0) throw failure("pg_restore", ExitCode ?? -1, stderr, db.password);
+  } catch (err) {
+    throw err instanceof DockerError || err instanceof Error && /^pg_restore/.test(err.message) ? err : mapDockerError(err, "the platform database's container");
+  }
+}
+
 export interface ServiceConn { image: string; network: string; host: string; user: string; password: string; database: string }
 
 /** Runs `cmd` in a throwaway container of `o.image` on `o.network`; stdout goes to `outFile` when given. `upload` is copied into /tmp first. */

@@ -16,7 +16,7 @@ export const list = defineRoute({
   access: access.scope("deploy"),
   query: z.object({
     ...pageQueryShape,
-    kind: z.enum(backupKinds).optional().describe("`platform` or `service`."),
+    kind: z.enum(backupKinds).optional().describe("`platform`, `service`, `buckets` or `sources`."),
     service: z.string().min(1).max(100).optional().describe("A service id (`svc_...`)."),
     status: z.enum(backupStatuses).optional().describe("`running`, `succeeded` or `failed`."),
   }),

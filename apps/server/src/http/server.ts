@@ -7,6 +7,7 @@ import { routeList } from "@onenomad/schema/routes/registry";
 import type { Deps } from "./deps.ts";
 import { registerGithubBrowserRoutes } from "../github/browser.ts";
 import { registerGithubWebhook } from "../github/webhooks.ts";
+import { isRestoring } from "../backups/maintenance.ts";
 import { sendError } from "./errors.ts";
 import { createRegistrar } from "./handle.ts";
 import { loadApiFiles } from "./load.ts";
@@ -47,6 +48,12 @@ export async function createServer(deps: Deps, options: ServerOptions = {}): Pro
   if (new URL(deps.config.publicBaseUrl).protocol === "https:") {
     app.addHook("onRequest", async (_request, reply) => { reply.header("strict-transport-security", "max-age=2592000"); });
   }
+
+  // A whole-server restore is replacing the database and the key under this process (backups/maintenance.ts): serve nothing but the health check until it is started again.
+  app.addHook("onRequest", async (request, reply) => {
+    if (!deps.config.dataDir || !isRestoring(deps.config.dataDir) || request.url.startsWith("/v1/health")) return;
+    return reply.code(503).header("retry-after", "60").send(apiError("internal", undefined, { message: "This server is being restored from a backup.", hint: "Wait a few minutes; it is started again when the restore is done." }));
+  });
 
   app.setErrorHandler((error, request, reply) => sendError(request, reply, error));
   app.setNotFoundHandler((request, reply) => reply.code(404).send({
