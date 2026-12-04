@@ -175,6 +175,9 @@ export const routeRoles: Record<OperationId, NeededRole | null> = {
   accountPasswordChange: null, // your own account
   accountSessionsList: null,
   accountSessionsRevokeOthers: null,
+  usageApp: "viewer", // CPU, memory and traffic of an app: members see it, as they see its logs
+  usageProject: "viewer",
+  usageHost: "owner", // the server's own load is not a project's business
   accountTwoFactorStart: null,
   accountTwoFactorConfirm: null,
   accountTwoFactorDisable: null,

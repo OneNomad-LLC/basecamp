@@ -162,6 +162,9 @@ export const routeAuditAction = {
   accountPasswordChange: "account.password_change",
   accountSessionsList: null,
   accountSessionsRevokeOthers: "account.sessions_revoke",
+  usageApp: null,
+  usageProject: null,
+  usageHost: null,
   accountTwoFactorStart: "account.two_factor_start", // nothing is on until the code is confirmed (see accountTwoFactorConfirm)
   accountTwoFactorConfirm: "account.two_factor_enable",
   accountTwoFactorDisable: "account.two_factor_disable",

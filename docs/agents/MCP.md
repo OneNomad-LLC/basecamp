@@ -36,6 +36,7 @@ The tools are the same for every client. Each is one or two calls of the same AP
 | `list_projects` | none | the projects the token can reach |
 | `list_apps` | none | the apps in a project |
 | `get_app` | none | one app: its settings and address |
+| `get_app_usage` | none | an app's CPU, memory against its limit, network, block IO and disk, sampled every minute: the series for the last hour, day or 7 days, its latest and its peak (production, or `environment` all or one preview) |
 | `list_deployments` | none | an app's deployments, newest first |
 | `get_deployment` | none | one deployment: status, the four steps, and when it failed `failure` with the step, a stable `kind` (for example `wrong_port`), the reason, `nextAction` and one fixing command. Without the `logs:read` scope the last log lines are hidden |
 | `list_environments` | none | production and the previews of an app, with their addresses |

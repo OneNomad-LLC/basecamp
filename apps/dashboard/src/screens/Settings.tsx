@@ -4,6 +4,7 @@ import { BackupsCard } from "./BackupsCard.tsx";
 import { GitHubCard } from "./github.tsx";
 import { ChannelsCard, PrivateTargetsCard, SmtpCard } from "./notifications.tsx";
 import { UsersCard } from "./Users.tsx";
+import { HostUsageCard } from "./UsageCharts.tsx";
 
 // The server's own settings: the GitHub connection and, for the owner, the users, backups, email (SMTP) and the server's notification channels.
 
@@ -15,6 +16,7 @@ export function Settings() {
       <div className="stack-6">
         <GitHubCard />
         {user.isOwner && <UsersCard />}
+        {user.isOwner && <HostUsageCard />}
         {user.isOwner && <BackupsCard />}
         {user.isOwner && <SmtpCard />}
         {user.isOwner && <ChannelsCard project={null} title="Server Notifications" />}

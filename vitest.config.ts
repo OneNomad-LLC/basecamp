@@ -36,6 +36,7 @@ const containerTests = [
   "apps/server/test/start-prune.test.ts",
   "apps/server/test/sweep.test.ts",
   "apps/server/test/teardown.test.ts",
+  "apps/server/test/usage.sampler.test.ts",
   "e2e/core-loop.test.ts",
   "e2e/mcp.test.ts",
   "e2e/phase-5.test.ts",

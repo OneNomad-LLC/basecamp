@@ -139,6 +139,24 @@ describe("calls", () => {
     expect(createTools().flatMap((t) => t.ops).filter((o) => o.startsWith("cronSecret"))).toEqual([]);
   });
 
+  it("get_app_usage asks for a range and an environment, and says the latest and the peak in words", async () => {
+    const point = { time: T, cpuPercent: 12.5, cpuPercentMax: 12.5, memoryBytes: 1000, memoryBytesMax: 1000, memoryLimitBytes: 4000, networkRxBytes: 5, networkTxBytes: 6, blockReadBytes: 0, blockWriteBytes: 0, diskBytes: null };
+    const series = { range: "24h", resolution: "minute", from: T, to: T, environment: "all", points: [point], latest: point, peak: { cpuPercent: 40, memoryBytes: 2000, networkRxBytes: 9, networkTxBytes: 9, diskBytes: null } };
+    const { client, seen } = stub(() => [200, series]);
+    const mcp = await connect(client);
+    const got = await mcp.callTool({ name: "get_app_usage", arguments: { project: "p", app: "a", range: "24h", environment: "all" } });
+    expect(seen[0]).toMatchObject({ method: "GET", path: "/v1/projects/p/apps/a/usage" });
+    expect(Object.fromEntries(seen[0]!.query)).toEqual({ range: "24h", environment: "all" });
+    expect(text(got)).toContain("CPU 12.5%");
+    expect(text(got)).toContain("Peak CPU 40%");
+    expect((got.structuredContent as { latest: { memoryLimitBytes: number } }).latest.memoryLimitBytes).toBe(4000);
+    await mcp.callTool({ name: "get_app_usage", arguments: { project: "p", app: "a" } });
+    expect(Object.fromEntries(seen[1]!.query)).toEqual({ range: "1h" });
+    const none = await connect(stub(() => [200, { ...series, points: [], latest: null, peak: null }]).client);
+    expect(text(await none.callTool({ name: "get_app_usage", arguments: { project: "p", app: "a" } }))).toContain("No usage");
+    expect((await mcp.callTool({ name: "get_app_usage", arguments: { project: "p", app: "a", range: "30d" } })).isError).toBe(true);
+  });
+
   it("the data tools call the services, backups and buckets routes with the API's own shapes, and keep the password out of the text", async () => {
     const svc = { id: newId(idPrefixes.service), projectId: newId(idPrefixes.project), kind: "postgres", name: "main", slug: "main", version: "18", status: "running", statusReason: null, memoryMb: 256, publicAccess: false, attachments: [], createdAt: T, updatedAt: T, updatedBy: { type: "user", userId: user, label: "o@example.com" } };
     const detail = { ...svc, connection: { host: "main", port: 5432, database: "main", user: "main", password: SECRET, url: `postgresql://main:${SECRET}@main:5432/main`, publicUrl: null } };
