@@ -194,7 +194,6 @@ describe("install.sh --public-url", () => {
 
   for (const [what, url, why] of [
     ["a domain name over plain http", "http://deploy.example.com", "domain name over plain http"],
-    ["an https address of an IP address", "https://203.0.113.7", "https:// address of an IP address"],
     ["an address with a port", "http://203.0.113.7:8080", "has a port"],
     ["an IPv6 address", "http://[2001:db8::1]", "IPv6"],
     ["an IPv6 address with a port", "http://[2001:db8::1]:8080", "IPv6"],
@@ -504,10 +503,84 @@ describe("install.sh in domain mode (--public-url https://<domain>)", () => {
     expect(r.out.split("\n")).toHaveLength(1);
   });
 
-  it("keeps IP mode's JSON unchanged apart from the mode's own fields", () => {
+  it("keeps IP mode's JSON unchanged apart from the mode's own fields when http is asked for on purpose", () => {
     const r = run("ubuntu:24.04", ["--dry-run", "--json", "--image", "example/x:1", "--public-url", "http://203.0.113.7"]);
-    expect(r.json).toMatchObject({ ok: true, publicUrl: "http://203.0.113.7", mode: "ip", appsAddress: "http://<app>-<project>[-<hash>].203-0-113-7.sslip.io", serverIp: null, tlsIssuer: null, dnsCheck: null });
+    expect(r.json).toMatchObject({ ok: true, publicUrl: "http://203.0.113.7", mode: "ip", tls: "none", appsAddress: "http://<app>-<project>[-<hash>].203-0-113-7.sslip.io", serverIp: null, tlsIssuer: null, dnsCheck: null });
     expect((r.json.plan as string[]).join("\n")).not.toContain("domain mode");
+    expect((r.json.plan as string[]).join("\n")).not.toContain("IP mode with HTTPS");
+  });
+
+  // Task 2.13: IP mode with HTTPS. The installer cannot reach Let's Encrypt here, so the wait and the fallback are in the slow install test.
+  describe("IP mode with HTTPS (task 2.13)", () => {
+    const ipTls = { ok: true, publicUrl: "https://203.0.113.7", mode: "ip", tls: "acme-ip", appsAddress: "https://<app>-<project>[-<hash>].203-0-113-7.sslip.io", serverIp: null, tlsIssuer: "acme", dnsCheck: null };
+    const dry = (args: string[], env: Record<string, string> = {}, pre = "") =>
+      run("ubuntu:24.04", [], { env, shell: `${pre}sh /install/install.sh --dry-run --json --image example/x:1 ${args.join(" ")}` });
+    const saved = (url: string, extra = "") => `mkdir -p /opt/nomad && printf 'CAMP_NAME=nomad\\nCAMP_IMAGE=example/x:1\\nCAMP_POSTGRES_PASSWORD=pw\\nCAMP_PUBLIC_BASE_URL=${url}\\nCAMP_DATA_DIR=/var/lib/nomad\\nCAMP_HTTP_PORT=80\\nCAMP_HTTPS_PORT=443\\nCAMP_ADMIN_NET=10.255.77\\n${extra}' > /opt/nomad/.env && touch /opt/nomad/.started && `;
+
+    it("--public-url https://<IPv4> asks for a certificate for the address, and plans the wait and the fallback", () => {
+      const r = dry(["--public-url", "https://203.0.113.7"]);
+      expect(r.code, r.err).toBe(0);
+      expect(r.json).toMatchObject(ipTls);
+      const plan = (r.json.plan as string[]).join("\n");
+      expect(plan).toContain("short-lived certificate for 203.0.113.7");
+      expect(plan).toContain("fall back to http://203.0.113.7");
+      expect(plan).not.toContain("domain mode");
+    });
+
+    it("a server with no --public-url and nothing saved defaults to it", () => {
+      // The default route's address in a container is a private one: it only has to be taken as an address of IP mode with HTTPS.
+      const r = dry([]);
+      expect(r.json).toMatchObject({ mode: "ip", tls: "acme-ip" });
+      expect(String(r.json.publicUrl)).toMatch(/^https:\/\/\d+\.\d+\.\d+\.\d+$/);
+    });
+
+    it("an install saved as http://<IPv4> by an earlier version, or by a fall back, is moved to https by a run with no --public-url", () => {
+      expect(dry([], {}, saved("http://203.0.113.7")).json).toMatchObject(ipTls);
+      expect(dry([], {}, saved("https://203.0.113.7")).json).toMatchObject(ipTls);
+    });
+
+    it("http:// given with --public-url is plain http on purpose, kept by later runs, until https:// is given", () => {
+      expect(dry(["--public-url", "http://203.0.113.7"]).json).toMatchObject({ publicUrl: "http://203.0.113.7", tls: "none" }); // a fresh install
+      expect(dry(["--public-url", "http://203.0.113.7"], {}, saved("https://203.0.113.7", "CAMP_IP_PLAIN=\\n")).json).toMatchObject({ publicUrl: "http://203.0.113.7", tls: "none" });
+      expect(dry(["--public-url", "http://203.0.113.7"], {}, saved("https://203.0.113.7")).json).toMatchObject({ publicUrl: "http://203.0.113.7", tls: "none" }); // from a domain install's env, say
+      expect(dry([], {}, saved("http://203.0.113.7", "CAMP_IP_PLAIN=1\\n")).json).toMatchObject({ publicUrl: "http://203.0.113.7", tls: "none" });
+      expect(dry(["--public-url", "https://203.0.113.7"], {}, saved("http://203.0.113.7", "CAMP_IP_PLAIN=1\\n")).json).toMatchObject(ipTls);
+    });
+
+    it("an install an older version made (saved http, no CAMP_IP_PLAIN yet) moves to https even when the run passes the http flag it always passed", () => {
+      expect(dry(["--public-url", "http://203.0.113.7"], {}, saved("http://203.0.113.7")).json).toMatchObject(ipTls);
+      // ... and once it has moved, the flag is a choice.
+      expect(dry(["--public-url", "http://203.0.113.7"], {}, saved("https://203.0.113.7", "CAMP_IP_PLAIN=\\n")).json).toMatchObject({ tls: "none" });
+    });
+
+    it("takes the issuer, and still refuses the flags of domain mode", () => {
+      expect(dry(["--public-url", "https://203.0.113.7"], { CAMP_TLS_ISSUER: "acme-staging" }).json).toMatchObject({ tlsIssuer: "acme-staging" });
+      expect(dry(["--public-url", "https://203.0.113.7", "--server-ip", "203.0.113.7"]).code).toBe(2);
+    });
+
+    it("falls back to http without failing: the saved URL and the apps' address become http, the server is recreated and re-routed, and a warning says why", () => {
+      const r = run("ubuntu:24.04", [], {
+        shell: [
+          "sed -n '/^fall_back_to_http()/,/^}/p' /install/install.sh > /tmp/f.sh",
+          "printf 'CAMP_NAME=nomad\\nCAMP_PUBLIC_BASE_URL=https://203.0.113.7\\nCAMP_IP_PLAIN=\\n' > /tmp/env",
+          "warn() { echo \"warning: $*\" >&2; }; compose() { echo \"compose $*\"; }; wait_healthy() { echo \"healthy $1\"; }; set_control_route() { echo routed; }",
+          "ENV_FILE=/tmp/env PUBLIC_HOST=203.0.113.7 PUBLIC_URL=https://203.0.113.7 APPS_ADDRESS='https://<app>.203-0-113-7.sslip.io' IP_CERT_WAIT_SECONDS=60 CADDY=nomad-caddy SERVER=nomad-server IP_TLS=1 IP_FELL_BACK=0",
+          ". /tmp/f.sh; fall_back_to_http; echo \"$PUBLIC_URL $APPS_ADDRESS $IP_TLS $IP_FELL_BACK\"; cat /tmp/env",
+        ].join("; "),
+      });
+      expect(r.code, r.err).toBe(0);
+      expect(r.out.split("\n")).toEqual(["compose up -d server", "healthy nomad-server", "routed", "http://203.0.113.7 http://<app>.203-0-113-7.sslip.io 0 1", "CAMP_NAME=nomad", "CAMP_PUBLIC_BASE_URL=http://203.0.113.7", "CAMP_IP_PLAIN="]);
+      expect(r.err).toContain("warning: no certificate for 203.0.113.7 arrived within 60 seconds, so this server stays on http://203.0.113.7");
+    });
+
+    it("says the address, mode and certificate plainly in the output of a finished run", () => {
+      const finish = (vars: string) => run("ubuntu:24.04", [], {
+        shell: `sed -n '/^json_str()/p;/^json_or_null()/p;/^mode_json()/,/^}/p;/^finish()/,/^}/p' /install/install.sh > /tmp/f.sh; PUBLIC_URL=http://203.0.113.7 MODE=ip APPS_ADDRESS=x SERVER_IP= TLS_ISSUER=acme DNS_CHECK= KEY_FILE=/k/secret.key DATA_DIR=/d NAME=nomad JSON=1 ${vars}; . /tmp/f.sh; finish '' true 0.1.0 ''`,
+      });
+      expect(finish("IP_TLS=1 IP_FELL_BACK=0").json).toMatchObject({ tls: "acme-ip", tlsIssuer: "acme" });
+      expect(finish("IP_TLS=0 IP_FELL_BACK=1").json).toMatchObject({ tls: "http-fallback", tlsIssuer: null });
+      expect(finish("IP_TLS=0 IP_FELL_BACK=0").json).toMatchObject({ tls: "none" });
+    });
   });
 
   it("lower-cases the name and drops a trailing slash", () => {

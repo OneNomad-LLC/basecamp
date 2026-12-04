@@ -76,9 +76,10 @@ services:
       CAMP_BUILDER_NETWORK: ${CAMP_NAME:?}-build
       CAMP_BUILDER_APPARMOR: ${CAMP_BUILDER_APPARMOR:-}
       CAMP_PRUNE_IMAGE_LAYERS: ${CAMP_PRUNE_IMAGE_LAYERS:-true}
-      # Domain mode (an https CAMP_PUBLIC_BASE_URL): the server's IPv4 address, where certificates come from (acme is Let's
-      # Encrypt, acme-staging its rehearsal directory, internal Caddy's own test authority) and a contact address for the
-      # authority. Empty in IP mode, where the server ignores them. See install.sh.
+      # Domain mode (an https CAMP_PUBLIC_BASE_URL at a name): the server's IPv4 address, where certificates come from (acme is
+      # Let's Encrypt, acme-staging its rehearsal directory, internal Caddy's own test authority) and a contact address for the
+      # authority. In IP mode with HTTPS (an https CAMP_PUBLIC_BASE_URL at an address) only the issuer is used; plain IP mode
+      # ignores all three. See install.sh.
       CAMP_SERVER_IP: ${CAMP_SERVER_IP:-}
       CAMP_TLS_ISSUER: ${CAMP_TLS_ISSUER:-acme}
       CAMP_ACME_EMAIL: ${CAMP_ACME_EMAIL:-}

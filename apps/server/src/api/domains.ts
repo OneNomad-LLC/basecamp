@@ -105,7 +105,7 @@ export default (handle: Registrar) => {
         wouldDo: [
           { action: "check dns", target: row.hostname },
           ...(row.status === "pending" ? [{ action: "verify domain", target: `${where} ${row.hostname}` }] : []),
-          { action: "route domain", target: `${where} ${row.hostname}`, detail: { certificate: config.appsDomain ? "requested from Let's Encrypt" : "none: plain http" } },
+          { action: "route domain", target: `${where} ${row.hostname}`, detail: { certificate: config.appsDomain || config.ipTls ? "requested from Let's Encrypt" : "none: plain http" } },
         ],
         warnings: [],
       });
@@ -125,7 +125,7 @@ export default (handle: Registrar) => {
     });
     // After the row: if Caddy cannot be reached the call fails, the domain stays verified, and verifying again (or the next start) adds the route.
     await syncDomainRoutes(db, { adminUrl: config.caddyAdminUrl }, { appId: app.id });
-    const note = config.appsDomain
+    const note = config.appsDomain || config.ipTls
       ? "A certificate is requested from Let's Encrypt for this name; the first visits may wait a moment for it."
       : "This server has no domain, so the name is served over plain http.";
     return { domain: toDomain(verified, targets, config), check: { ...check, message: `${check.message} ${note}` } };

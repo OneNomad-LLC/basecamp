@@ -38,8 +38,15 @@ describe("readSettings", () => {
     expect(readSettings({ ...base, CAMP_PUBLIC_BASE_URL: "http://203.0.113.5", CAMP_TLS_ISSUER: "internal" })).toMatchObject({ appsDomain: null, caddyHttpsUrl: null });
   });
 
-  it("refuses an https public URL that is an address, because a certificate is for a name", () => {
-    for (const url of ["https://203.0.113.5", "https://[2001:db8::1]"]) expect(() => readSettings({ ...base, CAMP_PUBLIC_BASE_URL: url }), url).toThrow(/needs a domain name/);
+  it("IP mode with HTTPS: an https public URL that is an IPv4 address means a certificate for the address, not a domain", () => {
+    expect(readSettings({ ...base, CAMP_PUBLIC_BASE_URL: "https://203.0.113.5" })).toMatchObject({ appsDomain: null, ipTls: true, caddyHttpsUrl: null });
+    expect(readSettings({ ...base, CAMP_PUBLIC_BASE_URL: "https://203.0.113.5", CAMP_CADDY_ADMIN_URL: "http://10.255.77.2:2019" }).caddyHttpsUrl).toBe("https://10.255.77.2");
+    expect(readSettings({ ...base, CAMP_PUBLIC_BASE_URL: "http://203.0.113.5" }).ipTls).toBe(false);
+    expect(readSettings(base).ipTls).toBe(false);
+  });
+
+  it("refuses an https public URL that is an IPv6 address", () => {
+    expect(() => readSettings({ ...base, CAMP_PUBLIC_BASE_URL: "https://[2001:db8::1]" })).toThrow(/IPv6/);
   });
 
   it("reads where certificates come from, the server's address and the authority's contact, and refuses a typo", () => {
