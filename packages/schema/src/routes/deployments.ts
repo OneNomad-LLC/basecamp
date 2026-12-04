@@ -2,7 +2,7 @@ import { z } from "zod";
 import { idPrefixes } from "../ids.ts";
 import { idSchema } from "../entities/common.ts";
 import { deploymentSchema, deploymentStatusSchema } from "../entities/deployment.ts";
-import { branchNameSchema } from "../entities/environment.ts";
+import { branchNameSchema, environmentKindSchema } from "../entities/environment.ts";
 import { access, defineRoute, pageOf, pageQueryShape } from "./define.ts";
 import { appParams } from "./apps.ts";
 
@@ -34,7 +34,11 @@ export const list = defineRoute({
   summary: "List an app's deployments, newest first. Failures carry no log lines for a caller who may not read logs (see deploymentsGet).",
   access: access.authenticated,
   params: appParams,
-  query: z.object({ ...pageQueryShape, status: deploymentStatusSchema.optional().describe("Only deployments in this status.") }),
+  query: z.object({
+    ...pageQueryShape,
+    status: deploymentStatusSchema.optional().describe("Only deployments in this status."),
+    environment: environmentKindSchema.optional().describe("Only deployments of this kind of environment: production, or any preview."),
+  }),
   response: pageOf(deploymentSchema, "DeploymentPage"),
 });
 

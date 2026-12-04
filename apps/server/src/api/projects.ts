@@ -4,7 +4,7 @@ import { routes } from "@onenomad/schema/routes/registry";
 import { routeAuditAction, recordAudit } from "../audit.ts";
 import { filterVisibleProjectIds, loadMemberProjectIds } from "../auth/authorize.ts";
 import type { Db } from "../db/client.ts";
-import { app, deployment, project, projectMember } from "../db/schema.ts";
+import { app, deployment, environment, project, projectMember } from "../db/schema.ts";
 import type { Registrar } from "../http/handle.ts";
 import { afterCursor, pageOfRows } from "../db/paging.ts";
 import { appUrls } from "../projects/address.ts";
@@ -67,8 +67,10 @@ export default (handle: Registrar) => {
     const apps = page.length ? await db.select().from(app).where(inArray(app.projectId, page.map((p) => p.id))).orderBy(app.createdAt, app.id) : [];
     const urls = await appUrls(db, ctx.deps.config, apps.map((a) => a.id));
     const newest = apps.length
+      // Production only: a failed preview must not paint the app's card red.
       ? await db.selectDistinctOn([deployment.appId], { appId: deployment.appId, status: deployment.status }).from(deployment)
-        .where(inArray(deployment.appId, apps.map((a) => a.id))).orderBy(deployment.appId, desc(deployment.createdAt), desc(deployment.id))
+        .innerJoin(environment, eq(environment.id, deployment.environmentId))
+        .where(and(inArray(deployment.appId, apps.map((a) => a.id)), eq(environment.kind, "production"))).orderBy(deployment.appId, desc(deployment.createdAt), desc(deployment.id))
       : [];
     const statusOf = new Map(newest.map((d) => [d.appId, d.status]));
     return pageOfRows(rows, ctx.query.limit, (r) => ({

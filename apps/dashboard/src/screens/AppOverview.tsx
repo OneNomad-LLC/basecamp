@@ -20,8 +20,9 @@ export function AppOverview({ projectRef, appRef }: { projectRef: string; appRef
   const deps = useLoad(async (signal) => {
     const params = { project: projectRef, app: appRef };
     const [live, recent] = await Promise.all([
-      api.deploymentsList({ params, query: { limit: 1, status: "live" }, signal }),
-      api.deploymentsList({ params, query: { limit: 5 }, signal }),
+      // Production only: this card is the production deployment, and a failed preview is not a production failure.
+      api.deploymentsList({ params, query: { limit: 1, status: "live", environment: "production" }, signal }),
+      api.deploymentsList({ params, query: { limit: 5, environment: "production" }, signal }),
     ]);
     return { live: live.items[0] ?? null, recent: recent.items };
   }, [projectRef, appRef]);

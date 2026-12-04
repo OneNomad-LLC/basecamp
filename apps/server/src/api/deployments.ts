@@ -187,12 +187,14 @@ export default (handle: Registrar) => {
     const { project: proj, app: theApp } = await findProjectAndApp(db, ctx.principal!.organisationId, ctx.params.project, ctx.params.app);
     const principal = await ctx.authorize({ organisationId: theApp.organisationId, projectId: proj.id });
     const logs = await canReadLogs(db, principal, { organisationId: theApp.organisationId, projectId: proj.id });
-    const { status, cursor, limit } = ctx.query;
+    const { status, environment: kind, cursor, limit } = ctx.query;
+    const kinds = await environmentKinds(db, theApp.id);
+    const envIds = kind ? [...kinds].filter(([, k]) => k === kind).map(([id]) => id) : null;
+    if (envIds && envIds.length === 0) return { items: [], nextCursor: null };
     const rows = await db.select().from(deployment)
-      .where(and(eq(deployment.appId, theApp.id), status ? eq(deployment.status, status) : undefined, afterCursor(deployment.createdAt, deployment.id, cursor)))
+      .where(and(eq(deployment.appId, theApp.id), status ? eq(deployment.status, status) : undefined, envIds ? inArray(deployment.environmentId, envIds) : undefined, afterCursor(deployment.createdAt, deployment.id, cursor)))
       .orderBy(desc(deployment.createdAt), desc(deployment.id)).limit(limit + 1);
     const urls = new Map(await Promise.all(rows.filter((r) => r.status === "live").map(async (r) => [r.id, await deploymentUrl(db, ctx.deps.config, r)] as const)));
-    const kinds = await environmentKinds(db, theApp.id);
     const actors = await loadActorLabels(db, rows);
     return pageOfRows(rows, limit, (r) => toDeployment(r, { url: urls.get(r.id) ?? null, logs, environmentKind: kinds.get(r.environmentId) ?? "production", actors }));
   });

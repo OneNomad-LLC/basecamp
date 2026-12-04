@@ -9,7 +9,7 @@ import { dryRunPlanSchema } from "@onenomad/schema/routes/define";
 import { routes } from "@onenomad/schema/routes/registry";
 import { uploadPath } from "../src/build/upload.ts";
 import { diagnose } from "../src/deploy/diagnose.ts";
-import { auditEvent, deployment, job, projectMember, server as serverTable, token, user as userTable } from "../src/db/schema.ts";
+import { auditEvent, deployment, environment, job, projectMember, server as serverTable, token, user as userTable } from "../src/db/schema.ts";
 import { appendLog } from "../src/logs/store.ts";
 import { withTestApp, type Credentials } from "./app.ts";
 import { seedDeployable, seedDeployment, seedUploadRow, type Deployable } from "./deploy-seed.ts";
@@ -289,6 +289,18 @@ describe("get", () => {
 });
 
 describe("list", () => {
+  it("filters by kind of environment: production only, or previews only", async () => {
+    const { owner, s } = await setup();
+    const [preview] = await t.db.insert(environment).values({ id: newId(idPrefixes.environment), organisationId: s.app.organisationId, appId: s.app.id, kind: "preview", branch: "feature" }).returning();
+    const prod = await seedDeployment(t.db, s, owner.userId, { status: "live", index: 0 });
+    const prev = await seedDeployment(t.db, s, owner.userId, { status: "failed", index: 1, environmentId: preview!.id });
+    const ids = async (q: Record<string, string>) => (await list(owner, s, q)).json<{ items: { id: string }[] }>().items.map((d) => d.id);
+    expect(await ids({})).toEqual([prev.id, prod.id]);
+    expect(await ids({ environment: "production" })).toEqual([prod.id]);
+    expect(await ids({ environment: "preview" })).toEqual([prev.id]);
+    expect(await ids({ environment: "preview", status: "live" })).toEqual([]);
+  });
+
   it("pages newest first, filters by status and stays inside the app and the organisation", async () => {
     const { owner, s } = await setup();
     const ids: string[] = [];

@@ -20,7 +20,7 @@ export interface ProjectSummary { project: Project; apps: AppWithLatest[] }
 export async function loadApps(project: Project, signal: AbortSignal): Promise<AppWithLatest[]> {
   const apps = await api.appsList({ params: { project: project.id }, query: { limit: 100 }, signal });
   return Promise.all(apps.items.map(async (app) => {
-    const deps = await api.deploymentsList({ params: { project: project.id, app: app.id }, query: { limit: 1 }, signal });
+    const deps = await api.deploymentsList({ params: { project: project.id, app: app.id }, query: { limit: 1, environment: "production" }, signal });
     return { app, latest: deps.items[0] ?? null };
   }));
 }

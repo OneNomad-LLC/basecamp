@@ -116,6 +116,18 @@ describe("projectsList and projectsGet", () => {
     expect(beta.apps).toEqual([{ id: two.app.id, slug: "api", name: "Web", url: null, latestDeploymentStatus: null }]);
   });
 
+  it("takes the newest status from production only, so a failed preview does not mark the app failed", async () => {
+    const owner = await t.signedInOwner();
+    const s = await seedDeployable(t.db, owner.organisationId, { projectSlug: "gamma", appSlug: "web" });
+    await seedDeployment(t.db, s, owner.userId, { status: "live", index: 0 });
+    const [preview] = await t.db.insert(environment).values({
+      id: newId(idPrefixes.environment), organisationId: owner.organisationId, appId: s.app.id, kind: "preview", branch: "feature",
+    }).returning();
+    await seedDeployment(t.db, s, owner.userId, { status: "failed", index: 1, environmentId: preview!.id });
+    const items = projectListPage.parse((await t.call(routes.projectsList, { as: owner })).json()).items;
+    expect(items.find((p) => p.slug === "gamma")!.apps[0]!.latestDeploymentStatus).toBe("live");
+  });
+
   it("a member sees only their project; a token also only the projects on its list; another organisation sees none", async () => {
     const owner = await t.signedInOwner();
     const a = await seedProject(t.db, owner.organisationId, { name: "A" });
