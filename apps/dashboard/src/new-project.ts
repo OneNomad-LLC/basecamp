@@ -57,3 +57,18 @@ export function importEnv(rows: EnvRow[]) {
 
 /** The repository's name without its owner, for the project's default name. */
 export const repositoryName = (fullName: string): string => fullName.split("/")[1] ?? fullName;
+
+/** `text` cut into pieces, the ones matching `q` (any case) flagged, for highlighting a search in a result. */
+export function highlightParts(text: string, q: string): { text: string; hit: boolean }[] {
+  const needle = q.trim().toLowerCase();
+  const at = needle ? text.toLowerCase().indexOf(needle) : -1;
+  if (at < 0) return [{ text, hit: false }];
+  return [{ text: text.slice(0, at), hit: false }, { text: text.slice(at, at + needle.length), hit: true }, { text: text.slice(at + needle.length), hit: false }].filter((p) => p.text);
+}
+
+/** The option the arrow key moves to in a list of `count` (-1: none yet); it wraps at both ends. */
+export function moveIndex(index: number, count: number, key: "ArrowDown" | "ArrowUp"): number {
+  if (count === 0) return -1;
+  if (key === "ArrowDown") return index + 1 >= count ? 0 : index + 1;
+  return index <= 0 ? count - 1 : index - 1;
+}

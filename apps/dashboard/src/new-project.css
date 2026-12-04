@@ -1,13 +1,17 @@
 /* The New Project flow (screens/NewProject.tsx, screens/ImportProject.tsx), on the dashboard's tokens. Loaded with those two screens. */
 
 .new-grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: var(--space-4); align-items: start; }
-.repo-bar { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
-.repo-bar .search { flex: 1; min-width: 180px; }
+.repo-bar { position: relative; display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+.repo-bar .combo { flex: 1; min-width: 180px; }
 .repo-account { display: flex; align-items: center; gap: var(--space-2); }
 .repo-account .avatar { width: 24px; height: 24px; }
-.repo-list { list-style: none; margin: 0; padding: 0; }
-.repo-pick { grid-template-columns: 24px minmax(0, 1fr) auto auto; }
-.repo-pick .avatar { width: 24px; height: 24px; }
+.combo-menu { top: calc(100% + var(--space-1)); left: 0; right: 0; min-width: 0; max-height: 360px; }
+.combo-list { list-style: none; margin: 0; padding: 0; }
+.combo-option { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; align-items: center; gap: var(--space-3); min-height: 40px; padding: var(--space-1) var(--space-2); border-radius: var(--radius-1); cursor: pointer; }
+.combo-option .avatar { width: 24px; height: 24px; }
+.combo-option[aria-selected="true"] { background: var(--hover); outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.combo-option mark { background: var(--accent-subtle); color: var(--accent-fg); border-radius: 2px; }
+.combo .input:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
 .repo-name { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
 .repo-lock { display: inline-flex; color: var(--fg-2); }
 .link-button { background: none; border: 0; padding: 0; font: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
@@ -53,8 +57,8 @@
   .env-row { grid-template-columns: minmax(0, 1fr) auto auto; }
   .env-row > :nth-child(1) { grid-column: 1 / -1; }
   .override-row { flex-wrap: wrap; }
-  .repo-pick { grid-template-columns: 24px minmax(0, 1fr) auto; }
-  .repo-pick > .text-sm { display: none; }
+  .combo-option { grid-template-columns: 24px minmax(0, 1fr); }
+  .combo-option > .text-sm { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { .disclosure-chevron { transition: none; } }
 .new-terminal .cmd code { white-space: pre-wrap; overflow-wrap: anywhere; padding: var(--space-2) 0; }
