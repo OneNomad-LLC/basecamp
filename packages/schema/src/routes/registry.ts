@@ -1,3 +1,4 @@
+import * as account from "./account.ts";
 import * as audit from "./audit.ts";
 import * as auth from "./auth.ts";
 import * as apps from "./apps.ts";
@@ -8,14 +9,17 @@ import * as domains from "./domains.ts";
 import * as env from "./env.ts";
 import * as environments from "./environments.ts";
 import * as github from "./github.ts";
+import * as invites from "./invites.ts";
 import { health } from "./health.ts";
 import * as logs from "./logs.ts";
+import * as members from "./members.ts";
 import * as projects from "./projects.ts";
 import * as buckets from "./buckets.ts";
 import * as services from "./services.ts";
 import { rollback } from "./rollback.ts";
 import * as tokens from "./tokens.ts";
 import * as uploads from "./uploads.ts";
+import * as users from "./users.ts";
 
 // The one list of routes. The server registers each, the SDK has a method for each, openapi.ts documents each.
 // Adding a route means adding it here; a test fails if a route is defined but missing.
@@ -109,6 +113,19 @@ export const routeList = [
   backups.get,
   backups.remove,
   backups.restore,
+  invites.create,
+  invites.list,
+  invites.revoke,
+  invites.preview,
+  invites.accept,
+  members.list,
+  members.set,
+  members.remove,
+  users.list,
+  users.remove,
+  account.passwordChange,
+  account.sessionsList,
+  account.sessionsRevokeOthers,
 ] as const;
 
 export type AnyRoute = (typeof routeList)[number];

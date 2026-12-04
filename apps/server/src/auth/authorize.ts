@@ -142,13 +142,27 @@ export const routeRoles: Record<OperationId, NeededRole | null> = {
   backupsTestTarget: "owner",
   backupsGet: "owner",
   backupsDelete: "owner",
+  invitesCreate: "admin", // the handler authorises each project named: the owner any, an admin their own (see api/invites.ts)
+  invitesList: "admin", // the handler narrows to the invites the person may manage
+  invitesRevoke: "admin",
+  invitesPreview: null, // the link is the credential
+  invitesAccept: null,
+  membersList: "viewer", // any member may see who else is in the project
+  membersSet: "admin", // an admin manages developers and viewers; anything touching the admin role is decided in the handler (the owner)
+  membersRemove: "admin",
+  usersList: "owner",
+  usersRemove: "owner",
+  accountPasswordChange: null, // your own account
+  accountSessionsList: null,
+  accountSessionsRevokeOthers: null,
 };
 
 // Elevated scopes also raise the role floor, so a policy line cannot accidentally let a developer
 // through to deleting, domains or secret values.
-const scopeRoleFloor: Partial<Record<TokenScope, NeededRole>> = { delete: "admin", domains: "admin", "secrets:read": "admin", "audit:read": "admin" };
+const scopeRoleFloor: Partial<Record<TokenScope, NeededRole>> = { delete: "admin", domains: "admin", "secrets:read": "admin", "audit:read": "admin", "members:manage": "admin" };
 
-const ownTokenRoutes = new Set<OperationId>(["tokensCreate", "tokensList", "tokensRevoke", "auditList"]); // auditList: the handler narrows to the token's projects
+// auditList and the invites routes: the handler narrows to, or authorises each of, the projects the token may reach.
+const ownTokenRoutes = new Set<OperationId>(["tokensCreate", "tokensList", "tokensRevoke", "auditList", "invitesCreate", "invitesList", "invitesRevoke"]);
 
 export type Denial =
   | { code: "auth_required" }

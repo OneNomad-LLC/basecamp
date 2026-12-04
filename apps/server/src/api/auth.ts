@@ -1,7 +1,6 @@
 import { eq } from "drizzle-orm";
 import { brand } from "@onenomad/schema/brand";
 import { elevatedTokenScopes } from "@onenomad/schema/entities/token";
-import { userSchema } from "@onenomad/schema/entities/user";
 import { ApiException, apiError } from "@onenomad/schema/errors";
 import { idPrefixes, type Id } from "@onenomad/schema/ids";
 import { routes } from "@onenomad/schema/routes/registry";
@@ -11,6 +10,7 @@ import { hashPassword, verifyPassword } from "../auth/password.ts";
 import { createSession, revokeSession } from "../auth/sessions.ts";
 import { completeSetup, serverRecordFor } from "../auth/setup.ts";
 import { createToken } from "../auth/tokens.ts";
+import { toUser } from "../auth/user-view.ts";
 import { anonymous, recordAudit } from "../audit.ts";
 import type { Db } from "../db/client.ts";
 import { organisation, user as userTable } from "../db/schema.ts";
@@ -49,10 +49,6 @@ async function auditFailedSignIn(db: Db, input: { email: string; account: { id: 
   });
 }
 
-const toUser = (r: typeof userTable.$inferSelect) => userSchema.parse({
-  id: r.id, organisationId: r.organisationId, email: r.email, isOwner: r.isOwner,
-  twoFactorEnabled: r.twoFactorEnabled, createdAt: r.createdAt.toISOString(),
-});
 
 
 // An unknown email still pays for one argon2 verification, so timing does not say which emails exist.

@@ -66,6 +66,7 @@ export const conflictReasons = [
   "backup_unusable", // the backup cannot be restored here: it failed, its file is gone, it is of another database or of a newer Postgres major (the message says which)
   "no_backup_target", // no off-server target is saved
   "no_storage_address", // the server has no address a storage name can be made from, so no signed address can be made
+  "owner_not_removable", // the owner cannot be removed or changed this way
 ] as const;
 export type ConflictReason = (typeof conflictReasons)[number];
 

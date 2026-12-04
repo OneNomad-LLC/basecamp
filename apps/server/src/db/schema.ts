@@ -162,6 +162,23 @@ export const setupLink = pgTable("setup_link", {
   index("setup_link_org_idx").on(t.organisationId),
 ]);
 
+// An invite link (F2): single use, seven days, revocable. `projects` is [{ projectId, role }]; a project deleted since is skipped when the link is used.
+export const invite = pgTable("invite", {
+  id: text("id").primaryKey(),
+  organisationId: orgId(),
+  email: text("email").notNull(), // trimmed, lower case
+  tokenHash: text("token_hash").notNull(), // hash of the secret in the link; the secret itself is never stored
+  projects: jsonb("projects").$type<{ projectId: string; role: ProjectRole }[]>().notNull(),
+  createdByUserId: text("created_by_user_id").references(() => user.id, { onDelete: "set null" }),
+  createdAt: createdAt(),
+  expiresAt: tstz("expires_at").notNull(),
+  usedAt: tstz("used_at"), // set once; a link works once
+  revokedAt: tstz("revoked_at"),
+}, (t) => [
+  uniqueIndex("invite_token_hash_uq").on(t.tokenHash),
+  index("invite_org_idx").on(t.organisationId),
+]);
+
 export const sourceUpload = pgTable("source_upload", {
   id: text("id").primaryKey(),
   organisationId: orgId(),

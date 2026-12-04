@@ -43,6 +43,9 @@ const sow: Record<string, ProjectRole | "owner" | "none"> = {
   bucketsList: "viewer", bucketsGet: "viewer", bucketsCreate: "admin", bucketsUpdate: "admin", bucketsDelete: "admin", bucketsAttach: "developer", bucketsDetach: "developer",
   bucketsObjectsList: "viewer", bucketsObjectsDownload: "viewer", bucketsObjectsUpload: "developer", bucketsObjectsDelete: "admin",
   servicesRestore: "admin", backupsList: "owner", backupsRun: "owner", backupsSettingsGet: "owner", backupsSettingsUpdate: "owner", backupsTestTarget: "owner", backupsGet: "owner", backupsDelete: "owner",
+  invitesCreate: "admin", invitesList: "admin", invitesRevoke: "admin", invitesPreview: "none", invitesAccept: "none",
+  membersList: "viewer", membersSet: "admin", membersRemove: "admin", usersList: "owner", usersRemove: "owner",
+  accountPasswordChange: "none", accountSessionsList: "none", accountSessionsRevokeOthers: "none",
 };
 const rank = { viewer: 1, developer: 2, admin: 3 } as const;
 

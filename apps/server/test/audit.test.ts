@@ -119,7 +119,7 @@ test("listing is newest first, filtered, paged by cursor and scoped to the organ
 });
 
 test("every state-changing route has an audit action, or is a known unaudited public step", () => {
-  const unaudited = new Set(["cliLoginStart", "cliLoginPoll"]);
+  const unaudited = new Set(["cliLoginStart", "cliLoginPoll", "invitesPreview"]);
   const auditedReads = new Set(["cronSecretGet"]); // a read that shows a secret
   for (const r of routeList) {
     const action = routeAuditAction[r.operationId];

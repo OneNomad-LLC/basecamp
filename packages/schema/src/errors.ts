@@ -51,6 +51,11 @@ const defaults = {
     message: "The setup link has already been used or has expired.",
     hint: "Run the install script again on the server to print a fresh setup link.",
   },
+  invite_invalid: {
+    status: 410,
+    message: "The invite link has already been used, was revoked or has expired.",
+    hint: "Ask whoever invited you for a new link.",
+  },
   missing_scope: {
     status: 403,
     message: "The token does not have the scope this action needs.",

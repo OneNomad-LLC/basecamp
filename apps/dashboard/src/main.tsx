@@ -27,6 +27,8 @@ const Storage = lazy(() => import("./screens/Storage.tsx").then((m) => ({ defaul
 const BucketPage = lazy(() => import("./screens/Bucket.tsx").then((m) => ({ default: m.BucketPage })));
 const Settings = lazy(() => import("./screens/Settings.tsx").then((m) => ({ default: m.Settings })));
 const Activity = lazy(() => import("./screens/Activity.tsx").then((m) => ({ default: m.Activity })));
+const Account = lazy(() => import("./screens/Account.tsx").then((m) => ({ default: m.Account })));
+const ProjectMembers = lazy(() => import("./screens/ProjectMembers.tsx").then((m) => ({ default: m.ProjectMembers })));
 const Tokens = lazy(() => import("./screens/Tokens.tsx").then((m) => ({ default: m.Tokens })));
 const NewProject = lazy(() => import("./screens/NewProject.tsx").then((m) => ({ default: m.NewProject })));
 const ImportProject = lazy(() => import("./screens/ImportProject.tsx").then((m) => ({ default: m.ImportProject })));
@@ -39,6 +41,7 @@ function Screen({ path }: { path: string }) {
   if (path === "/") return <Projects />;
   if (path === "/tokens") return <Tokens />;
   if (path === "/settings") return <Settings />;
+  if (path === "/account") return <Account />;
   if (path === "/activity") return <Activity />;
   if (path === "/new") return <NewProject />;
   if (path === "/new/import") return <ImportProject />;
@@ -49,6 +52,7 @@ function Screen({ path }: { path: string }) {
   if ((m = match("/projects/:project/storage", path))) return <Storage projectRef={m.project!} />;
   if ((m = match("/projects/:project/storage/:bucket", path))) return <BucketPage key={m.bucket} projectRef={m.project!} bucketRef={m.bucket!} />;
   if ((m = match("/projects/:project/settings", path))) return <ProjectSettings projectRef={m.project!} />;
+  if ((m = match("/projects/:project/members", path))) return <ProjectMembers key={m.project} projectRef={m.project!} />;
   if ((m = match(APP, path))) return <AppOverview projectRef={m.project!} appRef={m.app!} />;
   if ((m = match(`${APP}/deployments`, path))) return <Deployments projectRef={m.project!} appRef={m.app!} />;
   if ((m = match(`${APP}/logs`, path))) return <AppLogs projectRef={m.project!} appRef={m.app!} />;
