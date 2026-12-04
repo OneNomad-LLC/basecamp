@@ -49,7 +49,7 @@ const stepsOf = (states: [StepState, StepState, StepState, StepState], ago = 10)
   });
 const dep = (over: Record<string, unknown> = {}) => ({
   id: newId(idPrefixes.deployment), organisationId: org, appId, environmentId: envId, environmentKind: "production", ref: "abc1234", image: "nomad/app:img", status: "superseded",
-  url: null, rolledBackFrom: null, steps: stepsOf(["succeeded", "succeeded", "succeeded", "succeeded"]), failure: null, createdBy: { type: "user", userId, label: null },
+  url: null, rolledBackFrom: null, envHash: null, steps: stepsOf(["succeeded", "succeeded", "succeeded", "succeeded"]), failure: null, createdBy: { type: "user", userId, label: null },
   createdAt: minutesAgo(10), startedAt: minutesAgo(10), finishedAt: minutesAgo(9), ...over,
 });
 const live = (over: Record<string, unknown> = {}) => dep({ status: "live", url: "https://web.example.test", createdAt: minutesAgo(5), ...over });
