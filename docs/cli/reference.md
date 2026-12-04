@@ -9,7 +9,7 @@ Nomad Basecamp: deploy and operate apps from the terminal. Every command accepts
 - [Global options and environment](#global-options-and-environment)
 - [Getting started](#getting-started): `camp login`, `camp logout`, `camp whoami`, `camp version`, `camp agent-guide`
 - [Deploying](#deploying): `camp deploy`, `camp deployments`, `camp rollback`, `camp logs`, `camp previews`
-- [Projects and apps](#projects-and-apps): `camp projects`, `camp apps`, `camp env`, `camp domains`, `camp cron`
+- [Projects and apps](#projects-and-apps): `camp projects`, `camp apps`, `camp env`, `camp domains`, `camp cron`, `camp flags`
 - [Data](#data): `camp db`, `camp buckets`, `camp backups`
 - [People and access](#people-and-access): `camp users`, `camp members`, `camp invites`, `camp tokens`, `camp audit`
 - [Integrations](#integrations): `camp github`, `camp mcp`, `camp notify`
@@ -1404,6 +1404,295 @@ Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
   2  usage error: unknown command, missing argument or bad flag
   4  refused: the token lacks a scope or your role does not allow it
   5  not found
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+### `camp flags`
+
+Feature flags: change what an app does without a deploy, for everyone, for some rules, or for a share of users
+
+Usage: `camp flags [options] [command]`
+
+#### `camp flags ls`
+
+List the project's flags and what each does in production and preview
+
+Usage: `camp flags ls [options]`
+
+Options:
+
+- `--archived`: include archived flags
+
+````text
+Examples:
+  camp flags ls
+  camp flags ls --archived --json
+
+The project comes from --project, then CAMP_PROJECT. Reading needs a token with the `flags:read` scope; changing needs the developer role and `flags:write` (which also reads). Both are elevated scopes, off by default.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp flags create`
+
+Create a flag, off in production and preview
+
+Usage: `camp flags create [options] <slug>`
+
+Arguments:
+
+- `<slug>`: what the app asks for, for example new-checkout (lowercase letters, digits, dashes, underscores)
+
+Options:
+
+- `--type <type>`: one of boolean, string, number, json (default boolean)
+- `--description <text>`: what the flag is for
+- `--variant <name=value>`: a variant, repeatable; a boolean flag has off=false and on=true already
+- `--off-variant <name>`: what it serves while off (default: the first variant)
+- `--fallthrough <name>`: what it serves when on and no rule applies (default: the second variant)
+
+````text
+Examples:
+  camp flags create new-checkout
+  camp flags create plan-limit --type number --variant small=10 --variant large=100
+  camp flags create banner --type string --variant none= --variant sale="50% off" --dry-run
+
+A boolean flag gets the variants off (false) and on (true). A slug stays taken even after the flag is archived. At most 200 flags per project (exit 11 past that).
+The project comes from --project, then CAMP_PROJECT. Reading needs a token with the `flags:read` scope; changing needs the developer role and `flags:write` (which also reads). Both are elevated scopes, off by default.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+  6  validation: the request is not valid; fix the input and run it again
+  11  conflict: the request clashes with the current state (already live, a newer deployment won, nothing running). Read the state, then decide; repeating it unchanged will not help
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp flags get`
+
+Show a flag: its variants and its settings in each environment
+
+Usage: `camp flags get [options] <slug>`
+
+Arguments:
+
+- `<slug>`: the flag's slug or id
+
+````text
+Examples:
+  camp flags get new-checkout
+  camp flags get new-checkout --json
+
+The project comes from --project, then CAMP_PROJECT. Reading needs a token with the `flags:read` scope; changing needs the developer role and `flags:write` (which also reads). Both are elevated scopes, off by default.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp flags set`
+
+Turn a flag on or off in an environment, and choose what it serves while off and by default
+
+Usage: `camp flags set [options] <slug>`
+
+Arguments:
+
+- `<slug>`: the flag's slug or id
+
+Options:
+
+- `--env <environment>`: the environment: production or preview
+- `--on`: turn it on: apply its rules and rollout, else serve the fallthrough
+- `--off`: turn it off: everyone gets the off variant
+- `--off-variant <name>`: the variant served while off
+- `--fallthrough <name>`: the variant served when on and no rule or rollout decides
+
+````text
+Examples:
+  camp flags set new-checkout --env production --on
+  camp flags set new-checkout --env preview --off
+  camp flags set banner --env production --fallthrough sale
+
+Fields not given are kept. An archived flag cannot be changed (exit 11).
+The project comes from --project, then CAMP_PROJECT. Reading needs a token with the `flags:read` scope; changing needs the developer role and `flags:write` (which also reads). Both are elevated scopes, off by default.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+  6  validation: the request is not valid; fix the input and run it again
+  11  conflict: the request clashes with the current state (already live, a newer deployment won, nothing running). Read the state, then decide; repeating it unchanged will not help
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp flags rule`
+
+Targeting rules, tried in order: the first that matches decides what the caller gets
+
+Usage: `camp flags rule [options] [command]`
+
+##### `camp flags rule add`
+
+Add a rule: when an attribute of the context matches, serve a variant
+
+Usage: `camp flags rule add [options] <slug>`
+
+Arguments:
+
+- `<slug>`: the flag's slug or id
+
+Options:
+
+- `--env <environment>`: the environment: production or preview
+- `--attribute <name>`: the context attribute to look at, for example plan (required)
+- `--operator <operator>`: one of is, is_not, one_of, contains, starts_with, greater_than, less_than, semver_equal, semver_greater, semver_less (required)
+- `--value <value>`: a value to compare with; repeat for one_of, contains and starts_with
+- `--variant <name>`: the variant served when it matches (required)
+- `--id <id>`: a name for the rule (default: made up)
+- `--position <n>`: where in the order, 1 is first (default: last)
+
+````text
+Examples:
+  camp flags rule add new-checkout --env production --attribute plan --operator one_of --value pro --value team --variant on
+  camp flags rule add new-checkout --env production --attribute appVersion --operator semver_greater --value 2.0.0 --variant on --position 1
+
+Values are compared as text; greater_than and less_than read numbers; semver_* read versions such as 1.4.0. A context that lacks the attribute matches nothing (except is_not). Rules are tried in order, then the rollout, then the fallthrough.
+The project comes from --project, then CAMP_PROJECT. Reading needs a token with the `flags:read` scope; changing needs the developer role and `flags:write` (which also reads). Both are elevated scopes, off by default.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+  6  validation: the request is not valid; fix the input and run it again
+  11  conflict: the request clashes with the current state (already live, a newer deployment won, nothing running). Read the state, then decide; repeating it unchanged will not help
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+##### `camp flags rule rm`
+
+Remove a rule
+
+Usage: `camp flags rule rm [options] <slug> <rule>`
+
+Arguments:
+
+- `<slug>`: the flag's slug or id
+- `<rule>`: the rule's id, as `flags get` shows it
+
+Options:
+
+- `--env <environment>`: the environment: production or preview
+
+````text
+Examples:
+  camp flags rule rm new-checkout r_1a2b3c4d --env production
+
+The project comes from --project, then CAMP_PROJECT. Reading needs a token with the `flags:read` scope; changing needs the developer role and `flags:write` (which also reads). Both are elevated scopes, off by default.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp flags rollout`
+
+Serve variants to a percentage of callers: the same caller always lands in the same share
+
+Usage: `camp flags rollout [options] <slug>`
+
+Arguments:
+
+- `<slug>`: the flag's slug or id
+
+Options:
+
+- `--env <environment>`: the environment: production or preview
+- `--split <variant=percent,...>`: for example on=30,off=70; the percentages add up to 100
+- `--by <attribute>`: the context attribute that picks a caller's share (default userId)
+- `--clear`: remove the rollout
+
+````text
+Examples:
+  camp flags rollout new-checkout --env production --split on=10,off=90
+  camp flags rollout new-checkout --env production --split on=50,off=50 --by orgId
+  camp flags rollout new-checkout --env production --clear
+
+A caller's share comes from a hash of the flag's slug and the value of the --by attribute (default userId), so it is stable, and a different flag shuffles callers differently. A context without that attribute gets the fallthrough.
+The project comes from --project, then CAMP_PROJECT. Reading needs a token with the `flags:read` scope; changing needs the developer role and `flags:write` (which also reads). Both are elevated scopes, off by default.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+  6  validation: the request is not valid; fix the input and run it again
+  11  conflict: the request clashes with the current state (already live, a newer deployment won, nothing running). Read the state, then decide; repeating it unchanged will not help
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp flags archive`
+
+Archive a flag: apps stop receiving it and it can no longer be changed
+
+Usage: `camp flags archive [options] <slug>`
+
+Arguments:
+
+- `<slug>`: the flag's slug or id
+
+Options:
+
+- `--undo`: bring an archived flag back, with the settings it had
+
+````text
+Examples:
+  camp flags archive old-experiment
+  camp flags archive old-experiment --undo
+  camp flags archive old-experiment --dry-run
+
+The slug stays taken.
+The project comes from --project, then CAMP_PROJECT. Reading needs a token with the `flags:read` scope; changing needs the developer role and `flags:write` (which also reads). Both are elevated scopes, off by default.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp flags eval`
+
+Say what flags serve for a context, and why
+
+Usage: `camp flags eval [options] [slugs...]`
+
+Arguments:
+
+- `[slugs...]`: only these flags (default: all)
+
+Options:
+
+- `--env <environment>`: the environment: production or preview (default production)
+- `--context <name=value>`: an attribute of the caller, repeatable, for example --context userId=u_1 --context plan=pro
+
+````text
+Examples:
+  camp flags eval --env production --context userId=u_1 --context plan=pro
+  camp flags eval new-checkout --context userId=u_2 --json
+
+Runs the same evaluator an app's SDK runs on the same definitions, on the server. Changes nothing.
+The project comes from --project, then CAMP_PROJECT. Reading needs a token with the `flags:read` scope; changing needs the developer role and `flags:write` (which also reads). Both are elevated scopes, off by default.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+  2  usage error: unknown command, missing argument or bad flag
 Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
 ````
 

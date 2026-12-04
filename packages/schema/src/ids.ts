@@ -16,6 +16,7 @@ export const idPrefixes = {
   bucket: "bkt",
   cronJob: "crn",
   cronRun: "crr",
+  flag: "flg",
   token: "tok",
   invite: "inv",
   auditEvent: "aud",

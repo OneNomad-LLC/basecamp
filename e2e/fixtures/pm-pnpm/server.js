@@ -1,5 +1,7 @@
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
+import process from "node:process";
+import { URL } from "node:url";
 import ms from "ms";
 
 // Answers with the user agent of the package manager that ran the build (npm_config_user_agent) and a value from its one dependency.

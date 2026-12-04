@@ -172,6 +172,8 @@ export function createRegistrar(app: FastifyInstance, deps: Deps, handled: Set<s
         }
         if (dryRun) bug(request, route, "this was a dry run but the handler did not return ctx.plan(...), so it may have changed something");
         if (result === undefined) bug(request, route, "returned nothing");
+        // A conditional GET the handler found unchanged (it set 304 and its ETag): no body.
+        if (reply.statusCode === 304) return reply.send();
         return reply.code(route.successStatus).send(result);
       },
     });

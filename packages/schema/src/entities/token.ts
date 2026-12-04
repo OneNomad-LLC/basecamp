@@ -4,7 +4,7 @@ import { openEnum } from "../open-enum.ts";
 import { idSchema, timestamp, timestampInput } from "./common.ts";
 
 export const defaultTokenScopes = ["deploy", "logs:read", "rollback"] as const;
-export const elevatedTokenScopes = ["delete", "domains", "secrets:read", "tokens:manage", "audit:read", "members:manage"] as const;
+export const elevatedTokenScopes = ["delete", "domains", "secrets:read", "tokens:manage", "audit:read", "members:manage", "flags:read", "flags:write"] as const;
 export const tokenScopes = [...defaultTokenScopes, ...elevatedTokenScopes] as const;
 export const tokenScopeSchema = z.enum(tokenScopes);
 export type TokenScope = z.infer<typeof tokenScopeSchema>;

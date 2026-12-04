@@ -9,6 +9,7 @@ import * as cron from "./cron.ts";
 import * as deployments from "./deployments.ts";
 import * as domains from "./domains.ts";
 import * as env from "./env.ts";
+import * as flags from "./flags.ts";
 import * as environments from "./environments.ts";
 import * as github from "./github.ts";
 import * as invites from "./invites.ts";
@@ -95,6 +96,17 @@ export const routeList = [
   cron.runs,
   cron.secretGet,
   cron.secretRotate,
+  flags.list,
+  flags.create,
+  flags.get,
+  flags.update,
+  flags.archive,
+  flags.unarchive,
+  flags.environmentUpdate,
+  flags.evaluate,
+  flags.definitions,
+  flags.tokenGet,
+  flags.tokenRotate,
   services.list,
   services.create,
   services.get,

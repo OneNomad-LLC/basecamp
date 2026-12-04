@@ -39,6 +39,8 @@ const sow: Record<string, ProjectRole | "owner" | "none"> = {
   environmentsList: "viewer", environmentsRemove: "developer", auditList: "none",
   cronList: "viewer", cronRuns: "viewer", cronCreate: "developer", cronUpdate: "developer", cronDelete: "developer", cronRun: "developer",
   cronSecretGet: "admin", cronSecretRotate: "admin",
+  flagsList: "viewer", flagsGet: "viewer", flagsEvaluate: "viewer", flagsDefinitions: "none", flagsCreate: "developer", flagsUpdate: "developer", flagsArchive: "developer", flagsUnarchive: "developer", flagsEnvironmentUpdate: "developer",
+  flagsTokenGet: "admin", flagsTokenRotate: "admin",
   servicesList: "viewer", servicesGet: "viewer", servicesCreate: "admin", servicesUpdate: "admin", servicesDelete: "admin",
   servicesAttach: "developer", servicesDetach: "developer", servicesRestart: "admin", servicesPublicAccess: "owner",
   bucketsList: "viewer", bucketsGet: "viewer", bucketsCreate: "admin", bucketsUpdate: "admin", bucketsDelete: "admin", bucketsAttach: "developer", bucketsDetach: "developer",

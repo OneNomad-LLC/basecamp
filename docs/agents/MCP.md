@@ -54,6 +54,9 @@ The tools are the same for every client. Each is one or two calls of the same AP
 | `cancel_deployment` | `deploy` | stop a deployment that is queued or building |
 | `rollback` | `rollback` | make an earlier deployment live again, without a build |
 | `get_build_logs` | `logs:read` | a deployment's log |
+| `list_flags` | `flags:read` | a project's feature flags with their variants and their settings in production and preview |
+| `get_flag` | `flags:read` | one feature flag with its ordered rules (and their ids) and its rollout in each environment |
+| `evaluate_flags` | `flags:read` | what each flag serves for a context in an environment, and why: the answer an app's SDK computes |
 | `get_app_logs` | `logs:read` | the running app's log |
 | `create_project` | `deploy` | create a project |
 | `create_app` | `deploy` | create an app that takes uploaded folders |
@@ -88,11 +91,16 @@ The tools are the same for every client. Each is one or two calls of the same AP
 | `add_notification_channel` | `deploy` | send a project's deploy failures, app down and recovered, cron failures and backup failures to a Slack, Discord or JSON webhook, or by email when the owner has set up SMTP |
 | `test_notification_channel` | `deploy` | send a test message to a channel and say whether it arrived |
 | `remove_notification_channel` | `deploy` | delete a notification channel and its delivery history |
+| `create_flag` | `flags:write` | create a feature flag, off in production and preview |
+| `update_flag` | `flags:write` | change a flag's description or replace its variants |
+| `configure_flag` | `flags:write` | turn a flag on or off in an environment and change its off variant, fallthrough, rules or percentage rollout; apps see it within seconds |
+| `archive_flag` | `flags:write` | archive a flag: apps stop receiving it |
+| `unarchive_flag` | `flags:write` | bring an archived flag back |
 | `deploy_folder` | `deploy` | pack a folder and deploy it. **Local mode only** (section 4) |
 
 The scope column is the scope the API route needs; `none` means any valid token (the project list and the person's role still limit what it sees). A token made by `camp-admin` has `deploy`, `logs:read` and `rollback` only. `domains`, `secrets:read`, `audit:read`, `delete` and `tokens:manage` are elevated scopes that only the owner can give (section 2). There is no tool that deletes a project or an app, none that turns a database's public access on (the owner does that in the dashboard), none that uploads or deletes an object, and none that manages tokens or reads the owner's account.
 
-**Dry runs.** Every tool that changes something takes `dry_run: true`. The answer is `{ dryRun: true, plan, result: null }`: a plan saying what would happen, and nothing is changed. Without it the answer is `{ dryRun: false, plan: null, result }`. Tools that remove or replace something (`rollback`, `cancel_deployment`, `delete_env_var`, `delete_shared_env_var`, `remove_domain`, `remove_preview`, `delete_cron_job`, `delete_database`, `restore_database`, `delete_bucket`, `remove_notification_channel`) are marked destructive to the client, and their descriptions tell the agent to dry-run first. Do it: a dry run of `rollback` names the version that would come back and the one that would stop serving, and a dry run of `delete_bucket` says how many objects would be lost. An agent that changes things should dry-run every step the person has not asked for by name.
+**Dry runs.** Every tool that changes something takes `dry_run: true`. The answer is `{ dryRun: true, plan, result: null }`: a plan saying what would happen, and nothing is changed. Without it the answer is `{ dryRun: false, plan: null, result }`. Tools that remove or replace something (`rollback`, `cancel_deployment`, `delete_env_var`, `delete_shared_env_var`, `remove_domain`, `remove_preview`, `delete_cron_job`, `delete_database`, `restore_database`, `delete_bucket`, `archive_flag`, `remove_notification_channel`) are marked destructive to the client, and their descriptions tell the agent to dry-run first. Do it: a dry run of `rollback` names the version that would come back and the one that would stop serving, and a dry run of `delete_bucket` says how many objects would be lost. An agent that changes things should dry-run every step the person has not asked for by name.
 
 **Errors.** A failed call is a result with `isError` true and `{ code, message, hint }`, not a broken connection. The codes are the API's (`missing_scope`, `not_found`, `conflict`, `validation_failed`, and so on). Secret values never appear in any tool's text. Deploys are asynchronous: `redeploy` and `deploy_folder` answer at once with the status `queued`; poll `get_deployment` until it says `live` or `failed`, and read `failure` before you change anything.
 

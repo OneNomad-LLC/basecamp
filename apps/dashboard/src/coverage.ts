@@ -7,6 +7,9 @@ import type { OperationId } from "@onenomad/schema/routes/registry";
 export type Coverage = { screens: string[] } | { leftOut: string };
 const on = (...screens: string[]): Coverage => ({ screens });
 
+/** Task 8.5 built the flags API; the screens are task 8.6. */
+const later8_6: Coverage = { leftOut: "The flag screens come with task 8.6." };
+
 export const coverage: Record<OperationId, Coverage> = {
   accountPasswordChange: on("screens/Account.tsx"),
   accountSessionsList: on("screens/Account.tsx"),
@@ -127,6 +130,17 @@ export const coverage: Record<OperationId, Coverage> = {
   servicesDelete: on("screens/Database.tsx"),
   servicesDetach: on("screens/Database.tsx"),
   servicesGet: on("screens/Database.tsx"),
+  flagsList: later8_6,
+  flagsCreate: later8_6,
+  flagsGet: later8_6,
+  flagsUpdate: later8_6,
+  flagsArchive: later8_6,
+  flagsUnarchive: later8_6,
+  flagsEnvironmentUpdate: later8_6,
+  flagsEvaluate: later8_6,
+  flagsTokenGet: later8_6,
+  flagsTokenRotate: later8_6,
+  flagsDefinitions: { leftOut: "An app reads this with its own flags token, through the @onenomad/flags SDK: no person calls it from the dashboard." },
   servicesList: on("screens/Databases.tsx"),
   servicesPublicAccess: on("screens/Database.tsx"),
   servicesRestart: on("screens/Database.tsx"),

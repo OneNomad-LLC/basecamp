@@ -22,6 +22,8 @@ const scopeHelp: Record<string, string> = {
   "tokens:manage": "Create, list and revoke access tokens, never with more access than this one has.",
   "audit:read": "Read the audit log: who changed what, and when.",
   "members:manage": "Invite people, change roles and remove members, within what this person may manage.",
+  "flags:read": "See feature flags and what they serve for a context.",
+  "flags:write": "Create flags and change their settings. Apps see the change within seconds.",
 };
 const elevated = new Set<string>(elevatedTokenScopes);
 const DAY = 86_400_000;

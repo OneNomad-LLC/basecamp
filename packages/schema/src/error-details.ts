@@ -73,6 +73,8 @@ export const conflictReasons = [
   "two_factor_off", // two-factor sign-in is not on for this account
   "two_factor_not_started", // there is no enrolment waiting for a code: start one first
   "own_account", // the owner cannot do this to their own account (turn two-factor off from the Account screen instead)
+  "too_many_flags", // the project already has the most flags allowed (`limit`)
+  "flag_archived", // an archived flag cannot be changed: unarchive it first
 ] as const;
 export type ConflictReason = (typeof conflictReasons)[number];
 
@@ -164,7 +166,7 @@ export const errorDetailSchemas = {
     deploymentId: id.optional(),
     liveDeploymentId: id.nullable().optional(),
     targetDeploymentId: id.optional(),
-    limit: z.number().int().optional().describe("For `too_many_previews`, `too_many_cron_jobs`, `too_many_services` and `too_many_buckets`: how many an app (or project) may have."),
+    limit: z.number().int().optional().describe("For `too_many_previews`, `too_many_cron_jobs`, `too_many_services`, `too_many_buckets` and `too_many_flags`: how many an app (or project) may have."),
     variable: str.optional().describe("For `variable_taken`: the variable name."),
     prefix: str.optional().describe("For `bucket_prefix_taken`: the prefix."),
     apps: z.array(str).optional().describe("For `bucket_attached`: the slugs of the apps it is attached to."),
