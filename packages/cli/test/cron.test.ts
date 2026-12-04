@@ -89,7 +89,7 @@ describe("cron add", () => {
   });
 
   it("--dry-run shows the plan; a schedule that cannot work is exit 6, and too many jobs exit 11", async () => {
-    const s = await fake((c) => (c.query.get("dryRun") ? [200, plan] : [422, apiError("validation_failed")]));
+    const s = await fake((c) => (c.query.get("dryRun") ? [200, plan] : [422, apiError("validation_failed", { reason: "invalid_request" })]));
     expect((await s.cli(["cron", "add", "@daily", "/x", "--app", "web", "--dry-run"])).code).toBe(0);
     expect(s.calls[0]!.query.get("dryRun")).toBe("true");
     expect((await s.cli(["cron", "add", "61 * * * *", "/x", "--app", "web"])).code).toBe(6);

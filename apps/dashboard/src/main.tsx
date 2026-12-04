@@ -19,6 +19,7 @@ const Deployments = lazy(() => import("./screens/Deployments.tsx").then((m) => (
 const DeploymentDetail = lazy(() => import("./screens/DeploymentDetail.tsx").then((m) => ({ default: m.DeploymentDetail })));
 const AppVariables = lazy(() => import("./screens/AppVariables.tsx").then((m) => ({ default: m.AppVariables })));
 const AppDomains = lazy(() => import("./screens/AppDomains.tsx").then((m) => ({ default: m.AppDomains })));
+const AppCron = lazy(() => import("./screens/AppCron.tsx").then((m) => ({ default: m.AppCron })));
 const AppPreviews = lazy(() => import("./screens/AppPreviews.tsx").then((m) => ({ default: m.AppPreviews })));
 const Settings = lazy(() => import("./screens/Settings.tsx").then((m) => ({ default: m.Settings })));
 const Activity = lazy(() => import("./screens/Activity.tsx").then((m) => ({ default: m.Activity })));
@@ -41,6 +42,7 @@ function Screen({ path }: { path: string }) {
   if ((m = match(`${APP}/logs`, path))) return <AppLogs projectRef={m.project!} appRef={m.app!} />;
   if ((m = match(`${APP}/variables`, path))) return <AppVariables projectRef={m.project!} appRef={m.app!} />;
   if ((m = match(`${APP}/domains`, path))) return <AppDomains projectRef={m.project!} appRef={m.app!} />;
+  if ((m = match(`${APP}/cron`, path))) return <AppCron projectRef={m.project!} appRef={m.app!} />;
   if ((m = match(`${APP}/previews`, path))) return <AppPreviews projectRef={m.project!} appRef={m.app!} />;
   if ((m = match(`${APP}/settings`, path))) return <AppSettings projectRef={m.project!} appRef={m.app!} />;
   if ((m = match(`${APP}/deployments/:deployment`, path))) return <DeploymentDetail key={m.deployment} projectRef={m.project!} appRef={m.app!} deploymentId={m.deployment!} tab="deployment" />;

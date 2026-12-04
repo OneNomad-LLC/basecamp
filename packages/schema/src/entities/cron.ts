@@ -102,3 +102,5 @@ export const cronSecretSchema = z.object({
   overriddenByVariable: z.boolean().describe("True when the app has its own variable named CRON_SECRET for production: that value reaches the app, and the platform sends it."),
   note: z.string(),
 }).meta({ id: "CronSecret" });
+
+export type CronSecret = z.infer<typeof cronSecretSchema>;
