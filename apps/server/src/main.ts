@@ -7,6 +7,7 @@ import { serverRecordFor, syncServerRecord } from "./auth/setup.ts";
 import { closeDb, createDb, migrateDb } from "./db/client.ts";
 import { loadOrCreateKey } from "./crypto.ts";
 import { pruneDanglingLayers } from "./docker/images.ts";
+import { throttledNextCacheUpkeep } from "./deploy/next-cache.ts";
 import { startScheduler } from "./cron/scheduler.ts";
 import { runWorker } from "./jobs/queue.ts";
 import { logError, reasonOf, serverLoggerOptions, type Logger } from "./logger.ts";
@@ -71,10 +72,12 @@ async function main() {
   if (s.pruneImageLayers) await pruneDanglingLayers().catch((e: unknown) => app.log.warn({ reason: reasonOf(e) }, "Could not remove unused image layers."));
   else app.log.info("Not clearing unused image layers at start (CAMP_PRUNE_IMAGE_LAYERS is false); they stay until someone runs docker image prune.");
 
+  // Next.js cache volumes (F14): leftovers of deleted apps go, the others are held to their size cap; every few hours, on the worker's upkeep tick.
+  const nextCacheUpkeep = throttledNextCacheUpkeep(db, { log: app.log });
   const stopWorker = new AbortController();
   const worker = runWorker({
     db, workerId: `${hostname()}-${process.pid}`, pollIntervalMs: JOB_POLL_INTERVAL_MS, concurrency: MAX_JOBS_AT_ONCE, groupLimits: { [BUILD_GROUP]: MAX_BUILDS_AT_ONCE }, signal: stopWorker.signal, log: app.log,
-    housekeeping: async () => { await pruneAuthRows(db, deps.clock()); },
+    housekeeping: async () => { await pruneAuthRows(db, deps.clock()); await nextCacheUpkeep(); },
   });
 
   // Cron jobs (F15): one timer in this process, with a database lease so a second server process would wait.

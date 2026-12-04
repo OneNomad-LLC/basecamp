@@ -28,6 +28,11 @@ export function settingsOf(dep: Pick<DeploymentRow, "configSnapshot">, theApp: A
   };
 }
 
+/** The framework the build detected (`planBuild`), as recorded in the snapshot. Only "nextjs" so far; nothing else gets framework-specific treatment. */
+export function frameworkOf(dep: Pick<DeploymentRow, "configSnapshot">): "nextjs" | null {
+  return dep.configSnapshot?.["framework"] === "nextjs" ? "nextjs" : null;
+}
+
 /** The limits one build ran under: the app's own settings, else the server's defaults. */
 export interface BuildLimitSettings {
   memoryLimitMb: number;

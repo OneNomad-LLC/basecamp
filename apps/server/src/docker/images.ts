@@ -111,6 +111,17 @@ export async function inspectImage(ref: string): Promise<ImageInfo | undefined> 
   }
 }
 
+/** What an image will run as: its working directory and user, as the image says (both may be empty). Undefined when the image does not exist. */
+export async function inspectImageRuntime(ref: string): Promise<{ workingDir: string; user: string } | undefined> {
+  try {
+    const c = (await docker().getImage(ref).inspect()).Config;
+    return { workingDir: c?.WorkingDir ?? "", user: c?.User ?? "" };
+  } catch (err) {
+    if (isNotFound(err)) return undefined;
+    throw mapDockerError(err, `image "${ref}"`);
+  }
+}
+
 /** List images we built, optionally narrowed to an app or deployment. Newest first. */
 export async function listImages(owner: Partial<Owner> = {}): Promise<ImageInfo[]> {
   try {

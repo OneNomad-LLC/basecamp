@@ -6,7 +6,7 @@ import { deployment, domain, environment, job } from "../db/schema.ts";
 import { listContainers, removeContainer } from "../docker/containers.ts";
 import { DockerError } from "../docker/errors.ts";
 import { listImages, removeImage } from "../docker/images.ts";
-import { buildCacheVolume, removeVolume } from "../docker/volumes.ts";
+import { buildCacheVolume, nextCacheVolume, removeVolume } from "../docker/volumes.ts";
 import { IN_PROGRESS } from "../deploy/statuses.ts";
 import { cancelJob } from "../jobs/queue.ts";
 import { sleep } from "../sleep.ts";
@@ -26,7 +26,7 @@ import { listRoutes, removeDomainRoute, removeRoute } from "../proxy/caddy.ts";
 //   1. proxy routes   stop sending visitors to containers we are about to remove
 //   2. containers     force-removed, found by our owner label
 //   3. images         by owner label (nothing left uses them once the containers are gone)
-//   4. build cache    the volume nomad-buildcache-<appId>
+//   4. build cache    the volume nomad-buildcache-<appId>, and a Next.js app's cache volume nomad-nextcache-<appId>
 //   5. uploads        archives on disk and their rows
 //   6. deployment logs  the files on disk, needing the deployment ids that the rows still hold
 //   7. job rows        the build and deploy jobs of those deployments
@@ -101,6 +101,7 @@ export async function removeAppOutsideDatabase(db: Db, env: TeardownEnv, appId: 
     for (const c of await ops.listContainers({ appId })) await ops.removeContainer(c.id, { force: true });
     for (const i of await ops.listImages({ appId })) await ops.removeImage(i.id, { force: true });
     await ops.removeVolume(buildCacheVolume(appId));
+    await ops.removeVolume(nextCacheVolume(appId)); // none for an app that is not Next.js: already gone counts as removed
     await ops.deleteAppUploads(db, env.dataDir, appId);
     for (const id of deployments) await ops.deleteLogs({ dataDir: env.dataDir, deploymentId: id });
     if (deployments.length) await db.delete(job).where(and(inArray(job.type, JOB_TYPES), payloadIn(deployments)));

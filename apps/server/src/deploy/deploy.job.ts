@@ -28,7 +28,8 @@ import { appOfRoute, reapRoutes, repointLiveRoutes, routeBackToLive, type RouteO
 import { syncDomainRoutes } from "../domains/routes.ts";
 import { tryReport } from "../github/report.ts";
 import { diagnose, type ContainerFacts, type Diagnosis, type DiagnoseFacts, type HealthCheckFacts } from "./diagnose.ts";
-import { loadBaseFacts, settingsOf, type BaseFacts } from "./facts.ts";
+import { frameworkOf, loadBaseFacts, settingsOf, type BaseFacts } from "./facts.ts";
+import { enforceNextCacheCap, prepareNextCache } from "./next-cache.ts";
 import { waitUntilHealthy, type HealthOptions } from "./health.ts";
 import { applyRetention, applyRetentionEverywhere, type RetentionOptions } from "./retention.ts";
 
@@ -62,6 +63,8 @@ export const DEFAULT_GRACE_MS = 30_000;
 /** `docker stop` waits this long for the app to exit on SIGTERM before it is killed. */
 export const DEFAULT_STOP_TIMEOUT_SECONDS = 10;
 const RUNTIME_TAIL = 20;
+/** Measuring a Next.js cache volume (and trimming it) may hold the end of a deploy this long; it is checked again by the periodic upkeep. */
+const NEXT_CACHE_CHECK_MS = 90_000;
 /**
  * How long a brand-new app address may wait for its certificate before the deployment fails. Issuing one takes Caddy a few
  * seconds to half a minute when DNS and the ports are right; when the first try fails it tries again after a pause of about a
@@ -128,6 +131,8 @@ export interface DeployContext {
   log?: Logger;
   /** Image retention after a deployment ends. `false` turns it off (tests that share images between deployments). */
   retention?: RetentionOptions | false;
+  /** The most a Next.js app's cache volume may hold (default 1 GiB, see next-cache.ts). A test lowers it. */
+  nextCacheCapBytes?: number;
 }
 
 /** Container addresses are reachable from a Linux host and from inside Docker; elsewhere (Docker Desktop) they are not. */
@@ -136,7 +141,7 @@ export function defaultReach(): "internal" | "published" {
 }
 
 /** What a test may change about a deploy or rollback: timings. A server never sets it. */
-export type DeployTuning = Partial<Pick<DeployContext, "graceMs" | "stopTimeoutSeconds" | "health" | "probe" | "retention" | "evidenceTimeoutMs">> & {
+export type DeployTuning = Partial<Pick<DeployContext, "graceMs" | "stopTimeoutSeconds" | "health" | "probe" | "retention" | "evidenceTimeoutMs" | "nextCacheCapBytes">> & {
   /** Longest a rollback request waits for the outcome. */
   waitMs?: number;
 };
@@ -500,6 +505,22 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
     }
   };
 
+  /** The app's Next.js cache volume, made ready, or undefined (the reason is in the deployment's log). Never fails the deployment. */
+  const nextCacheMount = async (img: string, appId: string) => {
+    const notes: string[] = [];
+    const mount = await prepareNextCache({ appId, image: img, note: (t) => notes.push(t) });
+    for (const t of notes) await log("start_container", "system", t);
+    return mount;
+  };
+
+  /** After the switch: when the app's Next.js cache is over its cap, clear the oldest entries and say so in the log. Never fails the deployment. */
+  const checkNextCache = async (): Promise<void> => {
+    const notes: string[] = [];
+    await withinTime(NEXT_CACHE_CHECK_MS, enforceNextCacheCap(theApp.id, { ...(ctx.nextCacheCapBytes ? { capBytes: ctx.nextCacheCapBytes } : {}), note: (t) => notes.push(t) }))
+      .catch((e: unknown) => notes.push(`The size of the Next.js cache could not be checked (${reasonOf(e)}); the next check tries again.`));
+    for (const t of notes) await log("switch_traffic", "system", t);
+  };
+
   /** Never fails: retention reports its own problems. */
   const sweep = async (): Promise<void> => {
     if (ctx.retention !== false) await applyRetention(db, { environmentId: dep.environmentId }, { log: ctx.log, dataDir: ctx.dataDir, ...ctx.retention });
@@ -552,8 +573,11 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
       await save([["start_container", "running"]], { status: "starting" });
       await log("start_container", "system", `Starting the new version from ${image}.`);
       await ensureNetwork(ctx.appsNetwork);
+      // A Next.js app keeps its data and image caches in a volume shared by every version (and by the old one while this one starts).
+      const nextCache = frameworkOf(dep) === "nextjs" ? await nextCacheMount(image, theApp.id) : undefined;
       await runContainer({
         image, name, owner: { appId: theApp.id, deploymentId }, network: ctx.appsNetwork, port: settings.port,
+        ...(nextCache ? { volumes: [nextCache] } : {}),
         publishPort: reach === "published", cpus: settings.cpuLimit, memoryBytes: settings.memoryLimitMb * 1024 * 1024,
         // No restarts while it is being checked: a crash must stay visible with its real exit code. It gets the
         // long-running policy (unless-stopped: survives a Docker or host restart, but not a deliberate stop) once healthy.
@@ -596,6 +620,7 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
   // The app's custom domains follow its live version, before the old container stops (a rollback goes through here too).
   await syncDomainRoutes(db, routeOps.caddy, { appId: theApp.id }).catch((e) => ctx.log?.warn({ deploymentId, reason: reasonOf(e) }, "The app's custom domains could not be moved to this version; they are repaired by the next deploy, a verify, or a server start."));
   await log("switch_traffic", "system", `Traffic for ${hostname} now goes to this version.${superseded.length ? " The previous version stops after a short grace period." : ""}`);
+  if (frameworkOf(dep) === "nextjs") await checkNextCache();
   await closeLog(target);
   if (superseded.length > 0) await sleep(ctx.graceMs ?? DEFAULT_GRACE_MS, signal);
   // If the process dies before this, the old container keeps running until the next deploy of this app or the next

@@ -13,7 +13,7 @@ import { listContainers, removeContainer, runContainer } from "../src/docker/con
 import { DockerError } from "../src/docker/errors.ts";
 import { buildImage, ensureImagePulled, listImages, removeImage } from "../src/docker/images.ts";
 import { ensureNetwork, removeNetwork } from "../src/docker/networks.ts";
-import { buildCacheVolume } from "../src/docker/volumes.ts";
+import { buildCacheVolume, ensureVolume, NEXT_CACHE_KIND, nextCacheVolume, removeVolume } from "../src/docker/volumes.ts";
 import { realOps, removeAppOutsideDatabase, type TeardownOps } from "../src/projects/teardown.ts";
 import { seedProject, seedServer } from "./db.ts";
 import { withTestApp } from "./app.ts";
@@ -73,7 +73,7 @@ describe("removeAppOutsideDatabase: order and retry", () => {
     await removeAppOutsideDatabase(t.deps.db, env, s.app.id, ops);
     expect(calls).toEqual([
       "listRoutes", "removeRoute web.test", "listContainers", "removeContainer c1", "listImages", "removeImage i1",
-      `removeVolume ${buildCacheVolume(s.app.id)}`, "deleteAppUploads", `deleteLogs ${depId}`,
+      `removeVolume ${buildCacheVolume(s.app.id)}`, `removeVolume ${nextCacheVolume(s.app.id)}`, "deleteAppUploads", `deleteLogs ${depId}`,
     ]);
     // Nothing above touched the database: the rows are still there for the caller to remove.
     expect(await t.db.select().from(app).where(eq(app.id, s.app.id))).toHaveLength(1);
@@ -115,6 +115,10 @@ describe("deleting an app removes its container, image and build cache from Dock
     }
     await docker().createVolume({ Name: buildCacheVolume(mine.app.id) });
     cleanup.push(() => docker().getVolume(buildCacheVolume(mine.app.id)).remove());
+    // A Next.js app's cache volume (task 5.2) goes with the app; another app's stays.
+    await ensureVolume(nextCacheVolume(mine.app.id), { appId: mine.app.id }, NEXT_CACHE_KIND);
+    await ensureVolume(nextCacheVolume(theirs.appId), theirs, NEXT_CACHE_KIND);
+    cleanup.push(() => removeVolume(nextCacheVolume(mine.app.id)), () => removeVolume(nextCacheVolume(theirs.appId)));
     expect(await listContainers({ appId: mine.app.id })).toHaveLength(1);
     expect(await listImages({ appId: mine.app.id })).toHaveLength(1);
 
@@ -124,6 +128,8 @@ describe("deleting an app removes its container, image and build cache from Dock
     expect(await listContainers({ appId: mine.app.id })).toHaveLength(0);
     expect(await listImages({ appId: mine.app.id })).toHaveLength(0);
     await expect(docker().getVolume(buildCacheVolume(mine.app.id)).inspect()).rejects.toMatchObject({ statusCode: 404 });
+    await expect(docker().getVolume(nextCacheVolume(mine.app.id)).inspect()).rejects.toMatchObject({ statusCode: 404 });
+    await expect(docker().getVolume(nextCacheVolume(theirs.appId)).inspect()).resolves.toBeDefined();
     expect(await listContainers(theirs)).toHaveLength(1);
     expect(await listImages(theirs)).toHaveLength(1);
     expect(await t.db.select().from(app).where(eq(app.id, mine.app.id))).toHaveLength(0);

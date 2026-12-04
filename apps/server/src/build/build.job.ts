@@ -23,6 +23,12 @@ export const DEPLOY_JOB_TYPE = "deploy";
 /** At most two builds run at once across the server (set by the worker's group limits in main.ts). */
 export const BUILD_GROUP = "build";
 
+/** The detected framework goes into the deployment's config snapshot (so a rollback to it keeps it); the deploy job reads it with `frameworkOf`. */
+async function recordFramework(db: Db, deploymentId: string, framework: string): Promise<void> {
+  await db.update(deployment).set({ configSnapshot: sql`coalesce(${deployment.configSnapshot}, '{}'::jsonb) || ${JSON.stringify({ framework })}::jsonb` })
+    .where(eq(deployment.id, deploymentId));
+}
+
 const LAST_LINES = 20;
 const LOCK_POLL_MS = 250;
 
@@ -215,6 +221,7 @@ export async function runBuild(ctx: BuildContext, job: Pick<JobInfo, "payload">,
       await extractUpload({ dataDir, uploadId: dep.sourceUploadId, destDir: workDir });
       const plan = await planBuild(workDir, theApp.buildSettings);
       log("system", plan.summary);
+      if (plan.framework) await recordFramework(db, deploymentId, plan.framework);
       for (const w of plan.warnings) log("system", `Warning: ${w}`);
       await executePlan(plan, {
         contextDir: workDir, tag,

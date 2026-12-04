@@ -17,6 +17,8 @@ export interface BuildPlan {
   dockerfile?: string;
   /** The detected stack, when known. `source` says where the version came from. */
   stack?: { name: string; version?: string; source?: string };
+  /** Set when `next` is a dependency of the build root's package.json, for either build method (task 5.2). The deploy job reads it from the deployment's config snapshot. */
+  framework?: "nextjs";
   /** The port the app is expected to listen on, if it could be detected. */
   port?: number;
   /** Commands the user set. null means "use what the builder detected". */
@@ -93,6 +95,7 @@ async function detectNode(root: string, plan: BuildPlan): Promise<void> {
     plan.warnings.push("package.json could not be read as JSON, so the stack and version are unknown.");
   }
   const deps = { ...pkg.devDependencies, ...pkg.dependencies };
+  if (deps["next"]) plan.framework = "nextjs";
   const framework = NODE_FRAMEWORKS.find((f) => deps[f.dep]);
   const frameworkVersion = framework ? deps[framework.dep] : undefined;
   if (framework && frameworkVersion) {
@@ -112,6 +115,16 @@ async function detectNode(root: string, plan: BuildPlan): Promise<void> {
   }
   if (!pkg.scripts?.start && !plan.commands.start && !pkg.main && !(await exists(join(root, "index.js")))) {
     plan.warnings.push('package.json has no "start" script, so the builder has to guess how to start the app. Add one or set a start command.');
+  }
+}
+
+/** A Dockerfile app is a Next.js app when the package.json next to the Dockerfile lists `next`. */
+async function isNextApp(root: string): Promise<boolean> {
+  try {
+    const pkg = JSON.parse(await readFile(join(root, "package.json"), "utf8")) as PackageJson;
+    return !!{ ...pkg.devDependencies, ...pkg.dependencies }["next"];
+  } catch {
+    return false;
   }
 }
 
@@ -184,6 +197,7 @@ export async function planBuild(dir: string, buildSettings: Partial<BuildSetting
     plan.dockerfile = "Dockerfile";
     const port = dockerfilePort(dockerfileText);
     if (port) plan.port = port;
+    if (await isNextApp(root)) plan.framework = "nextjs";
     if (plan.commands.install || plan.commands.build || plan.commands.start) {
       plan.warnings.push("The install, build and start commands are ignored because a Dockerfile is used.");
     }
