@@ -39,6 +39,30 @@ export function clock(iso: string): string {
 const words = (s: string) => s.replace(/[_:]+/g, " ").replace(/^./, (c) => c.toUpperCase());
 const titleWords = (s: string) => s.split(/[_\s]+/).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
 
+// The audit log's action ids in plain words (the server's `auditActions`); an id this version does not know is shown as it is.
+const auditPhrases: Record<string, string> = {
+  "auth.setup": "Set up the server", "auth.sign_in": "Signed in", "auth.sign_in_failed": "Failed sign-in", "auth.sign_out": "Signed out",
+  "cli_login.approve": "Approved a command-line sign-in", "setup_link.create": "Made a setup link",
+  "token.create": "Created a token", "token.revoke": "Revoked a token",
+  "project.create": "Created a project", "project.update": "Changed a project", "project.delete": "Deleted a project",
+  "app.create": "Created an app", "app.update": "Changed an app's settings", "app.delete": "Deleted an app",
+  "upload.create": "Uploaded source",
+  "deployment.create": "Started a deployment", "deployment.cancel": "Cancelled a deployment", "deployment.rollback": "Rolled back",
+  "env.set": "Set a variable", "env.delete": "Removed a variable",
+  "github.connect_start": "Started connecting GitHub", "github.connect": "Connected GitHub", "github.install": "Installed the GitHub app",
+  "github.uninstall": "Uninstalled the GitHub app", "github.disconnect": "Disconnected GitHub",
+  "domain.add": "Added a domain", "domain.verify": "Verified a domain", "domain.remove": "Removed a domain",
+  "environment.remove": "Removed a preview",
+};
+export const auditPhrase = (action: string): string => auditPhrases[action] ?? action;
+
+/** The action groups to filter by: a prefix ending in a dot, as the API's `action` filter takes it. */
+export const auditGroups: { label: string; prefix: string }[] = [
+  { label: "Deployments", prefix: "deployment." }, { label: "Apps", prefix: "app." }, { label: "Projects", prefix: "project." },
+  { label: "Variables", prefix: "env." }, { label: "Domains", prefix: "domain." }, { label: "Previews", prefix: "environment." },
+  { label: "Tokens", prefix: "token." }, { label: "GitHub", prefix: "github." }, { label: "Sign-in", prefix: "auth." },
+];
+
 export const inProgress = new Set(["queued", "building", "starting", "checking"]);
 
 /** Which dot a status gets: the prototype styles live, failed, building, queued and superseded; anything else is grey. */

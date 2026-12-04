@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ago, duration, failureTitle, safeNext, scopeLabel, statusLabel, statusTone, stepLabel } from "./format.ts";
+import { auditGroups, auditPhrase, ago, duration, failureTitle, safeNext, scopeLabel, statusLabel, statusTone, stepLabel } from "./format.ts";
 
 const now = Date.parse("2026-12-03T12:00:00.000Z");
 
@@ -31,6 +31,12 @@ describe("format", () => {
     expect(failureTitle("wrong_port", "health_check")).toBe("The app listens on another port");
     expect(failureTitle("something_new", "health_check")).toBe("Health check failed");
     expect(failureTitle("something_new", "warm_cache")).toBe("Failed at Warm Cache");
+  });
+
+  it("words audit actions, and keeps unknown ones", () => {
+    expect(auditPhrase("env.set")).toBe("Set a variable");
+    expect(auditPhrase("warp.engage")).toBe("warp.engage");
+    expect(auditGroups.every((g) => g.prefix.endsWith("."))).toBe(true);
   });
 
   it("keeps the sign-in redirect on this server", () => {
