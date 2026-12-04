@@ -11,6 +11,7 @@ import * as invites from "@onenomad/schema/routes/invites";
 import * as members from "@onenomad/schema/routes/members";
 import * as users from "@onenomad/schema/routes/users";
 import * as backups from "@onenomad/schema/routes/backups";
+import * as server from "@onenomad/schema/routes/server";
 import * as cron from "@onenomad/schema/routes/cron";
 import * as deployments from "@onenomad/schema/routes/deployments";
 import * as domains from "@onenomad/schema/routes/domains";
@@ -92,7 +93,7 @@ describe("route registry", () => {
         "cronCreate", "cronDelete", "cronList", "cronRun", "cronRuns", "cronSecretGet", "cronSecretRotate", "cronUpdate",
         "servicesAttach", "servicesCreate", "servicesDelete", "servicesDetach", "servicesGet", "servicesList", "servicesPublicAccess", "servicesRestart", "servicesRestore", "servicesUpdate",
         "bucketsAttach", "bucketsCreate", "bucketsDelete", "bucketsDetach", "bucketsGet", "bucketsList", "bucketsObjectsDelete", "bucketsObjectsDownload", "bucketsObjectsList", "bucketsObjectsUpload", "bucketsUpdate",
-        "backupsDelete", "backupsGet", "backupsList", "backupsRun", "backupsSettingsGet", "backupsSettingsUpdate", "backupsTestTarget",
+        "backupsDelete", "backupsGet", "backupsList", "backupsRun", "backupsSettingsGet", "backupsSettingsUpdate", "backupsTestTarget", "serverDoctor",
         "notificationsCreate", "notificationsDelete", "notificationsDeliveries", "notificationsList", "notificationsServerCreate", "notificationsServerDelete", "notificationsServerDeliveries", "notificationsServerList", "notificationsServerTest", "notificationsServerUpdate", "notificationsSmtpDelete", "notificationsSmtpGet", "notificationsSettingsGet", "notificationsSettingsUpdate", "notificationsSmtpTest", "notificationsSmtpUpdate", "notificationsTest", "notificationsUpdate",
         "tokensCreate", "tokensList", "tokensRevoke", "tokensRevokeCurrent",
         "invitesAccept", "invitesCreate", "invitesList", "invitesPreview", "invitesRevoke",
@@ -104,7 +105,7 @@ describe("route registry", () => {
   });
 
   it("registers every route defined in a routes file", () => {
-    const modules: Record<string, unknown>[] = [account, invites, members, users, audit, auth, cron, apps, backups, deployments, domains, environments, env, github, health, logs, projects, services, buckets, notifications, rollback, tokens, uploads];
+    const modules: Record<string, unknown>[] = [account, invites, members, users, audit, auth, cron, apps, backups, server, deployments, domains, environments, env, github, health, logs, projects, services, buckets, notifications, rollback, tokens, uploads];
     let found = 0;
     for (const mod of modules) {
       for (const v of Object.values(mod)) {
@@ -123,7 +124,7 @@ describe("route registry", () => {
 });
 
 describe("one naming scheme", () => {
-  const resources = ["health", "auth", "cli", "tokens", "projects", "apps", "uploads", "deployments", "env", "github", "domains", "environments", "audit", "cron", "services", "backups", "buckets", "notifications", "invites", "members", "users", "account"];
+  const resources = ["health", "server", "auth", "cli", "tokens", "projects", "apps", "uploads", "deployments", "env", "github", "domains", "environments", "audit", "cron", "services", "backups", "buckets", "notifications", "invites", "members", "users", "account"];
 
   it("names operations <resource><Action> in camelCase, from a resource the path is about", () => {
     for (const r of routeList) {

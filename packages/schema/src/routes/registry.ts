@@ -3,6 +3,7 @@ import * as audit from "./audit.ts";
 import * as auth from "./auth.ts";
 import * as apps from "./apps.ts";
 import * as backups from "./backups.ts";
+import * as server from "./server.ts";
 import * as cron from "./cron.ts";
 import * as deployments from "./deployments.ts";
 import * as domains from "./domains.ts";
@@ -115,6 +116,7 @@ export const routeList = [
   backups.get,
   backups.remove,
   backups.restore,
+  server.doctor,
   notifications.list,
   notifications.create,
   notifications.update,

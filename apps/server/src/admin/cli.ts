@@ -13,13 +13,18 @@ import { closeDb, createDb } from "../db/client.ts";
 import type { Db } from "../db/client.ts";
 import { organisation, project, user } from "../db/schema.ts";
 import { readSettings, SettingsError } from "../http/env.ts";
+import { queueBackups, resolveTargets } from "../backups/run.ts";
+import { backup as backupTable } from "../db/schema.ts";
 import { keyExport, KEY_EXPORT_WARNING, keyOffsite, restoreCommand } from "./data.ts";
+import { doctorText } from "@onenomad/schema/entities/doctor";
+import { realProbes, runChecks } from "./doctor.ts";
+import { serverVersion } from "../version.ts";
 
 // The server-only admin command. It runs inside the server container (see install/camp-admin), against the
 // same database the server uses. Whoever can run it already controls the machine, so it has no sign-in.
 // It can print a setup link and create a token with the DEFAULT scopes only; there is no flag for scopes.
 
-export const exitCodes = { ok: 0, internal: 1, usage: 2, setupNotComplete: 3, databaseUnreachable: 4, refused: 5 } as const;
+export const exitCodes = { ok: 0, internal: 1, usage: 2, setupNotComplete: 3, databaseUnreachable: 4, refused: 5, doctorFailed: 6 } as const;
 
 export interface AdminIo {
   stdout: (text: string) => void;
@@ -53,6 +58,9 @@ Commands:
   user reset-two-factor <email>   Turn off that person's two-factor sign-in (the owner too) and end their browser sessions. Their tokens
                                   keep working. For someone who lost their authenticator app and recovery codes. Prints a warning.
   status                          Whether setup is complete, the public base URL, database reachability.
+  backup                          Take a backup of the platform's database now and wait for it (what an upgrade does first). Prints where the file is.
+  doctor                          Check the server's health (disk, memory, Docker, certificates, backups, version, migrations, services). Exit code 6 when
+                                  any check failed. Works with the database down: the checks that need it say so.
   key export [--out <path>]       Print the install key (base64) so you can keep it OFF this server, or write it to a new file (mode 600).
                                   A backup never holds this key and cannot be restored without it.
   key offsite enable|disable      Also keep a copy of the key in the off-server backup, locked with a passphrase read from
@@ -75,7 +83,8 @@ Exit codes:
   2  bad usage, or the server's environment is incomplete
   3  setup is not complete: open the setup link first (token create)
   4  cannot reach the database
-  5  refused (for example an unknown project, or a date in the past)
+  5  refused (for example an unknown project, or a date in the past; a backup that failed)
+  6  doctor: at least one check failed
 `;
 
 class Usage extends Error {}
@@ -86,7 +95,7 @@ const valueFlags = new Set(["name", "project", "expires", "out", "from", "key-fi
 const switchFlags = new Set(["force", "passphrase-stdin"]);
 /** The options each command takes; anything else is a usage error. */
 const optionsOf: Record<string, string[]> = {
-  "token create": ["name", "project", "expires"], "user reset-two-factor": [], "key export": ["out"], "key offsite enable": ["passphrase-stdin"], "key offsite disable": [],
+  "token create": ["name", "project", "expires"], "user reset-two-factor": [], backup: [], doctor: [], "key export": ["out"], "key offsite enable": ["passphrase-stdin"], "key offsite disable": [],
   restore: ["from", "key-file", "passphrase-stdin", "force", "s3-endpoint", "s3-region", "s3-access-key-id"],
 };
 
@@ -221,6 +230,37 @@ async function statusCommand(db: Db, baseUrl: string) {
   return { ok: true, setupComplete: !s.needed, hasLiveSetupLink: s.hasLiveLink, publicBaseUrl: baseUrl, database: "reachable" };
 }
 
+/** The doctor: a report even when the database is down (the checks that need it fail with that as the reason). */
+async function doctorCommand(db: Db, settings: ReturnType<typeof readSettings>, json: boolean, io: AdminIo): Promise<number> {
+  const found = await findOwner(db).catch(() => null);
+  const up = await db.execute(sql`select 1`).then(() => true, () => false);
+  const probes = realProbes({
+    db, organisationId: found?.org.id ?? "", dataDir: settings.dataDir, publicBaseUrl: settings.publicBaseUrl, caddyAdminUrl: settings.caddyAdminUrl,
+    caddyHttpsUrl: settings.caddyHttpsUrl, version: serverVersion(),
+  });
+  const down = (): never => { throw new Error("the database is not reachable"); };
+  const report = await runChecks(up ? probes : { ...probes, backup: down, offServer: down, pendingMigrations: down, services: down, storage: down });
+  io.stdout(json ? JSON.stringify(report) + "\n" : doctorText(report) + "\n");
+  return report.ok ? exitCodes.ok : exitCodes.doctorFailed;
+}
+
+/** A platform backup through the server's own job (so it is the one a restore understands, and is copied off the server too), waited for. */
+async function backupCommand(db: Db, dataDir: string) {
+  const [org] = await db.select().from(organisation).orderBy(asc(organisation.createdAt), asc(organisation.id)).limit(1);
+  if (!org) throw new Fail(exitCodes.setupNotComplete, apiError("conflict", { reason: "setup_not_complete" }, { message: "Setup is not complete: there is nothing to back up yet.", hint: `Run \`${cmd} setup-link\` and set the server up first.` }));
+  const [row] = await queueBackups(db, () => new Date(), org.id, await resolveTargets(db, org.id, "platform"), "manual");
+  const end = Date.now() + 30 * 60_000;
+  for (;;) {
+    const [r] = await db.select().from(backupTable).where(eq(backupTable.id, row!.id));
+    if (r && r.status !== "running") {
+      if (r.status !== "succeeded" || !r.localPath) throw new Fail(exitCodes.refused, apiError("internal", undefined, { message: `The backup failed: ${r.error ?? "no reason was recorded"}.`, hint: "Check free disk space and the server's log (docker logs), then run this again." }));
+      return { ok: true, backup: { id: r.id, status: r.status, file: `${dataDir}/${r.localPath}`, sizeBytes: r.sizeBytes, remote: r.remoteStatus } };
+    }
+    if (Date.now() > end) throw new Fail(exitCodes.refused, apiError("internal", undefined, { message: "The backup did not finish in 30 minutes.", hint: "It may still be running: look at the list of backups." }));
+    await new Promise((done) => setTimeout(done, 1000));
+  }
+}
+
 function human(r: Record<string, unknown>): string {
   const lines: string[] = [];
   if (r.status === "link_created") lines.push(String(r.message), `  ${r.url}`, `Expires: ${r.expiresAt}`);
@@ -280,6 +320,7 @@ export async function runAdmin(argv: string[], io: AdminIo): Promise<number> {
       io.stdout(json ? JSON.stringify({ ok: true, key: exported.text.trim(), writtenTo: exported.wrote }) + "\n" : exported.wrote ? `Written to ${exported.wrote}\n` : exported.text);
       return exitCodes.ok;
     }
+    if (name === "doctor") return await doctorCommand(db, settings, json, io);
     try { await db.execute(sql`select 1`); } catch {
       if (a === "status") {
         const r = { ok: true, setupComplete: null, hasLiveSetupLink: null, publicBaseUrl: baseUrl, database: "unreachable" };
@@ -296,6 +337,11 @@ export async function runAdmin(argv: string[], io: AdminIo): Promise<number> {
       if (name === "key offsite enable" && passphrase === null) throw usageError("key offsite enable reads the passphrase from standard input: add --passphrase-stdin.");
       const message = await keyOffsite(db, settings, passphrase);
       io.stdout(json ? JSON.stringify({ ok: true, message }) + "\n" : `${message}\n`);
+      return exitCodes.ok;
+    }
+    if (name === "backup") {
+      const r = await backupCommand(db, settings.dataDir);
+      io.stdout(json ? JSON.stringify(r) + "\n" : `Backup ${r.backup.id} ${r.backup.status}: ${r.backup.file}\n`);
       return exitCodes.ok;
     }
     if (name === "restore") {

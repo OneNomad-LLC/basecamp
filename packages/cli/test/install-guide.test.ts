@@ -240,7 +240,12 @@ describe("the install guide: camp-admin and the CLI's exit codes", () => {
     for (const line of shLines.filter((l) => l.includes("camp-admin"))) {
       for (const m of line.matchAll(/camp-admin\s+((?:--[a-z]+|[a-z-]+|"[^"]*")(?:\s+(?:--[a-z]+|[a-z-]+|"[^"]*"))*)/g)) {
         const [sub, ...rest] = m[1]!.split(/\s+/);
-        expect(["setup-link", "status", "token", "key", "restore"], line).toContain(sub);
+        expect(["setup-link", "status", "token", "key", "restore", "backup", "doctor", "upgrade", "user"], line).toContain(sub);
+        if (sub === "upgrade") { // runs the installer, so its flags are the installer's
+          for (const flag of m[1]!.match(/--[a-z-]+/g) ?? []) expect(installSh, line).toContain(`${flag}`);
+          used++;
+          continue;
+        }
         if (sub === "token") expect(rest[0], line).toBe("create");
         if (sub === "key") expect(["export", "offsite"], line).toContain(rest[0]);
         if (sub === "key" && rest[0] === "offsite") expect(["enable", "disable"], line).toContain(rest[1]);
@@ -257,6 +262,57 @@ describe("the install guide: camp-admin and the CLI's exit codes", () => {
 
   it("lists exactly the CLI's exit codes, plus 130", () => {
     expect(codesIn(section("### CLI exit codes")).sort((a, b) => a - b)).toEqual([...Object.values(exitCodes), 130].sort((a, b) => a - b).filter((c) => c !== 0 || true));
+  });
+});
+
+describe("the install guide: upgrade and the doctor (task 7.5)", () => {
+  // Not section(): the shell blocks of these sections hold lines that start with "# on the server", which section() takes for headings.
+  const body = (heading: string): string => {
+    const i = guide.indexOf(heading);
+    expect(i, heading).toBeGreaterThanOrEqual(0);
+    const rest = guide.slice(i + heading.length);
+    const j = rest.search(/^#{2,3} [0-9A-Z]/m);
+    return j === -1 ? rest : rest.slice(0, j);
+  };
+  const rows = (heading: string) => body(heading).split("\n").filter((l) => l.startsWith("|"));
+  const row = (heading: string, first: string) => rows(heading).find((l) => l.startsWith(`| ${first} |`) || l.startsWith(`| \`${first}\` |`)) ?? "";
+
+  it("gives the three upgrade exit codes the names the installer reports them under, and says to stop at 35", () => {
+    const table = "### Installer exit codes";
+    for (const [code, name, how] of [[33, "downgrade", "check_fail downgrade $EX_DOWNGRADE"], [34, "upgrade_rolled_back", "upgrade_fail upgrade_rolled_back $EX_ROLLED_BACK"], [35, "upgrade_rollback_failed", "upgrade_fail upgrade_rollback_failed $EX_ROLLBACK_FAILED"]] as const) {
+      expect(row(table, String(code)), `exit ${code}`).toContain(`\`${name}\``);
+      expect(installSh, name).toContain(how);
+      expect(installSh).toMatch(new RegExp(`EX_[A-Z_]+=${code}\\b`));
+    }
+    expect(row(table, "35")).toMatch(/stop/);
+  });
+
+  it("lists exactly the doctor's checks, with its thresholds, and the backup age, the health wait and the exit codes it names", async () => {
+    const { doctorCheckNames, DISK_WARN_FREE, DISK_FAIL_FREE, MEMORY_WARN_FREE, MEMORY_FAIL_FREE, CERT_WARN_DAYS, CERT_FAIL_DAYS, BACKUP_WARN_HOURS } = await import("../../../apps/server/src/admin/doctor.ts");
+    const s = body("### 13.1 The doctor");
+    expect(firstCells(s).map((c) => c.replaceAll("`", "")).filter((c) => /^[a-z_]+$/.test(c) && c !== "Check")).toEqual([...doctorCheckNames]);
+    expect(row("### 13.1 The doctor", "disk")).toContain(`under ${DISK_WARN_FREE * 100}%`);
+    expect(row("### 13.1 The doctor", "disk")).toContain(`under ${DISK_FAIL_FREE * 100}%`);
+    expect(row("### 13.1 The doctor", "memory")).toContain(`under ${MEMORY_WARN_FREE * 100}%`);
+    expect(row("### 13.1 The doctor", "memory")).toContain(`under ${MEMORY_FAIL_FREE * 100}%`);
+    expect(row("### 13.1 The doctor", "certificates")).toContain(`under ${CERT_WARN_DAYS} days`);
+    expect(row("### 13.1 The doctor", "certificates")).toContain(`under ${CERT_FAIL_DAYS} days`);
+    expect(row("### 13.1 The doctor", "backup")).toContain(`${BACKUP_WARN_HOURS} hours`);
+    expect(s).toContain(`\`camp server doctor\` exits ${exitCodes.operationFailed}`);
+    expect(s).toContain(`\`camp-admin doctor\` exits ${adminCodes.doctorFailed}`);
+    const wait = /^READY_WAIT_SECONDS=(\d+)/m.exec(installSh)![1]!;
+    expect(body("### 13.2 Upgrade to a named version")).toContain(`up to ${wait} seconds`);
+  });
+
+  it("names the files and tags the upgrade makes, and the flags it takes exist", () => {
+    const s = body("### 13.2 Upgrade to a named version");
+    expect(s).toContain("nomad-server:previous");
+    expect(s).toContain("only the server container");
+    expect(installSh).toContain('compose up -d --no-deps server');
+    expect(installSh).toContain('"$LOCAL_IMAGE:previous"');
+    expect(installSh).toContain('PUBLISHED_IMAGE="ghcr.io/onenomad/basecamp-server"');
+    expect(s).toContain("ghcr.io/onenomad/basecamp-server");
+    for (const flag of ["--version", "--force"]) expect(firstCells(section("#### Installer flags")).map((c) => c.replaceAll("`", ""))).toContain(flag);
   });
 });
 
@@ -325,7 +381,7 @@ describe("the install guide: the backup", () => {
 
 describe("the install guide: back up and restore (section 12)", () => {
   const from = guide.indexOf("## 12. Back up and restore");
-  const text = guide.slice(from, guide.indexOf("## Published install"));
+  const text = guide.slice(from, guide.indexOf("## 13. "));
   const adminLines = [...text.matchAll(/^```sh\n([\s\S]*?)^```/gm)].flatMap((m) => m[1]!.split("\n")).filter((l) => l.includes("camp-admin"));
 
   it("names every camp-admin option it uses, and the admin command's help lists them", async () => {
