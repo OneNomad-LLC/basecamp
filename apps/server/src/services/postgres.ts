@@ -8,6 +8,9 @@ import { selfSignedCertificate } from "./x509.ts";
 /** Pinned to a minor; update to the newest of each major when building a release. Never `latest`. */
 const images: Record<string, string> = { "16": "postgres:16.16-alpine", "17": "postgres:17.12-alpine", "18": "postgres:18.7-alpine" };
 
+/** The image of a Postgres major; backups run their pg_dump and pg_restore from it. */
+export const postgresImage = (major: string): string => images[major]!;
+
 /** From 18 the image keeps the data in a versioned folder under `/var/lib/postgresql`; before that the volume is the data folder itself. */
 export const dataPath = (major: string): string => (Number(major) >= 18 ? "/var/lib/postgresql" : "/var/lib/postgresql/data");
 

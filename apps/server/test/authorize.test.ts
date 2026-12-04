@@ -40,6 +40,7 @@ const sow: Record<string, ProjectRole | "owner" | "none"> = {
   cronSecretGet: "admin", cronSecretRotate: "admin",
   servicesList: "viewer", servicesGet: "viewer", servicesCreate: "admin", servicesUpdate: "admin", servicesDelete: "admin",
   servicesAttach: "developer", servicesDetach: "developer", servicesRestart: "admin", servicesPublicAccess: "owner",
+  servicesRestore: "admin", backupsList: "owner", backupsRun: "owner", backupsSettingsGet: "owner", backupsSettingsUpdate: "owner", backupsTestTarget: "owner", backupsGet: "owner", backupsDelete: "owner",
 };
 const rank = { viewer: 1, developer: 2, admin: 3 } as const;
 

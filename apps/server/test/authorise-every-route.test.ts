@@ -70,6 +70,9 @@ const requests: Partial<Record<keyof typeof routes, (x: Seeded) => Req>> = {
   servicesAttach: (x) => ({ params: { project: x.s.project.slug, service: "main" }, body: { app: x.s.app.slug } }),
   servicesDetach: (x) => ({ params: { project: x.s.project.slug, service: "main", app: x.s.app.slug } }),
   servicesRestart: (x) => ({ params: { project: x.s.project.slug, service: "main" } }),
+  servicesRestore: (x) => ({ params: { project: x.s.project.slug, service: "main" }, body: { backup: "bak_aaaaaaaaaaaaaaaaaaaaaaaaaa" } }),
+  backupsGet: () => ({ params: { backup: "bak_aaaaaaaaaaaaaaaaaaaaaaaaaa" } }),
+  backupsDelete: () => ({ params: { backup: "bak_aaaaaaaaaaaaaaaaaaaaaaaaaa" } }),
   servicesPublicAccess: (x) => ({ params: { project: x.s.project.slug, service: "main" }, body: { enabled: true } }),
   environmentsRemove: (x) => ({ params: { ...appParams(x), environment: x.s.env.id } }),
   cronList: (x) => ({ params: appParams(x) }),
@@ -103,7 +106,7 @@ const call = (route: Route, as: SignedIn, req: Req, dryRun: boolean) => t.call(r
   query: { ...req.query, ...(dryRun && route.method !== "GET" ? { dryRun: true } : {}) } as never,
 });
 
-const watched = ["project", "app", "environment", "deployment", "token", "audit_event", "job", "source_upload", "project_member", "env_var", "domain", "cron_job", "cron_run", "cron_secret", "service", "service_attachment"];
+const watched = ["project", "app", "environment", "deployment", "token", "audit_event", "job", "source_upload", "project_member", "env_var", "domain", "cron_job", "cron_run", "cron_secret", "service", "service_attachment", "backup"];
 async function snapshot(): Promise<string> {
   const out: Record<string, unknown> = {};
   for (const table of watched) out[table] = (await t.db.execute(sql.raw(`select * from "${table}" t order by to_jsonb(t)::text`))).rows;
@@ -126,7 +129,7 @@ describe("every non-public route with path parameters", () => {
       expect(res.statusCode, res.body).not.toBe(500);
       const mine = authorizeCalls.filter((c) => c.operationId === operationId);
       expect(mine.length, `${operationId} answered ${res.statusCode} without authorising`).toBeGreaterThan(0);
-      const projectScoped = operationId !== "tokensRevoke";
+      const projectScoped = !["tokensRevoke", "backupsGet", "backupsDelete"].includes(operationId);
       expect(mine.at(-1)!.target).toEqual({ organisationId: seeded.owner.organisationId, projectId: projectScoped ? seeded.s.project.id : null });
     });
 

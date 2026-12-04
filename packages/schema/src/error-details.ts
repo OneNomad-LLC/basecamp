@@ -55,6 +55,9 @@ export const conflictReasons = [
   "service_attached", // the service is already attached to this app
   "variable_taken", // the app already gets a variable of that name from another service (`variable`)
   "service_busy", // the service is still being set up or changed (`status`): wait for it, then try again
+  "backup_running", // the backup has not finished (`status`): wait for it
+  "backup_unusable", // the backup cannot be restored here: it failed, its file is gone, it is of another database or of a newer Postgres major (the message says which)
+  "no_backup_target", // no off-server target is saved
 ] as const;
 export type ConflictReason = (typeof conflictReasons)[number];
 

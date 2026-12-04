@@ -164,6 +164,29 @@ export default function register(program: Command, ctx: Context): void {
   helpAfter(pub, [`${nd} db public main --on`, `${nd} db public main --off`], [exitCodes.usage, exitCodes.forbidden, exitCodes.notFound, exitCodes.conflict],
     ["On: the port is published at a random high port of the server; from outside only TLS connections are accepted (the string says sslmode=require, the certificate is self-signed). Only the owner may turn it on (a token needs `secrets:read` too).", projectHelp].join("\n"));
 
+  const restore = db.command("restore").description("Restore a database from one of its backups: the dump replaces what the database holds (one transaction)")
+    .argument("<name>", "the database's slug or id")
+    .requiredOption("--backup <id>", `the backup to restore (bak_...): \`${nd} backups list --service <svc_id>\` lists a database's own`)
+    .option("--yes", "do not ask first (with no terminal it never asks)")
+    .action(async (name: string, opts: Flags & { backup: string }) => {
+      const project = await resolveProject(ctx);
+      const params = { project, service: name };
+      const body = { backup: opts.backup as never };
+      const client = ctx.client();
+      // Always the server's dry run first: it refuses a backup that cannot be restored before anyone is asked, and says what would be replaced.
+      const plan = await client.servicesRestore({ params, body, dryRun: true, signal: ctx.signal });
+      if (ctx.dryRun) return ctx.out.plan(plan);
+      if (needsPrompt(ctx, { yes: opts.yes, what: `the data of ${name} (it is replaced by the backup)`, command: `db restore ${name} --backup ${opts.backup}`, verb: "Restoring" })) {
+        ctx.out.plan(plan);
+        await confirmByName(ctx, { prompt: `Replace the data of ${name} with the backup ${opts.backup}? Type the database's name to confirm:`, accept: [name], unchanged: "nothing was restored" });
+      }
+      const res = await client.servicesRestore({ params, body, signal: ctx.signal });
+      ctx.out.result(res, `Restored ${name} from ${res.backup} in ${(res.durationMs / 1000).toFixed(1)} s. ${res.note}`);
+    });
+  ctx.supportsDryRun(restore);
+  helpAfter(restore, [`${nd} db restore main --backup bak_...`, `${nd} db restore main --backup bak_... --dry-run`, `${nd} db restore main --backup bak_... --yes`], [exitCodes.usage, exitCodes.forbidden, exitCodes.notFound, exitCodes.conflict],
+    ["Data written since the backup is lost for the tables the backup has; the dry run says so. If the restore fails, nothing changes. Attached apps keep running. A terminal asks you to type the name; with no terminal it needs --yes. Needs a project admin or the owner (a token: the `deploy` scope).", projectHelp].join("\n"));
+
   const psql = db.command("psql").description("How to open a psql session on a database from your machine")
     .argument("<name>", "the database's slug or id")
     .action(async (name: string) => {
