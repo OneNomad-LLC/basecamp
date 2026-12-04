@@ -56,6 +56,14 @@ const environmentKind = z.enum(environmentKinds).describe("`production`, or `pre
 const limit = z.number().int().min(1).max(100).optional().describe("How many items, 1 to 100. Default 50.");
 const cursor = z.string().optional().describe("The previous page's `nextCursor`; leave out for the first page.");
 const dryRunInput = z.boolean().optional().describe("Say what would happen and change nothing. The answer has `dryRun: true` and a `plan`.");
+const cronJobId = idSchema(idPrefixes.cronJob).describe("Cron job id (starts with `crn_`), from list_cron_jobs.");
+const cronFields = {
+  schedule: z.string().min(1).describe("Five fields, `minute hour day-of-month month day-of-week`, for example `*/15 * * * *`; also @hourly @daily @weekly @monthly @yearly."),
+  time_zone: z.string().optional().describe("An IANA time zone such as Europe/London. Default UTC."),
+  path: z.string().min(1).describe("The path called with GET, starting with /, for example /api/cron/cleanup."),
+  enabled: z.boolean().optional().describe("Default true."),
+  timeout_seconds: z.number().int().min(1).max(300).optional().describe("How long a call may take. Default 60."),
+};
 const logTail = z.number().int().min(1).max(1000).optional().describe("How many of the most recent lines. Default 200.");
 
 const writeOutput = (result: z.ZodType) => z.object({
@@ -366,6 +374,49 @@ export function createTools(opts: McpOptions = {}): ToolDef[] {
       name: "remove_preview", title: "Remove a preview", ops: ["environmentsRemove"], destructive: true, idempotent: true, input: z.object({ project, app, environment_id: idSchema(idPrefixes.environment).describe("The preview's id (`env_...`), from list_environments. Production cannot be removed here.") }),
       description: "Remove a preview environment: its containers, address, images, logs and sources, and its deployments. Its address stops answering at once. Production is untouched. Needs the `deploy` scope. Call with `dry_run: true` first: the plan lists what would be removed.",
       run: async (a, { client, signal }) => written(await client.environmentsRemove({ params: { project: a.project, app: a.app, environment: a.environment_id }, dryRun: dry(a), signal }), () => `Removed preview ${a.environment_id}.`),
+    }),
+
+    // ---- Cron
+    tool({
+      name: "list_cron_jobs", title: "List cron jobs", ops: ["cronList"], input: z.object({ project, app }),
+      description: "List an app's cron jobs: schedule, time zone, path, whether it is enabled, when it runs next and its latest run. `source` is `api` or `vercel.json` (a deploy keeps those in step with the file). Returns `{ items, limit }`.",
+      run: async (a, { client, signal }) => {
+        const l = await client.cronList({ params: { project: a.project, app: a.app }, signal });
+        return read(l, `${plural(l.items.length, "cron job")} (at most ${l.limit})${l.items.map((j) => `
+${j.id} ${j.schedule} ${j.timeZone} ${j.path} ${j.enabled ? `next ${j.nextRunAt}` : "disabled"}${j.lastRun ? `, last ${j.lastRun.outcome}` : ""}`).join("")}`);
+      },
+    }),
+    tool({
+      name: "create_cron_job", title: "Create a cron job", ops: ["cronCreate"], input: z.object({ project, app, ...cronFields }),
+      description: "Create a cron job: on the schedule the server calls `path` on the app's live production version with GET and `Authorization: Bearer <CRON_SECRET>`. The app's first job makes its secret, which reaches the app with its next deploy (the answer's `note` says so). At most 20 per app. Needs the `deploy` scope. Use `dry_run: true` to see the next run first.",
+      run: async (a, { client, signal }) => written(await client.cronCreate({ params: { project: a.project, app: a.app }, body: dropUndefined({ schedule: a.schedule, timeZone: a.time_zone, path: a.path, enabled: a.enabled, timeoutSeconds: a.timeout_seconds }), dryRun: dry(a), signal }),
+        (j) => `Created ${j.id}: ${j.schedule} ${j.timeZone} ${j.path}, next run ${j.nextRunAt ?? "never (disabled)"}.${j.note ? ` ${j.note}` : ""}`),
+    }),
+    tool({
+      name: "update_cron_job", title: "Change a cron job", ops: ["cronUpdate"], idempotent: true,
+      input: z.object({ project, app, job_id: cronJobId, ...cronFields, schedule: cronFields.schedule.optional(), path: cronFields.path.optional() }),
+      description: "Change a cron job's schedule, time zone, path, timeout, or turn it on or off with `enabled`. Fields left out are kept. Changing the timing works out the next run from now. Needs the `deploy` scope.",
+      run: async (a, { client, signal }) => written(await client.cronUpdate({ params: { project: a.project, app: a.app, job: a.job_id }, body: dropUndefined({ schedule: a.schedule, timeZone: a.time_zone, path: a.path, enabled: a.enabled, timeoutSeconds: a.timeout_seconds }), dryRun: dry(a), signal }),
+        (j) => `Updated ${j.id}: ${j.schedule} ${j.timeZone} ${j.path}, ${j.enabled ? `next run ${j.nextRunAt}` : "disabled"}.${j.note ? ` ${j.note}` : ""}`),
+    }),
+    tool({
+      name: "delete_cron_job", title: "Delete a cron job", ops: ["cronDelete"], destructive: true, idempotent: true, input: z.object({ project, app, job_id: cronJobId }),
+      description: "Delete a cron job and its run history. A call already in progress is not stopped. A job from `vercel.json` comes back on the next production deploy unless it is removed from the file. Needs the `deploy` scope. Call with `dry_run: true` first.",
+      run: async (a, { client, signal }) => written(await client.cronDelete({ params: { project: a.project, app: a.app, job: a.job_id }, dryRun: dry(a), signal }), () => `Deleted ${a.job_id}.`),
+    }),
+    tool({
+      name: "run_cron_job", title: "Run a cron job now", ops: ["cronRun"], input: z.object({ project, app, job_id: cronJobId }),
+      description: "Call the job's path now, once, whether or not it is enabled. Returns at once with the run, `running` until the app answers: read it with list_cron_runs. It is recorded as `skipped` (with the reason) when the previous run is still going or the app has no live version. Needs the `deploy` scope.",
+      run: async (a, { client, signal }) => written(await client.cronRun({ params: { project: a.project, app: a.app, job: a.job_id }, dryRun: dry(a), signal }), (r) => `Run ${r.id} is ${r.outcome}.${r.error ? ` ${r.error}` : ""}`),
+    }),
+    tool({
+      name: "list_cron_runs", title: "List a cron job's runs", ops: ["cronRuns"], input: z.object({ project, app, job_id: cronJobId, limit, cursor }),
+      description: "A cron job's runs, newest first: when, outcome (`running`, `succeeded`, `failed`, `timed_out`, `skipped`, `missed`), the app's status code, duration and a short `error`. Runs are kept 30 days. Returns `{ items, nextCursor }`.",
+      run: async (a, { client, signal }) => {
+        const p = await client.cronRuns({ params: { project: a.project, app: a.app, job: a.job_id }, query: { limit: a.limit, cursor: a.cursor }, signal });
+        return read(p, `${plural(p.items.length, "run")}${p.items.map((r) => `
+${r.startedAt} ${r.outcome}${r.statusCode ? ` ${r.statusCode}` : ""}${r.durationMs !== null ? ` ${r.durationMs} ms` : ""}${r.error ? ` ${r.error}` : ""}`).join("")}.${more(p)}`);
+      },
     }),
 
     // ---- Audit
