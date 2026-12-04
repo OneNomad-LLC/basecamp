@@ -3,19 +3,20 @@ import { brand } from "@onenomad/schema/brand";
 import { elevatedTokenScopes } from "@onenomad/schema/entities/token";
 import { ApiException, apiError } from "@onenomad/schema/errors";
 import { idPrefixes, type Id } from "@onenomad/schema/ids";
-import { routes } from "@onenomad/schema/routes/registry";
+import { routes, type AnyRoute } from "@onenomad/schema/routes/registry";
 import { sessionPrincipal } from "../auth/authorize.ts";
 import { CLI_LOGIN_LIFETIME_MS, CLI_LOGIN_POLL_INTERVAL_SECONDS, createCliLoginStore } from "../auth/cli-login.ts";
 import { hashPassword, verifyPassword } from "../auth/password.ts";
 import { createSession, revokeSession } from "../auth/sessions.ts";
 import { completeSetup, serverRecordFor } from "../auth/setup.ts";
 import { createToken } from "../auth/tokens.ts";
+import { checkSecondFactor, createChallengeStore } from "../auth/two-factor.ts";
 import { toUser } from "../auth/user-view.ts";
 import { anonymous, recordAudit } from "../audit.ts";
 import type { Db } from "../db/client.ts";
 import { organisation, user as userTable } from "../db/schema.ts";
 import { clearSessionCookie, setSessionCookie } from "../http/cookie.ts";
-import type { Registrar } from "../http/handle.ts";
+import type { Ctx, Registrar } from "../http/handle.ts";
 import { logError } from "../logger.ts";
 
 // Rate limits (in memory, per server process; see http/ratelimit.ts). Counted per attempt, not per failure.
@@ -26,6 +27,7 @@ const limits = {
   // per email: slows guessing one account from many IPs. It also lets a stranger delay that person's own
   // sign-in for up to 15 minutes; accepted for a small self-hosted install.
   signInEmail: { max: 8, windowMs: 15 * MIN },
+  twoFactorIp: { max: 20, windowMs: 15 * MIN }, // per IP: the per-account lock (10 wrong codes) is in the database; this slows one machine across accounts.
   cliStartIp: { max: 10, windowMs: 10 * MIN }, // per IP: starts are public and each holds memory.
   cliApproveUser: { max: 10, windowMs: 10 * MIN }, // per signed-in user: guesses at the user code (20^8 codes, 10 minute life).
   cliApproveIp: { max: 20, windowMs: 10 * MIN },
@@ -39,12 +41,12 @@ const limits = {
  * the account that was tried, or the email when there is none. The email is stored as the sign-in normalised it
  * (trimmed, lower case) and cut at 254 characters; the password is never read here. Before setup there is no organisation to record in.
  */
-async function auditFailedSignIn(db: Db, input: { email: string; account: { id: string; organisationId: string } | undefined; ip: string }): Promise<void> {
+async function auditFailedSignIn(db: Db, input: { email: string; account: { id: string; organisationId: string } | undefined; ip: string; reason?: string }): Promise<void> {
   const email = input.email.slice(0, 254);
   const organisationId = input.account?.organisationId ?? (await db.select({ id: organisation.id }).from(organisation).limit(1))[0]?.id;
   if (!organisationId) return;
   await recordAudit(db, {
-    by: anonymous(organisationId), action: "auth.sign_in_failed", organisationId, ip: input.ip, detail: { email },
+    by: anonymous(organisationId), action: "auth.sign_in_failed", organisationId, ip: input.ip, detail: { email, ...(input.reason && { reason: input.reason }) },
     target: input.account ? { type: "user", id: input.account.id } : { type: "email", id: email },
   });
 }
@@ -64,6 +66,22 @@ const noLoginWaiting = () =>
 export default (handle: Registrar) => {
   // Pending CLI logins live in this server's memory (see auth/cli-login.ts for the limit).
   const cliLogins = createCliLoginStore();
+  // Sign-ins waiting for a two-factor code live in memory too (auth/two-factor.ts).
+  const challenges = createChallengeStore();
+
+  const startSession = async (ctx: Pick<Ctx<AnyRoute>, "deps" | "reply" | "ip">, row: typeof userTable.$inferSelect) => {
+    const { db, config } = ctx.deps;
+    const s = await db.transaction(async (tx) => {
+      const created = await createSession(tx, { userId: row.id, organisationId: row.organisationId });
+      await recordAudit(tx, {
+        by: sessionPrincipal({ userId: row.id, organisationId: row.organisationId, isOwner: row.isOwner }), action: "auth.sign_in", target: { type: "user", id: row.id },
+        organisationId: row.organisationId, ip: ctx.ip,
+      });
+      return created;
+    });
+    setSessionCookie(ctx.reply, config, s.token, s.expiresAt);
+    return { user: toUser(row) };
+  };
 
   handle(routes.authSetup, async (ctx) => {
     ctx.rateLimit({ key: `${ctx.ip}:auth.setup`, ...limits.setup });
@@ -94,30 +112,42 @@ export default (handle: Registrar) => {
         warnings: ["The credentials are not checked in a dry run."],
       });
     }
-    const { db, config } = ctx.deps;
+    const { db } = ctx.deps;
     const [row] = await db.select().from(userTable).where(eq(userTable.email, email)).limit(1);
     const ok = await verifyPassword(ctx.body.password, row ? row.passwordHash : await getDummyHash());
     if (!row || !ok) {
       await auditFailedSignIn(db, { email, account: row, ip: ctx.ip }).catch((e: unknown) => logError(ctx.request.log, e, "could not record a failed sign-in"));
       throw new ApiException(apiError("invalid_credentials"));
     }
-    // Two-factor sign-in is phase 7 (Q-7). Never let a user who has it on in without the code.
+    // The password is right but the account wants a code too: no session yet, only a challenge to send back with the code.
     if (row.twoFactorEnabled) {
-      throw new ApiException(apiError("forbidden", { reason: "two_factor_unsupported" }, {
-        message: "This account has two-factor sign-in on, which this version of the server cannot check yet.",
-        hint: "Ask the owner to turn two-factor off on the server, or wait for the release that supports it.",
-      }));
+      throw new ApiException(apiError("two_factor_required", { challenge: challenges.issue(row.id, ctx.deps.clock()) }));
     }
-    const s = await db.transaction(async (tx) => {
-      const created = await createSession(tx, { userId: row.id, organisationId: row.organisationId });
-      await recordAudit(tx, {
-        by: sessionPrincipal({ userId: row.id, organisationId: row.organisationId, isOwner: row.isOwner }), action: "auth.sign_in", target: { type: "user", id: row.id },
-        organisationId: row.organisationId, ip: ctx.ip,
-      });
-      return created;
-    });
-    setSessionCookie(ctx.reply, config, s.token, s.expiresAt);
-    return { user: toUser(row) };
+    return startSession(ctx, row);
+  });
+
+  handle(routes.authSignInTwoFactor, async (ctx) => {
+    ctx.rateLimit({ key: `${ctx.ip}:auth.sign_in_two_factor`, ...limits.twoFactorIp });
+    if (ctx.dryRun) {
+      return ctx.plan({ summary: "Finish a sign-in with a two-factor code.", wouldDo: [{ action: "create session", target: "the account the challenge is for" }], warnings: ["The code is not checked in a dry run."] });
+    }
+    const { db, key, clock } = ctx.deps;
+    const { challenge, code } = ctx.body;
+    const now = clock();
+    const userId = challenges.userOf(challenge, now);
+    const [row] = userId ? await db.select().from(userTable).where(eq(userTable.id, userId)).limit(1) : [];
+    // An unknown, used or expired challenge, or an account that no longer has two-factor on: start again from the password.
+    if (!row || !row.twoFactorEnabled) { challenges.end(challenge); throw new ApiException(apiError("two_factor_required", undefined, { message: "This sign-in has expired.", hint: "Enter your email and password again." })); }
+    try {
+      await checkSecondFactor(db, key, row, code, { now, ip: ctx.ip });
+    } catch (e) {
+      if (e instanceof ApiException && e.error.code === "two_factor_locked") challenges.end(challenge);
+      else if (e instanceof ApiException) challenges.wrong(challenge);
+      if (e instanceof ApiException) await auditFailedSignIn(db, { email: row.email, account: row, ip: ctx.ip, reason: e.error.code }).catch((err: unknown) => logError(ctx.request.log, err, "could not record a failed two-factor sign-in"));
+      throw e;
+    }
+    challenges.end(challenge);
+    return startSession(ctx, row);
   });
 
   handle(routes.authSignOut, async (ctx) => {

@@ -10,6 +10,7 @@ import { sessionPrincipal } from "./authorize.ts";
 import { hashSecret } from "./hash.ts";
 import { assertPasswordPolicy, hashPassword, verifyPassword } from "./password.ts";
 import { createSession } from "./sessions.ts";
+import { checkSecondFactor } from "./two-factor.ts";
 
 // Invite links (F2). Like the setup link: 256 random bits in the link after `#`, only the hash stored, single use, and one answer
 // (invite_invalid) for a link that is unknown, used, revoked or expired, so the response does not say which.
@@ -58,21 +59,19 @@ export async function inviteProjects(db: DbOrTx, rows: InviteRow[]) {
 
 /**
  * Uses the link up: a new email gets a login with `password`; an email that already has one must give that login's password and
- * joins the projects. A project the person already belongs to keeps its role. One transaction: a wrong password, or any failure,
+ * joins the projects (and, with two-factor on, gives a code too). A project the person already belongs to keeps its role. One transaction: a wrong password, or any failure,
  * leaves the link unused. Returns the session to sign the person in with.
  */
-export async function acceptInvite(db: Db, input: { rawToken: string; password: string; ip: string; clock: () => Date }) {
+export async function acceptInvite(db: Db, input: { rawToken: string; password: string; code?: string | undefined; key: Buffer; ip: string; clock: () => Date }) {
   const now = input.clock();
   const found = await findLiveInvite(db, input.rawToken, now);
   const [existing] = await db.select().from(user).where(and(eq(user.organisationId, found.organisationId), eq(user.email, found.email)));
   if (existing) {
     if (!(await verifyPassword(input.password, existing.passwordHash))) throw new ApiException(apiError("invalid_credentials"));
-    // Two-factor sign-in is task 7.2; until it lands, never let an account that has it on in without the code (as sign-in does).
+    // An account with two-factor on needs the code here too, as at sign-in. The link stays unused when the code is missing or wrong.
     if (existing.twoFactorEnabled) {
-      throw new ApiException(apiError("forbidden", { reason: "two_factor_unsupported" }, {
-        message: "This account has two-factor sign-in on, which this version of the server cannot check yet.",
-        hint: "Ask the owner to turn two-factor off on the server, or wait for the release that supports it.",
-      }));
+      if (!input.code) throw new ApiException(apiError("two_factor_required"));
+      await checkSecondFactor(db, input.key, existing, input.code, { now, ip: input.ip });
     }
   } else {
     assertPasswordPolicy(input.password);

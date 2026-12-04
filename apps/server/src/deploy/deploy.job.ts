@@ -28,6 +28,7 @@ import { ACTIVE, IN_PROGRESS, RETIRED } from "./statuses.ts";
 import { appOfRoute, reapRoutes, repointLiveRoutes, routeBackToLive, type RouteOps } from "./routes.ts";
 import { syncDomainRoutes } from "../domains/routes.ts";
 import { tryReport } from "../github/report.ts";
+import { tryRecordDeployFailed } from "../notify/events.ts";
 import { storedVercelCrons, syncVercelCrons } from "../cron/vercel-json.ts";
 import { diagnose, type ContainerFacts, type Diagnosis, type DiagnoseFacts, type HealthCheckFacts } from "./diagnose.ts";
 import { frameworkOf, loadBaseFacts, settingsOf, type BaseFacts } from "./facts.ts";
@@ -509,8 +510,9 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
     try {
       let after = steps.map((s) => (s.name === step ? patchStep([s], step, "failed")[0]! : s));
       after = after.map((s) => (s.status === "pending" ? { ...s, status: "skipped" as const } : s));
-      await db.update(deployment).set({ status: "failed", failure: diagnosis, steps: after, finishedAt: sql`now()` })
-        .where(and(eq(deployment.id, deploymentId), inArray(deployment.status, ACTIVE)));
+      const failedNow = await db.update(deployment).set({ status: "failed", failure: diagnosis, steps: after, finishedAt: sql`now()` })
+        .where(and(eq(deployment.id, deploymentId), inArray(deployment.status, ACTIVE))).returning({ id: deployment.id });
+      if (failedNow.length > 0) await tryRecordDeployFailed(db, dep, diagnosis);
       await tryReport(db, dep);
       await log(step, "system", diagnosis.reason);
     } finally {
@@ -765,6 +767,7 @@ export async function recoverInterruptedWork(ctx: Pick<DeployContext, "db" | "da
     const rows = await db.update(deployment).set({ status: "failed", failure, steps, finishedAt: sql`now()` })
       .where(and(eq(deployment.id, d.id), eq(deployment.status, d.status))).returning({ id: deployment.id });
     if (rows.length === 0) continue;
+    await tryRecordDeployFailed(db, d, failure);
     await tryReport(db, d);
     const target: LogTarget = { dataDir: ctx.dataDir, deploymentId: d.id };
     await appendLog(target, { stream: "system", step, text: failure.reason }).catch(() => undefined);

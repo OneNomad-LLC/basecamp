@@ -14,6 +14,9 @@ const sessionAwareFetch: typeof fetch = async (input, init) => {
   const res = await fetch(input, init);
   const path = new URL(input instanceof Request ? input.url : String(input)).pathname;
   if (res.status === 401 && path !== signInPath && location.pathname !== "/login") {
+    // A wrong two-factor code is a 401 too, but the person is still signed in.
+    const code = await res.clone().json().then((b: { code?: unknown }) => b.code, () => undefined);
+    if (code === "two_factor_invalid" || code === "two_factor_required") return res;
     navigate(`/login?next=${encodeURIComponent(location.pathname + location.search)}`, { replace: true });
   }
   return res;

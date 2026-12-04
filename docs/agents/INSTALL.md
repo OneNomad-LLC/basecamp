@@ -573,7 +573,9 @@ sudo camp-admin status --json
 
 Healthy right after an install: `ok` true, `setupComplete` false, `hasLiveSetupLink` true, `database` `reachable`, exit code 0.
 
-`camp-admin` takes `status`, `setup-link` and `token create`, each with `--json`, and exits with these codes. The wrapper `camp-admin` adds 126 and 127 before the command runs.
+`camp-admin` takes `status`, `setup-link`, `token create` and `user reset-two-factor <email>`, each with `--json`, and exits with these codes. The wrapper `camp-admin` adds 126 and 127 before the command runs.
+
+If the owner loses their authenticator app and their recovery codes, `sudo camp-admin user reset-two-factor <email>` turns two-factor sign-in off for that account (any user, the owner included), ends its browser sessions and keeps its tokens. It is audited with origin server and prints a warning: until two-factor is turned on again on the Account screen, the password alone signs in. Exit 5 for an unknown email or an account without two-factor.
 
 #### camp-admin exit codes
 

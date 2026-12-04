@@ -56,6 +56,7 @@ export const routeRoles: Record<OperationId, NeededRole | null> = {
   healthGet: null,
   authSetup: null,
   authSignIn: null,
+  authSignInTwoFactor: null,
   authSignOut: null,
   authMe: null,
   cliLoginStart: null,
@@ -142,6 +143,24 @@ export const routeRoles: Record<OperationId, NeededRole | null> = {
   backupsTestTarget: "owner",
   backupsGet: "owner",
   backupsDelete: "owner",
+  notificationsList: "admin", // F24: a webhook address carries a token, so even reading the channels is for project admins
+  notificationsCreate: "admin",
+  notificationsUpdate: "admin",
+  notificationsDelete: "admin",
+  notificationsTest: "admin",
+  notificationsDeliveries: "admin",
+  notificationsServerList: "owner", // the server's own channels and the SMTP settings: the owner's
+  notificationsServerCreate: "owner",
+  notificationsServerUpdate: "owner",
+  notificationsServerDelete: "owner",
+  notificationsServerTest: "owner",
+  notificationsServerDeliveries: "owner",
+  notificationsSmtpGet: "owner",
+  notificationsSmtpUpdate: "owner",
+  notificationsSmtpDelete: "owner",
+  notificationsSmtpTest: "owner",
+  notificationsSettingsGet: "owner",
+  notificationsSettingsUpdate: "owner",
   invitesCreate: "admin", // the handler authorises each project named: the owner any, an admin their own (see api/invites.ts)
   invitesList: "admin", // the handler narrows to the invites the person may manage
   invitesRevoke: "admin",
@@ -152,12 +171,17 @@ export const routeRoles: Record<OperationId, NeededRole | null> = {
   membersRemove: "admin",
   usersList: "owner",
   usersRemove: "owner",
+  usersTwoFactorReset: "owner",
   accountPasswordChange: null, // your own account
   accountSessionsList: null,
   accountSessionsRevokeOthers: null,
   usageApp: "viewer", // CPU, memory and traffic of an app: members see it, as they see its logs
   usageProject: "viewer",
   usageHost: "owner", // the server's own load is not a project's business
+  accountTwoFactorStart: null,
+  accountTwoFactorConfirm: null,
+  accountTwoFactorDisable: null,
+  accountTwoFactorRecoveryCodes: null,
 };
 
 // Elevated scopes also raise the role floor, so a policy line cannot accidentally let a developer

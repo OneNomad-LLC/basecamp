@@ -28,6 +28,8 @@ describe("error details", () => {
       validation_failed: { reason: "invalid_request", issues: [{ in: "body", path: "name", message: "required" }] },
       conflict: { reason: "deployment_ended", status: "live" },
       rate_limited: { retryAfterSeconds: 7 },
+      two_factor_required: { challenge: "c" },
+      two_factor_locked: { retryAfterSeconds: 900 },
       upload_unsafe: { reason: "link_outside", path: "a", target: "../b" },
       rollback_target_unusable: { reason: "did_not_start", failureReason: "x", lastLines: ["y"], logsHidden: false },
       internal: { cause: "ENOSPC" },

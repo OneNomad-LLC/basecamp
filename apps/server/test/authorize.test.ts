@@ -24,7 +24,7 @@ const token = (scopes: readonly TokenScope[], projectIds: readonly string[] | nu
 // One line per phase 1 route: who may call it, as the lowest project role ("none": any signed-in person
 // or public, no project involved).
 const sow: Record<string, ProjectRole | "owner" | "none"> = {
-  healthGet: "none", authSetup: "none", authSignIn: "none", authSignOut: "none", authMe: "none",
+  healthGet: "none", authSetup: "none", authSignIn: "none", authSignInTwoFactor: "none", authSignOut: "none", authMe: "none",
   cliLoginStart: "none", cliLoginLookup: "none", cliLoginApprove: "none", cliLoginPoll: "none",
   tokensCreate: "none", tokensList: "none", tokensRevoke: "none", tokensRevokeCurrent: "none",
   projectsCreate: "owner", projectsImport: "owner", projectsList: "none", projectsGet: "viewer", projectsUpdate: "admin", projectsDelete: "admin",
@@ -43,9 +43,12 @@ const sow: Record<string, ProjectRole | "owner" | "none"> = {
   bucketsList: "viewer", bucketsGet: "viewer", bucketsCreate: "admin", bucketsUpdate: "admin", bucketsDelete: "admin", bucketsAttach: "developer", bucketsDetach: "developer",
   bucketsObjectsList: "viewer", bucketsObjectsDownload: "viewer", bucketsObjectsUpload: "developer", bucketsObjectsDelete: "admin",
   servicesRestore: "admin", backupsList: "owner", backupsRun: "owner", backupsSettingsGet: "owner", backupsSettingsUpdate: "owner", backupsTestTarget: "owner", backupsGet: "owner", backupsDelete: "owner",
+  notificationsList: "admin", notificationsCreate: "admin", notificationsUpdate: "admin", notificationsDelete: "admin", notificationsTest: "admin", notificationsDeliveries: "admin",
+  notificationsServerList: "owner", notificationsServerCreate: "owner", notificationsServerUpdate: "owner", notificationsServerDelete: "owner", notificationsServerTest: "owner", notificationsServerDeliveries: "owner",
+  notificationsSettingsGet: "owner", notificationsSettingsUpdate: "owner", notificationsSmtpGet: "owner", notificationsSmtpUpdate: "owner", notificationsSmtpDelete: "owner", notificationsSmtpTest: "owner",
   invitesCreate: "admin", invitesList: "admin", invitesRevoke: "admin", invitesPreview: "none", invitesAccept: "none",
-  membersList: "viewer", membersSet: "admin", membersRemove: "admin", usersList: "owner", usersRemove: "owner",
-  accountPasswordChange: "none", accountSessionsList: "none", accountSessionsRevokeOthers: "none",
+  membersList: "viewer", membersSet: "admin", membersRemove: "admin", usersList: "owner", usersRemove: "owner", usersTwoFactorReset: "owner",
+  accountPasswordChange: "none", accountSessionsList: "none", accountSessionsRevokeOthers: "none", accountTwoFactorStart: "none", accountTwoFactorConfirm: "none", accountTwoFactorDisable: "none", accountTwoFactorRecoveryCodes: "none",
   usageApp: "viewer", usageProject: "viewer", usageHost: "owner",
 };
 const rank = { viewer: 1, developer: 2, admin: 3 } as const;

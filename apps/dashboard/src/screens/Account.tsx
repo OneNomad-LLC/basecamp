@@ -5,9 +5,10 @@ import { ago } from "../format.ts";
 import { useSession } from "../session.tsx";
 import { Shell } from "../shell.tsx";
 import { ProblemNote, Skeleton, toast } from "../ui.tsx";
+import { TwoFactorCard } from "./TwoFactor.tsx";
 
 // F2. The signed-in person's own account: the password (the current one is needed; every other session is signed out, this one stays,
-// tokens are not touched), the browser sessions that are still valid, and a place for two-factor sign-in (task 7.2).
+// tokens are not touched), the browser sessions that are still valid, and two-factor sign-in (TwoFactor.tsx).
 
 function PasswordCard({ onChanged }: { onChanged: () => void }) {
   const [current, setCurrent] = useState("");
@@ -96,11 +97,7 @@ export function Account() {
           <div className="card-foot"><span>{others > 0 ? `${others} other session${others === 1 ? "" : "s"}` : "No other sessions"}</span><button className="btn" type="button" onClick={signOutOthers} disabled={busy || others === 0}>{busy ? "Signing out…" : "Sign Out Other Sessions"}</button></div>
         </section>
 
-        <section className="card" aria-labelledby="two-factor-title">
-          <div className="card-body stack-4">
-            <div><h2 className="settings-title" id="two-factor-title">Two-factor sign-in</h2><p className="help">{user.twoFactorEnabled ? "Two-factor sign-in is on for this account." : "Not available yet. A later release adds an authenticator app and recovery codes here."}</p></div>
-          </div>
-        </section>
+        <TwoFactorCard />
       </div>
     </Shell>
   );
