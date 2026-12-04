@@ -18,6 +18,7 @@ For people and for AI agents who install, use or connect to Nomad Basecamp.
 - [api-changes-phase-1-review.md](api-changes-phase-1-review.md): API changes made in the phase 1 closing review.
 - [builder-confinement.md](builder-confinement.md): how the automatic builder is confined.
 - [measurements.md](measurements.md): measured numbers about the platform, with their methods.
+- [release.md](release.md): the maintainer's steps to publish a release (accounts, secrets, the release workflow, verifying it).
 
 ## Design notes (spikes)
 

@@ -59,7 +59,7 @@ export default defineConfig({
         test: {
           name: "fast",
           sequence: { groupOrder: 1 },
-          include: ["packages/*/{src,test}/**/*.test.ts", "apps/*/{src,test}/**/*.test.ts", "e2e/**/*.test.ts"],
+          include: ["packages/*/{src,test}/**/*.test.ts", "apps/*/{src,test}/**/*.test.ts", "e2e/**/*.test.ts", "scripts/**/*.test.ts"],
           exclude: ["**/node_modules/**", ...containerTests],
         },
       },

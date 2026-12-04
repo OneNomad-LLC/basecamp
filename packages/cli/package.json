@@ -1,8 +1,9 @@
 {
   "name": "@onenomad/cli",
-  "version": "0.0.0",
-  "private": true,
+  "version": "0.1.0",
   "license": "MIT",
+  "repository": { "type": "git", "url": "git+https://github.com/onenomad/basecamp.git", "directory": "packages/cli" },
+  "homepage": "https://github.com/onenomad/basecamp#readme",
   "type": "module",
   "engines": { "node": ">=24" },
   "bin": { "camp": "./bin/camp.js" },
@@ -11,6 +12,7 @@
   },
   "files": ["dist", "bin", "agent-guide.md", "LICENSE", "README.md"],
   "publishConfig": {
+    "access": "public",
     "exports": { "./*": { "types": "./dist/*.d.ts", "default": "./dist/*.js" } }
   },
   "scripts": {

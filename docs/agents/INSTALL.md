@@ -44,14 +44,15 @@ If your shell forgets variables between commands, set the variables again at the
 
 ## Placeholders
 
-Nothing is published yet, so some values do not exist. Where one is needed, this file uses a placeholder. When publishing is decided, fill these in and replace the one section named "Published install". Every placeholder in this file is in this table, and a test checks it.
+Nothing is published until the first release (0.1.0) is out, so some values do not exist yet. Where one is needed, this file uses a placeholder, and the table gives its value. When the release is published, replace the one section named "Published install" as it says. Every placeholder in this file is in this table, and a test checks it.
 
 | Placeholder | What goes there |
 |---|---|
 | `<REPO-URL>` | the address the source repository is cloned from. Today: the address you were given for this repository, which is where you got this file |
-| `<INSTALL-URL>` | the address of the install script for a one-line install. It must also deliver `compose.yml` and `camp-admin`; how is undecided (Q-13) |
-| `<IMAGE-REF>` | the published server image, for `--image` |
-| `<NPM-PACKAGE>` | the published command-line package, for `npm install -g` |
+| `<VERSION>` | the release to install: `0.1.0` for the first one |
+| `<INSTALL-URL>` | the install script of that release, which fetches `compose.yml` and `camp-admin` of the same release itself: `https://raw.githubusercontent.com/onenomad/basecamp/v<VERSION>/install/install.sh`, with `<VERSION>` filled in. The repository name `onenomad/basecamp` is to be confirmed |
+| `<IMAGE-REF>` | the release's server image, which `--version` pulls itself: `ghcr.io/onenomad/basecamp-server:<VERSION>` |
+| `<NPM-PACKAGE>` | the published command-line package, for `npm install -g`: `@onenomad/cli` |
 
 These names are stand-ins today and will change with the final name (Q-1). Use them exactly as written now.
 
@@ -71,7 +72,7 @@ Nothing is published. There is no server image to pull and no package on npm. So
 - You put a copy of the repository on the server and the installer builds the server image there (`--build-from`).
 - You run the command line from a copy of the repository too. Section 6.1 installs Node 24 and pnpm for it under your home folder, from a pinned download.
 
-The path that will work once publishing is decided is in the section "Published install (not available yet)". It is one `curl | sh` line and one `npm install -g`.
+The path that works once the first release is published is in the section "Published install (after the first release is published)". It is one `curl | sh` line and one `npm install -g`.
 
 What the platform does today, beyond the sample app: variables and secrets (7.1), previews of a folder (7.2), custom domains (7.3), and apps made from a GitHub repository, with previews for pull requests (7.4), what a Next.js app keeps across a deploy (7.5), and cron jobs (7.6). Two of those need something a person does: the owner connects GitHub in a browser (it needs an HTTPS address), and the person creates the DNS record of a custom domain. Everything else you can do from the command line. Of 7.1 to 7.4, what ran is in the last section: GitHub was not run against GitHub, and a domain that verifies was not run.
 
@@ -287,10 +288,10 @@ exit 13
 | `--public-url` | the address people use: `https://<IPv4>` (IP mode with HTTPS, the default), `http://<IPv4>` (IP mode, plain HTTP on purpose) or `https://<domain>` (domain mode); no port, no IPv6, no `http://` with a domain (exit 2). Always pass it (section 3) |
 | `--server-ip` | domain mode only: the server's public IPv4 address, which both DNS records must point at. Needed unless the address on the server's default route is a public one (exit 19 otherwise) |
 | `--acme-email` | domain mode only: a contact address for the certificate authority. Optional |
-| `--image` | use a published server image. Not available today |
+| `--image` | use this server image instead of the release image. Needs a registry this server can reach |
 | `--build-from` | build the server image from a checkout. Use this today |
 | `--data-dir` | where uploads, logs and the key live. Do not change it |
-| `--version` | upgrade the installed server to this version instead of installing (section 13). `camp-admin upgrade` runs it |
+| `--version` | on a server with nothing installed: install this published version (the one-line install, "Published install" at the end). On an installed server: upgrade it to this version instead (section 13). `camp-admin upgrade` runs it |
 | `--force` | with `--version`: allow a version older than the running one. Never without the person's say |
 | `--help` | print the flags and exit codes |
 
@@ -1694,23 +1695,25 @@ Exit 35: stop. The message names the backup file and the commands to finish by h
 
 `UNVERIFIED:` the upgrade and its rollback were run on a containerised install under Docker Desktop with an app answering throughout, from an image built from the checkout and from an image pulled from a registry on the same machine. They were not run on a real server, from `ghcr.io` (nothing is published there), with a new version that changes the compose file's Postgres or Caddy, or with a database of real size (the backup and the restore take longer, and the apps are not touched while they run).
 
-## Published install (not available yet)
+## Published install (after the first release is published)
 
-This is the one section to edit when publishing is decided. Nothing in it works today: there is no image, no install address and no package. Do not run it. Each command uses a placeholder from the table at the top.
+Nothing in this section works until the first release (0.1.0) is published: before that there is no image under that name and no package on npm, so do not run it. The commands are final; the placeholders in them are in the table at the top (`<VERSION>` is `0.1.0`). The repository name `onenomad/basecamp` is an assumption that is confirmed when the repository is created (`docs/release.md`).
 
-The server, on a fresh server:
+The server, on a fresh server, in one line. The script comes from the release's tag, and with `--version` it downloads that tag's `compose.yml`, `camp-admin` and a copy of itself, pulls `<IMAGE-REF>` (the image the release published) and installs it. It needs `curl`:
 
 ```sh-future
-curl -fsSL <INSTALL-URL> | sudo sh -s -- --json --image <IMAGE-REF> --public-url "$PUBLIC_URL"
+curl -fsSL <INSTALL-URL> | sudo sh -s -- --json --version <VERSION> --public-url "$PUBLIC_URL"
 ```
 
-The command line, on the CLI machine, in place of section 6.1:
+Run it with `--dry-run` first, as in section 2: the checks run, and the three files are downloaded to a temporary folder that is removed again. If it fails part way, run the same line again: it keeps what it made. On a server where Nomad Basecamp is already installed, `--version` upgrades it instead (section 13), and then it cannot also change the address.
+
+The command line, on the CLI machine, in place of section 6.1 (Node 24 or newer):
 
 ```sh-future
 npm install -g <NPM-PACKAGE>
 ```
 
-When these exist: delete section 1.4 (getting the source onto the server), pass `--image <IMAGE-REF>` instead of `--build-from "$CHECKOUT"` in sections 1.5 and 2, replace section 6.1 with the line above, and take the sample app from the published release instead of `$CHECKOUT`. `install.sh` needs `compose.yml` and `camp-admin` next to it, so a one-file `curl | sh` needs those two files delivered with it (embedded, or from a release archive). That is part of Q-13.
+When these exist: delete section 1.4 (getting the source onto the server), replace the `--build-from "$CHECKOUT"` flag in sections 1.5 and 2 with `--version <VERSION>`, replace section 6.1 with the line above, and take the sample app from the published release instead of `$CHECKOUT`.
 
 ## What was run, and what was not
 

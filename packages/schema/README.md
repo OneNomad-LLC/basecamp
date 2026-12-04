@@ -78,7 +78,6 @@ One scheme, checked by a test (`packages/schema/test/routes.test.ts`), so a new 
 
 ## Names
 
-The product name, command name and package scope are placeholders that live in `src/brand.ts` in the repository.
-They are not final (decision Q-1), so expect them to change in one pass.
+The product name, command name and package scope live in `src/brand.ts` in the repository.
 
 MIT licence.

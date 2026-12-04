@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,6 +17,10 @@ import { docker, newStack, publicHost, publicUrl, sleep, startForwarder, until, 
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const stack = newStack(root, false);
+// The versions the steps use: the checkout's own (what an install built from it reports), then the next two patch numbers. The names and comments
+// below say 0.0.0, 0.0.1 and 0.0.2 for these, as they did when the checkout was at 0.0.0.
+const [major, minor, patch] = (JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { version: string }).version.split(".").map(Number) as [number, number, number];
+const v0 = `${major}.${minor}.${patch}`, v1 = `${major}.${minor}.${patch + 1}`, v2 = `${major}.${minor}.${patch + 2}`;
 const { names, id } = stack;
 const nodeImage = "node:24.23.0-bookworm-slim";
 const tmp = mkdtempSync(join(tmpdir(), "nd-upgrade-"));
@@ -113,8 +117,8 @@ slowDescribe("upgrade: a new version while an app answers, a refused downgrade, 
   step("1. install 0.0.0, set it up, deploy a small app, and see it answer", async () => {
     const first = stack.install(["--public-url", publicUrl]);
     expect(first.code, first.stderr.slice(-3000)).toBe(0);
-    expect(first.json).toMatchObject({ ok: true, version: "0.0.0" });
-    expect(docker(["image", "inspect", image("0.0.0")]).status, "the built image also carries the version as a tag").toBe(0);
+    expect(first.json).toMatchObject({ ok: true, version: v0 });
+    expect(docker(["image", "inspect", image(v0)]).status, "the built image also carries the version as a tag").toBe(0);
     const token = (first.json.setupUrl as string).split("#token=")[1]!;
     const done = await viaPort(stack.httpPort, publicHost, "/v1/auth/setup", {
       method: "POST", headers: { "content-type": "application/json", origin: publicUrl }, body: JSON.stringify({ setupToken: token, email: "owner@example.test", password: "correct horse battery staple" }),
@@ -147,29 +151,29 @@ slowDescribe("upgrade: a new version while an app answers, a refused downgrade, 
   step("2. upgrade to 0.0.1 while requests run: no failed request, only the server is replaced, a backup came first, the old image is kept", async () => {
     const before = { postgres: startedAt(names.postgres), caddy: startedAt(names.caddy), server: startedAt(names.server), app: startedAt(appContainer) };
     const oldImageId = docker(["inspect", "-f", "{{.Image}}", names.server]).stdout.trim();
-    const dry = stack.install(["--version", "0.0.1", "--dry-run"]);
+    const dry = stack.install(["--version", v1, "--dry-run"]);
     expect(dry.code, dry.stderr.slice(-2000)).toBe(0);
-    expect(dry.json).toMatchObject({ ok: true, dryRun: true, upgrade: { from: "0.0.0", to: "0.0.1", mode: "build" } });
+    expect(dry.json).toMatchObject({ ok: true, dryRun: true, upgrade: { from: v0, to: v1, mode: "build" } });
     expect(startedAt(names.server), "a dry run changes nothing").toBe(before.server);
 
     const stop = startLoop(appHost, appBody);
     await sleep(2000);
-    const up = stack.install(["--version", "0.0.1"]);
+    const up = stack.install(["--version", v1]);
     await sleep(2000);
     const tally = await stop();
     expect(up.code, up.stderr.slice(-3000)).toBe(0);
-    expect(up.json).toMatchObject({ ok: true, upgraded: true, fromVersion: "0.0.0", version: "0.0.1", image: image("0.0.1"), previousImage: `${id}-server:previous`, changed: ["server"], rolledBack: false });
+    expect(up.json).toMatchObject({ ok: true, upgraded: true, fromVersion: v0, version: v1, image: image(v1), previousImage: `${id}-server:previous`, changed: ["server"], rolledBack: false });
     expect(tally.bad, JSON.stringify(tally)).toBe(0);
     expect(tally.closed, JSON.stringify(tally)).toBe(0);
     expect(tally.ok).toBeGreaterThan(20);
 
-    expect((await health()).version).toBe("0.0.1");
+    expect((await health()).version).toBe(v1);
     expect(startedAt(names.postgres)).toBe(before.postgres);
     expect(startedAt(names.caddy)).toBe(before.caddy);
     expect(startedAt(appContainer)).toBe(before.app);
     expect(startedAt(names.server)).not.toBe(before.server);
     expect(docker(["inspect", "-f", "{{.Id}}", `${id}-server:previous`]).stdout.trim()).toBe(oldImageId);
-    expect(onVm(`grep '^CAMP_IMAGE=' /t/${id}/opt/.env`).stdout.trim()).toBe(`CAMP_IMAGE=${image("0.0.1")}`);
+    expect(onVm(`grep '^CAMP_IMAGE=' /t/${id}/opt/.env`).stdout.trim()).toBe(`CAMP_IMAGE=${image(v1)}`);
     // The backup is the server's own platform backup (the file a restore reads), saved before the switch.
     const backup = up.json.backup as string;
     expect(backup).toMatch(new RegExp(`^${stack.hostDir}/data/data/backups/platform/bak_.+\\.dump$`));
@@ -180,22 +184,22 @@ slowDescribe("upgrade: a new version while an app answers, a refused downgrade, 
 
   step("3. a downgrade is refused with exit 33 and changes nothing; the doctor reports on the upgraded server", async () => {
     const before = startedAt(names.server);
-    const down = stack.install(["--version", "0.0.0"]);
+    const down = stack.install(["--version", v0]);
     expect(down.code, down.stderr.slice(-1500)).toBe(33);
     expect(down.json).toMatchObject({ ok: false, error: { code: "downgrade" } });
     expect(startedAt(names.server)).toBe(before);
-    expect((await health()).version).toBe("0.0.1");
+    expect((await health()).version).toBe(v1);
 
     const r = spawnSync("sh", [join(root, "install/camp-admin"), "doctor", "--json"], { encoding: "utf8", env: { ...process.env, CAMP_SERVER_CONTAINER: names.server } });
     const report = JSON.parse(r.stdout) as { ok: boolean; version: string; checks: { name: string; status: string; message: string }[] };
     expect(r.status).toBe(report.ok ? 0 : 6);
-    expect(report.version).toBe("0.0.1");
+    expect(report.version).toBe(v1);
     const by = Object.fromEntries(report.checks.map((c) => [c.name, c]));
     for (const name of ["docker", "builder_image", "migrations", "version", "backup", "certificates"]) expect(by[name], `${name}: ${by[name]?.message}`).toMatchObject({ status: "ok" });
     // The same report through the API and the command line.
     const viaCli = await nd(["server", "doctor", "--json"]);
     expect([0, 7], why(viaCli)).toContain(viaCli.code);
-    expect(JSON.parse(viaCli.stdout).version).toBe("0.0.1");
+    expect(JSON.parse(viaCli.stdout).version).toBe(v1);
   }, 10 * 60_000);
 
   step("4. a published image that changes the database and dies at start: rolled back, exit 34, the app never fails a request", async () => {
@@ -211,13 +215,13 @@ slowDescribe("upgrade: a new version while an app answers, a refused downgrade, 
       `console.error("the new version crashed on purpose after changing the database");`,
       `process.exit(1);`,
     ].join("\n"));
-    writeFileSync(join(ctx, "Dockerfile"), `FROM ${image("0.0.1")}\nENV CAMP_VERSION=0.0.2\nLABEL com.nomad-deploy.version=0.0.2\nCOPY crash.mjs ./crash.mjs\nCMD ["node", "crash.mjs"]\n`);
-    expect(docker(["build", "-q", "-t", image("0.0.2"), ctx]).status).toBe(0);
+    writeFileSync(join(ctx, "Dockerfile"), `FROM ${image(v1)}\nENV CAMP_VERSION=${v2}\nLABEL com.nomad-deploy.version=${v2}\nCOPY crash.mjs ./crash.mjs\nCMD ["node", "crash.mjs"]\n`);
+    expect(docker(["build", "-q", "-t", image(v2), ctx]).status).toBe(0);
     // Served by a registry, so the upgrade takes the path of a published image (`--image`, a pull) with a version that exists only here.
     expect(docker(["run", "-d", "--name", registryName, "-p", `127.0.0.1:${registryPort}:5000`, "registry:2"]).status).toBe(0);
     await until("the registry", 60, async () => (await fetch(`http://127.0.0.1:${registryPort}/v2/`).catch(() => null))?.ok);
-    const remote = `localhost:${registryPort}/basecamp-server:0.0.2`;
-    expect(docker(["tag", image("0.0.2"), remote]).status).toBe(0);
+    const remote = `localhost:${registryPort}/basecamp-server:${v2}`;
+    expect(docker(["tag", image(v2), remote]).status).toBe(0);
     const pushed = docker(["push", remote]);
     expect(pushed.status, pushed.stderr).toBe(0);
     docker(["rmi", "--no-prune", remote]);
@@ -225,11 +229,11 @@ slowDescribe("upgrade: a new version while an app answers, a refused downgrade, 
     const before = { postgres: startedAt(names.postgres), caddy: startedAt(names.caddy), app: startedAt(appContainer), server: docker(["inspect", "-f", "{{.Image}}", names.server]).stdout.trim() };
     const stop = startLoop(appHost, appBody);
     await sleep(2000);
-    const up = stack.install(["--version", "0.0.2", "--image", remote], {}, { noBuild: true });
+    const up = stack.install(["--version", v2, "--image", remote], {}, { noBuild: true });
     await sleep(2000);
     const tally = await stop();
     expect(up.code, up.stderr.slice(-3000)).toBe(34);
-    expect(up.json).toMatchObject({ ok: false, error: { code: "upgrade_rolled_back" }, upgrade: { from: "0.0.1", to: "0.0.2", rolledBack: true } });
+    expect(up.json).toMatchObject({ ok: false, error: { code: "upgrade_rolled_back" }, upgrade: { from: v1, to: v2, rolledBack: true } });
     expect((up.json.upgrade as { serverLog: string }).serverLog).toContain("crashed on purpose");
     expect(up.stderr).toContain("last log lines");
     const diag = () => {
@@ -245,9 +249,9 @@ slowDescribe("upgrade: a new version while an app answers, a refused downgrade, 
 
     // The old server answers again, on its old image, and the database is as it was before the broken version touched it.
     await until("the old server to be healthy", 120, () => docker(["inspect", "-f", "{{.State.Health.Status}}", names.server]).stdout.trim() === "healthy");
-    expect((await health()).version).toBe("0.0.1");
+    expect((await health()).version).toBe(v1);
     expect(docker(["inspect", "-f", "{{.Image}}", names.server]).stdout.trim()).toBe(before.server);
-    expect(onVm(`grep '^CAMP_IMAGE=' /t/${id}/opt/.env`).stdout.trim()).toBe(`CAMP_IMAGE=${image("0.0.1")}`);
+    expect(onVm(`grep '^CAMP_IMAGE=' /t/${id}/opt/.env`).stdout.trim()).toBe(`CAMP_IMAGE=${image(v1)}`);
     expect(sql("select to_regclass('public.upgrade_marker') is null")).toBe("t");
     expect(sql("select string_agg(name, ',' order by name) from project")).toBe(projectsBefore);
     expect(sql("select count(*) from drizzle.__drizzle_migrations")).toBe(migrationsBefore);

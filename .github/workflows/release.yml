@@ -1,0 +1,201 @@
+name: Release
+
+# Pushing a tag v<version> checks the code, publishes the server image to ghcr.io and the four npm packages, then creates the GitHub
+# release with the CHANGELOG section and the install files attached. Run by hand (workflow_dispatch) it does everything except push
+# and publish, whatever the branch: dry_run is on by default, and a run that is not on a tag never publishes even with it off.
+# The maintainer's steps before and after are in docs/release.md. UNVERIFIED: this repository has no remote yet, so the workflow has never run.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Do everything except push the image, publish the packages and create the release"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+# One release at a time, and never cancelled half way: a cancelled publish leaves some packages out.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/onenomad/basecamp-server
+  # Publishing happens only on a tag, and only when this is not a dry run (a tag push has no dry_run input, so it publishes).
+  PUBLISH: ${{ github.ref_type == 'tag' && !inputs.dry_run }}
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+      # The tag must name the version in package.json, or the image and the packages would carry a different number from the tag.
+      - name: The tag matches the version
+        if: github.ref_type == 'tag'
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./package.json').version")"
+          test "v$version" = "$GITHUB_REF_NAME" || { echo "::error::The tag is $GITHUB_REF_NAME but package.json says $version. Run node scripts/version.ts <version>, commit, and tag again."; exit 1; }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm typecheck
+      # The same set as ci.yml (the end-to-end test has its own workflow, e2e.yml, which should be green on this commit).
+      - run: pnpm test --exclude 'e2e/**'
+        env:
+          CAMP_SLOW_TESTS: "1"
+      - name: The third-party licence list is current
+        run: node scripts/third-party-licenses.ts --check
+
+  image:
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    env:
+      # shortcut: both architectures the installer supports, built under QEMU, which is slow (about 15 to 25 minutes). If the arm64 build
+      # fails, set this to linux/amd64 and say so in the release notes: an arm64 server then cannot pull the image.
+      PLATFORMS: linux/amd64,linux/arm64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Work out the version and the tags
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./package.json').version")"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          # A pre-release (0.2.0-rc1) does not become :latest.
+          case "$version" in *-*) tags="-t $IMAGE:$version" ;; *) tags="-t $IMAGE:$version -t $IMAGE:latest" ;; esac
+          echo "TAGS=$tags" >> "$GITHUB_ENV"
+      # Build for this runner first and look at what came out: the version label the installer checks, the version the server reports and
+      # the dashboard it serves. (Starting the server needs a database: the install test and the release checklist do that.)
+      - name: Build the image for this machine and check it
+        run: |
+          set -euo pipefail
+          docker build --build-arg "CAMP_VERSION=$VERSION" \
+            --label "org.opencontainers.image.source=https://github.com/onenomad/basecamp" --label "org.opencontainers.image.version=$VERSION" \
+            -f apps/server/Dockerfile -t "basecamp-server:check" .
+          label="$(docker image inspect -f '{{index .Config.Labels "com.nomad-deploy.version"}}' basecamp-server:check)"
+          test "$label" = "$VERSION" || { echo "::error::The image says version '$label', not $VERSION"; exit 1; }
+          docker run --rm --entrypoint node basecamp-server:check -e "const v=require('node:fs').existsSync('/app/apps/dashboard/dist/index.html'); if(!v||process.env.CAMP_VERSION!==process.argv[1]) process.exit(1)" "$VERSION"
+      - name: Build for every platform, and push it when this is a release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          docker run --privileged --rm tonistiigi/binfmt:qemu-v9.2.2 --install all
+          docker buildx create --name release --driver docker-container --use
+          if [ "$PUBLISH" = true ]; then
+            echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+            out="--push"
+          else
+            echo "Dry run: building for $PLATFORMS and discarding the result."
+            out="--output type=cacheonly"
+          fi
+          # shellcheck disable=SC2086  # $TAGS and $out are several words on purpose
+          docker buildx build --platform "$PLATFORMS" --build-arg "CAMP_VERSION=$VERSION" \
+            --label "org.opencontainers.image.source=https://github.com/onenomad/basecamp" --label "org.opencontainers.image.version=$VERSION" \
+            -f apps/server/Dockerfile $TAGS $out .
+
+  npm:
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write # npm provenance: the registry records which workflow built the package
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+          registry-url: https://registry.npmjs.org
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      # pnpm pack turns workspace:* into the real version and applies publishConfig; npm publish then sends exactly those tarballs.
+      # The order matters only for a person installing in the middle of a release: the libraries first, the command last.
+      - name: Pack and publish
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./package.json').version")"
+          out="$RUNNER_TEMP/tarballs"; mkdir -p "$out"
+          case "$version" in *-*) tag="next" ;; *) tag="latest" ;; esac
+          for p in schema sdk mcp cli; do
+            pnpm --filter "./packages/$p" pack --pack-destination "$out"
+          done
+          ls -l "$out"
+          for p in schema sdk mcp cli; do
+            name="@onenomad/$p"
+            file="$out/onenomad-$p-$version.tgz"
+            # A re-run after a part-way failure skips what is already there (npm refuses to publish a version twice).
+            if npm view "$name@$version" version >/dev/null 2>&1; then echo "$name@$version is already published: skipped"; continue; fi
+            if [ "$PUBLISH" = true ]; then
+              npm publish "$file" --access public --provenance --tag "$tag"
+            else
+              echo "Dry run: npm publish --dry-run $file"
+              npm publish "$file" --access public --provenance --tag "$tag" --dry-run
+            fi
+          done
+
+  release:
+    needs: [image, npm]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The release notes are the CHANGELOG section
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./package.json').version")"
+          # From the "## <version>" heading to the next "## " heading.
+          awk -v h="## $version" '$0 == h { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          test -s "$RUNNER_TEMP/notes.md" || { echo "::error::CHANGELOG.md has no section '## $version'"; exit 1; }
+          {
+            echo
+            echo "Install: \`curl -fsSL https://raw.githubusercontent.com/onenomad/basecamp/v$version/install/install.sh | sudo sh -s -- --version $version --public-url https://<server-ip>\`"
+            echo "Command line: \`npm install -g @onenomad/cli\`"
+          } >> "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - name: Create the GitHub release
+        if: env.PUBLISH == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          case "$VERSION" in *-*) pre="--prerelease" ;; *) pre="" ;; esac
+          files="install/install.sh install/compose.yml install/camp-admin"
+          # shellcheck disable=SC2086  # $pre is one flag or nothing, $files is three paths
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release edit "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" $pre
+            gh release upload "$GITHUB_REF_NAME" $files --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" $files --title "Nomad Basecamp $VERSION" --notes-file "$RUNNER_TEMP/notes.md" --verify-tag $pre
+          fi
+      - name: Dry run
+        if: env.PUBLISH != 'true'
+        run: 'echo "Dry run, so no release is created. It would be named ${GITHUB_REF_NAME:-the tag}, with the notes above and install/install.sh, compose.yml and camp-admin attached."'

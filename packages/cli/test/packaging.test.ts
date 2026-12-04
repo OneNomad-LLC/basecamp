@@ -7,14 +7,14 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { brand } from "@onenomad/schema/brand";
 import { envNames } from "../src/config.ts";
 
-// Proves the published shape works: build, pack the three packages, install the tarballs into an empty project
+// Proves the published shape works: build, pack the four published packages, install the tarballs into an empty project
 // OUTSIDE the repository (so no parent node_modules or workspace link can rescue a broken package) and run the
 // installed command with plain node. Opt in with CAMP_PACKAGING_TEST=1: it builds, runs `pnpm pack` and
 // `npm install`, and fetches commander, zod and the other registry dependencies, so it needs the network.
 const enabled = Boolean(process.env["CAMP_PACKAGING_TEST"]);
 
 const repo = fileURLToPath(new URL("../../../", import.meta.url));
-const packages = ["schema", "sdk", "cli"] as const;
+const packages = ["schema", "sdk", "mcp", "cli"] as const;
 const quote = (s: string) => `"${s}"`;
 
 describe.skipIf(!enabled)("the packed packages", () => {
@@ -45,7 +45,7 @@ describe.skipIf(!enabled)("the packed packages", () => {
     }
     for (const f of readdirSync(tarballs)) tar[packages.find((p) => f.includes(`-${p}-`))!] = join(tarballs, f);
     writeFileSync(join(consumer, "package.json"), JSON.stringify({ name: "consumer", private: true, type: "module" }));
-    // The three tarballs are installed together, so the cli's dependencies on the other two are met by them.
+    // The four tarballs are installed together, so the cli's dependencies on the other two are met by them.
     execSync(`npm install --no-audit --no-fund --loglevel=error ${packages.map((p) => quote(tar[p])).join(" ")}`, { cwd: consumer, stdio: "pipe" });
   }, 600_000);
 
@@ -54,7 +54,7 @@ describe.skipIf(!enabled)("the packed packages", () => {
   it("lists only compiled files, the bin file, the licence and the readme", () => {
     for (const p of packages) {
       for (const entry of entries(tar[p])) {
-        expect(entry, `${p}: ${entry}`).toMatch(/^package\/(package\.json|LICENSE|README\.md|bin\/nd\.js|dist\/.+\.(js|d\.ts))$/);
+        expect(entry, `${p}: ${entry}`).toMatch(/^package\/(package\.json|LICENSE|README\.md|bin\/camp\.js|agent-guide\.md|dist\/.+\.(js|d\.ts))$/);
         expect(entry).not.toMatch(/\.test\.|\/testing\./);
       }
       expect(entries(tar[p])).toEqual(expect.arrayContaining(["package/LICENSE", "package/README.md", "package/package.json"]));
@@ -78,11 +78,26 @@ describe.skipIf(!enabled)("the packed packages", () => {
     expect(packedManifest(tar.cli)["bin"]).toEqual({ [brand.cliCommand]: "./bin/camp.js" });
   });
 
+  it("is one version, and the cli depends on exactly the packed version of the three libraries", () => {
+    const version = (JSON.parse(readFileSync(join(repo, "package.json"), "utf8")) as { version: string }).version;
+    for (const p of packages) expect(packedManifest(tar[p])["version"], p).toBe(version);
+    const deps = packedManifest(tar.cli)["dependencies"] as Record<string, string>;
+    for (const lib of ["schema", "sdk", "mcp"]) expect(deps[`${brand.npmScope}/${lib}`], lib).toBe(version);
+  });
+
+  it("prints its version with --version and the agent guide with agent-guide, as the release's users will see them", () => {
+    const version = (JSON.parse(readFileSync(join(repo, "package.json"), "utf8")) as { version: string }).version;
+    expect(nd("--version").trim()).toBe(version);
+    const guide = nd("agent-guide");
+    expect(guide).toContain("a short guide for AI agents");
+    expect(guide.trim()).toBe(readFileSync(join(repo, "packages", "cli", "agent-guide.md"), "utf8").trim());
+  });
+
   it("starts, and reports the version in the installed package's manifest", () => {
     const manifest = join(consumer, "node_modules", ...brand.npmScope.split("/"), "cli", "package.json");
     const json = JSON.parse(nd("version", "--json")) as { cli: string; server: unknown };
     expect(json).toEqual({ cli: (packedManifest(tar.cli)["version"] as string), server: null });
-    // The packed version may be the placeholder 0.0.0, which is also the fallback, so change it and look again.
+    // Change the version in the installed manifest and look again: it proves the number comes from that file, not from a constant.
     const changed = { ...(JSON.parse(readFileSync(manifest, "utf8")) as object), version: "9.8.7" };
     writeFileSync(manifest, JSON.stringify(changed));
     expect((JSON.parse(nd("version", "--json")) as { cli: string }).cli).toBe("9.8.7");

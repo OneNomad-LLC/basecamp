@@ -17,9 +17,12 @@ set -eu
 # question), so this is empty and the script says so. Once one exists, put the pinned reference here,
 # for example ghcr.io/example/nomad-server:0.1.0.
 DEFAULT_IMAGE=""
-# Where `--version <v>` pulls version <v> from when neither --image nor --build-from is given. Nothing is published there yet (open
-# question), so the pull fails with exit 21 until a release exists; building from a checkout (--build-from) is the way until then.
+# Where `--version <v>` pulls version <v> from when neither --image nor --build-from is given. The release workflow pushes it on a tag
+# (docs/release.md); until the first release is out the pull fails with exit 21, and --build-from <checkout> is the way.
 PUBLISHED_IMAGE="ghcr.io/onenomad/basecamp-server"
+# Where a piped install (curl ... | sudo sh -s -- --version <v>) gets compose.yml, camp-admin and a copy of this script from: the same
+# repository as the one-line command, at the tag v<v>. ASSUMPTION to confirm: the repository is onenomad/basecamp (docs/release.md).
+RAW_BASE="https://raw.githubusercontent.com/onenomad/basecamp"
 LOCAL_IMAGE="nomad-server"   # the name a built image gets: nomad-server:<version>, and nomad-server:previous for the one before an upgrade
 MIN_MEM_MB=3500        # "4 GB" servers report 3.7 to 3.9 GB of usable memory (about 3,800 MB); "2 GB" ones about 1,950 and "3 GB" ones about 2,900: both refused
 MIN_DISK_MB=10240      # free space where Docker keeps its images
@@ -130,15 +133,18 @@ Options:
   --build-from <path>  Build the server image here from a checkout of the source (needs <path>/apps/server/Dockerfile).
                        One of --image or --build-from is required the first time; later runs reuse the last.
   --data-dir <path>    Where uploads, logs and the encryption key live on this host. Default /var/lib/nomad.
-  --version <v>        UPGRADE this server to version <v> (for example 0.2.0) instead of installing. camp-admin upgrade runs this.
-                       Needs an installed server and one of --image or --build-from (given alone, <v> is pulled from
-                       ghcr.io/onenomad/basecamp-server:<v>). It saves the database first, builds or pulls the image, keeps the
+  --version <v>        On a server with nothing installed: install version <v> (for example 0.1.0), pulling
+                       ghcr.io/onenomad/basecamp-server:<v> (or --image), and, when this script was piped from curl, fetching
+                       compose.yml, camp-admin and a copy of this script for that version from
+                       https://raw.githubusercontent.com/onenomad/basecamp/v<v>/install/. That is the one-line install.
+                       On a server that is installed: UPGRADE it to version <v> instead (camp-admin upgrade runs this; needs one
+                       of --image or --build-from, and given alone <v> is pulled from the same image). It saves the database first, builds or pulls the image, keeps the
                        old image as nomad-server:previous, replaces only the server container, and waits for it to be healthy.
                        Postgres, Caddy and every app keep running, so apps keep answering. If the new server does not start, the
                        database is put back from the backup, the old server is started again, and it exits 34 with the new
                        server's last log lines. A version lower than the running one is refused (a migration cannot be undone)
                        unless --force. Cannot be combined with --public-url, --server-ip or --acme-email.
-  --force              With --version: allow an older version than the one running.
+  --force              With --version on an installed server: allow an older version than the one running.
   -h, --help           Show this help.
 
 Setting (environment variable, saved in /opt/nomad/.env, may change on any run):
@@ -287,6 +293,7 @@ on_exit() {
   rc=$?
   trap - EXIT
   if [ "$LOCK_HELD" = 1 ]; then rm -rf "$LOCK_DIR"; LOCK_HELD=0; fi
+  if [ -n "$FETCH_DIR" ]; then rm -rf "$FETCH_DIR"; fi
   if [ "$rc" -ne 0 ] && [ "$REPORTED" = 0 ]; then
     # Something failed that no check expected (a command under set -e), or the run was interrupted.
     if [ "$JSON" = 1 ]; then
@@ -374,7 +381,8 @@ BUILD_FROM=""
 DATA_DIR_FLAG=""
 SERVER_IP_FLAG=""
 ACME_EMAIL_FLAG=""
-VERSION_FLAG=""   # --version: an upgrade
+VERSION_FLAG=""   # --version: an upgrade of an installed server, or the version to install on a bare one
+FETCH_DIR=""      # a piped run: where compose.yml, camp-admin and install.sh were downloaded to (removed on exit)
 FORCE=0
 UPGRADING=0
 
@@ -415,7 +423,15 @@ parse_args() {
   if [ "$FORCE" = 1 ] && [ -z "$VERSION_FLAG" ]; then
     fail_now usage $EX_USAGE "--force only goes with --version." "It allows an upgrade to an older version. Run install.sh --help."
   fi
-  if [ -n "$VERSION_FLAG" ]; then
+}
+
+# --version means an upgrade when this server is installed (or --build-from points at a checkout of the new version), and an install
+# of that published version when nothing is installed here: so the one-line command and a re-run of it after a part-way failure
+# (the env file exists, the server never started) both install, and camp-admin upgrade (always on an installed server) upgrades.
+decide_version_mode() {
+  [ -n "$VERSION_FLAG" ] || return 0
+  version_ok "$VERSION_FLAG" || fail_now usage $EX_USAGE "\"$VERSION_FLAG\" is not a version." "Use three numbers, for example --version 0.2.0 (a suffix such as -rc1 is allowed)."
+  if [ -n "$BUILD_FROM" ] || { [ -f "$ENV_FILE" ] && install_started; }; then
     UPGRADING=1
     if [ -n "$PUBLIC_URL_FLAG$SERVER_IP_FLAG$ACME_EMAIL_FLAG" ]; then
       fail_now usage $EX_USAGE "--version upgrades the server that is installed and cannot also change its address." \
@@ -594,9 +610,23 @@ check_existing_data() {
 # ----------------------------------------------------------------------------------------------------------
 # Where the files come from, what to run, what address to use
 # ----------------------------------------------------------------------------------------------------------
+# A piped run (curl ... | sudo sh -s -- --version 0.1.0 ...): the three install files for that version, from the repository's tag. Changes
+# nothing on the server (a dry run does it too); the copy of this script is kept for camp-admin upgrade (keep_installer).
+fetch_release_files() {
+  FETCH_DIR="$(mktemp -d)" || fail_now files_missing $EX_FILES "Could not make a temporary folder to download the install files into." "Check that /tmp is writable, then run this again."
+  fetch_url="$RAW_BASE/v$VERSION_FLAG/install"
+  have curl || { check_fail files_missing $EX_FILES "curl is not installed, so compose.yml and camp-admin for version $VERSION_FLAG cannot be downloaded." "Install curl (apt-get install -y curl), then run this again."; return 0; }
+  for f in compose.yml camp-admin install.sh; do
+    curl -fsSL --connect-timeout 20 --max-time 60 --retry 3 --retry-delay 2 -o "$FETCH_DIR/$f" "$fetch_url/$f" </dev/null ||
+      { check_fail files_missing $EX_FILES "Could not download $fetch_url/$f." "Check the version (a release v$VERSION_FLAG must exist in the repository) and that this server can reach raw.githubusercontent.com, then run this again."; return 0; }
+  done
+  SRC_COMPOSE="$FETCH_DIR/compose.yml"; SRC_ADMIN="$FETCH_DIR/camp-admin"
+  ok "downloaded compose.yml, camp-admin and install.sh for version $VERSION_FLAG from $fetch_url"
+}
+
 resolve_sources() {
   HERE=""
-  # Run as `curl ... | sh`, $0 is "sh", not a file: then the files can only come from --build-from.
+  # Run as `curl ... | sh`, $0 is "sh", not a file: then the files come from --build-from, or are downloaded for --version.
   if [ -f "$0" ]; then HERE="$(cd "$(dirname "$0")" && pwd)"; fi
   SRC_COMPOSE=""; SRC_ADMIN=""
   for d in "$HERE" "${BUILD_FROM:+$BUILD_FROM/install}"; do
@@ -604,9 +634,10 @@ resolve_sources() {
     if [ -z "$SRC_COMPOSE" ] && [ -f "$d/compose.yml" ]; then SRC_COMPOSE="$d/compose.yml"; fi
     if [ -z "$SRC_ADMIN" ] && [ -f "$d/camp-admin" ]; then SRC_ADMIN="$d/camp-admin"; fi
   done
+  if { [ -z "$SRC_COMPOSE" ] || [ -z "$SRC_ADMIN" ]; } && [ -z "$HERE" ] && [ -n "$VERSION_FLAG" ]; then fetch_release_files; fi
   if [ -z "$SRC_COMPOSE" ] || [ -z "$SRC_ADMIN" ]; then
     check_fail files_missing $EX_FILES "compose.yml and camp-admin were not found next to this script${BUILD_FROM:+ or in $BUILD_FROM/install}." \
-      "Run install.sh from a copy of the install/ folder (it holds install.sh, compose.yml and camp-admin), not on its own."
+      "Run install.sh from a copy of the install/ folder (it holds install.sh, compose.yml and camp-admin), or piped from curl with --version <v>, which downloads them."
   else ok "install files found in $(dirname "$SRC_COMPOSE")"; fi
 
   # The image: a flag wins, then what the last install used, then the built-in default.
@@ -618,11 +649,12 @@ resolve_sources() {
     if [ ! -f "$BUILD_FROM/apps/server/Dockerfile" ]; then
       check_fail files_missing $EX_FILES "$BUILD_FROM/apps/server/Dockerfile does not exist." "--build-from must point at a checkout of the Nomad Basecamp source."
     fi
+  elif [ -n "$VERSION_FLAG" ]; then IMAGE="$PUBLISHED_IMAGE:$VERSION_FLAG"; IMAGE_MODE="pull"
   elif [ -z "$IMAGE" ] && [ -n "$DEFAULT_IMAGE" ]; then IMAGE="$DEFAULT_IMAGE"; IMAGE_MODE="pull"
   fi
   if [ -z "$IMAGE" ]; then
-    check_fail no_image $EX_NO_IMAGE "No server image to use: nothing is published yet and no flag was given." \
-      "Pass --image <reference> to use a published image, or --build-from <path to a checkout> to build it here."
+    check_fail no_image $EX_NO_IMAGE "No server image to use: no version or image was given." \
+      "Pass --version <version> for a published release, --image <reference> for another image, or --build-from <path to a checkout> to build it here."
   elif ! plain_value "$IMAGE"; then
     check_fail usage $EX_USAGE "The image name \"$IMAGE\" has a space, a quote, a backslash or a dollar sign, which the env file cannot hold." \
       "Give the image as one plain reference, for example --image ghcr.io/example/nomad-server:0.1.0."
@@ -1290,8 +1322,12 @@ env_set() { # key value: change one line of the saved env file (mode 600 kept)
   ( umask 077; { grep -v "^$1=" "$ENV_FILE" || true; printf '%s=%s\n' "$1" "$2"; } > "$new" )
   mv "$new" "$ENV_FILE"; chmod 600 "$ENV_FILE"
 }
-keep_installer() { # a copy of this script in the install directory, for camp-admin upgrade (not when it was piped from curl)
-  [ -f "$0" ] || return 0
+keep_installer() { # a copy of this script in the install directory, for camp-admin upgrade (a piped run keeps the downloaded copy)
+  if [ ! -f "$0" ]; then
+    [ -n "$FETCH_DIR" ] && [ -f "$FETCH_DIR/install.sh" ] || return 0
+    cmp -s "$FETCH_DIR/install.sh" "$INSTALL_DIR/install.sh" 2>/dev/null || { cp "$FETCH_DIR/install.sh" "$INSTALL_DIR/install.sh" && chmod 755 "$INSTALL_DIR/install.sh"; } || true
+    return 0
+  fi
   [ "$(cd "$(dirname "$0")" && pwd)/$(basename "$0")" != "$INSTALL_DIR/install.sh" ] || return 0
   cmp -s "$0" "$INSTALL_DIR/install.sh" 2>/dev/null || { cp "$0" "$INSTALL_DIR/install.sh" && chmod 755 "$INSTALL_DIR/install.sh"; } || true
 }
@@ -1456,7 +1492,7 @@ upgrade_main() {
   else
     step "Pulling $UP_IMAGE"
     run docker pull "$UP_IMAGE" ||
-      fail_now image_pull $EX_IMAGE "Pulling $UP_IMAGE failed. Nothing was changed: the old server is still running." "Check the image name and that this server can reach its registry (nothing is published at $PUBLISHED_IMAGE yet: use --build-from <checkout> until a release exists), then run this again."
+      fail_now image_pull $EX_IMAGE "Pulling $UP_IMAGE failed. Nothing was changed: the old server is still running." "Check the image name and that this server can reach its registry (before the first release is published there is nothing at $PUBLISHED_IMAGE: use --build-from <checkout>), then run this again."
   fi
   label="$(docker image inspect -f '{{index .Config.Labels "com.nomad-deploy.version"}}' "$UP_IMAGE" </dev/null 2>/dev/null || true)"
   if [ -n "$label" ] && [ "$label" != "$VERSION_FLAG" ]; then
@@ -1509,6 +1545,7 @@ main() {
   SERVER="${NAME}-server"; POSTGRES="${NAME}-postgres"; CADDY="${NAME}-caddy"; APPS_NET="${NAME}-apps"
   BUILD_NET="${NAME}-build"; BUILD_BR="bb-$(printf '%s' "$BUILD_NET" | cut -c1-12)"
   LOCAL_IMAGE="${NAME}-server"   # nomad-server for a normal install; another name keeps two installs on one Docker (the tests) from sharing tags
+  decide_version_mode
   if [ "$UPGRADING" = 1 ]; then upgrade_main; fi
   if [ "$DRY_RUN" = 1 ]; then step "Dry run: checking this server, changing nothing"; else step "Checking this server"; fi
 

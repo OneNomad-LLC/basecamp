@@ -724,3 +724,51 @@ describe("install.sh in domain mode (--public-url https://<domain>)", () => {
     expect(env({ ...process.env, CAMP_TLS_ISSUER: "internal", CAMP_SERVER_IP: "203.0.113.7", CAMP_ACME_EMAIL: "ops@example.com" })).toMatchObject({ CAMP_TLS_ISSUER: "internal", CAMP_SERVER_IP: "203.0.113.7", CAMP_ACME_EMAIL: "ops@example.com" });
   });
 });
+
+// The one-line install (task 7.7): `curl -fsSL <raw url>/install.sh | sudo sh -s -- --version 0.1.0 --public-url ...`. The script comes in on stdin,
+// so nothing sits next to it; --version makes it download compose.yml, camp-admin and a copy of itself from the tag. `curl` here is a stub that
+// answers from the mounted install folder and logs the addresses it was asked for, so the test needs no network and no release.
+describe("install.sh piped from curl", () => {
+  const stub = `cat > /usr/local/bin/curl <<'STUB'
+#!/bin/sh
+while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift ;; http*) url="$1" ;; esac; shift; done
+echo "$url" >> /tmp/curl.log
+[ -z "$CURL_FAIL" ] || exit 22
+cp "/install/$(basename "$url")" "$out"
+STUB
+chmod +x /usr/local/bin/curl`;
+  const piped = (args: string[], env: Record<string, string> = {}) =>
+    run("ubuntu:24.04", args, { env, shell: `${stub}\ncat /install/install.sh | sh -s -- ${args.join(" ")}; rc=$?; cat /tmp/curl.log >&2; exit $rc` });
+  const flags = ["--dry-run", "--json", "--public-url", "http://203.0.113.7"];
+
+  it("downloads the three files for the version from the tag and plans a pull of that version's image", () => {
+    const r = piped([...flags, "--version", "0.1.0"]);
+    expect(r.code, r.err).toBe(0);
+    for (const f of ["compose.yml", "camp-admin", "install.sh"]) {
+      expect(r.err).toContain(`https://raw.githubusercontent.com/onenomad/basecamp/v0.1.0/install/${f}`);
+    }
+    expect(r.err).toContain("downloaded compose.yml, camp-admin and install.sh for version 0.1.0");
+    expect((r.json.plan as string[]).join("\n")).toContain("pull the server image ghcr.io/onenomad/basecamp-server:0.1.0");
+    expect(r.json).toMatchObject({ ok: true, dryRun: true });
+  });
+
+  it("an explicit --image still wins over the version's image", () => {
+    const r = piped([...flags, "--version", "0.1.0", "--image", "registry.example.test/x:9"]);
+    expect(r.code, r.err).toBe(0);
+    expect((r.json.plan as string[]).join("\n")).toContain("pull the server image registry.example.test/x:9");
+  });
+
+  it("without --version there is nothing to download: it says so and exits 20", () => {
+    const r = piped([...flags, "--image", "registry.example.test/x:9"]);
+    expect(r.code).toBe(20);
+    expect(r.json).toMatchObject({ error: { code: "files_missing" } });
+    expect((r.json.error as { hint: string }).hint).toContain("--version");
+  });
+
+  it("exits 20 naming the address when the download fails (no such release), and 2 for a version that is not one", () => {
+    const missing = piped([...flags, "--version", "0.1.0"], { CURL_FAIL: "1" });
+    expect(missing.code).toBe(20);
+    expect((missing.json.error as { message: string }).message).toContain("raw.githubusercontent.com/onenomad/basecamp/v0.1.0/install/compose.yml");
+    expect(piped([...flags, "--version", "latest"]).code).toBe(2);
+  });
+});

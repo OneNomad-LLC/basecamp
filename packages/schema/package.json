@@ -1,8 +1,9 @@
 {
   "name": "@onenomad/schema",
-  "version": "0.0.0",
-  "private": true,
+  "version": "0.1.0",
   "license": "MIT",
+  "repository": { "type": "git", "url": "git+https://github.com/onenomad/basecamp.git", "directory": "packages/schema" },
+  "homepage": "https://github.com/onenomad/basecamp#readme",
   "type": "module",
   "engines": { "node": ">=24" },
   "exports": {
@@ -10,6 +11,7 @@
   },
   "files": ["dist", "LICENSE", "README.md"],
   "publishConfig": {
+    "access": "public",
     "exports": { "./*": { "types": "./dist/*.d.ts", "default": "./dist/*.js" } }
   },
   "scripts": {

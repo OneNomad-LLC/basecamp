@@ -2,7 +2,7 @@
 
 Nomad Basecamp is an open source deploy platform that installs on one Linux server with one command. It builds and runs any app in a container, gives each branch a preview URL, rolls back in seconds, and bundles blob storage, Postgres and Redis. A CLI (`camp`), an MCP server and a web dashboard are three clients of one API, so an AI agent can do everything a person can. It is for solo developers who build with AI agents, and for small teams and agencies who need access per project.
 
-Status: pre-release. Nothing is published yet: no server image, no install address and no npm package. The path that works today is in the install guide.
+Status: pre-release. Version 0.1.0 is prepared but not published yet: until it is, there is no server image to pull and no npm package, and the path that works is the install from a copy of the repository below. What is in the release is in [CHANGELOG.md](CHANGELOG.md).
 
 ## What it does
 
@@ -25,9 +25,15 @@ The server, on a fresh Ubuntu 22.04, Ubuntu 24.04 or Debian 12 machine with at l
 sudo sh install/install.sh --build-from . --public-url "https://<server-ip>"
 ```
 
-Run it with `--dry-run` first: it checks the server and changes nothing. The full steps, with every check, are in [the install guide](docs/agents/INSTALL.md), written so that a person or an AI agent can follow it. A published one-line install is coming with the first release.
+Run it with `--dry-run` first: it checks the server and changes nothing. The full steps, with every check, are in [the install guide](docs/agents/INSTALL.md), written so that a person or an AI agent can follow it.
 
-The command line needs Node 24 or newer. Until the package is published, run it from a copy of the repository (`pnpm install`, then `packages/cli/bin/camp.js`); the install guide shows how to make it a `camp` program.
+After the first release is published (not before), the server installs with one line, which pulls the release's image and needs nothing else on the server but `curl`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/onenomad/basecamp/v0.1.0/install/install.sh | sudo sh -s -- --version 0.1.0 --public-url "https://<server-ip>"
+```
+
+The command line needs Node 24 or newer. After the first release is published it installs with `npm install -g @onenomad/cli`. Until then, run it from a copy of the repository (`pnpm install`, then `packages/cli/bin/camp.js`); the install guide shows how to make it a `camp` program.
 
 ## Quickstart
 
@@ -51,6 +57,7 @@ The command line needs Node 24 or newer. Until the package is published, run it 
 
 - The server (`apps/server`) and the dashboard (`apps/dashboard`) are under the GNU Affero General Public License v3 (AGPL-3.0-only). The text is in `LICENSE` and in each of those folders.
 - The schema, SDK, CLI and MCP packages (`packages/schema`, `packages/sdk`, `packages/cli`, `packages/mcp`) are under the MIT licence, each with its own `LICENSE`.
+- [LICENSING.md](LICENSING.md) explains the split; [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) lists the licences of what they depend on.
 
 ## Contributing and tests
 

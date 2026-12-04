@@ -26,7 +26,6 @@ Calls that change something accept `{ dryRun: true }` and return the plan instea
 
 ## Names
 
-The product name, environment variable prefix and package scope are placeholders (decision Q-1). In the
-repository they come from `packages/schema/src/brand.ts`.
+The product name, environment variable prefix and package scope come from `packages/schema/src/brand.ts` in the repository.
 
 MIT licence.

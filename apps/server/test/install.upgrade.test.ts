@@ -68,7 +68,7 @@ describe("install.sh --version", () => {
     expect(bad.code).toBe(2);
     expect(bad.json).toMatchObject({ ok: false, error: { code: "usage" } });
     expect(sh("sh /install/install.sh --json --force").code).toBe(2);
-    const addr = sh("sh /install/install.sh --json --version 0.2.0 --public-url https://203.0.113.7 --dry-run");
+    const addr = upgrade("--version 0.3.0 --public-url https://203.0.113.7 --dry-run"); // installed: an upgrade, which cannot move the server
     expect(addr.code).toBe(2);
     expect(addr.err).toContain("cannot also change its address");
   });
