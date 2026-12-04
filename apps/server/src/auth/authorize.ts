@@ -118,18 +118,18 @@ export const routeRoles: Record<OperationId, NeededRole | null> = {
   cronSecretRotate: "admin",
   servicesList: "viewer",
   servicesGet: "viewer", // the connection (password) is for secrets:read: decided in the handler
-  servicesCreate: "admin", // SOW: a project admin creates and deletes databases
-  servicesUpdate: "admin",
-  servicesDelete: "admin",
+  servicesCreate: "owner", // 8.3: databases belong to the account, so the owner creates and deletes them (Q-23)
+  servicesUpdate: "owner",
+  servicesDelete: "owner",
   servicesAttach: "developer", // as env vars: it puts a variable into an app the developer deploys
   servicesDetach: "developer",
-  servicesRestart: "admin",
+  servicesRestart: "owner",
   servicesPublicAccess: "owner", // F17: the owner turns it on
   bucketsList: "viewer",
   bucketsGet: "viewer", // the access keys are for secrets:read: decided in the handler
-  bucketsCreate: "admin", // SOW: a project admin creates and deletes storage, as databases
-  bucketsUpdate: "admin", // public on is a decision about who can read everything in it
-  bucketsDelete: "admin",
+  bucketsCreate: "owner", // 8.3: as databases, buckets belong to the account
+  bucketsUpdate: "owner", // public on is a decision about who can read everything in it
+  bucketsDelete: "owner",
   bucketsAttach: "developer", // as databases and env vars: it puts variables into an app the developer deploys
   bucketsDetach: "developer",
   bucketsObjectsList: "viewer", // members see what the project stores, as they see its logs
@@ -137,6 +137,28 @@ export const routeRoles: Record<OperationId, NeededRole | null> = {
   bucketsObjectsUpload: "developer",
   bucketsObjectsDelete: "admin", // the `delete` scope floors at admin (F3), as for deleting a bucket
   servicesRestore: "admin", // F17: replaces a database's data, as deleting it would
+  // The account's storage routes (8.3). None names a project, so the role is the owner's, or null: the handler then asks the project role of the project route
+  // of the same act on a project the store is connected to (storage/access.ts). Connecting is the exception: it is authorised on the app's own project.
+  storageList: null, // the endpoint shows the stores connected to the caller's projects (the owner: all)
+  storageServicesCreate: "owner",
+  storageServicesGet: null, // the connection (password) is for secrets:read: decided in the handler
+  storageServicesUpdate: "owner",
+  storageServicesDelete: "owner",
+  storageServicesAttach: "developer",
+  storageServicesDetach: "developer",
+  storageServicesRestart: "owner",
+  storageServicesPublicAccess: "owner",
+  storageServicesRestore: null, // as servicesRestore, on a project the database is connected to
+  storageBucketsCreate: "owner",
+  storageBucketsGet: null, // the access keys are for secrets:read: decided in the handler
+  storageBucketsUpdate: "owner",
+  storageBucketsDelete: "owner",
+  storageBucketsAttach: "developer",
+  storageBucketsDetach: "developer",
+  storageBucketsObjectsList: null,
+  storageBucketsObjectsDownload: null,
+  storageBucketsObjectsUpload: null, // as bucketsObjectsUpload, on a project the bucket is connected to
+  storageBucketsObjectsDelete: null, // as bucketsObjectsDelete
   backupsList: "owner", // F19: backups hold every project's data, so they are the owner's alone
   backupsRun: "owner",
   backupsSettingsGet: "owner",

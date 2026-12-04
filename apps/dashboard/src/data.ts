@@ -26,6 +26,24 @@ const kinds: Record<string, KindInfo> = {
 /** What the screens know about a kind. A kind this version does not know is shown as it is, with nothing offered for it. */
 export const kindInfo = (kind: string): KindInfo => kinds[kind] ?? { label: kind, versions: [], defaultVersion: "", defaultMemoryMb: 256, variable: "DATABASE_URL", backups: false, publicAccess: false };
 
+/** A bucket's size limit in words. */
+export const limitLabel = (mb: number | null): string => (mb === null ? "No limit" : mb >= 1024 ? `${Math.round((mb / 1024) * 10) / 10} GiB limit` : `${mb} MiB limit`);
+
+/** A database kind the API names (it may name one this version does not know) or `bucket`. */
+export type StoreType = "postgres" | "redis" | "bucket" | (string & {});
+
+/** The variable prefix a connection starts with when the person leaves it as it is: what the platform has always injected for the type. */
+export const defaultPrefix = (type: StoreType): string => ({ postgres: "DATABASE", redis: "REDIS", bucket: "S3" } as Record<string, string>)[type] ?? "DATABASE";
+
+/** The prefix as the API takes it: a database's `variable` is `<PREFIX>_URL`, a bucket's `prefix` is the prefix itself. Null when it is the type's own default (the server picks it). */
+export function connectionName(type: StoreType, prefix: string): { variable: string } | { prefix: string } | null {
+  if (prefix === defaultPrefix(type)) return null;
+  return type === "bucket" ? { prefix } : { variable: `${prefix}_URL` };
+}
+
+/** Capital letters, digits and single underscores, starting with a letter: what a variable name or prefix may be. */
+export const validPrefix = (prefix: string): boolean => /^[A-Z][A-Z0-9]*(_[A-Z0-9]+)*$/.test(prefix);
+
 /** The dot a data status gets. Unlike a deployment, `running` here is the healthy state. */
 export function dataTone(status: string): string {
   return ({ running: "live", succeeded: "live", creating: "building", deleting: "building", failed: "failed", stopped: "superseded" } as Record<string, string>)[status] ?? "superseded";

@@ -168,7 +168,7 @@ describe("backups test-target", () => {
 });
 
 describe("db restore", () => {
-  const path = "/v1/projects/site/services/main/restore";
+  const path = "/v1/storage/services/main/restore";
   const handler = (c: Call): [number, unknown] => [200, c.query.get("dryRun") ? plan : { id: svcId, backup: bakId, restored: true, durationMs: 2300, note: "One transaction." }];
 
   it("asks the server first (a dry run), needs --yes without a terminal, and restores", async () => {

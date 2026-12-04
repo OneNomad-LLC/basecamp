@@ -4,16 +4,15 @@ import { routes } from "@onenomad/schema/routes/registry";
 import { routeAuditAction, recordAudit } from "../audit.ts";
 import { filterVisibleProjectIds, loadMemberProjectIds } from "../auth/authorize.ts";
 import type { Db } from "../db/client.ts";
-import { app, bucket, deployment, environment, project, projectMember, service } from "../db/schema.ts";
+import { app, deployment, environment, project, projectMember } from "../db/schema.ts";
 import type { Registrar } from "../http/handle.ts";
 import { afterCursor, pageOfRows } from "../db/paging.ts";
 import { appUrls } from "../projects/address.ts";
 import { findProject, toProject } from "../projects/lookup.ts";
 import { freeSlug, isUniqueViolation, slugConflict, slugify } from "../projects/slug.ts";
 import { removeAppOutsideDatabase } from "../projects/teardown.ts";
-import { removeServiceOutsideDatabase } from "../services/view.ts";
-import { garageFor } from "../buckets/garage.ts";
-import { removeBucketOutsideDatabase, storageFailure } from "../buckets/view.ts";
+import { peekGarage } from "../buckets/garage.ts";
+import { bucketsOfApp, releaseDeletedApp } from "../buckets/view.ts";
 
 const takenProjectSlugs = async (db: Db, organisationId: string, base: string): Promise<Set<string>> =>
   new Set((await db.select({ slug: project.slug }).from(project)
@@ -113,8 +112,6 @@ export default (handle: Registrar) => {
     const row = await findProject(db, ctx.principal!.organisationId, ctx.params.project);
     const principal = await ctx.authorize({ organisationId: row.organisationId, projectId: row.id });
     const apps = await db.select().from(app).where(eq(app.projectId, row.id)).orderBy(app.createdAt, app.slug);
-    const services = await db.select().from(service).where(eq(service.projectId, row.id)).orderBy(service.slug);
-    const buckets = await db.select().from(bucket).where(eq(bucket.projectId, row.id)).orderBy(bucket.name);
 
     if (ctx.dryRun) {
       const wouldDo = [];
@@ -125,30 +122,24 @@ export default (handle: Registrar) => {
           detail: { deployments: n, removes: ["containers", "images", "proxy routes", "build cache", "uploaded sources", "deployment logs"] },
         });
       }
-      for (const s of services) wouldDo.push({ action: "delete service", target: `${row.slug}/${s.slug}`, detail: { kind: s.kind, loses: "its container, its volume and all the data in it" } });
-      for (const b of buckets) wouldDo.push({ action: "delete bucket", target: `${row.slug}/${b.name}`, detail: { loses: "every object in it" } });
       wouldDo.push({ action: "delete project", target: row.slug, detail: { apps: apps.length, members: "all project memberships" } });
       return ctx.plan({
-        summary: `Would delete the project "${row.name}" with ${apps.length} app(s), ${services.length} data service(s) and ${buckets.length} bucket(s).`,
+        summary: `Would delete the project "${row.name}" with ${apps.length} app(s).`,
         wouldDo,
-        warnings: ["This cannot be undone: every deployment, image, log and uploaded source of these apps is lost, and so is all the data in the project's data services and every object in its buckets.", "The audit history is kept."],
+        warnings: ["This cannot be undone: every deployment, image, log and uploaded source of these apps is lost.", "The account's databases and buckets are not deleted: the apps are disconnected from them, and their data stays.", "The audit history is kept."],
       });
     }
 
     // Each app is removed the same way as `appsDelete`, outside the database first, then the rows in one transaction.
+    // Databases and buckets belong to the account and stay; the apps' connections go with the apps, and so must the apps' bucket keys.
     for (const a of apps) await removeAppOutsideDatabase(db, config, a.id);
-    // Data services last: an app may still have been using one. Each is removed (container, network, volume) before the rows go.
-    for (const s of services) await removeServiceOutsideDatabase(db, s);
-    // Buckets the same way: their keys and objects go from the storage before the rows do.
-    if (buckets.length) {
-      const ops = await garageFor(ctx.deps).catch((e: unknown) => { throw storageFailure(e); });
-      for (const b of buckets) await removeBucketOutsideDatabase(db, ops, b);
-    }
+    const keys = (await Promise.all(apps.map((a) => bucketsOfApp(db, a.id)))).flat();
     await db.transaction(async (tx) => {
       await tx.delete(project).where(eq(project.id, row.id)); // apps, environments, deployments, uploads and members cascade
       // The audit row cannot point at the project any more (and the foreign key would null it): the id is in `target`.
       await recordAudit(tx, { by: principal, action: routeAuditAction.projectsDelete, target: { type: "project", id: row.id }, organisationId: row.organisationId, projectId: null, detail: { name: row.name, slug: row.slug, apps: apps.map((a) => a.slug) }, ip: ctx.ip });
     });
+    if (keys.length) await releaseDeletedApp(db, config, await peekGarage(ctx.deps).catch(() => undefined), keys);
     return { id: row.id as Id<typeof idPrefixes.project>, deleted: true as const };
   });
 };

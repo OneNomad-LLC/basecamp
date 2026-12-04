@@ -155,6 +155,13 @@
       "when": 1796370623257,
       "tag": "0021_usage",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1796407516951,
+      "tag": "0022_account_storage",
+      "breakpoints": true
     }
   ]
 }

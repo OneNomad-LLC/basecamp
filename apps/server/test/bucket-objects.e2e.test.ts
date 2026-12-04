@@ -22,7 +22,7 @@ const sfx = randomBytes(4).toString("hex");
 const suffix = `ob${sfx}`;
 const net = `nd-test-objects-${sfx}`;
 let owner: Credentials;
-const params = { project: "shop", bucket: "files" };
+const params = { bucket: "files" };
 
 /** Sends a signed address's request to Garage's S3 port, with the name it was signed for as Host. */
 const send = (signed: string, method: "GET" | "PUT", body?: string) => new Promise<{ status: number; body: string }>((resolve, reject) => {
@@ -44,11 +44,11 @@ beforeAll(async () => {
   await ensureNetwork(net);
   Object.assign(t.deps.config, { appsNetwork: net, garageSuffix: suffix });
   owner = await t.signedInOwner();
-  const s = await seedDeployable(t.db, owner.organisationId, { projectSlug: "shop", appSlug: "web" });
+  await seedDeployable(t.db, owner.organisationId, { projectSlug: "shop", appSlug: "web" });
   const ops = await ensureGarage(t.deps);
   const alias = "nd-objectsfiletest";
   const garageId = await ops.createBucket(alias);
-  await t.db.insert(bucket).values({ id: "bkt_aaaaaaaaaaaaaaaaaaaaaaaaaa", organisationId: owner.organisationId, projectId: s.project.id, name: "files", alias, garageId, status: "running", actorType: "user", actorUserId: owner.userId });
+  await t.db.insert(bucket).values({ id: "bkt_aaaaaaaaaaaaaaaaaaaaaaaaaa", organisationId: owner.organisationId, name: "files", alias, garageId, status: "running", actorType: "user", actorUserId: owner.userId });
 }, 300_000);
 
 afterAll(async () => {
@@ -58,26 +58,26 @@ afterAll(async () => {
 
 describe("the file browser on Garage", () => {
   it("uploads through a signed address, lists it by folder, downloads it, and deletes it", async () => {
-    const up = bucketObjectUrlSchema.parse((await t.call(routes.bucketsObjectsUpload, { as: owner, params, body: { key: "photos/2026/cat 1.txt" } })).json());
+    const up = bucketObjectUrlSchema.parse((await t.call(routes.storageBucketsObjectsUpload, { as: owner, params, body: { key: "photos/2026/cat 1.txt" } })).json());
     expect((await send(up.url, "PUT", "meow")).status).toBe(200);
-    await send(bucketObjectUrlSchema.parse((await t.call(routes.bucketsObjectsUpload, { as: owner, params, body: { key: "top.txt" } })).json()).url, "PUT", "top");
+    await send(bucketObjectUrlSchema.parse((await t.call(routes.storageBucketsObjectsUpload, { as: owner, params, body: { key: "top.txt" } })).json()).url, "PUT", "top");
 
-    const top = bucketObjectListSchema.parse((await t.call(routes.bucketsObjectsList, { as: owner, params })).json());
+    const top = bucketObjectListSchema.parse((await t.call(routes.storageBucketsObjectsList, { as: owner, params })).json());
     expect(top).toMatchObject({ prefix: "", folders: ["photos/"], nextCursor: null });
     expect(top.items.map((i) => [i.key, i.size])).toEqual([["top.txt", 3]]);
-    const inner = bucketObjectListSchema.parse((await t.call(routes.bucketsObjectsList, { as: owner, params, query: { prefix: "photos/2026/" } })).json());
+    const inner = bucketObjectListSchema.parse((await t.call(routes.storageBucketsObjectsList, { as: owner, params, query: { prefix: "photos/2026/" } })).json());
     expect(inner.items.map((i) => [i.key, i.size])).toEqual([["photos/2026/cat 1.txt", 4]]);
 
-    const down = bucketObjectUrlSchema.parse((await t.call(routes.bucketsObjectsDownload, { as: owner, params, query: { key: "photos/2026/cat 1.txt" } })).json());
+    const down = bucketObjectUrlSchema.parse((await t.call(routes.storageBucketsObjectsDownload, { as: owner, params, query: { key: "photos/2026/cat 1.txt" } })).json());
     expect(await send(down.url, "GET")).toEqual({ status: 200, body: "meow" });
     // An address signed for one key does not open another.
     expect((await send(down.url.replace("cat%201", "top"), "GET")).status).toBe(403);
 
-    const dry = await t.call(routes.bucketsObjectsDelete, { as: owner, params, body: { key: "top.txt" }, query: { dryRun: true } });
+    const dry = await t.call(routes.storageBucketsObjectsDelete, { as: owner, params, body: { key: "top.txt" }, query: { dryRun: true } });
     expect(dry.json().wouldDo[0].detail).toEqual({ bytes: 3 });
-    expect((await t.call(routes.bucketsObjectsDelete, { as: owner, params, body: { key: "top.txt" } })).statusCode).toBe(200);
-    expect((await t.call(routes.bucketsObjectsDelete, { as: owner, params, body: { key: "top.txt" } })).statusCode).toBe(404);
-    expect((await t.call(routes.bucketsObjectsDownload, { as: owner, params, query: { key: "top.txt" } })).statusCode).toBe(404);
+    expect((await t.call(routes.storageBucketsObjectsDelete, { as: owner, params, body: { key: "top.txt" } })).statusCode).toBe(200);
+    expect((await t.call(routes.storageBucketsObjectsDelete, { as: owner, params, body: { key: "top.txt" } })).statusCode).toBe(404);
+    expect((await t.call(routes.storageBucketsObjectsDownload, { as: owner, params, query: { key: "top.txt" } })).statusCode).toBe(404);
   }, 120_000);
 
   it("pages a large folder with the cursor, and the platform key is the same on every call", async () => {
@@ -90,7 +90,7 @@ describe("the file browser on Garage", () => {
     const seen: string[] = [];
     let cursor: string | undefined;
     for (let pages = 0; pages < 10; pages++) {
-      const page = bucketObjectListSchema.parse((await t.call(routes.bucketsObjectsList, { as: owner, params, query: { prefix: "many/", limit: 3, ...(cursor ? { cursor } : {}) } })).json());
+      const page = bucketObjectListSchema.parse((await t.call(routes.storageBucketsObjectsList, { as: owner, params, query: { prefix: "many/", limit: 3, ...(cursor ? { cursor } : {}) } })).json());
       seen.push(...page.items.map((i) => i.key));
       if (!page.nextCursor) break;
       cursor = page.nextCursor;

@@ -18,6 +18,7 @@ import * as members from "./members.ts";
 import * as projects from "./projects.ts";
 import * as buckets from "./buckets.ts";
 import * as services from "./services.ts";
+import * as storage from "./storage.ts";
 import { rollback } from "./rollback.ts";
 import * as tokens from "./tokens.ts";
 import * as uploads from "./uploads.ts";
@@ -110,6 +111,26 @@ export const routeList = [
   buckets.objectsDownload,
   buckets.objectsUpload,
   buckets.objectsDelete,
+  storage.list,
+  storage.servicesCreate,
+  storage.servicesGet,
+  storage.servicesUpdate,
+  storage.servicesDelete,
+  storage.servicesAttach,
+  storage.servicesDetach,
+  storage.servicesRestart,
+  storage.servicesPublicAccess,
+  storage.servicesRestore,
+  storage.bucketsCreate,
+  storage.bucketsGet,
+  storage.bucketsUpdate,
+  storage.bucketsDelete,
+  storage.bucketsAttach,
+  storage.bucketsDetach,
+  storage.bucketsObjectsList,
+  storage.bucketsObjectsDownload,
+  storage.bucketsObjectsUpload,
+  storage.bucketsObjectsDelete,
   backups.list,
   backups.run,
   backups.settingsGet,

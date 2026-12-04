@@ -48,7 +48,7 @@ async function seedBackup(x: Seeded, over: Partial<typeof backup.$inferInsert> &
   const startedAt = over.startedAt ?? new Date((over.base ?? new Date()).getTime() - (over.daysAgo ?? 0) * 86_400_000);
   const local = over.status === "failed" ? null : relativePath(kind, id);
   const [row] = await t.db.insert(backup).values({
-    id, organisationId: x.owner.organisationId, kind, target: kind === "platform" ? "platform" : "shop/main", serviceId: kind === "platform" ? null : x.svcId, sourceVersion: "17", trigger: "schedule",
+    id, organisationId: x.owner.organisationId, kind, target: kind === "platform" ? "platform" : "main", serviceId: kind === "platform" ? null : x.svcId, sourceVersion: "17", trigger: "schedule",
     status: "succeeded", startedAt, finishedAt: startedAt, sizeBytes: 12, localPath: local, createdAt: startedAt, ...over,
   }).returning();
   if (local && over.file !== false) {
@@ -91,6 +91,7 @@ describe("who may use backups", () => {
   it("lets a project admin restore their database, and a developer not", async () => {
     const x = await setup();
     const row = await seedBackup(x);
+    await t.call(routes.servicesAttach, { as: x.owner, params: { project: "shop", service: "main" }, body: { app: "web" } }); // a project admin reaches the database once it is connected to the project
     const body = { backup: row.id as `bak_${string}` };
     const restore = (as: Credentials) => t.call(routes.servicesRestore, { as, params: { project: "shop", service: "main" }, body, query: { dryRun: true } });
     expect((await restore(await x.member("admin"))).statusCode).toBe(200);
@@ -175,13 +176,13 @@ describe("running, listing, reading and deleting", () => {
   it("queues a backup of the platform and of each running Postgres service, and a second ask returns the ones already running", async () => {
     const x = await setup();
     const plan = dryRunPlanSchema.parse((await t.call(routes.backupsRun, { as: x.owner, body: {}, query: { dryRun: true } })).json());
-    expect(plan.wouldDo.map((a) => a.target)).toEqual(["platform", "shop/main"]);
+    expect(plan.wouldDo.map((a) => a.target)).toEqual(["platform", "main"]);
     expect(await t.db.select().from(backup)).toHaveLength(0);
 
     const res = await t.call(routes.backupsRun, { as: x.owner, body: {} });
     expect(res.statusCode, res.body).toBe(202);
     const items = backupRunSchema.parse(res.json()).items;
-    expect(items.map((b) => [b.kind, b.target, b.status, b.trigger])).toEqual([["platform", "platform", "running", "manual"], ["service", "shop/main", "running", "manual"]]);
+    expect(items.map((b) => [b.kind, b.target, b.status, b.trigger])).toEqual([["platform", "platform", "running", "manual"], ["service", "main", "running", "manual"]]);
     expect(items[1]!.serviceId).toBe(x.svcId);
     expect((await t.db.select().from(job)).filter((j) => j.type === BACKUP_JOB_TYPE)).toHaveLength(2);
 
@@ -194,7 +195,7 @@ describe("running, listing, reading and deleting", () => {
   it("backs up one target by name or id, and says 404 for one that does not exist", async () => {
     const x = await setup();
     expect(backupRunSchema.parse((await t.call(routes.backupsRun, { as: x.owner, body: { target: "platform" } })).json()).items.map((b) => b.target)).toEqual(["platform"]);
-    expect(backupRunSchema.parse((await t.call(routes.backupsRun, { as: x.owner, body: { target: x.svcId } })).json()).items.map((b) => b.target)).toEqual(["shop/main"]);
+    expect(backupRunSchema.parse((await t.call(routes.backupsRun, { as: x.owner, body: { target: x.svcId } })).json()).items.map((b) => b.target)).toEqual(["main"]);
     expect((await t.call(routes.backupsRun, { as: x.owner, body: { target: "shop/nothing" } })).statusCode).toBe(404);
   });
 
@@ -241,7 +242,7 @@ describe("restoring one database: what is refused, and the plan", () => {
     const res = await restore(x, row.id);
     expect(res.statusCode, res.body).toBe(200);
     const plan = dryRunPlanSchema.parse(res.json());
-    expect(plan.summary).toContain("shop/main");
+    expect(plan.summary).toContain("main");
     expect(plan.warnings.join(" ")).toMatch(/one transaction/);
   });
 
@@ -304,7 +305,7 @@ describe("the daily job", () => {
 
     clock.now = at(10, 3, 0);
     await first.tick();
-    expect((await scheduled()).map((b) => b.target).sort()).toEqual(["platform", "shop/main"]);
+    expect((await scheduled()).map((b) => b.target).sort()).toEqual(["main", "platform"]);
     expect((await t.db.select().from(job)).filter((j) => j.type === BACKUP_JOB_TYPE)).toHaveLength(2);
     expect((await t.db.select().from(backupSetting))[0]!.lastDay).toBe("2026-12-10");
 

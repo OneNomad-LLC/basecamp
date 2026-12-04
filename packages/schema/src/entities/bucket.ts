@@ -3,8 +3,9 @@ import { idPrefixes } from "../ids.ts";
 import { openEnum } from "../open-enum.ts";
 import { actorSchema } from "./actor.ts";
 import { idSchema, slug, timestamp } from "./common.ts";
+import { connectionEnvironmentsSchema, sensitiveSchema, storageProjectSchema } from "./service.ts";
 
-// A bucket: S3-compatible object storage that belongs to a project and is attached to apps in it (task 6.5). One Garage container serves every bucket
+// A bucket: S3-compatible object storage that belongs to the account and is attached to apps in any project (task 6.5, account-wide from 8.3). One Garage container serves every bucket
 // on the server; it is started when the first bucket is made.
 
 /**
@@ -14,7 +15,7 @@ import { idSchema, slug, timestamp } from "./common.ts";
 export const bucketStatuses = ["creating", "running", "failed", "deleting"] as const;
 export type BucketStatus = (typeof bucketStatuses)[number];
 
-export const bucketLimits = { perProject: 20, maxSizeMbMax: 10_000_000 } as const;
+export const bucketLimits = { perAccount: 50, maxSizeMbMax: 10_000_000 } as const;
 
 /** What the S3 variables of an attachment start with, unless another prefix is chosen: `S3_ENDPOINT`, `S3_BUCKET`, ... */
 export const defaultBucketPrefix = "S3";
@@ -26,19 +27,23 @@ export const bucketPublicWarning = "Every object in a public bucket can be read 
 export const bucketAttachmentSchema = z.object({
   appId: idSchema(idPrefixes.app),
   app: z.string().describe("The app's slug."),
+  projectId: idSchema(idPrefixes.project).describe("The project the app is in."),
+  project: z.string().describe("That project's slug."),
   prefix: z.string().describe("What the injected variables start with: `S3` gives `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, ..."),
   accessKeyId: z.string().describe("The S3 access key made for this app. Its secret is shown only to those who may read secrets."),
+  environments: connectionEnvironmentsSchema,
+  sensitive: z.boolean(),
 }).meta({ id: "BucketAttachment" });
 export type BucketAttachment = z.infer<typeof bucketAttachmentSchema>;
 
 export const bucketSchema = z.object({
   id: idSchema(idPrefixes.bucket),
-  projectId: idSchema(idPrefixes.project),
-  name: z.string().describe("Unique in the project."),
+  name: z.string().describe("Unique in the account."),
   public: z.boolean().describe("Whether every object is readable by anyone at its public address (off by default)."),
   maxSizeMb: z.number().int().nullable().describe("The most the bucket may hold, in MiB; null for no limit."),
   status: openEnum(bucketStatuses),
   statusReason: z.string().nullable().describe("Why it is `failed`; null otherwise."),
+  projects: z.array(storageProjectSchema).describe("The projects it is connected to: those with an app attached to it."),
   attachments: z.array(bucketAttachmentSchema),
   createdAt: timestamp,
   updatedAt: timestamp,
@@ -71,7 +76,7 @@ export type BucketDetail = z.infer<typeof bucketDetailSchema>;
 const maxSizeMb = z.number().int().min(1).max(bucketLimits.maxSizeMbMax);
 
 export const createBucketInputSchema = z.object({
-  name: slug.max(40).describe("Lowercase letters, digits and dashes. Unique in the project."),
+  name: slug.max(40).describe("Lowercase letters, digits and dashes. Unique in the account."),
   public: z.boolean().optional().describe("Default false. A public bucket's objects can be read by anyone."),
   maxSizeMb: maxSizeMb.optional().describe("A size limit in MiB. Default: none."),
 }).meta({ id: "CreateBucketInput" });
@@ -83,10 +88,17 @@ export const updateBucketInputSchema = z.object({
 }).refine((b) => b.public !== undefined || b.maxSizeMb !== undefined, { message: "Say what to change: public or maxSizeMb." }).meta({ id: "UpdateBucketInput" });
 
 export const attachBucketInputSchema = z.object({
-  app: z.string().min(1).max(100).describe("The app's slug or id, in the same project."),
+  app: z.string().min(1).max(100).describe("The app's slug or id, in the project the route names."),
   prefix: z.string().regex(/^[A-Z][A-Z0-9]*(_[A-Z0-9]+)*$/, "Capital letters, digits and single underscores, starting with a letter").max(30).optional()
     .describe("What the variables start with. Default `S3`. An app attached to two buckets needs a different prefix for each. Only the default also sets the `AWS_*` variables."),
+  environments: connectionEnvironmentsSchema.optional(),
+  sensitive: sensitiveSchema.optional().describe("Whether the endpoint, region and bucket name are secrets too (the default). The access key and secret always are."),
 }).meta({ id: "AttachBucketInput" });
+
+/** Connecting from the account: the app can be in any project, so the project is named (unless the app is given by id). */
+export const accountAttachBucketInputSchema = attachBucketInputSchema.extend({
+  project: z.string().min(1).max(100).optional().describe("The project of the app (slug or id). Not needed when `app` is an id."),
+}).meta({ id: "AccountAttachBucketInput" });
 
 export const bucketAttachedSchema = z.object({
   bucket: bucketSchema,

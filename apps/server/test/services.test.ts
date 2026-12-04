@@ -1,6 +1,7 @@
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
-import { serviceAttachedSchema, serviceDetailSchema, serviceDetachedSchema, serviceListSchema, servicePublicAccessSchema, serviceSchema } from "@onenomad/schema/entities/service";
+import { storageListSchema } from "@onenomad/schema/entities/storage";
+import { serviceAttachedSchema, serviceDetailSchema, serviceDetachedSchema, serviceLimits, serviceListSchema, servicePublicAccessSchema, serviceSchema } from "@onenomad/schema/entities/service";
 import type { ProjectRole } from "@onenomad/schema/entities/project-role";
 import { dryRunPlanSchema } from "@onenomad/schema/routes/define";
 import { routes } from "@onenomad/schema/routes/registry";
@@ -55,10 +56,12 @@ describe("creating", () => {
     expect(res.body).not.toContain(creds.password!);
     expect((await jobs()).map((j) => j.payload)).toEqual([{ serviceId: svc.id }]);
     expect(await actions()).toEqual(["service.create"]);
-    expect(serviceListSchema.parse((await t.call(routes.servicesList, { as: owner, params })).json()).items.map((s) => s.id)).toEqual([svc.id]);
+    // a database is the account's: the project lists it only once an app of the project is connected to it, the account's list has it at once
+    expect(serviceListSchema.parse((await t.call(routes.servicesList, { as: owner, params })).json()).items).toEqual([]);
+    expect(storageListSchema.parse((await t.call(routes.storageList, { as: owner })).json()).services.map((s) => s.id)).toEqual([svc.id]);
   });
 
-  it("takes a version and a memory limit, and makes the slug unique in the project", async () => {
+  it("takes a version and a memory limit, and makes the slug unique in the account", async () => {
     const { owner } = await seed();
     const a = serviceSchema.parse((await create(owner, { kind: "postgres", name: "Main", version: "16", memoryMb: 512 })).json());
     expect(a).toMatchObject({ version: "16", memoryMb: 512, slug: "main" });
@@ -78,12 +81,12 @@ describe("creating", () => {
     expect(await t.db.select().from(service)).toHaveLength(0);
   });
 
-  it("allows 20 services a project and refuses the 21st", async () => {
-    const { owner, s } = await seed();
-    for (let i = 0; i < 20; i++) await t.db.insert(service).values({ id: `svc_${String(i).padStart(26, "a")}`, organisationId: owner.organisationId, projectId: s.project.id, kind: "postgres", name: `n${i}`, slug: `n${i}`, version: "18", memoryMb: 256, credentials: "x", actorType: "user", actorUserId: owner.userId });
+  it("allows a limited number of services an account and refuses one more", async () => {
+    const { owner } = await seed();
+    for (let i = 0; i < serviceLimits.perAccount; i++) await t.db.insert(service).values({ id: `svc_${String(i).padStart(26, "a")}`, organisationId: owner.organisationId, kind: "postgres", name: `n${i}`, slug: `n${i}`, version: "18", memoryMb: 256, credentials: "x", actorType: "user", actorUserId: owner.userId });
     const res = await create(owner);
     expect(res.statusCode).toBe(409);
-    expect(res.json().detail).toMatchObject({ reason: "too_many_services", limit: 20 });
+    expect(res.json().detail).toMatchObject({ reason: "too_many_services", limit: serviceLimits.perAccount });
   });
 
   it("changes nothing on a dry run", async () => {
@@ -98,50 +101,64 @@ describe("creating", () => {
 });
 
 describe("who may", () => {
-  it("lets a project admin create and delete, and refuses a developer and a viewer", async () => {
-    const { member } = await seed();
+  it("lets the owner create and delete, and refuses a project admin, a developer and a viewer (the account's databases are the owner's)", async () => {
+    const { owner, member } = await seed();
     const admin = await member("admin");
     const developer = await member("developer");
     const viewer = await member("viewer");
-    expect((await create(developer)).statusCode).toBe(403);
-    expect((await create(viewer)).statusCode).toBe(403);
-    const svc = await made(admin);
-    expect((await remove(developer)).statusCode).toBe(403);
-    expect((await t.call(routes.servicesUpdate, { as: developer, params: { ...params, service: "main" }, body: { memoryMb: 512 } })).statusCode).toBe(403);
-    expect((await t.call(routes.servicesRestart, { as: developer, params: { ...params, service: "main" } })).statusCode).toBe(403);
-    expect((await remove(admin)).statusCode).toBe(200);
+    for (const who of [admin, developer, viewer]) {
+      expect((await create(who)).statusCode).toBe(403);
+      expect((await t.call(routes.storageServicesCreate, { as: who, body: { kind: "postgres", name: "Main" } })).statusCode).toBe(403);
+    }
+    const svc = await made(owner);
+    await attach(owner);
+    for (const who of [admin, developer]) {
+      expect((await remove(who)).statusCode).toBe(403);
+      expect((await t.call(routes.servicesUpdate, { as: who, params: { ...params, service: "main" }, body: { memoryMb: 512 } })).statusCode).toBe(403);
+      expect((await t.call(routes.servicesRestart, { as: who, params: { ...params, service: "main" } })).statusCode).toBe(403);
+      expect((await t.call(routes.storageServicesDelete, { as: who, params: { service: "main" } })).statusCode).toBe(403);
+    }
+    expect((await remove(owner)).statusCode).toBe(200);
     expect(await t.db.select().from(service).where(eq(service.id, svc.id))).toHaveLength(0);
   });
 
-  it("lets a viewer list and read, a developer attach and detach, and a viewer not", async () => {
+  it("lets a viewer list and read a database connected to the project, a developer connect and disconnect, and a viewer not", async () => {
     const { owner, member } = await seed();
     await made(owner);
     const viewer = await member("viewer");
     const developer = await member("developer");
+    expect((await get(viewer)).statusCode).toBe(404); // not connected to the viewer's project yet: they cannot see it
     expect((await t.call(routes.servicesList, { as: viewer, params })).statusCode).toBe(200);
-    expect((await get(viewer)).statusCode).toBe(200);
     expect((await attach(viewer)).statusCode).toBe(403);
     expect((await attach(developer)).statusCode).toBe(201);
+    expect((await get(viewer)).statusCode).toBe(200);
+    expect(serviceListSchema.parse((await t.call(routes.servicesList, { as: viewer, params })).json()).items).toHaveLength(1);
     expect((await detach(viewer)).statusCode).toBe(403);
     expect((await detach(developer)).statusCode).toBe(200);
+    expect((await get(viewer)).statusCode).toBe(404);
   });
 
   it("keeps a person with no role in the project out", async () => {
     const { owner } = await seed();
     await made(owner);
+    await attach(owner);
     const stranger = await t.signedIn({ organisationId: owner.organisationId, isOwner: false });
     expect((await t.call(routes.servicesList, { as: stranger, params })).statusCode).toBe(404);
+    expect((await t.call(routes.storageServicesGet, { as: stranger, params: { service: "main" } })).statusCode).toBe(404);
+    expect(storageListSchema.parse((await t.call(routes.storageList, { as: stranger })).json())).toEqual({ services: [], buckets: [] });
     expect((await get(stranger)).statusCode).toBe(404);
   });
 
   it("asks a token for the right scope: delete for deleting, deploy for the rest", async () => {
     const { owner } = await seed();
     await made(owner);
+    await attach(owner);
     const deployOnly = await t.tokenFor(owner, { scopes: ["deploy"] });
     const readOnly = await t.tokenFor(owner, { scopes: ["logs:read"] });
     expect((await create(readOnly)).statusCode).toBe(403);
     expect((await remove(deployOnly)).statusCode).toBe(403);
     expect((await remove(deployOnly)).json().code).toBe("missing_scope");
+    expect((await detach(deployOnly)).statusCode).toBe(200);
     expect((await attach(deployOnly)).statusCode).toBe(201);
     const withDelete = await t.tokenFor(owner, { scopes: ["delete"] });
     expect((await remove(withDelete)).statusCode).toBe(200);
@@ -152,6 +169,7 @@ describe("reading the connection", () => {
   it("gives the owner and a project admin the connection with its password, and a developer and a viewer none", async () => {
     const { owner, member } = await seed();
     const svc = await made(owner);
+    await attach(owner);
     const creds = readCredentials((await t.db.select().from(service))[0]!.credentials, t.deps.key);
     const url = `postgresql://app:${creds.password}@main:5432/app`;
     for (const who of [owner, await member("admin")]) {
@@ -170,19 +188,24 @@ describe("reading the connection", () => {
   it("gives a token the connection only with secrets:read, and never lists it", async () => {
     const { owner } = await seed();
     await made(owner);
+    await attach(owner);
     const creds = readCredentials((await t.db.select().from(service))[0]!.credentials, t.deps.key);
     expect(serviceDetailSchema.parse((await get(await t.tokenFor(owner, { scopes: ["deploy"] }))).json()).connection).toBeNull();
     expect(serviceDetailSchema.parse((await get(await t.tokenFor(owner, { scopes: ["secrets:read"] }))).json()).connection?.password).toBe(creds.password);
     expect((await t.call(routes.servicesList, { as: owner, params })).body).not.toContain(creds.password!);
   });
 
-  it("finds a service by slug or id, and not another project's", async () => {
+  it("finds a service by slug or id, and a member of another project cannot see it", async () => {
     const { owner } = await seed();
     const svc = await made(owner);
     expect((await get(owner, svc.id)).statusCode).toBe(200);
     expect((await get(owner, "nothing")).statusCode).toBe(404);
-    await seedDeployable(t.db, owner.organisationId, { projectSlug: "blog", appSlug: "site" }).catch(() => undefined); // a second project
-    expect((await t.call(routes.servicesGet, { as: owner, params: { project: "blog", service: "main" } })).statusCode).toBe(404);
+    await attach(owner);
+    const blog = await seedDeployable(t.db, owner.organisationId, { projectSlug: "blog", appSlug: "site" }).catch(() => undefined); // a second project
+    const reader = await t.signedIn({ organisationId: owner.organisationId, isOwner: false });
+    await t.db.insert(projectMember).values({ organisationId: owner.organisationId, projectId: blog!.project.id, userId: reader.userId, role: "viewer" });
+    expect((await t.call(routes.servicesGet, { as: reader, params: { project: "blog", service: "main" } })).statusCode).toBe(404);
+    expect((await t.call(routes.storageServicesGet, { as: reader, params: { service: "main" } })).statusCode).toBe(404);
   });
 });
 
@@ -387,7 +410,7 @@ describe("deleting", () => {
     expect(await t.db.select().from(service)).toHaveLength(0);
     expect(await t.db.select().from(serviceAttachment)).toHaveLength(0);
     const [event] = await t.db.select().from(auditEvent).where(eq(auditEvent.action, "service.delete"));
-    expect(event!.detail).toMatchObject({ slug: "main", apps: ["web"] });
+    expect(event!.detail).toMatchObject({ slug: "main", apps: ["shop/web"] });
   });
 
   it("refuses to delete a service that is still being set up", async () => {
@@ -396,7 +419,7 @@ describe("deleting", () => {
     expect((await remove(owner)).statusCode).toBe(409);
   });
 
-  it("goes with its project, which a dry run lists, and detaches when the app is deleted", async () => {
+  it("stays when its project is deleted (the apps are disconnected), and detaches when the app is deleted", async () => {
     const { owner, s } = await seed();
     await made(owner);
     await attach(owner);
@@ -405,9 +428,9 @@ describe("deleting", () => {
     expect(await t.db.select().from(service)).toHaveLength(1);
     const dry = await t.call(routes.projectsDelete, { as: owner, params: { project: "shop" }, query: { dryRun: true } });
     const plan = dryRunPlanSchema.parse(dry.json());
-    expect(plan.wouldDo.map((w) => `${w.action} ${w.target}`)).toContain("delete service shop/main");
+    expect(plan.wouldDo.map((w) => w.action)).not.toContain("delete service");
     expect((await t.call(routes.projectsDelete, { as: owner, params: { project: "shop" } })).statusCode).toBe(200);
-    expect(await t.db.select().from(service)).toHaveLength(0);
+    expect(await t.db.select().from(service)).toHaveLength(1); // the account's database is not the project's to take with it
     expect(await t.db.select().from(project).where(eq(project.id, s.project.id))).toHaveLength(0);
   });
 });
@@ -422,6 +445,76 @@ describe("the audit log", () => {
     const text = JSON.stringify(await t.db.select().from(auditEvent));
     for (const secret of [creds.password!, "BEGIN", "postgresql://", decrypt((await t.db.select().from(service))[0]!.credentials, t.deps.key)]) expect(text).not.toContain(secret);
     expect(await actions()).toEqual(["service.create", "service.attach", "service.public_access"]);
+  });
+});
+
+describe("account storage (8.3)", () => {
+  /** A second project with an app in the same organisation. */
+  const blog = (owner: Credentials) => seedDeployable(t.db, owner.organisationId, { projectSlug: "blog", appSlug: "site" });
+  const attachAt = (as: Credentials, body: Record<string, unknown>, ref = "main", query: { dryRun?: boolean } = {}) => t.call(routes.storageServicesAttach, { as, params: { service: ref }, body: body as never, query });
+
+  it("is made on the account, and one database connected to apps in two projects reaches both", async () => {
+    const { owner, s } = await seed();
+    const b = await blog(owner);
+    const shared = serviceSchema.parse((await t.call(routes.storageServicesCreate, { as: owner, body: { kind: "postgres", name: "Shared" } })).json());
+    await settle(shared.id);
+    expect((await attachAt(owner, { project: "shop", app: "web" }, "shared")).statusCode).toBe(201);
+    const second = await attachAt(owner, { app: b.app.id }, "shared"); // an app named by its id needs no project
+    expect(second.statusCode, second.body).toBe(201);
+    const detail = serviceDetailSchema.parse((await t.call(routes.storageServicesGet, { as: owner, params: { service: "shared" } })).json());
+    expect(detail.projects.map((p) => p.slug).sort()).toEqual(["blog", "shop"]);
+    for (const a of [s.app, b.app]) {
+      const { vars } = await envVarsFor(t.db, t.deps.key, a.id, "production");
+      expect(vars.map((v) => v.key)).toEqual(["DATABASE_URL"]);
+      expect(vars[0]!.value).toContain("@shared:5432/app");
+    }
+    for (const project of ["shop", "blog"]) expect(serviceListSchema.parse((await t.call(routes.servicesList, { as: owner, params: { project } })).json()).items.map((x) => x.slug)).toEqual(["shared"]);
+  });
+
+  it("asks for the project when the app is named by slug, and needs the developer role on the app's project", async () => {
+    const { owner, member } = await seed();
+    const b = await blog(owner);
+    await made(owner);
+    expect((await attachAt(owner, { app: "web" })).statusCode).toBe(400);
+    const developer = await member("developer");
+    expect((await attachAt(developer, { project: "shop", app: "web" })).statusCode).toBe(201);
+    expect((await attachAt(developer, { app: b.app.id })).statusCode).toBe(404);
+    const viewer = await member("viewer");
+    expect((await attachAt(viewer, { project: "shop", app: "web" })).statusCode).toBe(403);
+  });
+
+  it("shows a member only the projects they are in", async () => {
+    const { owner, member } = await seed();
+    const b = await blog(owner);
+    await made(owner);
+    await attachAt(owner, { project: "shop", app: "web" });
+    await attachAt(owner, { app: b.app.id });
+    const viewer = await member("viewer");
+    const seen = storageListSchema.parse((await t.call(routes.storageList, { as: viewer })).json());
+    expect(seen.services).toHaveLength(1);
+    expect(seen.services[0]!.projects.map((p) => p.slug)).toEqual(["shop"]);
+  });
+
+  it("injects only into the environments chosen, and marks the value a secret or not as asked", async () => {
+    const { owner, s } = await seed();
+    await made(owner);
+    const res = await attachAt(owner, { project: "shop", app: "web", variable: "STORAGE_URL", environments: ["production"], sensitive: false });
+    expect(res.statusCode, res.body).toBe(201);
+    expect(serviceAttachedSchema.parse(res.json()).attachment).toMatchObject({ variable: "STORAGE_URL", environments: ["production"], sensitive: false });
+    expect((await envVarsFor(t.db, t.deps.key, s.app.id, "production")).vars).toMatchObject([{ key: "STORAGE_URL", secret: false }]);
+    expect((await envVarsFor(t.db, t.deps.key, s.app.id, "preview")).vars).toEqual([]);
+  });
+
+  it("lets only the owner delete it through the account route, detaching the apps of every project", async () => {
+    const { owner } = await seed();
+    const b = await blog(owner);
+    await made(owner);
+    await attachAt(owner, { project: "shop", app: "web" });
+    await attachAt(owner, { app: b.app.id });
+    const dry = dryRunPlanSchema.parse((await t.call(routes.storageServicesDelete, { as: owner, params: { service: "main" }, query: { dryRun: true } })).json());
+    expect(dry.wouldDo.filter((w) => w.action === "detach app")).toHaveLength(2);
+    expect((await t.call(routes.storageServicesDelete, { as: owner, params: { service: "main" } })).statusCode).toBe(200);
+    expect(await t.db.select().from(serviceAttachment)).toHaveLength(0);
   });
 });
 

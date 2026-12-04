@@ -6,7 +6,7 @@ import { ApiException, apiError } from "@onenomad/schema/errors";
 import { idPrefixes, newId } from "@onenomad/schema/ids";
 import { decrypt } from "../crypto.ts";
 import type { Db } from "../db/client.ts";
-import { appEvent, backup, backupSetting, bucket, deployment, environment, project, service } from "../db/schema.ts";
+import { appEvent, backup, backupSetting, bucket, deployment, environment, service } from "../db/schema.ts";
 import { serviceNetworkName } from "../docker/services.ts";
 import type { Deps } from "../http/deps.ts";
 import { enqueue } from "../jobs/queue.ts";
@@ -67,11 +67,10 @@ async function mirrorTargets(db: Db, organisationId: string): Promise<Target[]> 
   return out;
 }
 
-/** What `ref` names: nothing (every target: the platform, each running Postgres service, and the storage and sources when there are any), `platform`, `buckets`, `sources`, or `project/service` (or a service id). 404 when it names none. */
+/** What `ref` names: nothing (every target: the platform, each running Postgres service, and the storage and sources when there are any), `platform`, `buckets`, `sources`, or a database's name (or its id; the older `project/database` still works). 404 when it names none. */
 export async function resolveTargets(db: Db, organisationId: string, ref?: string): Promise<Target[]> {
-  const rows = await db.select({ s: service, projectSlug: project.slug }).from(service).innerJoin(project, eq(project.id, service.projectId))
-    .where(and(eq(service.organisationId, organisationId), eq(service.kind, "postgres")));
-  const services: Target[] = rows.map((r) => ({ kind: "service", label: `${r.projectSlug}/${r.s.slug}`, service: r.s }));
+  const rows = await db.select().from(service).where(and(eq(service.organisationId, organisationId), eq(service.kind, "postgres")));
+  const services: Target[] = rows.map((s) => ({ kind: "service", label: s.slug, service: s }));
   if (!ref) return [{ kind: "platform", label: "platform" }, ...services.filter((t) => t.service!.status === "running"), ...await mirrorTargets(db, organisationId)];
   if (ref === "platform") return [{ kind: "platform", label: "platform" }];
   if (ref === "buckets" || ref === "sources") {
@@ -79,8 +78,8 @@ export async function resolveTargets(db: Db, organisationId: string, ref?: strin
     if (hit) return [hit];
     throw new ApiException(apiError("not_found", undefined, { message: `There is nothing to back up as "${ref}".`, hint: ref === "buckets" ? "No bucket has been made on this server." : "No app is live from an uploaded folder." }));
   }
-  const hit = services.find((t) => t.label === ref || t.service!.id === ref);
-  if (!hit) throw new ApiException(apiError("not_found", undefined, { message: `There is no backup target "${ref}".`, hint: "Use `platform`, or a Postgres database as `project/database`." }));
+  const hit = services.find((t) => t.label === ref || t.service!.id === ref || ref.endsWith(`/${t.label}`));
+  if (!hit) throw new ApiException(apiError("not_found", undefined, { message: `There is no backup target "${ref}".`, hint: "Use `platform`, or a Postgres database by its name." }));
   return [hit];
 }
 
@@ -113,9 +112,9 @@ export async function reapBackups(db: Db, now: Date): Promise<void> {
 
 /** Something a notification can pick up (task 7.x reads `app_event` rows with `handled_at` null). */
 async function failEvent(d: BackupDeps, row: BackupRow, stage: "dump" | "upload", error: string): Promise<void> {
-  const [svc] = row.serviceId ? await d.db.select({ projectId: service.projectId }).from(service).where(eq(service.id, row.serviceId)) : [];
+  // projectId stays null: a database is the account's, not one project's.
   await d.db.insert(appEvent).values({
-    id: newId(idPrefixes.event), organisationId: row.organisationId, projectId: svc?.projectId ?? null, type: "backup.failed", subjectId: row.id,
+    id: newId(idPrefixes.event), organisationId: row.organisationId, projectId: null, type: "backup.failed", subjectId: row.id,
     detail: { backupId: row.id, target: row.target, kind: row.kind, stage, error: error.slice(0, 300), localCopyKept: stage === "upload" }, createdAt: d.clock(),
   });
 }
@@ -139,11 +138,11 @@ export async function runBackup(d: BackupDeps, backupId: string, signal?: AbortS
       version = String(Math.floor(Number(major) / 10000));
       await dumpPlatform(parseDatabaseUrl(d.config.databaseUrl), partial);
     } else {
-      const [svc] = row.serviceId ? await db.select({ s: service, projectSlug: project.slug }).from(service).innerJoin(project, eq(project.id, service.projectId)).where(eq(service.id, row.serviceId)) : [];
+      const [svc] = row.serviceId ? await db.select().from(service).where(eq(service.id, row.serviceId)) : [];
       if (!svc) throw new Error("The service no longer exists.");
-      const c = readCredentials(svc.s.credentials, key);
-      manifestService = { serviceId: svc.s.id, serviceSlug: svc.s.slug, projectSlug: svc.projectSlug, serviceKind: svc.s.kind, database: c.database, user: c.user };
-      await dumpService({ image: postgresImage(svc.s.version), network: serviceNetworkName(svc.s.id), host: svc.s.slug, user: c.user!, password: c.password!, database: c.database! }, partial, signal);
+      const c = readCredentials(svc.credentials, key);
+      manifestService = { serviceId: svc.id, serviceSlug: svc.slug, serviceKind: svc.kind, database: c.database, user: c.user };
+      await dumpService({ image: postgresImage(svc.version), network: serviceNetworkName(svc.id), host: svc.slug, user: c.user!, password: c.password!, database: c.database! }, partial, signal);
     }
     await rename(partial, file);
     await chmod(file, 0o600); // (a no-op on Windows)

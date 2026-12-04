@@ -36,7 +36,7 @@ import { keyOf, s3GetBuffer, s3GetToFile, s3List, type S3Target } from "./s3.ts"
 // Nothing here is silent: what it could not do is in `needsPerson`.
 
 export interface Manifest {
-  id: string; kind: string; target: string; serviceId?: string; serviceSlug?: string; projectSlug?: string; sourceVersion?: string | null;
+  id: string; kind: string; target: string; serviceId?: string; serviceSlug?: string; projectSlug?: string /* older backups only */; sourceVersion?: string | null;
   finishedAt: string; sizeBytes: number; file: string; keyCheck?: string; serverVersion?: string;
 }
 export interface Picked { manifest: Manifest; file: string }
@@ -127,7 +127,7 @@ export interface RestoreInput { source: RestoreSource; key: Buffer; force: boole
 
 export interface RestoreReport {
   platform: { backupId: string; finishedAt: string; serverVersion: string | null } | null;
-  services: { project: string; service: string; kind: string; status: string; data: "restored" | "empty" | "not backed up" | "failed" }[];
+  services: { service: string; kind: string; status: string; data: "restored" | "empty" | "not backed up" | "failed" }[];
   buckets: "restored" | "none" | "missing";
   sourcesRestored: number;
   apps: { app: string; how: "queued from uploaded source" | "queued from git" | "not queued"; note?: string }[];
@@ -223,25 +223,25 @@ export async function restoreServer(env: RestoreEnv, input: RestoreInput, log: (
 
 async function restoreServices(env: RestoreEnv, set: BackupSet, key: Buffer, report: RestoreReport, log: (line: string) => void): Promise<void> {
   const { db } = env;
-  const rows = await db.select({ s: service, projectSlug: project.slug }).from(service).innerJoin(project, eq(project.id, service.projectId)).where(ne(service.status, "deleting"));
-  for (const { s, projectSlug } of rows) {
-    log(`Making the ${s.kind} service ${projectSlug}/${s.slug} again ...`);
+  const rows = await db.select().from(service).where(ne(service.status, "deleting"));
+  for (const s of rows) {
+    log(`Making the ${s.kind} service ${s.slug} again ...`);
     await db.update(service).set({ status: "creating", statusReason: null }).where(eq(service.id, s.id));
     await provisionService({ db, key }, s.id, noSignal);
     const [now] = await db.select({ status: service.status, reason: service.statusReason }).from(service).where(eq(service.id, s.id));
-    const out: RestoreReport["services"][number] = { project: projectSlug, service: s.slug, kind: s.kind, status: now?.status ?? "failed", data: "not backed up" };
+    const out: RestoreReport["services"][number] = { service: s.slug, kind: s.kind, status: now?.status ?? "failed", data: "not backed up" };
     report.services.push(out);
-    if (now?.status !== "running") { out.data = "failed"; report.needsPerson.push(`The service ${projectSlug}/${s.slug} did not start: ${now?.reason ?? "unknown reason"}`); continue; }
-    if (s.kind !== "postgres") { out.data = "empty"; report.needsPerson.push(`${projectSlug}/${s.slug} (${s.kind}) is running but empty: its data is not part of a backup.`); continue; }
+    if (now?.status !== "running") { out.data = "failed"; report.needsPerson.push(`The service ${s.slug} did not start: ${now?.reason ?? "unknown reason"}`); continue; }
+    if (s.kind !== "postgres") { out.data = "empty"; report.needsPerson.push(`${s.slug} (${s.kind}) is running but empty: its data is not part of a backup.`); continue; }
     const dump = set.services.find((p) => p.manifest.serviceId === s.id);
-    if (!dump) { out.data = "empty"; report.needsPerson.push(`There is no backup of ${projectSlug}/${s.slug} in the set: its database is running but empty.`); continue; }
+    if (!dump) { out.data = "empty"; report.needsPerson.push(`There is no backup of ${s.slug} in the set: its database is running but empty.`); continue; }
     const c = readCredentials(s.credentials, key);
     try {
       await restoreService({ image: postgresImage(s.version), network: serviceNetworkName(s.id), host: s.slug, user: c.user!, password: c.password!, database: c.database! }, dump.file);
       out.data = "restored";
     } catch (e) {
       out.data = "failed";
-      report.needsPerson.push(`The data of ${projectSlug}/${s.slug} could not be restored: ${e instanceof Error ? e.message : String(e)} Restore it with \`camp db restore\` once the server is back.`);
+      report.needsPerson.push(`The data of ${s.slug} could not be restored: ${e instanceof Error ? e.message : String(e)} Restore it with \`camp db restore\` once the server is back.`);
     }
   }
 }
@@ -311,7 +311,7 @@ async function queueApps(env: RestoreEnv, key: Buffer, by: ReturnType<typeof ser
 /** The report as the text the command prints. */
 export function formatReport(r: RestoreReport): string {
   const l: string[] = [`Restored the platform database from backup ${r.platform?.backupId} (taken ${r.platform?.finishedAt}).`];
-  for (const s of r.services) l.push(`  service ${s.project}/${s.service} (${s.kind}): ${s.status}, data ${s.data}`);
+  for (const s of r.services) l.push(`  service ${s.service} (${s.kind}): ${s.status}, data ${s.data}`);
   l.push(`  object storage: ${r.buckets}`, `  uploaded sources put back: ${r.sourcesRestored}`);
   for (const a of r.apps) l.push(`  app ${a.app}: ${a.how}${a.note ? ` (${a.note})` : ""}`);
   if (r.warnings.length) l.push("", "Warnings:", ...r.warnings.map((w) => `  - ${w}`));

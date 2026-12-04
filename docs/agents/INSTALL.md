@@ -1083,28 +1083,28 @@ A project can have databases: each one is its own container on a private network
 
 ```sh
 # on the CLI machine
-camp db create main --project sample
-camp db create cache --kind redis --project sample
-camp db list --project sample
+camp db create main
+camp db create cache --kind redis
+camp db list
 camp db attach main --app sample-app --project sample
 camp db attach cache --app sample-app --project sample
-camp db get main --project sample
-camp db update main --memory 512 --project sample --dry-run
-camp db restart main --project sample --dry-run
-camp db public main --on --project sample --dry-run
-camp db psql main --project sample
+camp db get main
+camp db update main --memory 512 --dry-run
+camp db restart main --dry-run
+camp db public main --on --dry-run
+camp db psql main
 camp db detach cache --app sample-app --project sample
-camp db rm cache --yes --project sample
+camp db rm cache --yes
 ```
 
-- **Create, then wait.** `camp db create` answers at once with the status `creating`. Run `camp db list` until it says `running`; a `failed` database says why in the same line, and `camp db restart` tries again. The first database of a version on a server pulls an image, which takes longer. A project may have 20 databases; the 21st is exit 11.
+- **Create, then wait.** `camp db create` answers at once with the status `creating`. Run `camp db list` until it says `running`; a `failed` database says why in the same line, and `camp db restart` tries again. The first database of a version on a server pulls an image, which takes longer. An account may have 50 databases; the 51st is exit 11. Databases belong to the account, not to a project: a name is unique in the account, and one database can be connected to apps in several projects.
 - **Kinds and versions.** `--kind postgres` (the default) takes `--major 16`, `17` or `18` (default `18`). `--kind redis` runs **Valkey 9**, the open-source fork of Redis that speaks the same protocol, so any Redis client works; its only major is `9`. A database never changes its major by itself. Memory is `--memory` in MiB, 128 to 16384; the default is 256 for Postgres and 128 for Redis. Changing it (`camp db update`) recreates the container on the same volume: the data stays and connections drop for a few seconds.
-- **Attach, then deploy.** `camp db attach` puts the connection string into the app as `DATABASE_URL` (Postgres) or `REDIS_URL` (Redis), or the name you give with `--as`. It reaches the app **with its next deploy**, not before: deploy again (`camp deploy`) and the new version has it. It is a secret variable that only the running container gets, never a build. A variable of your own with the same name wins over the platform's. The host in the string is the database's slug on the private network, so it works only from apps of the same server.
+- **Attach, then deploy.** `camp db attach` (give the app by id, or by slug with `--project`) puts the connection string into the app as `DATABASE_URL` (Postgres) or `REDIS_URL` (Redis), or the name you give with `--as`. It reaches the app **with its next deploy**, not before: deploy again (`camp deploy`) and the new version has it. It is a secret variable that only the running container gets, never a build. A variable of your own with the same name wins over the platform's. The host in the string is the database's slug on the private network, so it works only from apps of the same server.
 - **Previews share the production database in version 1.** An app's preview deployments get the same `DATABASE_URL` as production and write to the same data. If that is not what you want, do not test destructive changes in a preview, or attach a second database under another name with `--as` and read that variable in the preview.
-- **Roles and scopes.** Creating, changing, restarting and deleting a database need a project admin (or the owner) and, for a token, the `deploy` scope (`delete` for deleting). Attaching and detaching need a developer. The connection string is shown by `camp db get` only to the owner, a project admin, or a token with `secrets:read`; for anyone else it is null.
+- **Roles and scopes.** Creating, changing, restarting and deleting a database need the owner and, for a token, the `deploy` scope (`delete` for deleting). Connecting and disconnecting need a developer of the app's project; `--environments production` limits the variable to one environment and `--not-secret` makes it a plain variable. Everyone else sees the databases connected to their own projects. The connection string is shown by `camp db get` only to the owner, a project admin of a connected project, or a token with `secrets:read`; for anyone else it is null.
 - **Public access.** `camp db public main --on` is for the owner only: the database's port is published on the server at a random high port, and only TLS connections are accepted (`sslmode=require`; the certificate is self-signed, so a client that verifies it refuses it). The container restarts. It is off by default, a firewall in front is wise, and `--off` closes it. Redis is never public (exit 11, `never_public`). `camp db psql main` prints the `psql` command for a public Postgres, and says what to do for a private one.
 - **Backups.** Postgres databases are dumped every day with the server's own database; Redis is kept on its own disk file (append-only, written every second) and is not dumped.
-- **The dashboard** has a Databases page in each project: the list, a database's connection details with copy buttons, its attachments, memory, restart, public access (owner), backups and restore (owner), and delete. Every change that costs something shows its dry run first.
+- **The dashboard** has a Storage page for the account (and a Storage tab in each project, listing the databases and buckets connected to it): the list, a database's connection details with copy buttons, its attachments, memory, restart, public access (owner), backups and restore (owner), and delete. Every change that costs something shows its dry run first.
 - **MCP.** `list_databases`, `get_database`, `create_database`, `attach_database`, `detach_database`, `restart_database`, `delete_database`, `list_backups`, `run_backup` and `restore_database` do the same ([MCP.md](MCP.md)).
 
 UNVERIFIED: not run on a real server by this guide's author. The server's own tests ran Postgres 18 and Valkey 9 in real containers: create, attach, restart, a memory change, an attached app reading and writing, public access with TLS. The `camp` commands above are checked only for being valid.
@@ -1115,19 +1115,19 @@ A bucket holds files for an app, through an S3 API that any S3 library speaks. O
 
 ```sh
 # on the CLI machine
-camp buckets create uploads --project sample
-camp buckets create media --public --max-size 512 --project sample
-camp buckets list --project sample
+camp buckets create uploads
+camp buckets create media --public --max-size 512
+camp buckets list
 camp buckets attach uploads --app sample-app --project sample
 camp buckets attach media --app sample-app --as MEDIA --project sample
-camp buckets get uploads --project sample
-camp buckets update uploads --max-size 1024 --project sample --dry-run
-camp buckets update media --private --project sample --dry-run
+camp buckets get uploads
+camp buckets update uploads --max-size 1024 --dry-run
+camp buckets update media --private --dry-run
 camp buckets detach media --app sample-app --project sample
-camp buckets rm media --force --yes --project sample
+camp buckets rm media --force --yes
 ```
 
-- **Create, then wait.** A bucket is `creating` for a few seconds, then `running` (`camp buckets list`). Names are lowercase letters, digits and dashes, unique in the project, at most 20 buckets a project. A bucket is private unless `--public`; `--max-size` is in MiB and uploads past it are refused.
+- **Create, then wait.** A bucket is `creating` for a few seconds, then `running` (`camp buckets list`). Names are lowercase letters, digits and dashes, unique in the account, at most 50 buckets an account; a bucket belongs to the account and can be connected to apps in several projects. A bucket is private unless `--public`; `--max-size` is in MiB and uploads past it are refused.
 - **The variables.** `camp buckets attach` makes an access key for that app alone, with read and write on that bucket only, and the app gets, from its next deploy (deploy again): `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_FORCE_PATH_STYLE` and, for a public bucket, `S3_PUBLIC_URL`. The two key variables are secrets, all of them are for the running container only, never a build, and a variable of your own with the same name wins. An app attached to a second bucket needs another prefix: `--as MEDIA` gives `MEDIA_ENDPOINT`, `MEDIA_BUCKET` and so on. Only the default prefix `S3` also sets `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION` and `AWS_ENDPOINT_URL_S3` for libraries that read those, and only if the app has no `AWS_*` variable of its own. Previews of the app use the same bucket as production.
 - **Path style.** The endpoint is `s3.<your domain>` on a domain install, or `s3.<ip with dashes>.sslip.io` on an IP install, with its own certificate, and the address of a file is `endpoint/bucket/key`. Use path-style addressing: set `forcePathStyle` (or `S3_FORCE_PATH_STYLE=true`, which the variable already says). Virtual-hosted style (`bucket.endpoint`) does not work. `S3_BUCKET` is the platform's name for the bucket (it starts with `nd-`), not the name you chose, and `S3_REGION` is `garage`. The endpoint is the public one, so an address your app signs works in a browser too.
 

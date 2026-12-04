@@ -34,7 +34,7 @@ export async function envVarsFor(db: DbOrTx, encryptionKey: Buffer, appId: strin
   }
   // Attached data services (task 6.2), for production and previews alike. The user's own variable of that name wins.
   // Attached buckets (task 6.5) the same way: the storage endpoint is the public one, so it depends on `urls` (the server's mode).
-  for (const s of [...await serviceEnvFor(db, encryptionKey, appId), ...await bucketEnvFor(db, encryptionKey, appId, urls)]) if (!entries.some((e) => e.key === s.key)) entries.push(s);
+  for (const s of [...await serviceEnvFor(db, encryptionKey, appId, kind), ...await bucketEnvFor(db, encryptionKey, appId, urls, kind)]) if (!entries.some((e) => e.key === s.key)) entries.push(s);
   const vars = entries
     .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
   const hash = createHmac("sha256", encryptionKey).update(JSON.stringify(vars.map((v) => [v.key, v.value, v.secret]))).digest("hex");

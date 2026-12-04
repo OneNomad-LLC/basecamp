@@ -25,7 +25,13 @@ export function createDb(connectionString: string, onPoolError: (e: unknown) => 
   return db;
 }
 
+/** What a migration reports with RAISE NOTICE (the names 0022 changed) goes to stderr as a log line, so an upgrade's output lists it. */
+const logNotice = (n: { message?: string }): void => {
+  console.error(JSON.stringify({ level: 30, time: Date.now(), msg: n.message ?? "" }));
+};
+
 export async function migrateDb(db: Db): Promise<void> {
+  db.$client.on("connect", (c) => { c.on("notice", logNotice); });
   await migrate(db, { migrationsFolder: fileURLToPath(new URL("./migrations", import.meta.url)) });
 }
 
