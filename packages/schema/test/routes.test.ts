@@ -6,6 +6,7 @@ import { routeList, routes } from "@onenomad/schema/routes/registry";
 import * as audit from "@onenomad/schema/routes/audit";
 import * as auth from "@onenomad/schema/routes/auth";
 import * as apps from "@onenomad/schema/routes/apps";
+import * as backups from "@onenomad/schema/routes/backups";
 import * as cron from "@onenomad/schema/routes/cron";
 import * as deployments from "@onenomad/schema/routes/deployments";
 import * as domains from "@onenomad/schema/routes/domains";
@@ -84,8 +85,9 @@ describe("route registry", () => {
         "domainsAdd", "domainsList", "domainsRemove", "domainsVerify",
         "environmentsList", "environmentsRemove",
         "cronCreate", "cronDelete", "cronList", "cronRun", "cronRuns", "cronSecretGet", "cronSecretRotate", "cronUpdate",
-        "servicesAttach", "servicesCreate", "servicesDelete", "servicesDetach", "servicesGet", "servicesList", "servicesPublicAccess", "servicesRestart", "servicesUpdate",
+        "servicesAttach", "servicesCreate", "servicesDelete", "servicesDetach", "servicesGet", "servicesList", "servicesPublicAccess", "servicesRestart", "servicesRestore", "servicesUpdate",
         "bucketsAttach", "bucketsCreate", "bucketsDelete", "bucketsDetach", "bucketsGet", "bucketsList", "bucketsUpdate",
+        "backupsDelete", "backupsGet", "backupsList", "backupsRun", "backupsSettingsGet", "backupsSettingsUpdate", "backupsTestTarget",
         "tokensCreate", "tokensList", "tokensRevoke", "tokensRevokeCurrent",
         "uploadsCreate",
       ].sort(),
@@ -93,7 +95,7 @@ describe("route registry", () => {
   });
 
   it("registers every route defined in a routes file", () => {
-    const modules: Record<string, unknown>[] = [audit, auth, cron, apps, deployments, domains, environments, env, github, health, logs, projects, services, buckets, rollback, tokens, uploads];
+    const modules: Record<string, unknown>[] = [audit, auth, cron, apps, backups, deployments, domains, environments, env, github, health, logs, projects, services, buckets, rollback, tokens, uploads];
     let found = 0;
     for (const mod of modules) {
       for (const v of Object.values(mod)) {
@@ -112,7 +114,7 @@ describe("route registry", () => {
 });
 
 describe("one naming scheme", () => {
-  const resources = ["health", "auth", "cli", "tokens", "projects", "apps", "uploads", "deployments", "env", "github", "domains", "environments", "audit", "cron", "services", "buckets"];
+  const resources = ["health", "auth", "cli", "tokens", "projects", "apps", "uploads", "deployments", "env", "github", "domains", "environments", "audit", "cron", "services", "backups", "buckets"];
 
   it("names operations <resource><Action> in camelCase, from a resource the path is about", () => {
     for (const r of routeList) {
@@ -127,7 +129,7 @@ describe("one naming scheme", () => {
   it("names path parameters after the thing they name: project, app, deployment, token, kind, key (never ...Id)", () => {
     const seen = new Set<string>();
     for (const r of routeList) for (const name of Object.keys(r.params.shape)) seen.add(name);
-    expect([...seen].sort()).toEqual(["app", "bucket", "deployment", "domain", "environment", "job", "key", "kind", "project", "service", "token"]);
+    expect([...seen].sort()).toEqual(["app", "backup", "bucket", "deployment", "domain", "environment", "job", "key", "kind", "project", "service", "token"]);
     for (const r of routeList) for (const m of r.path.matchAll(/{(w+)}/g)) expect(Object.keys(r.params.shape), r.operationId).toContain(m[1]);
   });
 

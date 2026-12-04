@@ -12,17 +12,17 @@ const nd = brand.cliCommand;
 export const canPrompt = (ctx: Context): boolean => Boolean(ctx.io.stdin.isTTY && ctx.io.stdout.isTTY) && !ctx.json;
 
 /** Call before any request. Throws a usage error when there is nobody to ask and no --yes. Returns true when a prompt is needed. */
-export function needsPrompt(ctx: Context, options: { yes: boolean | undefined; what: string; command: string }): boolean {
+export function needsPrompt(ctx: Context, options: { yes: boolean | undefined; what: string; command: string; verb?: string }): boolean {
   if (options.yes) return false;
   if (canPrompt(ctx)) return true;
   throw usageError(
-    `Deleting ${options.what} cannot be undone, and there is no terminal to ask you, so it needs --yes.`,
+    `${options.verb ?? "Deleting"} ${options.what} cannot be undone, and there is no terminal to ask you, so it needs --yes.`,
     `Add --yes to confirm, or run \`${nd} ${options.command} --dry-run\` first to see what would be removed.`,
   );
 }
 
 /** Ask for the name to be typed back. Throws a usage error when it does not match, and nothing is deleted. */
-export async function confirmByName(ctx: Context, options: { prompt: string; accept: readonly string[] }): Promise<void> {
+export async function confirmByName(ctx: Context, options: { prompt: string; accept: readonly string[]; unchanged?: string }): Promise<void> {
   ctx.io.stderr.write(`${options.prompt} `);
   const rl = createInterface({ input: ctx.io.stdin, terminal: false });
   ctx.signal.addEventListener("abort", () => rl.close(), { once: true }); // Ctrl-C ends the question (the shell then exits 130)
@@ -32,6 +32,6 @@ export async function confirmByName(ctx: Context, options: { prompt: string; acc
   });
   rl.close();
   if (!options.accept.includes(answer.trim())) {
-    throw usageError("What you typed does not match, so nothing was deleted.", `Run the command again and type ${options.accept.map((a) => `"${a}"`).join(" or ")} exactly, or pass --yes.`);
+    throw usageError(`What you typed does not match, so ${options.unchanged ?? "nothing was deleted"}.`, `Run the command again and type ${options.accept.map((a) => `"${a}"`).join(" or ")} exactly, or pass --yes.`);
   }
 }

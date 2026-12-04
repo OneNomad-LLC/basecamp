@@ -5,11 +5,10 @@ import { actorSchema } from "./actor.ts";
 import { idSchema, timestamp } from "./common.ts";
 import { envVarSchema } from "./env-var.ts";
 
-// A data service: a Postgres (and, from task 6.3, a Redis) that belongs to a project and is attached to apps in it.
+// A data service: a Postgres or a Redis (run as Valkey, its BSD-licensed fork, which speaks the same protocol) that belongs to a project and is attached to apps in it.
 // The kind is an open list: a new kind adds a value here and a provisioner on the server, nothing else in the contract.
 
-/** `redis` joins in task 6.3. */
-export const serviceKinds = ["postgres"] as const;
+export const serviceKinds = ["postgres", "redis"] as const;
 export type ServiceKind = (typeof serviceKinds)[number];
 
 /**
@@ -23,6 +22,12 @@ export type ServiceStatus = (typeof serviceStatuses)[number];
 /** The Postgres majors offered (all in support). A service never changes its major by itself. */
 export const postgresVersions = ["16", "17", "18"] as const;
 export const defaultPostgresVersion = "18";
+
+/** The Redis kind runs Valkey 9 (`valkey/valkey`), which reports itself as Redis 7.2 to clients. One major is offered. */
+export const redisVersions = ["9"] as const;
+export const defaultRedisVersion = "9";
+/** Redis's default memory limit; Postgres's is `serviceLimits.memoryDefaultMb`. */
+export const redisMemoryDefaultMb = 128;
 
 export const serviceLimits = { memoryMinMb: 128, memoryMaxMb: 16384, memoryDefaultMb: 256, perProject: 20 } as const;
 
@@ -45,7 +50,7 @@ export const serviceSchema = z.object({
   kind: openEnum(serviceKinds),
   name: z.string(),
   slug: z.string().describe("Unique in the project. It is also the host name apps use to reach the service on its private network."),
-  version: z.string().describe("The major version, for example `18`."),
+  version: z.string().describe("The major version, for example `18` (Postgres) or `9` (Redis, which runs Valkey 9)."),
   status: openEnum(serviceStatuses),
   statusReason: z.string().nullable().describe("Why it is `failed`; null otherwise."),
   memoryMb: z.number().int().describe("The container's memory limit."),
@@ -62,11 +67,11 @@ export const serviceListSchema = z.object({ items: z.array(serviceSchema) }).met
 export const serviceConnectionSchema = z.object({
   host: z.string().describe("The host apps use on the private network: the service's slug."),
   port: z.number().int(),
-  database: z.string(),
-  user: z.string(),
+  database: z.string().describe("Empty for Redis."),
+  user: z.string().describe("`default` for Redis, whose one password belongs to its default user."),
   password: z.string(),
-  url: z.string().describe("The connection string an attached app gets: `postgresql://user:password@host:5432/database`. Works from inside the private network only."),
-  publicUrl: z.string().nullable().describe("The connection string from outside, with `sslmode=require`; null while public access is off."),
+  url: z.string().describe("The connection string an attached app gets: `postgresql://user:password@host:5432/database`, or `redis://default:password@host:6379` for Redis. Works from inside the private network only."),
+  publicUrl: z.string().nullable().describe("The connection string from outside, with `sslmode=require`; null while public access is off, and always null for Redis, which is never public."),
 }).meta({ id: "ServiceConnection" });
 export type ServiceConnection = z.infer<typeof serviceConnectionSchema>;
 
@@ -75,12 +80,12 @@ export const serviceDetailSchema = serviceSchema.extend({
 }).meta({ id: "ServiceDetail" });
 export type ServiceDetail = z.infer<typeof serviceDetailSchema>;
 
-const memoryMb = z.number().int().min(serviceLimits.memoryMinMb).max(serviceLimits.memoryMaxMb).describe(`The container's memory limit in MiB, ${serviceLimits.memoryMinMb} to ${serviceLimits.memoryMaxMb}. Default ${serviceLimits.memoryDefaultMb}.`);
+const memoryMb = z.number().int().min(serviceLimits.memoryMinMb).max(serviceLimits.memoryMaxMb).describe(`The container's memory limit in MiB, ${serviceLimits.memoryMinMb} to ${serviceLimits.memoryMaxMb}. Default ${serviceLimits.memoryDefaultMb} (${redisMemoryDefaultMb} for Redis).`);
 
 export const createServiceInputSchema = z.object({
   kind: z.enum(serviceKinds),
   name: z.string().trim().min(1).max(100),
-  version: z.string().max(10).optional().describe("The major version: 16, 17 or 18 for Postgres (default 18)."),
+  version: z.string().max(10).optional().describe("The major version: 16, 17 or 18 for Postgres (default 18); 9 for Redis (default 9)."),
   memoryMb: memoryMb.optional(),
 }).meta({ id: "CreateServiceInput" });
 export type CreateServiceInput = z.infer<typeof createServiceInputSchema>;
@@ -89,7 +94,7 @@ export const updateServiceInputSchema = z.object({ memoryMb }).meta({ id: "Updat
 
 export const attachServiceInputSchema = z.object({
   app: z.string().min(1).max(100).describe("The app's slug or id, in the same project."),
-  variable: variableName.optional().describe("The variable to inject. Default `DATABASE_URL` for Postgres."),
+  variable: variableName.optional().describe("The variable to inject. Default `DATABASE_URL` for Postgres, `REDIS_URL` for Redis."),
 }).meta({ id: "AttachServiceInput" });
 
 export const serviceAttachedSchema = z.object({

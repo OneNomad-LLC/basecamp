@@ -1,5 +1,6 @@
 import type { RunServiceContainerOptions } from "../docker/services.ts";
 import { postgres } from "./postgres.ts";
+import { redis } from "./redis.ts";
 
 /** What a kind of data service stores encrypted: strings by name. Postgres keeps `database`, `user`, `password`, `tlsCert` and `tlsKey`. */
 export type Credentials = Record<string, string>;
@@ -18,7 +19,7 @@ export interface ProvisionInput {
 }
 
 /**
- * One data kind. Adding a kind (Redis, task 6.3) is one entry in `kinds` below plus its name in the contract's `serviceKinds`:
+ * One data kind. Adding a kind (Redis was the second) is one entry in `kinds` below plus its name in the contract's `serviceKinds`:
  * the routes, attachments, injection, teardown and the job are the same for every kind.
  */
 export interface ServiceKind {
@@ -27,6 +28,10 @@ export interface ServiceKind {
   /** The variable an attachment injects unless one is chosen. */
   defaultVariable: string;
   port: number;
+  /** The memory limit in MiB when the owner gives none. */
+  defaultMemoryMb: number;
+  /** Set when the kind's port is never published: turning public access on refuses, with this as the reason. */
+  neverPublic?: string;
   /** Fresh credentials for a new service. */
   newCredentials(): Credentials;
   /** The container to run: image, settings, mounts and the health check. */
@@ -35,4 +40,4 @@ export interface ServiceKind {
   connectionUrl(credentials: Credentials, host: string, port: number, external: boolean): string;
 }
 
-export const kinds: Record<string, ServiceKind> = { postgres };
+export const kinds: Record<string, ServiceKind> = { postgres, redis };

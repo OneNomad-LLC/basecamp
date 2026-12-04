@@ -16,6 +16,7 @@ const containerTests = [
   "apps/server/src/proxy/caddy.skew.test.ts",
   "apps/server/src/deploy/rollback.test.ts",
   "apps/server/test/apps.test.ts",
+  "apps/server/test/backups.e2e.test.ts",
   "apps/server/test/build-limits.test.ts",
   "apps/server/test/builder-confinement.test.ts",
   "apps/server/test/cron.scheduler.test.ts",

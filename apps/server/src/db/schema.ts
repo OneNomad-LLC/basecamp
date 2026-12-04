@@ -412,9 +412,9 @@ export const schedulerLease = pgTable("scheduler_lease", {
 export const appEvent = pgTable("app_event", {
   id: text("id").primaryKey(),
   organisationId: orgId(),
-  projectId: text("project_id").notNull().references(() => project.id, { onDelete: "cascade" }),
+  projectId: text("project_id").references(() => project.id, { onDelete: "cascade" }), // null: about the server (backup.failed of the platform's database)
   appId: text("app_id").references(() => app.id, { onDelete: "cascade" }),
-  type: text("type").notNull(), // cron.failed
+  type: text("type").notNull(), // cron.failed, backup.failed
   subjectId: text("subject_id"),
   detail: jsonb("detail").$type<Record<string, unknown>>().notNull().default({}),
   createdAt: createdAt(),
@@ -462,6 +462,49 @@ export const serviceAttachment = pgTable("service_attachment", {
   primaryKey({ columns: [t.serviceId, t.appId] }),
   uniqueIndex("service_attachment_app_variable_uq").on(t.appId, t.variable),
 ]);
+
+// A backup (task 6.4): one dump of the platform's database (`kind` platform) or of a Postgres service. The file is `local_path` under the data folder,
+// the same name with `.json` beside it says what it is (for a restore on a fresh server, which has no rows). `service_id` goes null when the service is
+// deleted; `target` keeps its name. `remote_*` is the off-server copy: `none`, `uploaded` or `failed` (the local file is kept either way).
+export const backup = pgTable("backup", {
+  id: text("id").primaryKey(),
+  organisationId: orgId(),
+  kind: text("kind").notNull(),
+  target: text("target").notNull(),
+  serviceId: text("service_id").references(() => service.id, { onDelete: "set null" }),
+  sourceVersion: text("source_version"),
+  trigger: text("trigger").notNull(),
+  status: text("status").notNull().default("running"),
+  startedAt: timestamp("started_at", { withTimezone: true, precision: 3 }).notNull(),
+  finishedAt: timestamp("finished_at", { withTimezone: true, precision: 3 }),
+  sizeBytes: bigint("size_bytes", { mode: "number" }),
+  localPath: text("local_path"),
+  remoteStatus: text("remote_status").notNull().default("none"),
+  remoteKey: text("remote_key"),
+  remoteError: text("remote_error"),
+  error: text("error"),
+  createdAt: createdAt(),
+}, (t) => [
+  index("backup_org_created_idx").on(t.organisationId, t.createdAt),
+  index("backup_service_idx").on(t.serviceId),
+]);
+
+// One row per organisation, made when the settings are first changed or the daily job first runs. `s3_secret` is encrypted with the install key.
+// `last_day` is the server-time date the daily job last claimed, so it runs once a day even across restarts.
+export const backupSetting = pgTable("backup_setting", {
+  organisationId: text("organisation_id").primaryKey().references(() => organisation.id),
+  dailyAt: text("daily_at").notNull().default("03:00"),
+  keepDaily: integer("keep_daily").notNull().default(7),
+  keepWeekly: integer("keep_weekly").notNull().default(4),
+  lastDay: text("last_day"),
+  s3Endpoint: text("s3_endpoint"),
+  s3Region: text("s3_region"),
+  s3Bucket: text("s3_bucket"),
+  s3AccessKeyId: text("s3_access_key_id"),
+  s3Secret: text("s3_secret"),
+  s3Prefix: text("s3_prefix").notNull().default(""),
+  updatedAt: timestamp("updated_at", { withTimezone: true, precision: 3 }).notNull().defaultNow(),
+});
 
 // A bucket of a project (task 6.5): S3-compatible storage in the server's one Garage container.
 // `alias` is the bucket's global name in Garage (`nd-<random part of the id>`), the one apps and the public address use. `garage_id` is Garage's own id, set once it exists there.

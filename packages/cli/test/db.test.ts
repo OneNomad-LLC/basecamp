@@ -76,6 +76,14 @@ describe("db create", () => {
     expect(s.calls[1]!.body).toEqual({ kind: "postgres", name: "Main" });
   });
 
+  it("makes a Redis with --kind redis, which sends the kind and no version or memory of its own", async () => {
+    const s = await fake(() => [202, serviceOf({ kind: "redis", name: "Cache", slug: "cache", version: "9", memoryMb: 128, status: "creating", attachments: [] })]);
+    const r = await s.cli(["db", "create", "Cache", "--kind", "redis"]);
+    expect(r.code, r.stderr).toBe(0);
+    expect(s.calls[0]!.body).toEqual({ kind: "redis", name: "Cache" });
+    expect(r.stdout).toContain("Creating cache (redis 9)");
+  });
+
   it("refuses a bad memory or an unknown kind before sending; a dry run shows the plan; a name clash is exit 11", async () => {
     const s = await fake((c) => (c.query.get("dryRun") ? [200, plan] : [409, apiError("conflict", { reason: "too_many_services" })]));
     expect((await s.cli(["db", "create", "x", "--memory", "10"])).code).toBe(2);
@@ -187,6 +195,15 @@ describe("db psql", () => {
     expect(r.code, r.stderr).toBe(0);
     expect(r.stdout).toContain(`psql "${url}"`);
     expect((await s.cli(["db", "psql", "main", "--json"])).json()).toEqual({ publicUrl: url, command: `psql "${url}"` });
+  });
+
+  it("says psql is for Postgres when the service is a Redis, and prints no secret", async () => {
+    const s = await fake(() => [200, { ...serviceOf({ kind: "redis", slug: "cache", version: "9" }), connection: connection({ user: "default", url: `redis://default:${PASSWORD}@cache:6379` }) }]);
+    const r = await s.cli(["db", "psql", "cache"]);
+    expect(r.code).toBe(2);
+    expect(r.stderr).toContain("psql is for Postgres");
+    expect(r.stderr).toContain("REDIS_URL");
+    expect(r.stdout + r.stderr).not.toContain(PASSWORD);
   });
 
   it("explains a private database, and one whose connection the caller may not read", async () => {

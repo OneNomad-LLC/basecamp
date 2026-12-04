@@ -130,6 +130,14 @@ export const routeRoles: Record<OperationId, NeededRole | null> = {
   bucketsDelete: "admin",
   bucketsAttach: "developer", // as databases and env vars: it puts variables into an app the developer deploys
   bucketsDetach: "developer",
+  servicesRestore: "admin", // F17: replaces a database's data, as deleting it would
+  backupsList: "owner", // F19: backups hold every project's data, so they are the owner's alone
+  backupsRun: "owner",
+  backupsSettingsGet: "owner",
+  backupsSettingsUpdate: "owner",
+  backupsTestTarget: "owner",
+  backupsGet: "owner",
+  backupsDelete: "owner",
 };
 
 // Elevated scopes also raise the role floor, so a policy line cannot accidentally let a developer

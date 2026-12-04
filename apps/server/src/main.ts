@@ -10,6 +10,8 @@ import { pruneDanglingLayers } from "./docker/images.ts";
 import { throttledNextCacheUpkeep } from "./deploy/next-cache.ts";
 import { startScheduler } from "./cron/scheduler.ts";
 import { reconcileBuckets } from "./buckets/provision.job.ts";
+import { BACKUP_GROUP } from "./backups/run.ts";
+import { startBackupScheduler } from "./backups/scheduler.ts";
 import { runWorker } from "./jobs/queue.ts";
 import { logError, reasonOf, serverLoggerOptions, type Logger } from "./logger.ts";
 import { createProxyReadiness } from "./proxy/readiness.ts";
@@ -44,7 +46,7 @@ async function main() {
   const deps: Deps = {
     db, key, clock: () => new Date(),
     config: {
-      dataDir: s.dataDir, publicBaseUrl: s.publicBaseUrl, caddyAdminUrl: s.caddyAdminUrl, caddyHttpUrl: s.caddyHttpUrl, appsNetwork: s.appsNetwork,
+      dataDir: s.dataDir, databaseUrl: s.databaseUrl, publicBaseUrl: s.publicBaseUrl, caddyAdminUrl: s.caddyAdminUrl, caddyHttpUrl: s.caddyHttpUrl, appsNetwork: s.appsNetwork,
       appsDomain: s.appsDomain, ipTls: s.ipTls, serverIp: s.serverIp, caddyHttpsUrl: s.caddyHttpsUrl, tlsIssuer: s.tlsIssuer,
       cookie: cookieSettings(s.publicBaseUrl), maxUploadBytes: s.maxUploadBytes, trustProxy: s.trustProxy,
       sseHeartbeatMs: SSE_HEARTBEAT_MS, dashboardDir: s.dashboardDir,
@@ -77,7 +79,7 @@ async function main() {
   const nextCacheUpkeep = throttledNextCacheUpkeep(db, { log: app.log });
   const stopWorker = new AbortController();
   const worker = runWorker({
-    db, workerId: `${hostname()}-${process.pid}`, pollIntervalMs: JOB_POLL_INTERVAL_MS, concurrency: MAX_JOBS_AT_ONCE, groupLimits: { [BUILD_GROUP]: MAX_BUILDS_AT_ONCE }, signal: stopWorker.signal, log: app.log,
+    db, workerId: `${hostname()}-${process.pid}`, pollIntervalMs: JOB_POLL_INTERVAL_MS, concurrency: MAX_JOBS_AT_ONCE, groupLimits: { [BUILD_GROUP]: MAX_BUILDS_AT_ONCE, [BACKUP_GROUP]: 1 }, signal: stopWorker.signal, log: app.log,
     housekeeping: async () => { await pruneAuthRows(db, deps.clock()); await nextCacheUpkeep(); },
   });
 
@@ -87,6 +89,9 @@ async function main() {
   // Cron jobs (F15): one timer in this process, with a database lease so a second server process would wait.
   const stopCalls = new AbortController();
   const cron = startScheduler({ db, key, clock: deps.clock, holder: `${hostname()}-${process.pid}`, log: app.log, signal: stopCalls.signal });
+
+  // The daily backup (F17, F19): one timer, the same lease, one claim per day (see backups/scheduler.ts).
+  const backups = startBackupScheduler({ db, clock: deps.clock, holder: `${hostname()}-${process.pid}`, log: app.log });
 
   let stopping = false;
   const shutdown = async (signal: string) => {
@@ -100,6 +105,7 @@ async function main() {
       await app.close(); // stops accepting requests, ends open streams
       await worker; // running jobs see the abort and finish
       await cron.stop();
+      await backups.stop();
       await closeDb(db);
       process.exit(0);
     } catch (e) {

@@ -23,7 +23,8 @@ export const auditActions = [
   "domain.add", "domain.verify", "domain.remove",
   "environment.remove",
   "cron.create", "cron.update", "cron.delete", "cron.run", "cron.secret_reveal", "cron.secret_rotate",
-  "service.create", "service.update", "service.delete", "service.attach", "service.detach", "service.restart", "service.public_access",
+  "service.create", "service.update", "service.delete", "service.attach", "service.detach", "service.restart", "service.public_access", "service.restore",
+  "backup.run", "backup.delete", "backup.settings",
   "bucket.create", "bucket.update", "bucket.delete", "bucket.attach", "bucket.detach",
 ] as const;
 export type AuditAction = (typeof auditActions)[number];
@@ -113,6 +114,14 @@ export const routeAuditAction = {
   bucketsDelete: "bucket.delete",
   bucketsAttach: "bucket.attach",
   bucketsDetach: "bucket.detach",
+  servicesRestore: "service.restore",
+  backupsList: null,
+  backupsRun: "backup.run",
+  backupsSettingsGet: null,
+  backupsSettingsUpdate: "backup.settings",
+  backupsTestTarget: "backup.settings",
+  backupsGet: null,
+  backupsDelete: "backup.delete",
 } as const satisfies Record<OperationId, AuditAction | null>;
 
 /** The server-only admin command: no session or token, so it names the organisation's owner. Recorded with origin "server". */

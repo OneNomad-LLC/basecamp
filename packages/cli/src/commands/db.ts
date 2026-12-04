@@ -1,4 +1,4 @@
-import { postgresVersions, serviceLimits, type Service } from "@onenomad/schema/entities/service";
+import { postgresVersions, redisMemoryDefaultMb, redisVersions, serviceKinds, serviceLimits, type Service } from "@onenomad/schema/entities/service";
 import type { Command } from "commander";
 import { confirmByName, needsPrompt } from "../confirm.ts";
 import { exitCodes, usageError } from "../errors.ts";
@@ -7,7 +7,7 @@ import type { Context } from "../main.ts";
 import { renderTable } from "../output.ts";
 import { resolveProject } from "../resolve.ts";
 
-// Data services of a project: Postgres databases an app is attached to. `camp db create` makes one, `attach` gives an app its connection string
+// Data services of a project: Postgres and Redis (Valkey) databases an app is attached to. `camp db create` makes one, `attach` gives an app its connection string
 // from the next deploy, `psql` says how to open it from your own machine.
 
 interface Flags {
@@ -36,7 +36,7 @@ function memory(raw: string | undefined): number | undefined {
 const line = (s: Service) => `${s.slug} (${s.kind} ${s.version}): ${s.status}${s.statusReason ? `, ${s.statusReason}` : ""}`;
 
 export default function register(program: Command, ctx: Context): void {
-  const db = program.command("db").description("Databases of a project: create a Postgres, attach it to an app, see how to connect");
+  const db = program.command("db").description("Databases of a project: create a Postgres or a Redis, attach it to an app, see how to connect");
 
   const list = db.command("list").description("List the project's databases with their status and the apps they are attached to")
     .action(async () => {
@@ -51,19 +51,20 @@ export default function register(program: Command, ctx: Context): void {
 
   const create = db.command("create").description("Create a database: its own container and volume on a private network, not reachable from the internet")
     .argument("<name>", "what to call it; the slug made from it is also the host name apps use")
-    .option("--kind <kind>", "postgres (the only kind for now)", "postgres")
-    .option("--major <n>", `the Postgres major: ${postgresVersions.join(", ")} (default 18)`)
-    .option("--memory <mib>", `memory limit in MiB, ${serviceLimits.memoryMinMb} to ${serviceLimits.memoryMaxMb} (default ${serviceLimits.memoryDefaultMb})`)
+    .option("--kind <kind>", serviceKinds.join(" or "), "postgres")
+    .option("--major <n>", `the major: Postgres ${postgresVersions.join(", ")} (default 18), Redis ${redisVersions.join(", ")} (default 9, runs Valkey)`)
+    .option("--memory <mib>", `memory limit in MiB, ${serviceLimits.memoryMinMb} to ${serviceLimits.memoryMaxMb} (default ${serviceLimits.memoryDefaultMb}, Redis ${redisMemoryDefaultMb})`)
     .action(async (name: string, opts: Flags) => {
-      if (opts.kind !== "postgres") throw usageError(`"${opts.kind}" is not a database kind this version makes: postgres is the one.`, "Leave --kind out.");
+      const kind = serviceKinds.find((k) => k === opts.kind);
+      if (!kind) throw usageError(`"${opts.kind}" is not a database kind: use ${serviceKinds.join(" or ")}.`, "Leave --kind out for postgres.");
       const memoryMb = memory(opts.memory);
       const project = await resolveProject(ctx);
-      const res = await ctx.client().servicesCreate({ params: { project }, body: { kind: "postgres", name, ...(opts.major && { version: opts.major }), ...(memoryMb !== undefined && { memoryMb }) }, dryRun: ctx.dryRun, signal: ctx.signal });
+      const res = await ctx.client().servicesCreate({ params: { project }, body: { kind, name, ...(opts.major && { version: opts.major }), ...(memoryMb !== undefined && { memoryMb }) }, dryRun: ctx.dryRun, signal: ctx.signal });
       if ("dryRun" in res) return ctx.out.plan(res);
       ctx.out.result(res, [`Creating ${line(res)}. It is ready in a few seconds: \`${nd} db get ${res.slug}\` says when it is running.`, `Give an app its connection string: \`${nd} db attach ${res.slug} --app <app>\`, then deploy the app again.`].join("\n"));
     });
   ctx.supportsDryRun(create);
-  helpAfter(create, [`${nd} db create main`, `${nd} db create analytics --major 17 --memory 512`, `${nd} db create main --dry-run`],
+  helpAfter(create, [`${nd} db create main`, `${nd} db create analytics --major 17 --memory 512`, `${nd} db create sessions --kind redis`, `${nd} db create main --dry-run`],
     [exitCodes.usage, exitCodes.forbidden, exitCodes.notFound, exitCodes.validation, exitCodes.conflict],
     ["It is created in the background (`creating`, then `running`; `failed` says why). Nothing can reach it from outside the server unless the owner turns on public access.", adminHelp].join("\n"));
 
@@ -164,11 +165,35 @@ export default function register(program: Command, ctx: Context): void {
   helpAfter(pub, [`${nd} db public main --on`, `${nd} db public main --off`], [exitCodes.usage, exitCodes.forbidden, exitCodes.notFound, exitCodes.conflict],
     ["On: the port is published at a random high port of the server; from outside only TLS connections are accepted (the string says sslmode=require, the certificate is self-signed). Only the owner may turn it on (a token needs `secrets:read` too).", projectHelp].join("\n"));
 
-  const psql = db.command("psql").description("How to open a psql session on a database from your machine")
+  const restore = db.command("restore").description("Restore a database from one of its backups: the dump replaces what the database holds (one transaction)")
+    .argument("<name>", "the database's slug or id")
+    .requiredOption("--backup <id>", `the backup to restore (bak_...): \`${nd} backups list --service <svc_id>\` lists a database's own`)
+    .option("--yes", "do not ask first (with no terminal it never asks)")
+    .action(async (name: string, opts: Flags & { backup: string }) => {
+      const project = await resolveProject(ctx);
+      const params = { project, service: name };
+      const body = { backup: opts.backup as never };
+      const client = ctx.client();
+      // Always the server's dry run first: it refuses a backup that cannot be restored before anyone is asked, and says what would be replaced.
+      const plan = await client.servicesRestore({ params, body, dryRun: true, signal: ctx.signal });
+      if (ctx.dryRun) return ctx.out.plan(plan);
+      if (needsPrompt(ctx, { yes: opts.yes, what: `the data of ${name} (it is replaced by the backup)`, command: `db restore ${name} --backup ${opts.backup}`, verb: "Restoring" })) {
+        ctx.out.plan(plan);
+        await confirmByName(ctx, { prompt: `Replace the data of ${name} with the backup ${opts.backup}? Type the database's name to confirm:`, accept: [name], unchanged: "nothing was restored" });
+      }
+      const res = await client.servicesRestore({ params, body, signal: ctx.signal });
+      ctx.out.result(res, `Restored ${name} from ${res.backup} in ${(res.durationMs / 1000).toFixed(1)} s. ${res.note}`);
+    });
+  ctx.supportsDryRun(restore);
+  helpAfter(restore, [`${nd} db restore main --backup bak_...`, `${nd} db restore main --backup bak_... --dry-run`, `${nd} db restore main --backup bak_... --yes`], [exitCodes.usage, exitCodes.forbidden, exitCodes.notFound, exitCodes.conflict],
+    ["Data written since the backup is lost for the tables the backup has; the dry run says so. If the restore fails, nothing changes. Attached apps keep running. A terminal asks you to type the name; with no terminal it needs --yes. Needs a project admin or the owner (a token: the `deploy` scope).", projectHelp].join("\n"));
+
+  const psql = db.command("psql").description("How to open a psql session on a Postgres database from your machine (not for Redis)")
     .argument("<name>", "the database's slug or id")
     .action(async (name: string) => {
       const project = await resolveProject(ctx);
       const res = await ctx.client().servicesGet({ params: { project, service: name }, signal: ctx.signal });
+      if (res.kind !== "postgres") throw usageError(`${res.slug} is a ${res.kind} service, and psql is for Postgres. ${res.kind} is never public either.`, "Connect from an app attached to it, with the REDIS_URL it is given (valkey-cli or redis-cli -u \"$REDIS_URL\" in a shell on that app).");
       const url = res.connection?.publicUrl;
       if (!res.connection) throw usageError("You may not read this database's connection string, so there is nothing to print.", "Ask the owner or a project admin, or use a token with `secrets:read`.");
       if (!url) {

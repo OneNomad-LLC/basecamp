@@ -1,6 +1,7 @@
 import * as audit from "./audit.ts";
 import * as auth from "./auth.ts";
 import * as apps from "./apps.ts";
+import * as backups from "./backups.ts";
 import * as cron from "./cron.ts";
 import * as deployments from "./deployments.ts";
 import * as domains from "./domains.ts";
@@ -96,6 +97,14 @@ export const routeList = [
   buckets.remove,
   buckets.attach,
   buckets.detach,
+  backups.list,
+  backups.run,
+  backups.settingsGet,
+  backups.settingsUpdate,
+  backups.testTarget,
+  backups.get,
+  backups.remove,
+  backups.restore,
 ] as const;
 
 export type AnyRoute = (typeof routeList)[number];

@@ -9,6 +9,8 @@ import type { Logger } from "../logger.ts";
 
 export interface Config {
   dataDir: string;
+  /** The platform's own database address, which backups find the container of (task 6.4). Unset: the platform's database is not backed up, and says why. */
+  databaseUrl?: string;
   /** Where people reach the server, e.g. `https://deploy.example.com`. Decides cookie `Secure` and the allowed Origin. */
   publicBaseUrl: string;
   caddyAdminUrl: string;
