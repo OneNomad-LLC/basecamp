@@ -23,6 +23,7 @@ import * as services from "./services.ts";
 import { rollback } from "./rollback.ts";
 import * as tokens from "./tokens.ts";
 import * as uploads from "./uploads.ts";
+import * as metrics from "./metrics.ts";
 import * as usage from "./usage.ts";
 import * as users from "./users.ts";
 
@@ -171,6 +172,8 @@ export const routeList = [
   usage.app,
   usage.project,
   usage.host,
+  metrics.app,
+  metrics.overview,
   account.twoFactorStart,
   account.twoFactorConfirm,
   account.twoFactorDisable,

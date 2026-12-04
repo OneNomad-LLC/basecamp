@@ -10,6 +10,9 @@ const on = (...screens: string[]): Coverage => ({ screens });
 /** Task 8.5 built the flags API; the screens are task 8.6. */
 const later8_6: Coverage = { leftOut: "The flag screens come with task 8.6." };
 
+/** Task 9.1 built the request metrics API; the Observability pages are task 9.2. */
+const later9_2: Coverage = { leftOut: "The Observability pages come with task 9.2." };
+
 export const coverage: Record<OperationId, Coverage> = {
   accountPasswordChange: on("screens/Account.tsx"),
   accountSessionsList: on("screens/Account.tsx"),
@@ -153,6 +156,8 @@ export const coverage: Record<OperationId, Coverage> = {
   uploadsCreate: { leftOut: "Sends a folder from a computer, which is what the CLI does; the dashboard deploys from GitHub." },
   usageApp: on("screens/UsageCharts.tsx"),
   usageHost: on("screens/UsageCharts.tsx"),
+  metricsApp: later9_2,
+  metricsOverview: later9_2,
   usageProject: on("screens/ProjectApps.tsx"),
   usersList: on("screens/Users.tsx"),
   usersRemove: on("screens/Users.tsx"),

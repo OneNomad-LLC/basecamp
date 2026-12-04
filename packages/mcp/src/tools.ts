@@ -4,6 +4,7 @@ import { idSchema } from "@onenomad/schema/entities/common";
 import { environmentKinds } from "@onenomad/schema/entities/environment";
 import { flagLimits, flagRuleInputSchema, flagRolloutSchema, flagSlugSchema, flagVariantSchema } from "@onenomad/schema/entities/flag";
 import { flagTypes } from "@onenomad/schema/flags/evaluate";
+import { metricsRanges, type MetricsTotals } from "@onenomad/schema/entities/metrics";
 import { usageRanges } from "@onenomad/schema/entities/usage";
 import { idPrefixes } from "@onenomad/schema/ids";
 import { dryRunPlanSchema, type DryRunPlan } from "@onenomad/schema/routes/define";
@@ -117,6 +118,8 @@ function written<T>(res: DryRunPlan | T, text: (r: T) => string, data: (r: T) =>
 
 const read = (data: unknown, text: string): Answer => ({ data, text });
 const dry = (a: { dry_run?: boolean }) => a.dry_run === true;
+const totalsText = (t: MetricsTotals): string =>
+  `${t.requests} requests (${t.status2xx} 2xx, ${t.status3xx} 3xx, ${t.status4xx} 4xx, ${t.status5xx} 5xx), ${t.bytesOut} bytes sent, answered in ${t.p50Ms ?? "-"} ms median, ${t.p95Ms ?? "-"} ms 95th, ${t.p99Ms ?? "-"} ms 99th`;
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const more = (p: { nextCursor: string | null }) => (p.nextCursor ? ` More: pass cursor "${p.nextCursor}".` : "");
 
@@ -291,6 +294,35 @@ export function createTools(opts: McpOptions = {}): ToolDef[] {
         return read(u, l && u.peak
           ? `Over ${a.range} (${plural(u.points.length, u.resolution === "hour" ? "hourly sample" : "minute sample")}): now CPU ${l.cpuPercent}%, memory ${l.memoryBytes} of ${l.memoryLimitBytes} bytes, network ${l.networkRxBytes} in and ${l.networkTxBytes} out bytes per ${u.resolution === "hour" ? "hour-average minute" : "minute"}, disk ${l.diskBytes ?? "not measured yet"} bytes. Peak CPU ${u.peak.cpuPercent}%, memory ${u.peak.memoryBytes} bytes.`
           : `No usage in the last ${a.range}: no sampled container is running.`);
+      },
+    }),
+
+    tool({
+      name: "get_app_metrics", title: "Get an app's requests, errors and response times", ops: ["metricsApp"],
+      input: z.object({
+        project, app,
+        range: z.enum(metricsRanges).default("1h").describe("How far back: `1h` and `6h` by the minute, `24h` and `7d` by the hour, `30d` by 6 hours."),
+        environment: z.string().min(1).optional().describe("`production` (the default), `preview` (every preview), `all`, or an environment id from list_environments."),
+      }),
+      description: "An app's requests as the proxy saw them: how many, by status (2xx to 5xx), bytes sent, and how long the answers took (median, 95th and 99th percentile, milliseconds), over time and for the busiest routes (paths with ids and numbers replaced by `:id`). Use it to see that a deploy broke a route or made one slow: compare the range before and after. Returns `{ points, totals, routes, ... }`. Kept by the minute for 7 days and by the hour for 30. Nothing about the visitors is kept.",
+      run: async (a, { client, signal }) => {
+        const m = await client.metricsApp({ params: { project: a.project, app: a.app }, query: { range: a.range, ...(a.environment ? { environment: a.environment } : {}) }, signal });
+        const top = m.routes.slice(0, 5).map((r) => `${r.route} ${r.requests} requests, ${r.status5xx} 5xx, 95th ${r.p95Ms ?? "-"} ms`).join("; ");
+        return read(m, m.totals.requests ? `Over ${a.range} (${m.environment}): ${totalsText(m.totals)}.${top ? ` Busiest routes: ${top}.` : ""}` : `No requests in the last ${a.range} (${m.environment}).`);
+      },
+    }),
+
+    tool({
+      name: "get_account_metrics", title: "Get requests and errors of every project", ops: ["metricsOverview"],
+      input: z.object({
+        range: z.enum(metricsRanges).default("1h").describe("How far back: `1h` and `6h` by the minute, `24h` and `7d` by the hour, `30d` by 6 hours."),
+        environment: z.string().min(1).optional().describe("`production` (the default), `preview`, `all`, or an environment id."),
+      }),
+      description: "Requests of every project the token can see: the totals over time, and each project's requests, 5xx and 95th percentile time to answer, busiest first. Returns `{ points, totals, projects, ... }`.",
+      run: async (a, { client, signal }) => {
+        const o = await client.metricsOverview({ query: { range: a.range, ...(a.environment ? { environment: a.environment } : {}) }, signal });
+        const rows = o.projects.slice(0, 10).map((p) => `${p.projectSlug}: ${p.totals.requests} requests, ${p.totals.status5xx} 5xx`).join("; ");
+        return read(o, o.totals.requests ? `Over ${a.range} (${o.environment}): ${totalsText(o.totals)}. By project: ${rows}.` : `No requests in the last ${a.range} (${o.environment}).`);
       },
     }),
 

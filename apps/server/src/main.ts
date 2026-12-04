@@ -12,12 +12,13 @@ import { reconcileBuckets } from "./buckets/provision.job.ts";
 import { BACKUP_GROUP } from "./backups/run.ts";
 import { clearRestoring, isRestoring } from "./backups/maintenance.ts";
 import { startBackupScheduler } from "./backups/scheduler.ts";
+import { createHostResolver, startMetricsScheduler } from "./metrics/scheduler.ts";
 import { startUsageScheduler } from "./usage/scheduler.ts";
 import { startNotifyScheduler } from "./notify/scheduler.ts";
 import { runWorker } from "./jobs/queue.ts";
 import { logError, reasonOf, serverLoggerOptions, type Logger } from "./logger.ts";
 import { createProxyReadiness } from "./proxy/readiness.ts";
-import { ensureBaseConfig, listRoutes } from "./proxy/caddy.ts";
+import { ACCESS_LOG_IN_CADDY, ensureAccessLog, ensureBaseConfig, listRoutes } from "./proxy/caddy.ts";
 import { startCertificateSweep } from "./proxy/certs.ts";
 import { cookieSettings } from "./http/cookie.ts";
 import type { Deps } from "./http/deps.ts";
@@ -44,7 +45,14 @@ async function main() {
   const tls = s.appsDomain ? { domain: s.appsDomain, issuer: s.tlsIssuer, email: s.acmeEmail } : s.ipTls ? { ip: ipAddress, issuer: s.tlsIssuer, email: s.acmeEmail } : null;
   // Before Caddy is set up: a server that is already set up has its record follow the install (a re-run with another public URL).
   await syncServerRecord(db, serverRecordFor(s));
-  const proxy = createProxyReadiness({ ensure: () => ensureBaseConfig({ adminUrl: s.caddyAdminUrl }, tls), log: () => logRef.current });
+  const proxy = createProxyReadiness({
+    ensure: async () => {
+      await ensureBaseConfig({ adminUrl: s.caddyAdminUrl }, tls);
+      // The access log (9.1): on at every start, so an upgrade of an install from before it turns it on. The server's own address is not an app.
+      await ensureAccessLog({ adminUrl: s.caddyAdminUrl }, s.accessLogFile ? { file: ACCESS_LOG_IN_CADDY, skipHosts: [ipAddress] } : null);
+    },
+    log: () => logRef.current,
+  });
   await proxy.setUp();
 
   const deps: Deps = {
@@ -99,6 +107,11 @@ async function main() {
 
   // Usage (F25): CPU, memory, network and disk of every app container, once a minute, kept a week (see usage/scheduler.ts).
   const usage = startUsageScheduler({ db, clock: deps.clock, dataDir: s.dataDir, holder: `${hostname()}-${process.pid}`, log: app.log });
+  // Request metrics (9.1): what Caddy's access log says about each app's traffic, by minute, kept a week (see metrics/scheduler.ts).
+  const metrics = s.accessLogFile
+    ? startMetricsScheduler({ db, clock: deps.clock, file: s.accessLogFile, resolve: createHostResolver(db, { adminUrl: s.caddyAdminUrl }), holder: `${hostname()}-${process.pid}`, log: app.log })
+    : undefined;
+  if (!metrics) app.log.info("Request metrics are off: CAMP_ACCESS_LOG_FILE is not set, or the folder for it is not there (a compose file from before request metrics).");
   // Notifications (F24): sends what is waiting and asks the live apps' health paths once a minute (see notify/scheduler.ts).
   const notify = startNotifyScheduler({ db, key, clock: deps.clock, baseUrl: s.publicBaseUrl, holder: `${hostname()}-${process.pid}`, log: app.log });
 
@@ -116,6 +129,7 @@ async function main() {
       await cron.stop();
       await backups.stop();
       await usage.stop();
+      await metrics?.stop();
       await notify.stop();
       await closeDb(db);
       process.exit(0);

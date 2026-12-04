@@ -1458,10 +1458,16 @@ upgrade_main() {
     plain_value "$UP_IMAGE" || check_fail usage $EX_USAGE "The image name \"$UP_IMAGE\" has a space, a quote, a backslash or a dollar sign." "Give the image as one plain reference."
   fi
 
+  # A published version brings its own compose.yml (a new volume or setting, such as the access log's): fetch it now, before anything is changed, so it can be applied below.
+  # A build takes it from the checkout; an --image of the caller's own has no release to fetch it from, and then compose.yml stays as it is.
+  SRC_COMPOSE=""; SRC_ADMIN=""
+  if [ "$UP_MODE" = pull ] && [ -z "${IMAGE_FLAG:-}" ] && [ "$DRY_RUN" != 1 ]; then fetch_release_files; fi
+
   if [ "$DRY_RUN" = 1 ]; then
     plan "save the platform database first (camp-admin backup: the server's own backup job, waited for; pg_dump into $DATA_DIR/backups if the server cannot)"
     if [ "$UP_MODE" = build ]; then plan "build the server image $UP_IMAGE from $BUILD_FROM/apps/server/Dockerfile (version $VERSION_FLAG)"; else plan "pull the server image $UP_IMAGE"; fi
     plan "keep the image now running as $LOCAL_IMAGE:previous"
+    plan "put the new version's compose.yml in place when it differs (downloaded for a published version, taken from the checkout for a build; the old one is kept for a rollback)"
     plan "recreate only the server container (${SERVER}) with the new image; ${POSTGRES}, ${CADDY} and every app container are not touched, so apps keep answering"
     plan "wait up to ${READY_WAIT_SECONDS}s for the server's health route (the new server applies its database migrations at start)"
     plan "if it does not become healthy: put the database back from the backup, start the old image again, check it, and exit $EX_ROLLED_BACK with the new server's last log lines"
@@ -1500,12 +1506,10 @@ upgrade_main() {
   fi
 
   # The files that go with the new version, when there is a checkout to take them from; both are put back on a rollback.
-  if [ -n "$BUILD_FROM" ]; then
-    SRC_COMPOSE="$BUILD_FROM/install/compose.yml"; SRC_ADMIN="$BUILD_FROM/install/camp-admin"
-    if [ -f "$SRC_COMPOSE" ] && ! cmp -s "$SRC_COMPOSE" "$INSTALL_DIR/compose.yml"; then
-      check_postgres_major
-      cp "$INSTALL_DIR/compose.yml" "$INSTALL_DIR/compose.yml.pre-upgrade"; cp "$SRC_COMPOSE" "$INSTALL_DIR/compose.yml"; ok "compose.yml updated"
-    fi
+  if [ -n "$BUILD_FROM" ]; then SRC_COMPOSE="$BUILD_FROM/install/compose.yml"; SRC_ADMIN="$BUILD_FROM/install/camp-admin"; fi
+  if [ -f "${SRC_COMPOSE:-}" ] && ! cmp -s "$SRC_COMPOSE" "$INSTALL_DIR/compose.yml"; then
+    check_postgres_major
+    cp "$INSTALL_DIR/compose.yml" "$INSTALL_DIR/compose.yml.pre-upgrade"; cp "$SRC_COMPOSE" "$INSTALL_DIR/compose.yml"; ok "compose.yml updated"
   fi
 
   step "Replacing the server with $VERSION_FLAG (Postgres, Caddy and the apps keep running)"
@@ -1520,7 +1524,7 @@ upgrade_main() {
   [ "$got" = "$VERSION_FLAG" ] || warn "the server reports version \"$got\", not $VERSION_FLAG (an image built without the version, or published under another one)."
   ok "server healthy, version $got (Caddy keeps its route to it)"
 
-  if [ -n "$BUILD_FROM" ] && [ -f "$SRC_ADMIN" ] && ! cmp -s "$SRC_ADMIN" "$BIN_DIR/camp-admin" 2>/dev/null; then
+  if [ -f "${SRC_ADMIN:-}" ] && ! cmp -s "$SRC_ADMIN" "$BIN_DIR/camp-admin" 2>/dev/null; then
     mkdir -p "$BIN_DIR"; { cp "$SRC_ADMIN" "$BIN_DIR/camp-admin" && chmod 755 "$BIN_DIR/camp-admin"; } || warn "could not update camp-admin in $BIN_DIR."
   fi
   keep_installer

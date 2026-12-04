@@ -8,6 +8,7 @@ import {
   integer,
   jsonb,
   pgTable,
+  smallint,
   primaryKey,
   text,
   timestamp,
@@ -694,6 +695,46 @@ export const hostSample = pgTable("host_sample", {
   memTotal: bigint("mem_total", { mode: "number" }).notNull(),
   diskFree: bigint("disk_free", { mode: "number" }).notNull(),
   diskTotal: bigint("disk_total", { mode: "number" }).notNull(),
+});
+
+// Requests as the proxy saw them (task 9.1), one row per app, environment, minute, route and status class (1 to 5 for 1xx to 5xx, 0 for none), kept 7 days; the
+// same per hour for 30 days. `hist` is the durations on the log scale of metrics/hist.ts, so rows add up and a percentile is read from the sum. `route` is the
+// normalised path (metrics/parse.ts). Nothing about the visitor is in these rows.
+export const requestMetric = pgTable("request_metric", {
+  appId: text("app_id").notNull().references(() => app.id, { onDelete: "cascade" }),
+  environmentId: text("environment_id").notNull().references(() => environment.id, { onDelete: "cascade" }),
+  at: tstz("at").notNull(), // the minute
+  route: text("route").notNull(),
+  statusClass: smallint("status_class").notNull(),
+  requests: integer("requests").notNull(),
+  bytes: bigint("bytes", { mode: "number" }).notNull(),
+  hist: jsonb("hist").$type<Record<string, number>>().notNull(),
+}, (t) => [
+  primaryKey({ name: "request_metric_pk", columns: [t.appId, t.environmentId, t.at, t.route, t.statusClass] }),
+  index("request_metric_at_idx").on(t.at),
+]);
+
+export const requestMetricHourly = pgTable("request_metric_hourly", {
+  appId: text("app_id").notNull().references(() => app.id, { onDelete: "cascade" }),
+  environmentId: text("environment_id").notNull().references(() => environment.id, { onDelete: "cascade" }),
+  hour: tstz("hour").notNull(),
+  route: text("route").notNull(),
+  statusClass: smallint("status_class").notNull(),
+  requests: integer("requests").notNull(),
+  bytes: bigint("bytes", { mode: "number" }).notNull(),
+  hist: jsonb("hist").$type<Record<string, number>>().notNull(),
+}, (t) => [
+  primaryKey({ name: "request_metric_hourly_pk", columns: [t.appId, t.environmentId, t.hour, t.route, t.statusClass] }),
+  index("request_metric_hourly_hour_idx").on(t.hour),
+]);
+
+// Where the server is in Caddy's access log: the file's inode and the byte offset of the first line not yet counted for good. A restart reads on from
+// there. Minutes still open are held in memory and counted from their first line again, so a line is counted once.
+export const requestLogCursor = pgTable("request_log_cursor", {
+  name: text("name").primaryKey(),
+  inode: text("inode").notNull(),
+  offset: bigint("byte_offset", { mode: "number" }).notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true, precision: 3 }).notNull().defaultNow(),
 });
 
 // A place that hears about events (task 7.3, F24). `project_id` null: a server channel, for events that belong to no project. `config` is encrypted with the

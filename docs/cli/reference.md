@@ -14,6 +14,7 @@ Nomad Basecamp: deploy and operate apps from the terminal. Every command accepts
 - [People and access](#people-and-access): `camp users`, `camp members`, `camp invites`, `camp tokens`, `camp audit`
 - [Integrations](#integrations): `camp github`, `camp mcp`, `camp notify`
 - [Operations](#operations): `camp usage`, `camp server`
+- [Other](#other): `camp metrics`
 
 ## Global options and environment
 
@@ -3144,5 +3145,38 @@ Each check is ok, warn or fail, with what was found and what to do. Exits 7 when
 Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
   4  refused: the token lacks a scope or your role does not allow it
   7  the operation failed: a build, deploy or rollback did not succeed. A deploy that failed, was cancelled or was replaced all exit 7; the final event or `failure` tells which
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+## Other
+
+### `camp metrics`
+
+An app's requests: how many, how they went, how long they took and the busiest routes (or every project's with --account)
+
+Usage: `camp metrics [options]`
+
+Options:
+
+- `--app <app>`: app slug or id (default: the app linked to this folder)
+- `--account`: every project you can see, busiest first, instead of one app
+- `--range <range>`: how far back: 1h, 6h, 24h, 7d, 30d (default 1h) (default: `1h`)
+- `--environment <environment>`: production (the default), preview, all, or an environment id
+- `--routes <n>`: how many routes to list (default 10) (default: `10`)
+
+````text
+Examples:
+  camp metrics
+  camp metrics --range 24h --app web --routes 20
+  camp metrics --account --range 7d
+  camp metrics --range 6h --json
+
+Counted from the proxy's access log: kept by the minute for 7 days and by the hour for 30. Nothing about the visitor is kept (no address, no user agent, no query string). Routes show the path with ids and numbers replaced (`/users/:id`). Times are how long the proxy took to answer, within about 12%. --json: the whole series ({points, totals, routes, ...}).
+Which app: --app <slug>, else the one linked to this folder by `deploy`; at a terminal, else the project's only app (it says so). The project comes from --project, then CAMP_PROJECT. --account covers every project you can see. A viewer may read.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+  2  usage error: unknown command, missing argument or bad flag
 Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
 ````

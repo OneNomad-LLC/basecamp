@@ -171,6 +171,24 @@ describe("calls", () => {
     expect((await mcp.callTool({ name: "get_app_usage", arguments: { project: "p", app: "a", range: "30d" } })).isError).toBe(true);
   });
 
+  it("get_app_metrics and get_account_metrics pass the range and environment and say the totals and the busiest routes in words", async () => {
+    const figs = { requests: 120, status2xx: 100, status3xx: 5, status4xx: 10, status5xx: 5, bytesOut: 2500, p50Ms: 4.2, p95Ms: 31.5, p99Ms: 90 };
+    const totals = { ...figs, errorRate: 0.04 };
+    const series = { range: "24h", stepSeconds: 3600, from: T, to: T, environment: "preview", points: [{ time: T, ...figs }], totals, routes: [{ route: "/api/users/:id", ...figs }] };
+    const { client, seen } = stub((s) => (s.path === "/v1/metrics" ? [200, { range: "1h", stepSeconds: 60, from: T, to: T, environment: "production", points: [], totals, projects: [{ projectId: newId(idPrefixes.project), projectSlug: "shop", projectName: "Shop", totals, points: [] }] }] : [200, series]));
+    const mcp = await connect(client);
+    const got = await mcp.callTool({ name: "get_app_metrics", arguments: { project: "p", app: "a", range: "24h", environment: "preview" } });
+    expect(seen[0]).toMatchObject({ method: "GET", path: "/v1/projects/p/apps/a/metrics" });
+    expect(Object.fromEntries(seen[0]!.query)).toEqual({ range: "24h", environment: "preview" });
+    expect(text(got)).toContain("120 requests (100 2xx, 5 3xx, 10 4xx, 5 5xx)");
+    expect(text(got)).toContain("/api/users/:id 120 requests, 5 5xx, 95th 31.5 ms");
+    const all = await mcp.callTool({ name: "get_account_metrics", arguments: {} });
+    expect(seen[1]).toMatchObject({ method: "GET", path: "/v1/metrics" });
+    expect(Object.fromEntries(seen[1]!.query)).toEqual({ range: "1h" });
+    expect(text(all)).toContain("shop: 120 requests, 5 5xx");
+    expect((await mcp.callTool({ name: "get_app_metrics", arguments: { project: "p", app: "a", range: "90d" } })).isError).toBe(true);
+  });
+
   it("the data tools call the services, backups and buckets routes with the API's own shapes, and keep the password out of the text", async () => {
     const svc = { id: newId(idPrefixes.service), projectId: newId(idPrefixes.project), kind: "postgres", name: "main", slug: "main", version: "18", status: "running", statusReason: null, memoryMb: 256, publicAccess: false, attachments: [], createdAt: T, updatedAt: T, updatedBy: { type: "user", userId: user, label: "o@example.com" } };
     const detail = { ...svc, connection: { host: "main", port: 5432, database: "main", user: "main", password: SECRET, url: `postgresql://main:${SECRET}@main:5432/main`, publicUrl: null } };

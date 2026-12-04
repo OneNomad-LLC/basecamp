@@ -13,6 +13,7 @@ const containerTests = [
   "apps/server/src/deploy/deploy.job.test.ts",
   "apps/server/src/deploy/next-cache.test.ts",
   "apps/server/src/deploy/retention.test.ts",
+  "apps/server/src/proxy/caddy.accesslog.test.ts",
   "apps/server/src/proxy/caddy.skew.test.ts",
   "apps/server/src/deploy/rollback.test.ts",
   "apps/server/test/apps.test.ts",
