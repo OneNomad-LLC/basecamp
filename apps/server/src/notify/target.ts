@@ -45,7 +45,7 @@ export function isBlockedAddress(ip: string): boolean {
 export type Lookup = (host: string) => Promise<{ address: string; family: number }[]>;
 const systemLookup: Lookup = (host) => dnsLookup(host, { all: true });
 
-export type Resolved = { ok: true; address: string; family: 4 | 6 } | { ok: false; reason: "private" | "unresolved" };
+export type Resolved = { ok: true; address: string; family: 4 | 6 } | { ok: false; refused: "private" | "unresolved" };
 
 /**
  * The address to connect to for this URL's host, or why not. The URL parser has already turned decimal, octal and hex forms
@@ -56,10 +56,10 @@ export async function resolveTarget(url: string, allowPrivate: boolean, lookup: 
   let addresses: { address: string; family: number }[];
   if (net.isIP(host)) addresses = [{ address: host, family: net.isIP(host) }];
   else {
-    try { addresses = await lookup(host); } catch { return { ok: false, reason: "unresolved" }; }
-    if (addresses.length === 0) return { ok: false, reason: "unresolved" };
+    try { addresses = await lookup(host); } catch { return { ok: false, refused: "unresolved" }; }
+    if (addresses.length === 0) return { ok: false, refused: "unresolved" };
   }
-  if (!allowPrivate && addresses.some((a) => isBlockedAddress(a.address))) return { ok: false, reason: "private" };
+  if (!allowPrivate && addresses.some((a) => isBlockedAddress(a.address))) return { ok: false, refused: "private" };
   const first = addresses[0]!;
   return { ok: true, address: first.address, family: first.family === 6 ? 6 : 4 };
 }

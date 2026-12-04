@@ -41,7 +41,7 @@ function toChannel(row: ChannelRow, key: Buffer): Channel {
 /** Save-time check of a webhook address: refused when it is on a private network and the owner has not allowed that. A name that does not resolve is accepted (it may later). */
 async function refusePrivate(db: Db, organisationId: string, url: string): Promise<void> {
   const r = await resolveTarget(url, await allowsPrivateTargets(db, organisationId));
-  if (!r.ok && r.reason === "private") {
+  if (!r.ok && r.refused === "private") {
     throw validationFailed([{ in: "body", path: "url", message: PRIVATE_TARGET_MESSAGE }]);
   }
 }

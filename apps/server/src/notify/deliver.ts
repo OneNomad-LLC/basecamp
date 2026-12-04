@@ -75,7 +75,7 @@ export async function sendToChannel(d: NotifyDeps, channel: ChannelRow, view: Ev
     const body = channel.format === "slack" ? slackBody(message) : channel.format === "discord" ? discordBody(message, view.at) : jsonBody(view, message);
     try {
       const target = await resolveTarget(cfg.url!, await allowsPrivateTargets(d.db, channel.organisationId), d.lookup);
-      if (!target.ok) return target.reason === "private" ? `${PRIVATE_TARGET_MESSAGE} Nothing was sent.` : "The receiver's name could not be resolved.";
+      if (!target.ok) return target.refused === "private" ? `${PRIVATE_TARGET_MESSAGE} Nothing was sent.` : "The receiver's name could not be resolved.";
       const status = await postJson(cfg.url!, JSON.stringify(body), target, WEBHOOK_TIMEOUT_MS);
       return status >= 200 && status < 300 ? null : `The receiver answered ${status}.`;
     } catch (e) {

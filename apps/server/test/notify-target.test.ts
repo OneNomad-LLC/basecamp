@@ -20,7 +20,7 @@ describe("isBlockedAddress", () => {
 
   it("sees through the other ways to write 127.0.0.1, which the URL parser turns into dotted form first", async () => {
     for (const url of ["http://2130706433/", "http://0x7f.0.0.1/", "http://0177.0.0.1/", "http://127.1/", "http://[::1]/", "http://[::ffff:7f00:1]/", "http://[::ffff:127.0.0.1]/", "http://0/"]) {
-      expect(await resolveTarget(url, false), url).toEqual({ ok: false, reason: "private" });
+      expect(await resolveTarget(url, false), url).toEqual({ ok: false, refused: "private" });
     }
   });
 });
@@ -29,7 +29,7 @@ describe("resolveTarget", () => {
   const answers = (...addresses: string[]) => async () => addresses.map((address) => ({ address, family: address.includes(":") ? 6 : 4 }));
 
   it("refuses a name when ANY address it resolves to is blocked, and connects to a public one otherwise", async () => {
-    expect(await resolveTarget("https://hooks.example.test/x", false, answers("93.184.216.34", "10.0.0.5"))).toEqual({ ok: false, reason: "private" });
+    expect(await resolveTarget("https://hooks.example.test/x", false, answers("93.184.216.34", "10.0.0.5"))).toEqual({ ok: false, refused: "private" });
     expect(await resolveTarget("https://hooks.example.test/x", false, answers("93.184.216.34"))).toEqual({ ok: true, address: "93.184.216.34", family: 4 });
     expect(await resolveTarget("https://hooks.example.test/x", false, answers("2606:4700:4700::1111"))).toEqual({ ok: true, address: "2606:4700:4700::1111", family: 6 });
   });
@@ -38,7 +38,7 @@ describe("resolveTarget", () => {
     expect(await resolveTarget("http://192.168.1.20:8080/hook", true)).toEqual({ ok: true, address: "192.168.1.20", family: 4 });
     expect(await resolveTarget("https://hooks.example.test/x", true, answers("10.0.0.5"))).toMatchObject({ ok: true });
     const none = async () => { throw new Error("ENOTFOUND"); };
-    expect(await resolveTarget("https://nope.example.test/x", false, none)).toEqual({ ok: false, reason: "unresolved" });
+    expect(await resolveTarget("https://nope.example.test/x", false, none)).toEqual({ ok: false, refused: "unresolved" });
   });
 });
 
