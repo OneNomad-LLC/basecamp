@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
 import type { StoredStep, DeploymentStepName } from "@onenomad/schema/entities/deployment";
 import { deploymentStepNames } from "@onenomad/schema/entities/deployment";
 import { ApiException, apiError } from "@onenomad/schema/errors";
@@ -31,6 +31,7 @@ import { storedVercelCrons, syncVercelCrons } from "../cron/vercel-json.ts";
 import { diagnose, type ContainerFacts, type Diagnosis, type DiagnoseFacts, type HealthCheckFacts } from "./diagnose.ts";
 import { frameworkOf, loadBaseFacts, settingsOf, type BaseFacts } from "./facts.ts";
 import { enforceNextCacheCap, prepareNextCache } from "./next-cache.ts";
+import { keepsPrevious, NEXT_DEPLOYMENT_ID_ENV, previousOf, routeFor, sameRoute, skewIdOf, skewWindowMs } from "./skew.ts";
 import { waitUntilHealthy, type HealthOptions } from "./health.ts";
 import { applyRetention, applyRetentionEverywhere, type RetentionOptions } from "./retention.ts";
 
@@ -134,6 +135,8 @@ export interface DeployContext {
   retention?: RetentionOptions | false;
   /** The most a Next.js app's cache volume may hold (default 1 GiB, see next-cache.ts). A test lowers it. */
   nextCacheCapBytes?: number;
+  /** How long a Next.js app's previous version is kept running (skew protection). Default: the app's setting, in minutes. A test shortens it. */
+  skewWindowMs?: number;
 }
 
 /** Container addresses are reachable from a Linux host and from inside Docker; elsewhere (Docker Desktop) they are not. */
@@ -142,7 +145,7 @@ export function defaultReach(): "internal" | "published" {
 }
 
 /** What a test may change about a deploy or rollback: timings. A server never sets it. */
-export type DeployTuning = Partial<Pick<DeployContext, "graceMs" | "stopTimeoutSeconds" | "health" | "probe" | "retention" | "evidenceTimeoutMs" | "nextCacheCapBytes">> & {
+export type DeployTuning = Partial<Pick<DeployContext, "graceMs" | "stopTimeoutSeconds" | "health" | "probe" | "retention" | "evidenceTimeoutMs" | "nextCacheCapBytes" | "skewWindowMs">> & {
   /** Longest a rollback request waits for the outcome. */
   waitMs?: number;
 };
@@ -268,7 +271,8 @@ export async function retireContainers(db: DbOrTx, options: { appId?: string; st
   const ids = [...new Set(found.map((c) => c.owner?.deploymentId).filter((x): x is string => !!x))];
   if (ids.length === 0) return 0;
   const retired = new Set((await db.select({ id: deployment.id }).from(deployment)
-    .where(and(inArray(deployment.id, ids), inArray(deployment.status, RETIRED)))).map((r) => r.id));
+    // Not a version kept for skew protection while its window runs.
+    .where(and(inArray(deployment.id, ids), inArray(deployment.status, RETIRED), or(isNull(deployment.keptUntil), lte(deployment.keptUntil, sql`now()`))))).map((r) => r.id));
   let n = 0;
   for (const c of found) {
     if (!c.owner?.deploymentId || !retired.has(c.owner.deploymentId)) continue;
@@ -277,6 +281,49 @@ export async function retireContainers(db: DbOrTx, options: { appId?: string; st
     n++;
   }
   return n;
+}
+
+// ---- skew protection: the end of a kept version's window --------------------------------------------------------
+
+type ExpiryContext = Pick<DeployContext, "db" | "caddyAdminUrl" | "stopTimeoutSeconds" | "log">;
+const skewTimers = new Map<string, NodeJS.Timeout>();
+
+/**
+ * Ends the window of every kept version whose time has come: the app's route (and its custom domains') loses the extra matchers
+ * first, then the container stops, so a request never goes to a container that is going away. A version whose time has passed
+ * is already left out of the routes (`keptDeployment` only finds one with time left), so a run that dies midway is finished by
+ * the next call. Returns how many it ended.
+ */
+export async function expireKeptVersions(ctx: ExpiryContext): Promise<number> {
+  const { db } = ctx;
+  const due = await db.select({ id: deployment.id, environmentId: deployment.environmentId, appId: deployment.appId }).from(deployment)
+    .where(and(eq(deployment.status, "superseded"), isNotNull(deployment.keptUntil), lte(deployment.keptUntil, sql`now()`)));
+  if (due.length === 0) return 0;
+  const caddy = { adminUrl: ctx.caddyAdminUrl };
+  for (const environmentId of new Set(due.map((d) => d.environmentId))) {
+    const [live] = await db.select().from(deployment).where(and(eq(deployment.environmentId, environmentId), eq(deployment.status, "live")));
+    const [theApp] = live ? await db.select().from(app).where(eq(app.id, live.appId)) : [];
+    if (!live || !theApp) continue;
+    const hostname = await routeHostname(db, live);
+    const route = await routeFor(db, hostname, live, theApp);
+    const there = await getRoute(hostname, caddy);
+    if (there?.deploymentId === live.id && !sameRoute(there, route)) await setRoute(route, caddy);
+  }
+  for (const appId of new Set(due.map((d) => d.appId))) await syncDomainRoutes(db, caddy, { appId });
+  await retireContainers(db, { stopTimeoutSeconds: ctx.stopTimeoutSeconds });
+  await db.update(deployment).set({ keptUntil: null }).where(inArray(deployment.id, due.map((d) => d.id)));
+  return due.length;
+}
+
+/** Ends this deployment's window at `at`, in this process. The window is in the database, so a restart finds it again (`recoverInterruptedWork`). */
+export function armSkewExpiry(ctx: ExpiryContext, deploymentId: string, at: Date): void {
+  clearTimeout(skewTimers.get(deploymentId));
+  const timer = setTimeout(() => {
+    skewTimers.delete(deploymentId);
+    expireKeptVersions(ctx).catch((e) => ctx.log?.warn({ deploymentId, reason: reasonOf(e) }, "The previous version kept for open browser tabs could not be stopped; it is stopped after the next deploy of this app or server start."));
+  }, Math.min(Math.max(0, at.getTime() - Date.now()) + 250, 2 ** 31 - 1));
+  timer.unref();
+  skewTimers.set(deploymentId, timer);
 }
 
 // ---- the handler ---------------------------------------------------------------------------------------------
@@ -337,6 +384,9 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
     return route?.deploymentId === deploymentId && !!(await inspectContainer(name))?.running;
   };
 
+  /** Set by the switch when it kept the version it replaced for skew protection: that deployment and when its window ends. */
+  let kept: { id: string; until: Date } | null = null;
+
   /** The one place the route changes. Returns the deployments it superseded. */
   const switchTraffic = async (): Promise<string[]> => {
     const route: Route = { hostname, upstream: `${name}:${settings.port}`, deploymentId };
@@ -353,6 +403,11 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
           .where(and(eq(deployment.environmentId, dep.environmentId), eq(deployment.status, "live"),
             sql`${deployment.createdAt} > (select created_at from deployment where id = ${deploymentId})`));
         if (newer) throw new NewerLive(newer.id);
+        // Next.js skew protection: the version being replaced keeps running, and the route sends requests that carry its id to it.
+        const [outgoing] = await tx.select().from(deployment)
+          .where(and(eq(deployment.environmentId, dep.environmentId), eq(deployment.status, "live"), ne(deployment.id, deploymentId)));
+        const previous = outgoing && keepsPrevious(outgoing, dep, theApp, ctx.skewWindowMs) ? await previousOf(dep, outgoing, theApp) : undefined;
+        if (previous) route.previous = previous;
         undo.previous = await getRoute(hostname, caddy);
         // Never take over an address that serves another app (names that run together, or a hash collision). A route
         // whose deployment row is gone belongs to a deleted app and may be replaced.
@@ -398,8 +453,12 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
           const secure = await waitForCertificate({ httpsUrl: ctx.caddyHttpsUrl, host: hostname, trusted: ctx.tlsIssuer === "acme", waitMs, signal });
           await log("switch_traffic", "system", secure ? `The certificate for ${hostname} is in place: the app is served over https.` : `No certificate for ${hostname} yet (a rate limit or a slow authority): the app answers over http at ${hostname} meanwhile, and over https once Caddy has the certificate.`);
         }
-        const old = await tx.update(deployment).set({ status: "superseded" })
+        // Only the immediately previous version is kept: whatever an earlier switch kept loses its time now (it stops after the grace period).
+        await tx.update(deployment).set({ keptUntil: null }).where(and(eq(deployment.environmentId, dep.environmentId), isNotNull(deployment.keptUntil)));
+        const keptUntil = previous ? new Date(Date.now() + skewWindowMs(theApp, ctx.skewWindowMs)) : null;
+        const old = await tx.update(deployment).set({ status: "superseded", keptUntil })
           .where(and(eq(deployment.environmentId, dep.environmentId), eq(deployment.status, "live"))).returning({ id: deployment.id });
+        kept = keptUntil && old[0] ? { id: old[0].id, until: keptUntil } : null;
         const finalSteps = patchStep(steps, "switch_traffic", "succeeded");
         const done = await tx.update(deployment).set({ status: "live", steps: finalSteps, finishedAt: sql`now()` })
           .where(and(eq(deployment.id, deploymentId), inArray(deployment.status, ACTIVE))).returning({ id: deployment.id });
@@ -408,6 +467,7 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
         return old.map((r) => r.id);
       });
     } catch (e) {
+      kept = null;
       // The route may have changed but the database did not: put back what was there. If the proxy will not take it
       // back, say so: the new container must then keep running, because the proxy may be sending traffic to it.
       if (undo.changed) {
@@ -585,7 +645,9 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
         restart: "no",
         // The diagnosis text tells people the app should listen on PORT.
         // PORT comes last: it is the platform's and wins over a variable of that name (the API refuses one, so this is a backstop).
-        env: { ...envRecord(vars), PORT: String(settings.port) },
+        // NEXT_DEPLOYMENT_ID is the platform's too, for a Next.js build that carries an id: the build baked that id in (a rollback runs
+        // the id of the build it reuses), and a different one here would make the server answer under another id than its assets carry.
+        env: { ...envRecord(vars), ...(skewIdOf(dep) ? { [NEXT_DEPLOYMENT_ID_ENV]: skewIdOf(dep)! } : {}), PORT: String(settings.port) },
       });
       if (signal.aborted) throw new Cancelled();
       await save([["start_container", "succeeded"], ["health_check", "running"]], { status: "checking" });
@@ -620,7 +682,13 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
   await reapRoutes(db, routeOps).catch((e) => ctx.log?.warn({ deploymentId, reason: reasonOf(e) }, "Stale routes could not be removed; they are removed after the next deploy or server start."));
   // The app's custom domains follow its live version, before the old container stops (a rollback goes through here too).
   await syncDomainRoutes(db, routeOps.caddy, { appId: theApp.id }).catch((e) => ctx.log?.warn({ deploymentId, reason: reasonOf(e) }, "The app's custom domains could not be moved to this version; they are repaired by the next deploy, a verify, or a server start."));
+  const keptFor = kept as { id: string; until: Date } | null; // assigned inside the switch's closure, which the compiler does not follow
   await log("switch_traffic", "system", `Traffic for ${hostname} now goes to this version.${superseded.length ? " The previous version stops after a short grace period." : ""}`);
+  if (keptFor) {
+    const minutes = Math.max(1, Math.round((keptFor.until.getTime() - Date.now()) / 60_000));
+    await log("switch_traffic", "system", `The previous version stays running for ${minutes} ${minutes === 1 ? "minute" : "minutes"} so browser tabs opened on it keep working (skew protection). Requests that carry its deployment id still go to it; after that they go to this version.`);
+    armSkewExpiry({ db, caddyAdminUrl: ctx.caddyAdminUrl, stopTimeoutSeconds: ctx.stopTimeoutSeconds, log: ctx.log }, keptFor.id, keptFor.until);
+  }
   // vercel.json crons (5.5): the app's jobs from that file follow the version that is live. A failure here never fails the deployment.
   const vercelCrons = storedVercelCrons(dep.configSnapshot);
   if (vercelCrons) {
@@ -657,7 +725,8 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
  *     that was waiting for the app's lock, or the process died between claiming it and starting): nothing was started;
  *  2. fails a `building` deployment with no queued job: a build cannot resume. Its log is closed;
  *  3. re-queues the deploy job of a `starting` or `checking` deployment with no queued job: the handler is safe to run again;
- *  4. removes containers of superseded, failed and cancelled deployments (a grace period cut short by the restart);
+ *  4. removes containers of superseded, failed and cancelled deployments (a grace period cut short by the restart), except a
+ *     version kept for skew protection whose window has time left; a window that has ended ends now, and the others are armed again;
  *  4b. removes what a dead process left on disk: partial uploads and unpacked build folders (nothing can be using them yet);
  *  5. sweeps image retention for every environment (never throws; see retention.ts). A rollback in progress is an
  *     ordinary `starting` or `checking` deployment, so step 3 covers it.
@@ -708,6 +777,11 @@ export async function recoverInterruptedWork(ctx: Pick<DeployContext, "db" | "da
   await repointLiveRoutes(db, routeOps).catch((e) => ctx.log?.warn({ reason: reasonOf(e) }, "Live apps' routes could not be moved to their current addresses; the next start tries again."));
   // Custom domains follow the live versions; before the containers of ended deployments are removed.
   await syncDomainRoutes(db, routeOps.caddy).catch((e) => ctx.log?.warn({ reason: reasonOf(e) }, "Custom domains' routes could not be repaired; the next start tries again."));
+  // Skew protection: a window that ended while the server was down ends now (route first, then the container); one that still has time is armed again.
+  await expireKeptVersions(ctx).catch((e) => ctx.log?.warn({ reason: reasonOf(e) }, "A previous version kept for open browser tabs could not be stopped; the next start tries again."));
+  for (const k of await db.select({ id: deployment.id, until: deployment.keptUntil }).from(deployment).where(and(eq(deployment.status, "superseded"), isNotNull(deployment.keptUntil)))) {
+    if (k.until) armSkewExpiry(ctx, k.id, k.until);
+  }
   await retireContainers(db, { stopTimeoutSeconds: ctx.stopTimeoutSeconds }).catch((e) => warnCleanup(ctx, e));
   if (ctx.retention !== false) await applyRetentionEverywhere(db, { log: ctx.log, dataDir: ctx.dataDir, ...ctx.retention });
   return { failed, requeued };

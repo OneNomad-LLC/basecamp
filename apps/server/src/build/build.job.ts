@@ -1,5 +1,6 @@
 import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
+import { createHash } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
 import type { StoredStep } from "@onenomad/schema/entities/deployment";
 import { deploymentStepNames } from "@onenomad/schema/entities/deployment";
@@ -12,6 +13,7 @@ import { ensureCronSecret } from "../cron/secret.ts";
 import { readVercelCrons } from "../cron/vercel-json.ts";
 import { diagnose } from "../deploy/diagnose.ts";
 import { buildLimitsFor, loadBaseFacts } from "../deploy/facts.ts";
+import { NEXT_DEPLOYMENT_ID_ENV } from "../deploy/skew.ts";
 import { enqueue, registerHandler, type JobInfo } from "../jobs/queue.ts";
 import { appendLog, closeLog, lastLines, redact, type LogTarget } from "../logs/store.ts";
 import { envRecord, secretValues, snapshotEnv } from "../projects/env-vars.ts";
@@ -27,7 +29,7 @@ export const BUILD_GROUP = "build";
 
 /** The detected framework goes into the deployment's config snapshot (so a rollback to it keeps it); the deploy job reads it with `frameworkOf`. */
 async function recordFramework(db: Db, deploymentId: string, framework: string): Promise<void> {
-  await db.update(deployment).set({ configSnapshot: sql`coalesce(${deployment.configSnapshot}, '{}'::jsonb) || ${JSON.stringify({ framework })}::jsonb` })
+  await db.update(deployment).set({ configSnapshot: sql`coalesce(${deployment.configSnapshot}, '{}'::jsonb) || ${JSON.stringify({ framework, ...(framework === "nextjs" ? { skewId: deploymentId } : {}) })}::jsonb` })
     .where(eq(deployment.id, deploymentId));
 }
 
@@ -229,7 +231,7 @@ export async function runBuild(ctx: BuildContext, job: Pick<JobInfo, "payload">,
         const found = await readVercelCrons(join(workDir, plan.rootDirectory), new Date());
         for (const w of found.warnings) log("system", `Warning: ${w}`);
         if (found.crons) {
-          await db.update(deployment).set({ configSnapshot: { ...snapshot, ...(plan.framework ? { framework: plan.framework } : {}), vercelCrons: found.crons } }).where(eq(deployment.id, deploymentId));
+          await db.update(deployment).set({ configSnapshot: { ...snapshot, ...(plan.framework ? { framework: plan.framework } : {}), ...(plan.framework === "nextjs" ? { skewId: deploymentId } : {}), vercelCrons: found.crons } }).where(eq(deployment.id, deploymentId));
           if (found.crons.length > 0) {
             await ensureCronSecret(db, ctx.encryptionKey, theApp, new Date());
             log("system", `Found ${found.crons.length} cron ${found.crons.length === 1 ? "job" : "jobs"} in vercel.json: they are set up when this deployment goes live.`);
@@ -245,7 +247,11 @@ export async function runBuild(ctx: BuildContext, job: Pick<JobInfo, "payload">,
         limits: { cpus: theApp.cpuLimit, memoryBytes: buildLimits.memoryLimitMb * 1024 * 1024 },
         onOutput: (line) => log("stdout", line),
         signal: stop.signal,
-        env: { vars: envRecord(vars.vars), hash: vars.hash },
+        // A Next.js build stamps its own deployment id on its assets (skew protection). The id changes with every build, so it
+        // goes into the hash too: a cached build layer must not carry the previous deployment's id.
+        env: plan.framework === "nextjs"
+          ? { vars: { ...envRecord(vars.vars), [NEXT_DEPLOYMENT_ID_ENV]: deploymentId }, hash: createHash("sha256").update(`${vars.hash}|${deploymentId}`).digest("hex") }
+          : { vars: envRecord(vars.vars), hash: vars.hash },
       });
       if (signal.aborted) {
         await removeImage(tag).catch(() => undefined);

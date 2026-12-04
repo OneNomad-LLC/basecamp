@@ -32,6 +32,7 @@ function changesOf(row: AppRow, input: UpdateAppInput): { set: Partial<typeof ap
   if (input.healthCheckPath !== undefined) note("healthCheckPath", row.healthCheckPath, input.healthCheckPath);
   if (input.cpuLimit !== undefined) note("cpuLimit", row.cpuLimit, input.cpuLimit);
   if (input.memoryLimitMb !== undefined) note("memoryLimitMb", row.memoryLimitMb, input.memoryLimitMb);
+  if (input.skewProtectionMinutes !== undefined) note("skewProtectionMinutes", row.skewProtectionMinutes, input.skewProtectionMinutes);
   if (input.previewsFromForks !== undefined) note("previewsFromForks", row.previewsFromForks, input.previewsFromForks);
   if (input.buildSettings !== undefined) {
     // The contract's build settings input has no defaults: only the fields sent are here.

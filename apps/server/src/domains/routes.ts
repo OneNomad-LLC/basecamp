@@ -2,8 +2,8 @@ import { and, eq, inArray } from "drizzle-orm";
 import type { DbOrTx } from "../db/client.ts";
 import { app, deployment, domain, environment } from "../db/schema.ts";
 import { inspectContainer } from "../docker/containers.ts";
-import { settingsOf } from "../deploy/facts.ts";
 import { containerName } from "../deploy/names.ts";
+import { routeFor, sameRoute } from "../deploy/skew.ts";
 import { getDomainRoute, listDomainRoutes, removeDomainRoute, setDomainRoute, type CaddyOptions, type Route } from "../proxy/caddy.ts";
 
 /**
@@ -29,16 +29,14 @@ export async function syncDomainRoutes(db: DbOrTx, caddy: CaddyOptions, scope: {
     const l = liveOf.get(r.appId);
     if (!l) { wanted.set(r.hostname, null); continue; }
     if (!running.has(l.dep.id)) running.set(l.dep.id, !!(await inspectContainer(containerName(l.dep.id)))?.running);
-    wanted.set(r.hostname, running.get(l.dep.id)
-      ? { hostname: r.hostname, upstream: `${containerName(l.dep.id)}:${settingsOf(l.dep, l.app).port}`, deploymentId: l.dep.id }
-      : null);
+    wanted.set(r.hostname, running.get(l.dep.id) ? await routeFor(db, r.hostname, l.dep, l.app) : null);
   }
 
   const changed: string[] = [];
   for (const [hostname, route] of wanted) {
     const current = await getDomainRoute(hostname, caddy);
     if (route) {
-      if (current?.upstream === route.upstream && current.deploymentId === route.deploymentId) continue;
+      if (sameRoute(current, route)) continue;
       await setDomainRoute(route, caddy);
     } else if (current) {
       await removeDomainRoute(hostname, caddy);
