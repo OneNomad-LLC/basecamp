@@ -5,7 +5,7 @@ import { dirname, join, resolve, sep } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { eq } from "drizzle-orm";
-import { entries } from "tar";
+import { create, entries } from "tar";
 import type { ErrorDetailInput, UploadUnsafeReason } from "@onenomad/schema/error-details";
 import { brand } from "@onenomad/schema/brand";
 import { ApiException, apiError } from "@onenomad/schema/errors";
@@ -61,15 +61,25 @@ function safeParts(raw: string): string[] {
  * Links: hard links are refused outright. A symbolic link is kept only when its target is relative and has no
  * `..` part, so it can only point further down the tree. With no link ever pointing upward, a path can never
  * leave the destination by following links, whatever order the entries come in.
+ *
+ * `strip` drops that many leading folders from every path, like `tar --strip-components`: 1 for a GitHub archive, whose files all sit in one top folder.
+ * An entry that is not below those folders (anything but the folders themselves) is refused.
  */
-async function walk(archive: string, destDir: string | null, limits: UnpackLimits): Promise<{ fileCount: number; totalBytes: number }> {
+async function walk(archive: string, destDir: string | null, limits: UnpackLimits, strip = 0): Promise<{ fileCount: number; totalBytes: number }> {
   let count = 0, files = 0, total = 0;
   try {
     for await (const e of entries(createReadStream(archive))) {
       if (++count > limits.maxEntries) throw unsafe("too_many_entries", `The archive has more than ${limits.maxEntries} entries`, { maxEntries: limits.maxEntries });
       // `tar` turns `\` into `/` on Windows hosts, so look at the header's own text too: same verdict on every OS.
       if (e.header.path?.includes("\\")) throw unsafe("backslash", "An entry path contains a backslash", { path: e.header.path });
-      const parts = safeParts(e.path);
+      let parts = safeParts(e.path);
+      if (strip > 0) {
+        if (parts.length <= strip) {
+          if (e.type === "Directory") continue;
+          throw unsafe("bad_name", "An entry is not inside the archive's top folder", { path: e.path });
+        }
+        parts = parts.slice(strip);
+      }
       const where = destDir && resolve(destDir, ...parts);
       if (where && !(where === resolve(destDir) || where.startsWith(resolve(destDir) + sep))) throw unsafe("escapes_folder", "An entry path escapes the folder", { path: e.path });
 
@@ -203,6 +213,70 @@ export async function storeUpload(db: Db, input: StoreUploadInput): Promise<Stor
   }
 }
 
+export interface StoreGitArchiveInput {
+  dataDir: string;
+  organisationId: string;
+  appId: string;
+  /** Who started the deployment: recorded on the upload row like an upload's owner. */
+  by: { userId: string | null; tokenId: string | null };
+  /** GitHub's tarball (a .tar.gz with every file in one top folder). */
+  stream: Readable;
+  /** The size limit on what is downloaded: the one an uploaded archive has. */
+  maxBytes: number;
+  limits?: UnpackLimits;
+}
+
+/**
+ * Stores a repository archive from GitHub as an upload. It is as untrusted as any upload: it goes through the same checks
+ * (`walk`), is unpacked once into a scratch folder with the top folder removed, and packed again, so what is stored
+ * is an ordinary upload whose files sit at the top. The size limit applies to the download. Failure leaves no file and no row.
+ */
+export async function storeGitArchive(db: Db, input: StoreGitArchiveInput): Promise<StoredUpload> {
+  const id = newId(idPrefixes.sourceUpload);
+  const final = uploadPath(input.dataDir, id);
+  const partial = `${final}.part`;
+  const tree = `${final}.tree`;
+  await mkdir(dirname(final), { recursive: true });
+  const limits = input.limits ?? defaultUnpackLimits;
+
+  let downloaded = 0;
+  let head = Buffer.alloc(0);
+  const download = new Transform({
+    transform(chunk: Buffer, _enc, cb) {
+      if (head.length < 2) head = Buffer.concat([head, chunk.subarray(0, 2 - head.length)]);
+      downloaded += chunk.length;
+      if (downloaded > input.maxBytes) return cb(new ApiException(apiError("upload_too_large")));
+      cb(null, chunk);
+    },
+    flush(cb) {
+      cb(head.length < 2 || head[0] !== 0x1f || head[1] !== 0x8b ? unsafe("not_gzip", "The archive from GitHub is not a gzip-compressed tar archive") : null);
+    },
+  });
+  const hash = createHash("sha256");
+  let size = 0;
+  const meter = new Transform({ transform(chunk: Buffer, _enc, cb) { size += chunk.length; hash.update(chunk); cb(null, chunk); } });
+
+  try {
+    await pipeline(input.stream, download, createWriteStream(partial, { flags: "wx" }));
+    await mkdir(tree);
+    const { fileCount } = await walk(partial, tree, limits, 1);
+    const names = await readdir(tree);
+    if (!names.length) throw unsafe("empty", "The repository has no files");
+    await pipeline(create({ gzip: true, cwd: tree, portable: true }, names), meter, createWriteStream(final, { flags: "wx" }));
+    const [row] = await db.insert(sourceUpload).values({
+      id, organisationId: input.organisationId, appId: input.appId,
+      uploadedByUserId: input.by.userId, uploadedByTokenId: input.by.tokenId,
+      storagePath: `uploads/${id}.tar.gz`, sizeBytes: size, sha256: hash.digest("hex"),
+    }).returning();
+    return { id, organisationId: row!.organisationId, appId: row!.appId, sizeBytes: size, fileCount, sha256: row!.sha256!, createdAt: row!.createdAt };
+  } catch (e) {
+    await rm(final, { force: true });
+    throw e;
+  } finally {
+    await Promise.all([rm(partial, { force: true }), rm(tree, { recursive: true, force: true })]);
+  }
+}
+
 export interface ExtractUploadInput {
   dataDir: string;
   uploadId: string;
@@ -227,8 +301,8 @@ export async function extractUpload(input: ExtractUploadInput): Promise<{ fileCo
 export async function sweepPartialUploads(dataDir: string): Promise<number> {
   const dir = join(dataDir, "uploads");
   const names = await readdir(dir).catch((e: NodeJS.ErrnoException) => (e.code === "ENOENT" ? [] : Promise.reject(e)));
-  const partial = names.filter((n) => n.endsWith(".part"));
-  await Promise.all(partial.map((n) => rm(join(dir, n), { force: true })));
+  const partial = names.filter((n) => n.endsWith(".part") || n.endsWith(".tree"));
+  await Promise.all(partial.map((n) => rm(join(dir, n), { recursive: true, force: true })));
   return partial.length;
 }
 

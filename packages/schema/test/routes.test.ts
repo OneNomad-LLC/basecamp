@@ -67,7 +67,7 @@ describe("route registry", () => {
   it("covers every area the phase needs", () => {
     expect(Object.keys(routes).sort()).toEqual(
       [
-        "appsCreate", "appsDelete", "appsGet", "appsList", "appsUpdate",
+        "appsCreate", "appsDelete", "appsGet", "appsImport", "appsList", "appsSync", "appsUpdate",
         "authMe", "authSetup", "authSignIn", "authSignOut",
         "cliLoginApprove", "cliLoginLookup", "cliLoginPoll", "cliLoginStart",
         "deploymentsCancel", "deploymentsCreate", "deploymentsGet", "deploymentsList", "deploymentsLogs", "deploymentsLogsStream",

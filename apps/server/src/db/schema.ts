@@ -209,6 +209,11 @@ export const deployment = pgTable("deployment", {
   appId: text("app_id").notNull().references(() => app.id, { onDelete: "cascade" }),
   environmentId: text("environment_id").notNull().references(() => environment.id, { onDelete: "cascade" }),
   ref: text("ref").notNull(), // commit SHA or upload reference
+  // The commit a git deployment was built from (task 2.8): all null for an uploaded folder. `commitMessage` is its first line; `commitAuthor` a login or name.
+  commitSha: text("commit_sha"),
+  commitMessage: text("commit_message"),
+  commitAuthor: text("commit_author"),
+  repository: text("repository"), // owner/name when it was deployed
   sourceUploadId: text("source_upload_id").references(() => sourceUpload.id, { onDelete: "set null" }),
   image: text("image"), // image tag; set once the build produces one
   status: text("status").$type<DeploymentStatus>().notNull(),

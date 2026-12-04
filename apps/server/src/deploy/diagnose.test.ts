@@ -119,6 +119,33 @@ describe("result shape", () => {
   });
 });
 
+describe("the code could not be fetched from GitHub", () => {
+  const source = (problem: NonNullable<DiagnoseFacts["source"]>["problem"], detail?: string) =>
+    diagnose(build("", [], { source: { problem, repository: "acme/web", ...(detail && { detail }) } }));
+
+  it.each([
+    ["gone", "source_unavailable", "no repository acme/web"],
+    ["access", "source_unavailable", "no longer lets this server read acme/web"],
+    ["unavailable", "source_unavailable", "could not be reached"],
+    ["unsafe", "source_unavailable", "not safe to unpack"],
+    ["too_large", "source_too_large", "larger than this server accepts"],
+  ] as const)("%s is %s, names the repository and says what to do next", (problem, kind, words) => {
+    const d = source(problem);
+    expect(d.kind).toBe(kind);
+    expect(d.step).toBe("build");
+    expect(d.reason).toContain(words);
+    expect(d.reason).toContain("acme/web");
+    expect(d.nextAction.length).toBeGreaterThan(20);
+    expect(d.servingDeploymentId).toBe("dep_old");
+  });
+
+  it("points at the sync command where one command fixes it", () => {
+    expect(source("access").command).toBe(`${nd} apps sync --app web --force`);
+    expect(source("unavailable", "GitHub answered 502").reason).toContain("GitHub answered 502");
+    expect(source("gone").command).toBeNull();
+  });
+});
+
 describe("printedAddress", () => {
   it.each([
     ["Example app listening on port 8080", 8080, false],

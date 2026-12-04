@@ -4,12 +4,16 @@ import {
   type App, type UpdateAppInput,
 } from "@onenomad/schema/entities/app";
 import type { Command } from "commander";
-import { confirmByName, needsPrompt } from "../confirm.ts";
+import type { Deployment } from "@onenomad/schema/entities/deployment";
+import { canPrompt, confirmByName, needsPrompt } from "../confirm.ts";
+import { brief, cancelIt, followToOutcome, showState } from "../deploy-outcome.ts";
 import { exitCodes, usageError } from "../errors.ts";
 import { helpAfter, nd } from "../help.ts";
 import { addPageFlags, loadPages, showPage, type PageFlags } from "../listing.ts";
 import type { Context } from "../main.ts";
 import { resolveApp, resolveProject } from "../resolve.ts";
+import { resolveAppOrOnly } from "../target-app.ts";
+import { parseDuration } from "./deploy.ts";
 
 const deployCommand = redeployCommand; // the one string the server's diagnosis prints too
 
@@ -116,6 +120,28 @@ const describe = (a: App): string =>
     `  build limit:  ${a.buildSettings.buildTimeoutMinutes ?? defaultBuildTimeoutMinutes} minutes${a.buildSettings.buildTimeoutMinutes === null ? " (default)" : ""}`,
   ].join("\n");
 
+interface FollowFlags { wait: boolean; timeout: string }
+
+/** What `import` and `sync` do once the deployment is queued: say what was queued, then follow it to its outcome like `deploy` (or stop at once with --no-wait). */
+async function followNew(ctx: Context, input: { project: string; app: App; deployment: Deployment; flags: FollowFlags; extra?: Record<string, unknown> }): Promise<void> {
+  const { project, app, deployment, flags } = input;
+  const c = deployment.commit;
+  const created = { deployment: brief(deployment), commit: c, app: { id: app.id, slug: app.slug }, project, ...input.extra, next: { state: showState(deployment.id), cancel: cancelIt(deployment.id) } };
+  const what = c ? `commit ${c.sha.slice(0, 7)} "${c.message}" of ${c.repository}` : "the source";
+  if (!flags.wait) {
+    return ctx.out.result(created, [`Deployment ${deployment.id} created (${deployment.status}) for app ${app.slug} from ${what}. It is being fetched and built on the server; this command did not wait.`, `  see where it is: ${created.next.state}`, `  cancel it:       ${created.next.cancel}`].join("\n"));
+  }
+  const stream = ctx.out.stream();
+  stream.event("created", created);
+  ctx.out.info(`Deployment ${deployment.id} created from ${what}: following the build. Ctrl-C stops watching; it does NOT cancel the deployment.`);
+  await followToOutcome(ctx, { client: ctx.client(), project, app, deployment, timeoutMs: parseDuration(flags.timeout), created, stream });
+}
+
+const followFlags = (cmd: Command): Command =>
+  cmd
+    .option("--no-wait", "return as soon as the deployment is created; print its id and how to check on it")
+    .option("--timeout <duration>", "stop waiting for the deployment after this long: 90s, 15m, 2h; the deployment itself carries on", "15m");
+
 const projectNote = "The project comes from --project, then CAMP_PROJECT; with neither, the only project you can see is used.";
 
 export default function register(program: Command, ctx: Context): void {
@@ -192,6 +218,69 @@ export default function register(program: Command, ctx: Context): void {
     [`${nd} apps set web --port 8080`, `${nd} apps set web --memory 1024`, `${nd} apps set web --build-memory 2048 --build-timeout 45`, `${nd} apps set web --health-path /health --dry-run`],
     [exitCodes.usage, exitCodes.forbidden, exitCodes.notFound, exitCodes.validation],
     `Only the settings you give are sent; the rest are kept. A change does not touch the running app: it applies on the next deploy.\n${projectNote}`,
+  );
+
+  const imp = followFlags(
+    apps
+      .command("import")
+      .description("Create an app from a GitHub repository the server's GitHub app can see, and deploy its production branch")
+      .argument("<repository>", "owner/name, or GitHub's numeric repository id")
+      .option("--app <name>", "the app's name (default: the repository's name); its slug comes from it")
+      .option("--branch <branch>", "the production branch (default: the repository's default branch)")
+      .option("--root <dir>", "the folder of the repository to build: relative, with / between folders, no .. (default .)")
+      .option("--port <n>", `the port the app listens on (${appLimits.port.min} to ${appLimits.port.max}, default 3000)`),
+  ).action(async (repository: string, opts: FollowFlags & { app?: string; branch?: string; root?: string; port?: string }) => {
+    if (opts.root !== undefined) {
+      const problem = rootDirectoryProblem(opts.root);
+      if (problem) throw usageError(`--root "${opts.root}" is not usable. ${problem}`, "For example --root apps/web, or leave it out for the repository's top folder.");
+    }
+    const project = await resolveProject(ctx);
+    const body = {
+      repository,
+      ...(opts.app !== undefined && { name: opts.app }), ...(opts.branch !== undefined && { branch: opts.branch }), ...(opts.root !== undefined && { rootDirectory: opts.root }),
+      ...(opts.port !== undefined && { port: whole("--port", opts.port, appLimits.port.min, appLimits.port.max) }),
+    };
+    const res = await ctx.client().appsImport({ params: { project }, body, dryRun: ctx.dryRun, signal: ctx.signal });
+    if ("dryRun" in res) return ctx.out.plan(res);
+    ctx.out.info(`Created app ${res.app.name} (slug ${res.app.slug}) from ${res.app.source.type === "github" ? `${res.app.source.repo}, branch ${res.app.source.branch}` : repository}.`);
+    await followNew(ctx, { project, app: res.app, deployment: res.deployment, flags: opts, extra: { imported: true } });
+  });
+  ctx.supportsDryRun(imp);
+  helpAfter(
+    imp,
+    [`${nd} apps import acme/web`, `${nd} apps import acme/monorepo --app admin --root apps/admin --branch release --no-wait --json`, `${nd} apps import acme/web --dry-run`],
+    [exitCodes.usage, exitCodes.forbidden, exitCodes.notFound, exitCodes.validation, exitCodes.operationFailed, exitCodes.timedOut, exitCodes.conflict],
+    [
+      `Needs a project admin (or the owner) and the \`deploy\` scope. The repository must be one the server's GitHub app can see (\`${nd} github repos\` lists them); one it cannot see is exit 5 (not found), with the reason in --json. \`${nd} github status\` says whether GitHub is connected.`,
+      "It creates the app and deploys the latest commit of the production branch to production, then follows the build as `deploy` does. The deployment records the commit (see `deployments get`). Later, `apps sync` deploys the branch's newest commit.",
+      projectNote,
+    ].join("\n"),
+  );
+
+  const sync = followFlags(
+    apps
+      .command("sync")
+      .description("Deploy the latest commit of an app's production branch from GitHub")
+      .option("--app <app>", "app slug or id (default: the app linked to this folder)")
+      .option("--force", "deploy even when that commit is already live"),
+  ).action(async (opts: FollowFlags & { app?: string; force?: boolean }) => {
+    const { project, app } = await resolveAppOrOnly(ctx, opts.app, { guess: canPrompt(ctx) });
+    const client = ctx.client();
+    const params = { project, app };
+    const res = await client.appsSync({ params, body: opts.force ? { force: true } : {}, dryRun: ctx.dryRun, signal: ctx.signal });
+    if ("dryRun" in res) return ctx.out.plan(res);
+    await followNew(ctx, { project, app: await client.appsGet({ params, signal: ctx.signal }), deployment: res, flags: opts });
+  });
+  ctx.supportsDryRun(sync);
+  helpAfter(
+    sync,
+    [`${nd} apps sync`, `${nd} apps sync --app web --force`, `${nd} apps sync --app web --dry-run --json`],
+    [exitCodes.usage, exitCodes.forbidden, exitCodes.notFound, exitCodes.validation, exitCodes.operationFailed, exitCodes.timedOut, exitCodes.conflict],
+    [
+      "For an app made with `apps import`. Needs the `deploy` scope. Asks GitHub for the newest commit of the production branch and deploys it. When that commit is already live it exits 11 (conflict, reason already_live) and changes nothing; --force deploys it again.",
+      "An app of uploaded folders is exit 11 too (reason not_github_source): use `deploy`. Which app: --app, else the one linked to this folder; at a terminal, else the project's only app.",
+      projectNote,
+    ].join("\n"),
   );
 
   const del = apps

@@ -44,6 +44,8 @@ export const diagnosisKinds = [
   "address_conflict",
   "route_not_serving",
   "certificate_not_issued",
+  "source_unavailable",
+  "source_too_large",
   "image_missing",
   "out_of_memory",
   "build_out_of_memory",
@@ -102,6 +104,15 @@ export type StoredFailure = Omit<DeploymentFailure, "step" | "kind" | "logsHidde
   reasonWithoutLog?: string;
 };
 
+/** The commit a deployment was built from. Null on a deployment of an uploaded folder. */
+export const deploymentCommitSchema = z.object({
+  sha: z.string().describe("The full commit sha."),
+  message: z.string().describe("The first line of the commit message, cut at 200 characters."),
+  author: z.string().nullable().describe("The author's GitHub login, else the name on the commit."),
+  repository: z.string().describe("`owner/name` at the time of the deploy."),
+}).meta({ id: "DeploymentCommit" });
+export type DeploymentCommit = z.infer<typeof deploymentCommitSchema>;
+
 export const deploymentSchema = z.object({
   id: idSchema(idPrefixes.deployment),
   organisationId: idSchema(idPrefixes.organisation),
@@ -110,6 +121,8 @@ export const deploymentSchema = z.object({
   /** What kind of environment this deployed to, so a client need not look the id up. Only `production` exists in this version. */
   environmentKind: openEnum(environmentKinds),
   ref: z.string().min(1), // commit SHA or upload reference
+  /** The commit this was built from, when the app's source is a GitHub repository; null for an upload. */
+  commit: deploymentCommitSchema.nullable().default(null),
   image: z.string().nullable(), // set once the build produces one
   status: openEnum(deploymentStatuses),
   // Where the app answers: a full URL, set while this deployment is live and null otherwise. Fetch it as it is.

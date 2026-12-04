@@ -69,12 +69,12 @@ describe("names", () => {
 });
 
 describe("source", () => {
-  it("is upload: a github source is refused with a message that says it comes later", () => {
+  it("is upload: a github source is refused here, with a message that points to the import command", () => {
     expect(create({}).data?.source).toEqual({ type: "upload" });
     expect(create({ source: { type: "upload" } }).success).toBe(true);
-    const r = create({ source: { type: "github", repo: "acme/web" } });
+    const r = create({ source: { type: "github", repo: "acme/web", repositoryId: 1, installationId: 2 } });
     expect(r.success).toBe(false);
-    expect(messages(r).join(" ")).toMatch(/later version/);
+    expect(messages(r).join(" ")).toMatch(/apps import/);
     expect(messages(r).join(" ")).toContain("camp deploy");
   });
 });

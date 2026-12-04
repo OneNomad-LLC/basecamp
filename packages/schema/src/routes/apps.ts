@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { appSchema, appUpdatedSchema, createAppInputSchema, updateAppInputSchema } from "../entities/app.ts";
+import { appSchema, appUpdatedSchema, createAppInputSchema, importAppInputSchema, importedAppSchema, syncAppInputSchema, updateAppInputSchema } from "../entities/app.ts";
+import { deploymentSchema } from "../entities/deployment.ts";
 import { idPrefixes } from "../ids.ts";
 import { access, defineRoute, deleted, pageOf, pageQueryShape } from "./define.ts";
 import { projectParams } from "./projects.ts";
@@ -60,4 +61,30 @@ export const remove = defineRoute({
   access: access.scope("delete"),
   params: appParams,
   response: deleted(idPrefixes.app, "DeletedApp"),
+});
+
+export const importRepository = defineRoute({
+  operationId: "appsImport",
+  method: "POST",
+  path: "/v1/projects/{project}/apps/import",
+  summary: "Create an app from a GitHub repository the connected GitHub App can see, and deploy its production branch's latest commit. The repository is `owner/name` or its numeric id; one the app cannot see is 404 `not_found`.",
+  access: access.scope("deploy"),
+  params: projectParams,
+  body: importAppInputSchema,
+  successStatus: 201,
+  response: importedAppSchema,
+  errors: ["conflict", "github_error", "not_found"],
+});
+
+export const sync = defineRoute({
+  operationId: "appsSync",
+  method: "POST",
+  path: "/v1/projects/{project}/apps/{app}/sync",
+  summary: "Deploy the latest commit of the production branch of an app whose source is a GitHub repository. Answers 409 `conflict` (reason `already_live`) when that commit is already live, unless `force` is true. Returns at once with status queued.",
+  access: access.scope("deploy"),
+  params: appParams,
+  body: syncAppInputSchema,
+  successStatus: 202,
+  response: deploymentSchema,
+  errors: ["conflict", "github_error", "not_found"],
 });

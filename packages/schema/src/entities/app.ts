@@ -2,13 +2,17 @@ import { z } from "zod";
 import { brand } from "../brand.ts";
 import { idPrefixes } from "../ids.ts";
 import { idSchema, slug, timestamp } from "./common.ts";
+import { deploymentSchema } from "./deployment.ts";
 
 export const appSourceSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("upload") }),
   z.object({
     type: z.literal("github"),
     repo: z.string().regex(/^[^/\s]+\/[^/\s]+$/, "Use owner/name"),
+    /** The production branch. */
     branch: z.string().min(1).default("main"),
+    repositoryId: z.number().int().describe("GitHub's id of the repository: stable when it is renamed or moved (`repo` is then out of date)."),
+    installationId: z.number().int().describe("GitHub's id of the installation of this server's GitHub App that reaches the repository."),
   }),
 ]).meta({ id: "AppSource" });
 export type AppSource = z.infer<typeof appSourceSchema>;
@@ -130,7 +134,7 @@ export type App = z.infer<typeof appSchema>;
 
 // Only upload can be deployed in this version, so a github source is refused here, in words, instead of being saved and failing at the first deploy.
 const uploadOnlySource = appSourceSchema.refine((s) => s.type === "upload", {
-  message: `A GitHub source arrives in a later version of ${brand.productName}. For now leave source out (or send { "type": "upload" }) and deploy a folder with \`${brand.cliCommand} deploy\`.`,
+  message: `An app is created from a GitHub repository with \`${brand.cliCommand} apps import <owner/name>\`. Here leave source out (or send { "type": "upload" }) and deploy a folder with \`${brand.cliCommand} deploy\`.`,
   path: ["type"],
 });
 
@@ -160,3 +164,27 @@ export const appUpdatedSchema = appSchema.extend({
   note: z.string().nullable(),
 }).meta({ id: "AppUpdated" });
 export type AppUpdated = z.infer<typeof appUpdatedSchema>;
+
+/** A git branch name as far as this API goes: no spaces, control characters, backslash or the characters git forbids, and no leading dash or slash. */
+export const branchNameSchema = z.string().min(1).max(250)
+  .refine((b) => !controlCharacter.test(b) && !/[\s~^:?*[\\]/.test(b), "A branch name has no spaces, control characters, backslash or any of ~ ^ : ? * [")
+  .refine((b) => !b.startsWith("-") && !b.startsWith("/") && !b.endsWith("/") && !b.includes("..") && !b.includes("//") && !b.endsWith(".lock"), "Not a valid branch name.");
+
+export const importAppInputSchema = z.object({
+  repository: z.string().trim().min(1).max(200).describe("The repository as `owner/name`, or GitHub's numeric repository id. It must be one this server's GitHub App can see."),
+  name: appSchema.shape.name.optional().describe("Defaults to the repository's name."),
+  branch: branchNameSchema.optional().describe("The production branch. Defaults to the repository's default branch."),
+  rootDirectory: rootDirectory.optional().describe("The folder of the repository to build, relative to its root. Defaults to the repository root (`.`)."),
+  port: port.optional(),
+  healthCheckPath: healthCheckPath.optional(),
+}).meta({ id: "ImportAppInput" });
+export type ImportAppInput = z.infer<typeof importAppInputSchema>;
+
+export const importedAppSchema = z.object({
+  app: appSchema,
+  deployment: deploymentSchema.describe("The production deployment of the branch's latest commit, just queued."),
+}).meta({ id: "ImportedApp" });
+
+export const syncAppInputSchema = z.object({
+  force: z.boolean().optional().describe("Deploy even when the latest commit of the production branch is already live."),
+}).meta({ id: "SyncAppInput" });

@@ -1,7 +1,7 @@
 import { deploymentStatuses, type Deployment } from "@onenomad/schema/entities/deployment";
 import type { Command } from "commander";
 import { brief, cancelIt, followToOutcome, showState } from "../deploy-outcome.ts";
-import { actorLabel, ago, deploymentIdArg, describeDeployment, kindLabel } from "../deployment-view.ts";
+import { actorLabel, ago, deploymentIdArg, describeDeployment, kindLabel, refLabel } from "../deployment-view.ts";
 import { exitCodes, usageError } from "../errors.ts";
 import { helpAfter, nd } from "../help.ts";
 import { addPageFlags, loadPages, showPage, type PageFlags } from "../listing.ts";
@@ -43,7 +43,7 @@ export default function register(program: Command, ctx: Context): void {
         { header: "KIND", value: (d: Deployment) => kindLabel(d) },
         { header: "AGE", value: (d: Deployment) => ago(d.createdAt, now) },
         { header: "BY", value: (d: Deployment) => actorLabel(d.createdBy) },
-        { header: "REF", value: (d: Deployment) => d.ref },
+        { header: "REF", value: (d: Deployment) => refLabel(d) },
         { header: "URL", value: (d: Deployment) => d.url ?? "-" },
       ],
       { empty: status ? `No ${status} deployments.` : `No deployments yet. Deploy the app: ${nd} deploy --prod`, command: `deployments list${appArg ?? opts.app ? ` ${appArg ?? opts.app}` : ""}${status ? ` --status ${status}` : ""}` },
