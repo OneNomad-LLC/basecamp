@@ -1,0 +1,1 @@
+ALTER TABLE "backup_setting" ADD COLUMN "key_envelope" text;

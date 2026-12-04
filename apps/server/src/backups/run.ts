@@ -1,19 +1,22 @@
 import { chmod, mkdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { and, desc, eq, gt, isNull, lt, sql } from "drizzle-orm";
+import { and, desc, eq, gt, isNotNull, isNull, lt, sql } from "drizzle-orm";
 import { backupDefaults } from "@onenomad/schema/entities/backup";
 import { ApiException, apiError } from "@onenomad/schema/errors";
 import { idPrefixes, newId } from "@onenomad/schema/ids";
 import { decrypt } from "../crypto.ts";
 import type { Db } from "../db/client.ts";
-import { appEvent, backup, backupSetting, project, service } from "../db/schema.ts";
+import { appEvent, backup, backupSetting, bucket, deployment, environment, project, service } from "../db/schema.ts";
 import { serviceNetworkName } from "../docker/services.ts";
 import type { Deps } from "../http/deps.ts";
 import { enqueue } from "../jobs/queue.ts";
 import { logError } from "../logger.ts";
 import { readCredentials } from "../services/env.ts";
 import { postgresImage } from "../services/postgres.ts";
+import { backupGarage } from "../buckets/backup.ts";
 import { dumpPlatform, dumpService, parseDatabaseUrl } from "./dump.ts";
+import { ENVELOPE_NAME, keyCheck } from "./keyfile.ts";
+import { folderSize, isMirrorKind, mirrorDir, mirrorSources, pushMirror } from "./mirror.ts";
 import { keepIds } from "./retention.ts";
 import { keyOf, s3Put, type S3Target } from "./s3.ts";
 
@@ -22,6 +25,8 @@ import { keyOf, s3Put, type S3Target } from "./s3.ts";
 //
 // Files: <dataDir>/backups/<kind>/<id>.dump (pg_dump -Fc -Z zstd:3, mode 600) and <id>.json (what it is, so a fresh server with no rows can use it).
 // Off-server: <prefix>/<kind>/<id>.dump and <id>.json.
+// The object storage and the uploaded sources are mirrors, not dumps (task 6.6): one folder each, <dataDir>/backups/{buckets,sources}/, updated in place
+// (see mirror.ts); off-server <prefix>/{buckets,sources}/ with a list of what is there. The install key is in none of it.
 // Redis and Valkey services are not dumped: their append-only file lives on the service's volume (no logical dump is wanted for a cache or a queue).
 
 export const BACKUP_JOB_TYPE = "backup_run";
@@ -40,7 +45,7 @@ const message = (e: unknown): string => (e instanceof Error ? e.message : String
 /** The organisation's settings, or the defaults when none were saved yet. */
 export async function loadSettings(db: Db, organisationId: string): Promise<SettingRow> {
   const [row] = await db.select().from(backupSetting).where(eq(backupSetting.organisationId, organisationId));
-  return row ?? { organisationId, ...backupDefaults, lastDay: null, s3Endpoint: null, s3Region: null, s3Bucket: null, s3AccessKeyId: null, s3Secret: null, s3Prefix: "", updatedAt: new Date(0) };
+  return row ?? { organisationId, ...backupDefaults, lastDay: null, s3Endpoint: null, s3Region: null, s3Bucket: null, s3AccessKeyId: null, s3Secret: null, s3Prefix: "", keyEnvelope: null, updatedAt: new Date(0) };
 }
 
 export function s3TargetOf(s: SettingRow, key: Buffer): S3Target | null {
@@ -49,15 +54,31 @@ export function s3TargetOf(s: SettingRow, key: Buffer): S3Target | null {
 }
 
 type ServiceRow = typeof service.$inferSelect;
-export interface Target { kind: "platform" | "service"; label: string; service?: ServiceRow }
+export interface Target { kind: "platform" | "service" | "buckets" | "sources"; label: string; service?: ServiceRow }
 
-/** What `ref` names: nothing (every target: the platform and each running Postgres service), `platform`, or `project/service` (or a service id). 404 when it names none. */
+/** The mirrors there is something to put in: the storage when a bucket was ever made (so Garage exists), the sources when an app is live from an uploaded folder. */
+async function mirrorTargets(db: Db, organisationId: string): Promise<Target[]> {
+  const out: Target[] = [];
+  const [b] = await db.select({ id: bucket.id }).from(bucket).where(eq(bucket.organisationId, organisationId)).limit(1);
+  if (b) out.push({ kind: "buckets", label: "buckets" });
+  const [s] = await db.select({ id: deployment.id }).from(deployment).innerJoin(environment, eq(environment.id, deployment.environmentId))
+    .where(and(eq(deployment.organisationId, organisationId), eq(deployment.status, "live"), eq(environment.kind, "production"), isNotNull(deployment.sourceUploadId))).limit(1);
+  if (s) out.push({ kind: "sources", label: "sources" });
+  return out;
+}
+
+/** What `ref` names: nothing (every target: the platform, each running Postgres service, and the storage and sources when there are any), `platform`, `buckets`, `sources`, or `project/service` (or a service id). 404 when it names none. */
 export async function resolveTargets(db: Db, organisationId: string, ref?: string): Promise<Target[]> {
   const rows = await db.select({ s: service, projectSlug: project.slug }).from(service).innerJoin(project, eq(project.id, service.projectId))
     .where(and(eq(service.organisationId, organisationId), eq(service.kind, "postgres")));
   const services: Target[] = rows.map((r) => ({ kind: "service", label: `${r.projectSlug}/${r.s.slug}`, service: r.s }));
-  if (!ref) return [{ kind: "platform", label: "platform" }, ...services.filter((t) => t.service!.status === "running")];
+  if (!ref) return [{ kind: "platform", label: "platform" }, ...services.filter((t) => t.service!.status === "running"), ...await mirrorTargets(db, organisationId)];
   if (ref === "platform") return [{ kind: "platform", label: "platform" }];
+  if (ref === "buckets" || ref === "sources") {
+    const hit = (await mirrorTargets(db, organisationId)).find((t) => t.label === ref);
+    if (hit) return [hit];
+    throw new ApiException(apiError("not_found", undefined, { message: `There is nothing to back up as "${ref}".`, hint: ref === "buckets" ? "No bucket has been made on this server." : "No app is live from an uploaded folder." }));
+  }
   const hit = services.find((t) => t.label === ref || t.service!.id === ref);
   if (!hit) throw new ApiException(apiError("not_found", undefined, { message: `There is no backup target "${ref}".`, hint: "Use `platform`, or a Postgres database as `project/database`." }));
   return [hit];
@@ -104,6 +125,7 @@ export async function runBackup(d: BackupDeps, backupId: string, signal?: AbortS
   const { db, key, clock } = d;
   const [row] = await db.select().from(backup).where(and(eq(backup.id, backupId), eq(backup.status, "running")));
   if (!row) return;
+  if (isMirrorKind(row.kind)) return runMirror(d, row);
   const rel = relativePath(row.kind, row.id);
   const file = join(d.config.dataDir, rel);
   const partial = `${file}.partial`;
@@ -128,7 +150,8 @@ export async function runBackup(d: BackupDeps, backupId: string, signal?: AbortS
     const { size } = await stat(file);
     if (size === 0) throw new Error("The dump came out empty.");
     const finishedAt = clock();
-    const manifest = { id: row.id, kind: row.kind, target: row.target, ...manifestService, sourceVersion: version, startedAt: row.startedAt.toISOString(), finishedAt: finishedAt.toISOString(), sizeBytes: size, file: `${row.id}.dump`, format: "pg_dump custom, zstd:3 (restore with pg_restore --no-owner)" };
+    // `keyCheck` and `serverVersion` let a restore refuse a wrong key, or warn about another version, before it changes anything.
+    const manifest = { id: row.id, kind: row.kind, target: row.target, ...manifestService, ...(row.kind === "platform" ? { keyCheck: keyCheck(d.key), serverVersion: d.config.version } : {}), sourceVersion: version, startedAt: row.startedAt.toISOString(), finishedAt: finishedAt.toISOString(), sizeBytes: size, file: `${row.id}.dump`, format: "pg_dump custom, zstd:3 (restore with pg_restore --no-owner)" };
     await writeFile(`${file.slice(0, -".dump".length)}.json`, `${JSON.stringify(manifest, null, 2)}\n`, { mode: 0o600 });
     await db.update(backup).set({ status: "succeeded", finishedAt, sizeBytes: size, localPath: rel, sourceVersion: version }).where(eq(backup.id, row.id));
   } catch (e) {
@@ -146,13 +169,20 @@ export async function runBackup(d: BackupDeps, backupId: string, signal?: AbortS
 export async function upload(d: BackupDeps, backupId: string): Promise<void> {
   const [row] = await d.db.select().from(backup).where(eq(backup.id, backupId));
   if (!row || row.status !== "succeeded" || !row.localPath) return;
-  const target = s3TargetOf(await loadSettings(d.db, row.organisationId), d.key);
+  const settings = await loadSettings(d.db, row.organisationId);
+  const target = s3TargetOf(settings, d.key);
   if (!target) return;
   const file = join(d.config.dataDir, row.localPath);
-  const remoteKey = keyOf(target, `${row.kind}/${row.id}.dump`);
+  const mirror = isMirrorKind(row.kind);
+  const remoteKey = keyOf(target, mirror ? `${row.kind}/` : `${row.kind}/${row.id}.dump`);
   try {
-    await s3Put(target, remoteKey, { file, size: row.sizeBytes! });
-    await s3Put(target, keyOf(target, `${row.kind}/${row.id}.json`), { file: `${file.slice(0, -".dump".length)}.json`, size: (await stat(`${file.slice(0, -".dump".length)}.json`)).size });
+    if (mirror) await pushMirror(target, row.kind, file);
+    else {
+      await s3Put(target, remoteKey, { file, size: row.sizeBytes! });
+      await s3Put(target, keyOf(target, `${row.kind}/${row.id}.json`), { file: `${file.slice(0, -".dump".length)}.json`, size: (await stat(`${file.slice(0, -".dump".length)}.json`)).size });
+    }
+    // The owner's own choice (`camp-admin key offsite enable`): the key under their passphrase, beside the platform's dumps. Never the key itself.
+    if (row.kind === "platform" && settings.keyEnvelope) await s3Put(target, keyOf(target, ENVELOPE_NAME), { buffer: Buffer.from(settings.keyEnvelope) });
     await d.db.update(backup).set({ remoteStatus: "uploaded", remoteKey, remoteError: null }).where(eq(backup.id, row.id));
   } catch (e) {
     await d.db.update(backup).set({ remoteStatus: "failed", remoteKey: null, remoteError: message(e) }).where(eq(backup.id, row.id));
@@ -160,9 +190,28 @@ export async function upload(d: BackupDeps, backupId: string): Promise<void> {
   }
 }
 
-/** Removes a backup's files and its row. The off-server copy is left to the bucket's own rules. */
-export async function removeBackup(d: Pick<BackupDeps, "db" | "config">, row: Pick<BackupRow, "id" | "localPath">): Promise<void> {
-  if (row.localPath) {
+/** Takes a mirror (the storage, or the uploaded sources) up to date in its folder: one mirror, updated in place (Q-22), so there is nothing per day to prune but the rows. */
+async function runMirror(d: BackupDeps, row: BackupRow): Promise<void> {
+  const rel = `backups/${row.kind}`;
+  const dir = mirrorDir(d.config.dataDir, row.kind);
+  try {
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    if (row.kind === "buckets") {
+      if (!(await backupGarage(dir, d.config.garageSuffix ? { suffix: d.config.garageSuffix } : {}))) throw new Error("There is no storage container to back up.");
+    } else await mirrorSources({ db: d.db, dataDir: d.config.dataDir }, dir);
+    await d.db.update(backup).set({ status: "succeeded", finishedAt: d.clock(), sizeBytes: await folderSize(dir), localPath: rel }).where(eq(backup.id, row.id));
+  } catch (e) {
+    await d.db.update(backup).set({ status: "failed", finishedAt: d.clock(), error: message(e) }).where(eq(backup.id, row.id)); // the folder from the last good run stays
+    await failEvent(d, row, "dump", message(e)).catch((err: unknown) => d.log && logError(d.log, err, "A failed backup could not be recorded as an event."));
+    return;
+  }
+  await upload(d, row.id).catch((e: unknown) => d.log && logError(d.log, e, "A backup's off-server copy could not be recorded."));
+  await pruneBackups(d, row).catch((e: unknown) => d.log && logError(d.log, e, "Old backups could not be pruned."));
+}
+
+/** Removes a backup's files and its row. The off-server copy is left to the bucket's own rules. A mirror's folder is the one copy there is: only its row goes. */
+export async function removeBackup(d: Pick<BackupDeps, "db" | "config">, row: Pick<BackupRow, "id" | "localPath" | "kind">): Promise<void> {
+  if (row.localPath && !isMirrorKind(row.kind)) {
     const file = join(d.config.dataDir, row.localPath);
     await rm(file, { force: true });
     await rm(`${file.slice(0, -".dump".length)}.json`, { force: true });
@@ -175,7 +224,7 @@ export async function pruneBackups(d: BackupDeps, row: Pick<BackupRow, "organisa
   const s = await loadSettings(d.db, row.organisationId);
   const mine = and(eq(backup.organisationId, row.organisationId), row.serviceId ? eq(backup.serviceId, row.serviceId) : and(isNull(backup.serviceId), eq(backup.target, row.target)));
   const good = await d.db.select().from(backup).where(and(mine, eq(backup.status, "succeeded"))).orderBy(desc(backup.startedAt));
-  const keep = keepIds(good, s.keepDaily, s.keepWeekly);
+  const keep = isMirrorKind(row.kind) ? new Set(good.slice(0, 1).map((r) => r.id)) : keepIds(good, s.keepDaily, s.keepWeekly); // a mirror: only its newest row
   for (const r of good) if (!keep.has(r.id)) await removeBackup(d, r);
   const old = await d.db.select().from(backup).where(and(mine, eq(backup.status, "failed"), lt(backup.startedAt, new Date(d.clock().getTime() - FAILED_KEEP_MS))));
   for (const r of old) await removeBackup(d, r);

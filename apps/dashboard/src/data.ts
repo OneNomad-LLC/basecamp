@@ -37,6 +37,9 @@ export const backupTone = (status: string): string => (status === "running" ? "b
 /** `running` for a backup is work in progress, for a database it is the good state: each says it its own way. */
 export const backupStatusLabel = (status: string): string => ({ running: "Backing up", succeeded: "Done", failed: "Failed" } as Record<string, string>)[status] ?? status;
 
+/** What a backup holds, for the kinds beyond a database: the server's own database and a Postgres database say it in their target. */
+export const backupKindNote = (kind: string): string => ({ buckets: "Files of the buckets", sources: "Kept app sources" } as Record<string, string>)[kind] ?? "";
+
 /** Where a backup's copy off the server stands, in a few words. */
 export function remoteLabel(remote: { status: string }): string {
   return ({ none: "Local only", uploaded: "Copied off the server", failed: "Copy failed" } as Record<string, string>)[remote.status] ?? remote.status;

@@ -1,5 +1,6 @@
 import { createHash, createHmac } from "node:crypto";
-import { createReadStream } from "node:fs";
+import { createReadStream, createWriteStream } from "node:fs";
+import { pipeline } from "node:stream/promises";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 
@@ -78,17 +79,18 @@ async function sha256File(path: string): Promise<string> {
  * works over plain http too and never sits in memory. Resolves with the status and the (short) answer; rejects when the network fails.
  * 6.5 and 6.6 use this too: a download is `s3Request(t, "GET", key)` with `onBody` receiving the answer's stream.
  */
-export function s3Request(t: S3Target, method: "PUT" | "DELETE" | "GET" | "HEAD", key: string, body?: S3Body, opts: { now?: () => Date; onBody?: (res: NodeJS.ReadableStream) => Promise<void> } = {}): Promise<{ status: number; text: string }> {
+export function s3Request(t: S3Target, method: "PUT" | "DELETE" | "GET" | "HEAD", key: string, body?: S3Body, opts: { now?: () => Date; query?: URLSearchParams; onBody?: (res: NodeJS.ReadableStream) => Promise<void> } = {}): Promise<{ status: number; text: string }> {
   return (async () => {
     const u = new URL(t.endpoint);
     u.pathname = canonicalPath(`${u.pathname.replace(/\/+$/, "")}/${t.bucket}/${key}`);
+    if (opts.query) u.search = opts.query.toString();
     const payloadHash = !body ? EMPTY_SHA256 : "buffer" in body ? sha256Hex(body.buffer) : await sha256File(body.file);
     const length = !body ? 0 : "buffer" in body ? body.buffer.length : body.size;
     const headers: Record<string, string> = { "x-amz-content-sha256": payloadHash, ...(body ? { "content-length": String(length) } : {}) };
     const signed = signV4({ method, url: u, headers, payloadHash, accessKeyId: t.accessKeyId, secretAccessKey: t.secretAccessKey, region: t.region, now: (opts.now ?? (() => new Date()))() });
     return new Promise<{ status: number; text: string }>((resolve, reject) => {
       const send = u.protocol === "https:" ? httpsRequest : httpRequest;
-      const req = send({ method, hostname: u.hostname, port: u.port || undefined, path: u.pathname, headers: { ...headers, ...signed, host: u.host } }, (res) => {
+      const req = send({ method, hostname: u.hostname, port: u.port || undefined, path: u.pathname + u.search, headers: { ...headers, ...signed, host: u.host } }, (res) => {
         const status = res.statusCode ?? 0;
         if (opts.onBody && status >= 200 && status < 300) { opts.onBody(res).then(() => resolve({ status, text: "" }), reject); return; }
         let text = "";
@@ -115,6 +117,39 @@ export async function s3Put(t: S3Target, key: string, body: S3Body): Promise<voi
 }
 export async function s3Delete(t: S3Target, key: string): Promise<void> {
   ok(await s3Request(t, "DELETE", key), "Could not delete from the bucket");
+}
+
+/** Downloads one object into a file (streamed). Resolves false when it does not exist. */
+export async function s3GetToFile(t: S3Target, key: string, file: string): Promise<boolean> {
+  const r = await s3Request(t, "GET", key, undefined, { onBody: (res) => pipeline(res, createWriteStream(file, { mode: 0o600 })) });
+  if (r.status === 404) return false;
+  ok(r, "Could not read from the bucket");
+  return true;
+}
+
+/** A small object's bytes, or null when it does not exist. */
+export async function s3GetBuffer(t: S3Target, key: string): Promise<Buffer | null> {
+  const chunks: Buffer[] = [];
+  const r = await s3Request(t, "GET", key, undefined, { onBody: async (res) => { for await (const c of res) chunks.push(c as Buffer); } });
+  if (r.status === 404) return null;
+  ok(r, "Could not read from the bucket");
+  return Buffer.concat(chunks);
+}
+
+const decodeXml = (s: string): string => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, "&");
+
+/** Every key under `prefix` (ListObjectsV2, followed to its end). */
+export async function s3List(t: S3Target, prefix: string): Promise<string[]> {
+  const keys: string[] = [];
+  for (let token = ""; ;) {
+    const query = new URLSearchParams({ "list-type": "2", prefix, ...(token ? { "continuation-token": token } : {}) });
+    let xml = "";
+    const r = await s3Request(t, "GET", "", undefined, { query, onBody: async (res) => { for await (const c of res) xml += (c as Buffer).toString("utf8"); } });
+    ok(r, "Could not list the bucket");
+    for (const m of xml.matchAll(/<Key>([^<]*)<\/Key>/g)) keys.push(decodeXml(m[1]!));
+    token = /<IsTruncated>true<\/IsTruncated>/.test(xml) ? decodeXml(/<NextContinuationToken>([^<]*)<\/NextContinuationToken>/.exec(xml)?.[1] ?? "") : "";
+    if (!token) return keys;
+  }
 }
 
 /** Writes a small object and deletes it again: whether the endpoint, region, bucket and keys work. Returns null, or what went wrong. */

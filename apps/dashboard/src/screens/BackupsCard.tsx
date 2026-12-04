@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import type { Backup, BackupSettings } from "@onenomad/schema/entities/backup";
 import { backupLimits } from "@onenomad/schema/entities/backup";
 import { api, problemOf, useLoad, validationProblem, type Problem } from "../api.ts";
-import { backupStatusLabel, bytes, newestFirst, remoteLabel } from "../data.ts";
+import { backupKindNote, backupStatusLabel, bytes, newestFirst, remoteLabel } from "../data.ts";
 import { ago } from "../format.ts";
 import { Icon, Menu, ProblemNote, toast } from "../ui.tsx";
 import { DataStatus, useWhile } from "./data-parts.tsx";
@@ -139,7 +139,7 @@ function BackupList() {
           <div className="list-row bak-row list-head"><div>Target</div><div data-c="size">Size</div><div>Status</div><div data-c="remote">Off-server copy</div><div /></div>
           {sorted.map((b) => (
             <div className="list-row bak-row" key={b.id}>
-              <div className="two-line"><span className="mono truncate">{b.target}</span><span className="fg-2 text-sm" title={b.startedAt}>{ago(b.startedAt)} · {b.trigger === "manual" ? "by hand" : "scheduled"}</span></div>
+              <div className="two-line"><span className="mono truncate">{b.target}</span><span className="fg-2 text-sm" title={b.startedAt}>{backupKindNote(b.kind) && `${backupKindNote(b.kind)} · `}{ago(b.startedAt)} · {b.trigger === "manual" ? "by hand" : "scheduled"}</span></div>
               <div data-c="size" className="num fg-2">{bytes(b.sizeBytes)}</div>
               <div className="two-line"><DataStatus status={b.status} label={backupStatusLabel(b.status)} backup />{b.status === "failed" && b.error && <span className="fg-2 text-sm truncate" title={b.error}>{b.error}</span>}</div>
               <div data-c="remote" className="two-line"><span className="fg-2">{remoteLabel(b.remote)}</span>{b.remote.status === "failed" && b.remote.error && <span className="fg-2 text-sm truncate" title={b.remote.error}>{b.remote.error}</span>}</div>

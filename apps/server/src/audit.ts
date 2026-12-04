@@ -24,7 +24,7 @@ export const auditActions = [
   "environment.remove",
   "cron.create", "cron.update", "cron.delete", "cron.run", "cron.secret_reveal", "cron.secret_rotate",
   "service.create", "service.update", "service.delete", "service.attach", "service.detach", "service.restart", "service.public_access", "service.restore",
-  "backup.run", "backup.delete", "backup.settings",
+  "backup.run", "backup.delete", "backup.settings", "server.restore", "key.export",
   "bucket.create", "bucket.update", "bucket.delete", "bucket.attach", "bucket.detach", "bucket.object_upload", "bucket.object_delete",
 ] as const;
 export type AuditAction = (typeof auditActions)[number];

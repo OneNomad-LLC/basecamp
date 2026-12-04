@@ -1,9 +1,15 @@
+import { randomBytes } from "node:crypto";
+import { existsSync } from "node:fs";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { eq } from "drizzle-orm";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { seedProject, withTestDb } from "../../test/db.ts";
 import { completeSetup } from "../auth/setup.ts";
 import { verifyToken } from "../auth/tokens.ts";
-import { auditEvent, organisation, setupLink, token } from "../db/schema.ts";
+import { readKeyInput } from "../backups/keyfile.ts";
+import { auditEvent, backupSetting, organisation, setupLink, token } from "../db/schema.ts";
 import { exitCodes, runAdmin } from "./cli.ts";
 
 const t = withTestDb();
@@ -11,11 +17,11 @@ beforeEach(() => t.reset());
 
 const BASE = "https://deploy.example.test";
 
-async function run(argv: string[], env: Record<string, string | undefined> = {}) {
+async function run(argv: string[], env: Record<string, string | undefined> = {}, stdin = "") {
   let out = "";
   let err = "";
   const code = await runAdmin(argv, {
-    stdout: (s) => { out += s; }, stderr: (s) => { err += s; },
+    stdout: (s) => { out += s; }, stderr: (s) => { err += s; }, stdin: async () => stdin,
     env: { CAMP_DATABASE_URL: t.url, CAMP_DATA_DIR: "/tmp/nd", CAMP_PUBLIC_BASE_URL: `${BASE}/`, ...env },
   });
   return { code, out, err };
@@ -154,5 +160,78 @@ describe("status, help and errors", () => {
     const s = await run(["status", "--json"], env);
     expect(s.code).toBe(exitCodes.databaseUnreachable);
     expect(one(s.out).database).toBe("unreachable");
+  });
+});
+
+describe("key export, the locked copy and restore (task 6.6)", () => {
+  const key = randomBytes(32); // a throwaway key: never the real one
+  let dir = "";
+  let env: Record<string, string>;
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), "nd-cli-key-"));
+    await writeFile(join(dir, "secret.key"), key);
+    env = { CAMP_KEY_FILE: join(dir, "secret.key"), CAMP_DATA_DIR: dir };
+  });
+  afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
+
+  it("prints the key as text on stdout, with the warning on stderr only, and audits it", async () => {
+    await ownerExists();
+    const r = await run(["key", "export"], env);
+    expect(r.code).toBe(exitCodes.ok);
+    expect(Buffer.from(r.out.trim(), "base64").equals(key)).toBe(true);
+    expect(r.err).toContain("WARNING");
+    expect(r.err).not.toContain(key.toString("base64"));
+    expect(readKeyInput(Buffer.from(r.out)).equals(key)).toBe(true);
+    const [row] = await t.db.select().from(auditEvent).where(eq(auditEvent.action, "key.export"));
+    expect(row?.detail).toMatchObject({ toFile: false });
+    expect(JSON.stringify(row)).not.toContain(key.toString("base64"));
+  });
+
+  it("writes the key to a new file (mode 600) and never over an existing one", async () => {
+    const out = join(dir, "exported.key");
+    const r = await run(["key", "export", "--out", out], env);
+    expect(r.code).toBe(exitCodes.ok);
+    expect(r.out).not.toContain(key.toString("base64"));
+    expect(readKeyInput(await readFile(out)).equals(key)).toBe(true);
+    if (process.platform !== "win32") expect((await stat(out)).mode & 0o777).toBe(0o600);
+    const again = await run(["key", "export", "--out", out], env);
+    expect(again.code).toBe(exitCodes.refused);
+    expect(again.err).toContain("exists");
+  });
+
+  it("keeps a copy locked with a passphrase off the server only when asked, and never stores the passphrase", async () => {
+    await ownerExists();
+    const pass = "a long passphrase for the test";
+    expect((await run(["key", "offsite", "enable"], env)).code).toBe(exitCodes.usage);
+    expect((await run(["key", "offsite", "enable", "--passphrase-stdin"], env, "short\n")).code).toBe(exitCodes.refused);
+    const on = await run(["key", "offsite", "enable", "--passphrase-stdin", "--json"], env, `${pass}\n`);
+    expect(on.code, on.err).toBe(exitCodes.ok);
+    expect(one(on.out).message).toContain("WARNING");
+    const [s] = await t.db.select().from(backupSetting);
+    expect(readKeyInput(Buffer.from(s!.keyEnvelope!), pass).equals(key)).toBe(true);
+    expect(s!.keyEnvelope).not.toContain(pass);
+    expect((await run(["key", "offsite", "disable"], env)).code).toBe(exitCodes.ok);
+    expect((await t.db.select().from(backupSetting))[0]!.keyEnvelope).toBeNull();
+  });
+
+  it("restore needs --from and a key, and refuses a server that is not new before it changes anything", async () => {
+    expect((await run(["restore"], env)).code).toBe(exitCodes.usage);
+    expect((await run(["restore", "--from", dir], env)).code).toBe(exitCodes.refused); // no key file given
+    await ownerExists();
+    const r = await run(["restore", "--from", dir, "--key-file", join(dir, "secret.key")], env);
+    expect(r.code).toBe(exitCodes.refused);
+    expect(r.err).toContain("not new");
+    expect(r.err).toContain("Nothing was changed");
+    expect(existsSync(join(dir, "restoring"))).toBe(false); // the server was never told to stop serving
+    const unknown = await run(["restore", "--frm", dir], env);
+    expect(unknown.code).toBe(exitCodes.usage);
+    const wrongOption = await run(["token", "create", "--name", "x", "--force"], env);
+    expect(wrongOption.code).toBe(exitCodes.usage);
+  });
+
+  it("an s3 source needs its endpoint, key id and the secret on standard input", async () => {
+    const r = await run(["restore", "--from", "s3://bucket/prefix", "--key-file", join(dir, "secret.key")], env);
+    expect(r.code).toBe(exitCodes.usage);
+    expect(r.err).toContain("standard input");
   });
 });

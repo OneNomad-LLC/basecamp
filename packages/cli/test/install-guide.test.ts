@@ -4,7 +4,10 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
 import { brand } from "@onenomad/schema/brand";
+import { backupDefaults, backupKinds } from "@onenomad/schema/entities/backup";
 import { apiError } from "@onenomad/schema/errors";
+import { ENVELOPE_NAME } from "../../../apps/server/src/backups/keyfile.ts";
+import { SOURCES_CAP_BYTES } from "../../../apps/server/src/backups/mirror.ts";
 import { runAdmin, exitCodes as adminCodes } from "../../../apps/server/src/admin/cli.ts";
 import { exitCodes } from "../src/errors.ts";
 import { cleanTempDirs, makeTempDir, runCli, sendJson, startFakeServer } from "../src/testing.ts";
@@ -237,8 +240,10 @@ describe("the install guide: camp-admin and the CLI's exit codes", () => {
     for (const line of shLines.filter((l) => l.includes("camp-admin"))) {
       for (const m of line.matchAll(/camp-admin\s+((?:--[a-z]+|[a-z-]+|"[^"]*")(?:\s+(?:--[a-z]+|[a-z-]+|"[^"]*"))*)/g)) {
         const [sub, ...rest] = m[1]!.split(/\s+/);
-        expect(["setup-link", "status", "token"], line).toContain(sub);
+        expect(["setup-link", "status", "token", "key", "restore"], line).toContain(sub);
         if (sub === "token") expect(rest[0], line).toBe("create");
+        if (sub === "key") expect(["export", "offsite"], line).toContain(rest[0]);
+        if (sub === "key" && rest[0] === "offsite") expect(["enable", "disable"], line).toContain(rest[1]);
         for (const flag of m[1]!.match(/--[a-z]+/g) ?? []) expect(help, line).toContain(flag);
         used++;
       }
@@ -315,6 +320,39 @@ describe("the install guide: the backup", () => {
     expect(line).toContain("/opt/nomad/.env");
     expect(line).toContain("-C /var/lib/nomad .");
     expect(guide).toMatch(/four things/);
+  });
+});
+
+describe("the install guide: back up and restore (section 12)", () => {
+  const from = guide.indexOf("## 12. Back up and restore");
+  const text = guide.slice(from, guide.indexOf("## Published install"));
+  const adminLines = [...text.matchAll(/^```sh\n([\s\S]*?)^```/gm)].flatMap((m) => m[1]!.split("\n")).filter((l) => l.includes("camp-admin"));
+
+  it("names every camp-admin option it uses, and the admin command's help lists them", async () => {
+    let help = "";
+    await runAdmin(["--help"], { stdout: (s) => (help += s), stderr: () => {}, env: {} });
+    expect(adminLines.length).toBeGreaterThan(4);
+    for (const flag of new Set(adminLines.flatMap((l) => l.match(/--[a-z0-9-]+/g) ?? []))) expect(help, flag).toContain(flag);
+    for (const word of ["key export", "key offsite", "restore --from"]) expect(help).toContain(word);
+  });
+
+  it("says what the code does: the retention, the cap, the kinds, the locked copy's name and the daily time", () => {
+    expect(text).toContain(`${backupDefaults.keepDaily} daily and ${backupDefaults.keepWeekly} weekly`);
+    expect(text).toContain(`at ${backupDefaults.dailyAt}`);
+    expect(text).toContain(`${SOURCES_CAP_BYTES / 1024 ** 3} GiB`);
+    expect(text).toContain(`\`${backupKinds.join("`, `").replace(/`, `(?=[^`]*$)/, "` and `")}\``);
+    expect(text).toContain(`<prefix>/${ENVELOPE_NAME}`);
+  });
+
+  it("keeps the key off the server and the passphrase off the command line", () => {
+    expect(text).toMatch(/No backup holds it/);
+    expect(text).toMatch(/off by default/);
+    for (const line of adminLines) expect(line, line).not.toMatch(/--passphrase[ =]|--s3-secret[ =]|echo/); // only the -stdin forms, fed by printf
+    expect(adminLines.some((l) => l.includes("--passphrase-stdin") && l.startsWith("printf"))).toBe(true);
+  });
+
+  it("marks what was not run on two real servers", () => {
+    expect(text).toContain("UNVERIFIED:");
   });
 });
 

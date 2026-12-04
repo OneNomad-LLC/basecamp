@@ -1439,7 +1439,7 @@ sudo sh -c 'umask 077; B="/var/backups/nomad-$(date +%Y%m%d-%H%M%S)"; mkdir -p "
 backup in /var/backups/nomad-20261203-101500
 ```
 
-The installer also dumps the database by itself before it replaces the server with a different version (section 9, "Updating"). This guide does not script a restore: to restore, a person puts the four things back and loads the dump with `pg_restore`. Do not try it on a running install.
+The installer also dumps the database by itself before it replaces the server with a different version (section 9, "Updating"). That folder is a whole-machine copy for the same server. The daily backups, the key file and bringing a server back on a new machine are in section 12: read it before you tell the person the backup is done. Do not load a dump into a running install by hand.
 
 There is no uninstall command, and this guide does not add one. A person who wants to remove everything should know what exists, so they can remove it on purpose. These read-only commands list it:
 
@@ -1464,6 +1464,136 @@ On a server installed as in this guide the objects are:
 - The source copy you made at `/usr/local/src/nomad-deploy`, and, under your home folder, the copy the command line runs from (`$HOME/nomad-deploy`), Node (`$HOME/.local/opt/node-v24.23.0-linux-*`), the `camp` wrapper (`$HOME/.local/bin/camp`), pnpm's download cache, and the saved login (`$HOME/.config/nd`, which holds the token's secret: remove it with `camp logout`, which also revokes the token on the server (it says plainly when it could not reach the server and the token was NOT revoked), or delete the folder).
 
 Removing the volumes or the key file is permanent.
+
+## 12. Back up and restore
+
+The server backs itself up every day. What it cannot do for you is keep the one file that makes a backup readable, and keep a copy where a dead server cannot take it down. This section is those two things, restoring one database, and bringing a whole server back on a new machine. Everything here needs the owner (`camp-admin` on the server, and a token with the owner's rights for `camp backups`).
+
+### 12.1 What is backed up, where, and for how long
+
+| What | Where it is kept on the server (`/var/lib/nomad/data/backups/` on the host) | How long |
+|---|---|---|
+| the platform's own database (projects, apps, variables, domains, tokens, the audit log) | `platform/<id>.dump` and `<id>.json` | 7 daily and 4 weekly, per target |
+| each Postgres database | `service/<id>.dump` and `<id>.json` | the same |
+| the object storage (every bucket's files) | `buckets/`: one folder, updated in place | one copy: the latest state |
+| the uploaded source of each app that is live from a folder | `sources/`: one folder, updated in place, up to 1 GiB in all | one copy: the live version's |
+| the install key file | **nowhere** | see 12.2 |
+
+The daily run is at 03:00 server time (`camp backups settings --daily-at`). Not backed up: Redis and Valkey data (a cache or a queue, rebuilt by the app), build caches and images (rebuilt), the logs of apps, and apps' own files that are not in a bucket or a database. An app deployed from GitHub has no uploaded source in the backup: a restore fetches its commit again.
+
+Because the storage and the sources are one copy each, an object deleted by mistake is gone from the backup after the next daily run. The database dumps keep history; the storage does not. A source larger than the 1 GiB cap is named in `sources/sources.json`, and that app must be deployed again from its folder after a restore.
+
+```sh
+# on the CLI machine
+camp backups run
+camp backups list
+camp backups get bak_xxxxxxxx
+```
+
+`camp backups run` takes every target now; `camp backups run buckets` or `camp backups run shop/main` takes one. The kinds are `platform`, `service`, `buckets` and `sources`. `camp backups get` says when, how big, where the file is and whether the off-server copy worked. A failed dump or a failed copy off the server also leaves an event of type `backup.failed`; the local file or folder stays whatever happens.
+
+### 12.2 The key file: the one thing you keep yourself
+
+The key file (`keyFile` in section 2, `/var/lib/nomad/secrets/secret.key`) opens every secret the server stores: variables, database passwords, the bucket's secret, GitHub's credentials. **No backup holds it.** A backup next to its key would be one theft, so without the key a backup restores the database but every secret in it stays unreadable. Export it once, and keep the copy **off this server**: a password manager, or another machine you control.
+
+```sh
+# on the server
+sudo camp-admin key export > "$HOME/nomad-install-key.txt"
+chmod 600 "$HOME/nomad-install-key.txt"
+```
+
+The command prints the key as one line of text on standard output and a loud warning on standard error, and writes an audit entry. `--out <path>` writes it to a new file inside the server container instead (mode 600; it will not overwrite a file). Move the file off the server, then delete it from the server. Do not paste it into a chat, a ticket or this guide's output.
+
+An optional second copy can sit in the off-server backup itself, locked with a passphrase you choose (scrypt, then AES-256-GCM). It is **off by default**, and you should turn it on only if you accept the cost: anyone who gets the bucket and guesses the passphrase can read every secret on the server. Use a long passphrase kept somewhere else. The passphrase is not stored on the server.
+
+```sh
+# on the server
+printf '%s\n' "$PASSPHRASE" | sudo camp-admin key offsite enable --passphrase-stdin
+sudo camp-admin key offsite disable
+```
+
+The locked copy goes up with the next backup of the platform's database, as `<prefix>/key/secret.key.enc`. `disable` stops that and removes the copy from the bucket when it can reach it.
+
+### 12.3 A copy off the server
+
+A backup on the machine that dies is not a backup. Give the server an S3-compatible bucket (any provider; path-style addressing). The secret key goes in on standard input, never on the command line.
+
+```sh
+# on the CLI machine
+printf '%s' "$S3_SECRET" | camp backups settings --s3-endpoint "$S3_ENDPOINT" --s3-region "$S3_REGION" --s3-bucket "$S3_BUCKET" --s3-access-key "$S3_ACCESS_KEY" --s3-secret-stdin --s3-prefix nomad/server-one
+camp backups test-target
+```
+
+The test writes a small object and deletes it. From then on every backup is copied after it is taken: the dumps as files, and the storage and sources as a mirror under `<prefix>/buckets/` and `<prefix>/sources/` (new and changed files go up, deleted ones are deleted, a list of what is there is written last). A bucket that stops answering marks that backup's copy `failed`, raises `backup.failed`, and the next run catches up.
+
+### 12.4 Restore one database
+
+This brings one Postgres database back to a backup, in one transaction: if anything fails nothing changes, and apps keep running. The dump's tables replace the ones with the same names; tables the dump does not have stay.
+
+```sh
+# on the CLI machine
+camp backups list --service svc_xxxxxxxx
+camp db restore main --backup bak_xxxxxxxx --dry-run
+camp db restore main --backup bak_xxxxxxxx --yes
+```
+
+Needs the project's admin or the owner. Data written since the backup is lost for the restored tables; the dry run says so before anything is done.
+
+### 12.5 Restore a whole server, on a new server
+
+Use this when the old server is gone. The result: the projects, apps, variables, domains, databases with their data and buckets with their files are back, and every app that was live is built again from its kept source (or from its GitHub commit) and started. It takes the old server's backup set and its key file.
+
+Before you start, have these:
+
+- A new server installed with this guide up to the end of section 2, **from the same version of the source as the old server** (the same commit; the restore refuses a different version unless you pass `--force`). **Do not open the setup link and do not create anything on it**: the restore refuses a server that is set up or has projects, so nothing on it can be lost (`--force` overrides that and replaces everything: do not use it on a server that holds anything you want).
+- The backup set: either the folder `/var/lib/nomad/data/backups/` of the old server (a copy of it, if the old disk is still readable), or the off-server bucket and its keys.
+- The key file from 12.2, or the locked copy and its passphrase.
+
+If the new server has a different address than the old one, the restore still works: the names in your DNS and the GitHub App's webhook address are what a person changes afterwards (the report lists them).
+
+**From a folder.** Copy the backup set onto the new server inside its data folder, and the key file inside its secrets folder, then run the restore. The paths below are the host's; the server container sees them as `/var/lib/nomad/restore-from` and `/secrets/old-key.txt`.
+
+```sh
+# on the CLI machine, with the old server's disk or a copy of its backups at $BACKUP_SET
+rsync -a "$BACKUP_SET/" "$SSH_TARGET:/var/lib/nomad/data/restore-from/"
+scp "$HOME/nomad-install-key.txt" "$SSH_TARGET:/var/lib/nomad/secrets/old-key.txt"
+```
+
+```sh
+# on the server
+sudo camp-admin restore --from /var/lib/nomad/restore-from --key-file /secrets/old-key.txt
+```
+
+**From the off-server copy.** The secret key of the bucket is the first line on standard input. With the locked key copy turned on in 12.2, give the passphrase as the second line and leave out `--key-file`.
+
+```sh
+# on the server
+printf '%s\n' "$S3_SECRET" | sudo camp-admin restore --from "s3://$S3_BUCKET/nomad/server-one" --s3-endpoint "$S3_ENDPOINT" --s3-region "$S3_REGION" --s3-access-key-id "$S3_ACCESS_KEY" --key-file /secrets/old-key.txt
+printf '%s\n%s\n' "$S3_SECRET" "$PASSPHRASE" | sudo camp-admin restore --from "s3://$S3_BUCKET/nomad/server-one" --s3-endpoint "$S3_ENDPOINT" --s3-region "$S3_REGION" --s3-access-key-id "$S3_ACCESS_KEY" --passphrase-stdin
+```
+
+What the command does, in this order, and what it prints as it goes:
+
+1. Finds the newest whole backup of the platform's database and of each Postgres database (a dump that was copied only half is skipped), and checks the key file against a tag in the platform backup. A wrong key stops here, with nothing changed.
+2. Tells the server to stop serving: the API answers 503 and no job starts. It lifts when the server is started again.
+3. Replaces the platform database with the dump (one transaction), installs the key file (the new server's own key is kept beside it as `secret.key.before-restore-<time>`), drops the old server's queued jobs and ends deployments it left half done.
+4. Makes every database container again from its row and loads its newest dump. Redis and Valkey services start empty.
+5. Puts the object storage back from its mirror and starts it.
+6. Puts the uploaded sources back, and queues a build for every app that was live in production: from its uploaded source, or from its GitHub commit.
+7. Prints a report: what was restored, and a list headed **Needs a person**. The wrapper then restarts the server container; the server starts with the restored key and its worker builds the apps in the background.
+
+The apps are not up the moment the command ends: each is built again, which takes as long as its first deploy. Follow them with `camp deployments list` for each app, or in the dashboard.
+
+What still needs a person afterwards (the report names the ones that apply):
+
+- DNS. Point the names of your custom domains, and the server's own domain, at the new server's address if it changed. Certificates are made once they resolve.
+- The GitHub App's webhook and callback addresses, if the server's public address changed.
+- An app with no source in the backup (a folder larger than the cap, or one that was never uploaded), a GitHub app GitHub cannot reach right now, and any database or bucket the report says is empty: deploy or restore those by hand (`camp deploy`, `camp apps sync`, `camp db restore`).
+- Delete `old-key.txt` from `/var/lib/nomad/secrets` and `restore-from` from `/var/lib/nomad/data`. Run `camp backups run` once the apps are up, so the new server has its own first backup.
+
+If the restore stops part way after the database was replaced, its error says what failed. Fix that, and run it again with `--force`: it is safe to repeat.
+
+`UNVERIFIED:` Everything in 12.5 was run only in automated tests, on one machine with Docker Desktop, with two platform databases, two data folders and the same Docker daemon standing in for two servers. It has not been run between two real servers, over `rsync` and `scp`, through the `camp-admin` wrapper's restart, or with the apps' builds finishing; the first real restore is task 6.8's. The copy to a real S3 provider other than Garage, and the passphrase flow of `camp-admin key offsite enable` against a real bucket, were not run either.
 
 ## Published install (not available yet)
 
@@ -1499,5 +1629,7 @@ Run for this guide, on Windows with Docker Desktop, in Linux containers:
 Run for sections 7.1 to 7.3 (task 2.12), by the end-to-end test `e2e/phase-2.test.ts` on a stack the real installer made in `ubuntu:24.04` on Docker Desktop, with the real `camp` as a child process: `env set` of a plain and a secret variable from standard input (and the refusal of a value on the command line, exit 2), `env list` with the guide's token (secret hidden) and with a token that held `secrets:read` (secret shown), a deploy of a fixture that answers both values (it saw both, and neither the deploy's output, the stored build log nor the app's log held the secret); a preview from a folder with its own variable (own address, production unchanged, `previews list`, `previews rm` refused without `--yes` and done with it, the address no longer served); `domains add` (refused for the guide's token, exit 4), `domains list`, a `domains verify` that did not pass (exit 0, `check.passed` false), and `domains rm`. Not part of that run: a domain that verifies, and the GitHub flow (7.4), for the reasons in 7.3 and 7.4. The guide's test checks that every `camp` command in 7.1 to 7.4 is accepted by the real CLI, and that the error codes, reasons and exit codes in section 9 are the CLI's and the schema's.
 
 Run for sections 7.5 and 7.6 (task 5.6), by `e2e/phase-5.test.ts` on the same kind of stack: a Next.js 16 fixture deployed twice with a cron job added before the first deploy (the container had `CRON_SECRET`), version 2 serving version 1's fetched data and an image cache hit, its own ISR page, version 1's assets and an RSC request answered by version 1 inside a one-minute skew window and by version 2 after it, a scheduled run and a run by hand recorded as `succeeded`, and a `vercel.json` cron becoming a job with that source. The guide's test checks every `camp` command in 7.5 and 7.6 against the CLI, and the claims about limits, outcomes and sources against the schema.
+
+Run for section 12 (task 6.6), by `apps/server/test/restore.e2e.test.ts` against Docker Desktop: a project with an app live from an uploaded folder, a Postgres service with rows and a bucket with an object were backed up (platform, database, storage and sources, to local disk and to a real S3, which was a second Garage), the old server's database container and storage were removed, and a fresh platform database, data folder and key file were restored from the backup folder, then again from the off-server copy with the passphrase-locked key. The rows, the object, the key file and the queued build of the app were back; a wrong key and a server that was not new were refused with nothing changed. The guide's test checks that every `camp` and `camp-admin` command in section 12 is accepted, and its numbers against the code. Not run: two real servers, the wrapper's restart, the builds finishing after a restore, and a real S3 provider.
 
 Not run, marked UNVERIFIED above: a real server with systemd (so the Docker daemon starting after its apt install, and the first-boot lock of cloud-init and unattended upgrades); `ufw` and iptables; a snap Docker (only a stand-in program was used); a cloud firewall; `scp` and `ssh` steps; Node's download on a real droplet's network; an install on a 2 GB server; the `camp login` browser path with elevated scopes; swap; fetching an app from a machine that cannot resolve `sslip.io`; and any install time on a real network. The first real server will be the 8 GB droplet in task 1.44.
