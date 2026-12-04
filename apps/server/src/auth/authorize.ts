@@ -101,14 +101,15 @@ export const routeRoles: Record<OperationId, NeededRole | null> = {
   domainsVerify: "admin",
   domainsRemove: "admin",
   environmentsList: "viewer",
+  auditList: null, // owner, or a project admin for their projects: decided in the handler, which narrows the list
   environmentsRemove: "developer", // SOW: a developer may delete a preview; production goes with the app (admin)
 };
 
 // Elevated scopes also raise the role floor, so a policy line cannot accidentally let a developer
 // through to deleting, domains or secret values.
-const scopeRoleFloor: Partial<Record<TokenScope, NeededRole>> = { delete: "admin", domains: "admin", "secrets:read": "admin" };
+const scopeRoleFloor: Partial<Record<TokenScope, NeededRole>> = { delete: "admin", domains: "admin", "secrets:read": "admin", "audit:read": "admin" };
 
-const ownTokenRoutes = new Set<OperationId>(["tokensCreate", "tokensList", "tokensRevoke"]);
+const ownTokenRoutes = new Set<OperationId>(["tokensCreate", "tokensList", "tokensRevoke", "auditList"]); // auditList: the handler narrows to the token's projects
 
 export type Denial =
   | { code: "auth_required" }

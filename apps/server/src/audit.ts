@@ -1,4 +1,4 @@
-import { and, desc, eq, type SQL } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, like, lt, sql, type SQL } from "drizzle-orm";
 import { idPrefixes, newId } from "@onenomad/schema/ids";
 import type { AuditEvent } from "@onenomad/schema/entities/audit-event";
 import type { OperationId } from "@onenomad/schema/routes/registry";
@@ -6,7 +6,7 @@ import { loadActorLabels, toActor } from "./auth/actors.ts";
 import type { Principal } from "./auth/authorize.ts";
 import type { DbOrTx } from "./db/client.ts";
 import { afterCursor, pageOfRows } from "./db/paging.ts";
-import { auditEvent } from "./db/schema.ts";
+import { auditEvent, project } from "./db/schema.ts";
 
 // Audit recording (F23). Insert and read only: the table is append-only at the database level (task 1.6),
 // and this file has no update or delete path on purpose.
@@ -82,6 +82,7 @@ export const routeAuditAction = {
   domainsRemove: "domain.remove",
   environmentsList: null,
   environmentsRemove: "environment.remove",
+  auditList: null,
 } as const satisfies Record<OperationId, AuditAction | null>;
 
 /** The server-only admin command: no session or token, so it names the organisation's owner. Recorded with origin "server". */
@@ -163,31 +164,65 @@ export async function recordAudit(db: DbOrTx, input: AuditInput): Promise<string
 
 export interface ListAuditQuery {
   organisationId: string;
+  /** Only events of these projects (a project admin's, or a limited token's); null for every event, including those of no project. */
+  projectIds?: readonly string[] | null;
   projectId?: string;
+  actorType?: "user" | "token" | "server";
   actorUserId?: string;
+  actorTokenId?: string;
+  /** One action, or a prefix ending in a dot. */
+  action?: string;
+  targetType?: string;
+  targetId?: string;
+  since?: Date;
+  until?: Date;
+  /** The address is the owner's alone. */
+  withIp?: boolean;
   limit: number;
   cursor?: string;
 }
 
+// A name for the target, from what the event recorded: no query per row.
+const labelOf = (detail: Record<string, unknown>): string | null => {
+  const v = detail.name ?? detail.slug ?? detail.hostname ?? detail.key;
+  return typeof v === "string" ? v : null;
+};
+
 /** Newest first. `nextCursor` is null on the last page. */
 export async function listAudit(db: DbOrTx, q: ListAuditQuery): Promise<{ items: AuditEvent[]; nextCursor: string | null }> {
   const where: (SQL | undefined)[] = [eq(auditEvent.organisationId, q.organisationId)];
+  if (q.projectIds) where.push(q.projectIds.length ? inArray(auditEvent.projectId, [...q.projectIds]) : sql`false`);
   if (q.projectId) where.push(eq(auditEvent.projectId, q.projectId));
+  if (q.actorType === "server") where.push(eq(auditEvent.origin, "server"));
+  else if (q.actorType) where.push(eq(auditEvent.actorType, q.actorType), eq(auditEvent.origin, "api"));
   if (q.actorUserId) where.push(eq(auditEvent.actorUserId, q.actorUserId));
+  if (q.actorTokenId) where.push(eq(auditEvent.actorTokenId, q.actorTokenId));
+  if (q.action?.endsWith(".")) where.push(like(auditEvent.action, `${q.action.replace(/[\\%_]/g, "\\$&")}%`));
+  else if (q.action) where.push(eq(auditEvent.action, q.action));
+  if (q.targetType) where.push(eq(auditEvent.targetType, q.targetType));
+  if (q.targetId) where.push(eq(auditEvent.targetId, q.targetId));
+  if (q.since) where.push(gte(auditEvent.createdAt, q.since));
+  if (q.until) where.push(lt(auditEvent.createdAt, q.until));
   where.push(afterCursor(auditEvent.createdAt, auditEvent.id, q.cursor));
-  const rows = await db.select().from(auditEvent).where(and(...where))
-    .orderBy(desc(auditEvent.createdAt), desc(auditEvent.id)).limit(q.limit + 1);
+  const found = await db.select({ e: auditEvent, slug: project.slug }).from(auditEvent)
+    .leftJoin(project, eq(project.id, auditEvent.projectId))
+    .where(and(...where)).orderBy(desc(auditEvent.createdAt), desc(auditEvent.id)).limit(q.limit + 1);
+  const slugs = new Map(found.map((f) => [f.e.id, f.slug]));
+  const rows = found.map((f) => f.e);
   const actors = await loadActorLabels(db, rows);
-  return pageOfRows(rows, q.limit, (r): AuditEvent => ({
+  return pageOfRows(rows, q.limit, (r): AuditEvent => {
+    const detail = r.detail as AuditEvent["detail"];
+    return {
       id: r.id as AuditEvent["id"],
       organisationId: r.organisationId as AuditEvent["organisationId"],
-      projectId: r.projectId as AuditEvent["projectId"],
+      createdAt: r.createdAt.toISOString(),
       actor: toActor(r, actors),
       origin: r.origin,
       action: r.action,
-      target: r.targetType && r.targetId ? { type: r.targetType, id: r.targetId } : null,
-      detail: r.detail as AuditEvent["detail"],
-      ip: r.ip,
-      createdAt: r.createdAt.toISOString(),
-  }));
+      project: r.projectId ? { id: r.projectId as NonNullable<AuditEvent["project"]>["id"], slug: slugs.get(r.id) ?? null } : null,
+      target: r.targetType && r.targetId ? { type: r.targetType, id: r.targetId, label: labelOf(detail) } : null,
+      detail,
+      ip: q.withIp ? r.ip : null,
+    };
+  });
 }

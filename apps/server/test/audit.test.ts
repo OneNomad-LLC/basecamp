@@ -29,7 +29,7 @@ test("a session principal is recorded as a user actor", async () => {
   expect(items).toHaveLength(1);
   expect(auditEventSchema.parse(items[0])).toMatchObject({
     id, actor: { type: "user", userId: owner.id, label: owner.email }, origin: "api", action: "project.update",
-    target: { type: "project", id: project.id }, projectId: project.id, detail: { name: "New" }, ip: "198.51.100.7",
+    target: { type: "project", id: project.id, label: "New" }, project: { id: project.id, slug: project.slug }, detail: { name: "New" }, ip: null, // the address is the owner's: the route passes withIp
   });
 });
 

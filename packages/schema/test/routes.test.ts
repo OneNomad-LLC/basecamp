@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { generateOpenApi } from "@onenomad/schema/openapi";
 import { fillPath, toFastifyPath, dryRunPlanSchema } from "@onenomad/schema/routes/define";
 import { routeList, routes } from "@onenomad/schema/routes/registry";
+import * as audit from "@onenomad/schema/routes/audit";
 import * as auth from "@onenomad/schema/routes/auth";
 import * as apps from "@onenomad/schema/routes/apps";
 import * as deployments from "@onenomad/schema/routes/deployments";
@@ -68,7 +69,7 @@ describe("route registry", () => {
   it("covers every area the phase needs", () => {
     expect(Object.keys(routes).sort()).toEqual(
       [
-        "appsCreate", "appsDelete", "appsGet", "appsImport", "appsList", "appsSync", "appsUpdate",
+        "appsCreate", "appsDelete", "appsGet", "appsImport", "appsList", "appsSync", "appsUpdate", "auditList",
         "authMe", "authSetup", "authSignIn", "authSignOut",
         "cliLoginApprove", "cliLoginLookup", "cliLoginPoll", "cliLoginStart",
         "deploymentsCancel", "deploymentsCreate", "deploymentsGet", "deploymentsList", "deploymentsLogs", "deploymentsLogsStream",
@@ -86,7 +87,7 @@ describe("route registry", () => {
   });
 
   it("registers every route defined in a routes file", () => {
-    const modules: Record<string, unknown>[] = [auth, apps, deployments, domains, environments, env, github, health, logs, projects, rollback, tokens, uploads];
+    const modules: Record<string, unknown>[] = [audit, auth, apps, deployments, domains, environments, env, github, health, logs, projects, rollback, tokens, uploads];
     let found = 0;
     for (const mod of modules) {
       for (const v of Object.values(mod)) {
@@ -105,7 +106,7 @@ describe("route registry", () => {
 });
 
 describe("one naming scheme", () => {
-  const resources = ["health", "auth", "cli", "tokens", "projects", "apps", "uploads", "deployments", "env", "github", "domains", "environments"];
+  const resources = ["health", "auth", "cli", "tokens", "projects", "apps", "uploads", "deployments", "env", "github", "domains", "environments", "audit"];
 
   it("names operations <resource><Action> in camelCase, from a resource the path is about", () => {
     for (const r of routeList) {
