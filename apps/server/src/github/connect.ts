@@ -1,0 +1,254 @@
+import { createHash, randomBytes } from "node:crypto";
+import { and, asc, eq, lt } from "drizzle-orm";
+import { z } from "zod";
+import { brand } from "@onenomad/schema/brand";
+import type { GitConnectionStatus, GithubManifestStart, GithubRepository } from "@onenomad/schema/entities/git-connection";
+import { ApiException, apiError } from "@onenomad/schema/errors";
+import { idPrefixes, newId } from "@onenomad/schema/ids";
+import { recordAudit } from "../audit.ts";
+import type { Principal } from "../auth/authorize.ts";
+import { encrypt } from "../crypto.ts";
+import { gitConnection, gitInstallation, githubManifestState } from "../db/schema.ts";
+import type { Deps } from "../http/deps.ts";
+import { forgetInstallationTokens, githubClient, githubFetch, githubUrls } from "./client.ts";
+
+// Connect GitHub (F5, first half): this install registers its own GitHub App through GitHub's manifest flow.
+//   1. beginManifest: the owner gets the manifest and a single-use `state`; the browser POSTs them to GitHub.
+//   2. GitHub redirects to the callback (completeManifest): the `state` is checked, the one-time code is exchanged for the
+//      app's credentials, which are stored encrypted, and the browser goes on to GitHub's install page.
+//   3. After the install GitHub redirects to the setup address (recordInstallation): GitHub is asked, as the app, whether
+//      the installation is real; it is recorded and the browser returns to the dashboard.
+// Webhooks (task 2.10) arrive at POST {publicUrl}/v1/github/webhook, the address the manifest names. That route does not exist yet.
+
+export const STATE_TTL_MS = 10 * 60_000;
+export const webhookPath = "/v1/github/webhook";
+export const callbackPath = "/v1/github/manifest/callback";
+export const setupPath = "/v1/github/setup";
+const GITHUB_APP_NAME_MAX = 34;
+const PAGE_SIZE = 100;
+// shortcut: at most 1000 repositories are listed (ten pages per installation); a paged route when someone has more.
+const MAX_PAGES = 10;
+
+const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
+
+export const needsHttps = (deps: Pick<Deps, "config">): boolean => new URL(deps.config.publicBaseUrl).protocol !== "https:";
+
+/** Names must be unique across all of GitHub: the product name with this server's host, or, when that is too long, with a short hash of the host. */
+export function appNameFor(publicBaseUrl: string): string {
+  const host = new URL(publicBaseUrl).host;
+  const named = `${brand.productName} (${host})`;
+  return named.length <= GITHUB_APP_NAME_MAX ? named : `${brand.productName} ${sha256(host).slice(0, 6)}`;
+}
+
+export function manifestFor(publicBaseUrl: string): Record<string, unknown> {
+  const origin = new URL(publicBaseUrl).origin;
+  return {
+    name: appNameFor(publicBaseUrl),
+    url: origin,
+    hook_attributes: { url: `${origin}${webhookPath}`, active: true },
+    redirect_url: `${origin}${callbackPath}`,
+    setup_url: `${origin}${setupPath}`,
+    setup_on_update: true,
+    public: false,
+    default_permissions: { contents: "read", metadata: "read", statuses: "write", pull_requests: "write" },
+    default_events: ["push", "pull_request"],
+  };
+}
+
+const connectionOf = async (deps: Pick<Deps, "db">, organisationId: string) =>
+  (await deps.db.select().from(gitConnection).where(eq(gitConnection.organisationId, organisationId)))[0];
+
+/** Refuses what would make the flow fail later: no https, or a connection already there (replacing one is a removal first). Cheap: call it before a dry run's answer too. */
+export async function assertCanStart(deps: Pick<Deps, "db" | "config">, organisationId: string): Promise<void> {
+  if (needsHttps(deps)) throw new ApiException(apiError("github_needs_https"));
+  if (await connectionOf(deps, organisationId)) {
+    throw new ApiException(apiError("conflict", { reason: "github_connected" }, {
+      message: "GitHub is already connected to this server.",
+      hint: "Remove the connection first (it also asks you to delete the app on GitHub), then connect again.",
+    }));
+  }
+}
+
+export interface RequestInfo { ip?: string | null }
+
+/** Step 1. `principal` must be the owner (the caller authorises). The state is bound to this person and used once. */
+export async function beginManifest(deps: Deps, principal: Principal, organisation: string | undefined, info: RequestInfo = {}): Promise<GithubManifestStart> {
+  await assertCanStart(deps, principal.organisationId);
+  const state = randomBytes(24).toString("base64url");
+  const now = deps.clock();
+  const expiresAt = new Date(now.getTime() + STATE_TTL_MS);
+  const { web } = githubUrls(deps.config);
+  await deps.db.transaction(async (tx) => {
+    await tx.delete(githubManifestState).where(lt(githubManifestState.expiresAt, now));
+    await tx.insert(githubManifestState).values({ stateHash: sha256(state), organisationId: principal.organisationId, userId: principal.userId, expiresAt });
+    await recordAudit(tx, {
+      by: principal, action: "github.connect_start", target: { type: "git_connection", id: principal.organisationId }, organisationId: principal.organisationId,
+      detail: { organisation: organisation ?? null }, ip: info.ip,
+    });
+  });
+  const base = organisation ? `${web}/organizations/${encodeURIComponent(organisation)}/settings/apps/new` : `${web}/settings/apps/new`;
+  return {
+    postUrl: `${base}?state=${encodeURIComponent(state)}`,
+    formField: "manifest",
+    manifest: manifestFor(deps.config.publicBaseUrl) as GithubManifestStart["manifest"],
+    state,
+    expiresAt: expiresAt.toISOString(),
+  };
+}
+
+const badState = () => new ApiException(apiError("validation_failed", { reason: "bad_state", field: "state" }, {
+  message: "This GitHub step is not valid: it was already used, has expired (they last ten minutes), or was started by someone else.",
+  hint: "Start again with Connect GitHub in the dashboard.",
+}));
+
+// What the code exchange returns, trimmed to what is kept. https://docs.github.com/en/rest/apps/apps#create-a-github-app-from-a-manifest
+const conversion = z.object({
+  id: z.number().int(),
+  slug: z.string().min(1),
+  name: z.string(),
+  html_url: z.string(),
+  client_id: z.string(),
+  client_secret: z.string(),
+  webhook_secret: z.string(),
+  pem: z.string(),
+  owner: z.object({ login: z.string(), type: z.string() }),
+});
+
+/** Step 2: returns where the browser goes next, GitHub's page for installing the new app. */
+export async function completeManifest(deps: Deps, principal: Principal, q: { code: string; state: string }, info: RequestInfo = {}): Promise<{ installUrl: string }> {
+  // Deleting is the check: a state works once, even when the rest of this fails.
+  const [used] = await deps.db.delete(githubManifestState).where(eq(githubManifestState.stateHash, sha256(q.state))).returning();
+  if (!used || used.expiresAt.getTime() <= deps.clock().getTime() || used.userId !== principal.userId || used.organisationId !== principal.organisationId) throw badState();
+  await assertCanStart(deps, principal.organisationId);
+
+  const raw = await githubFetch<unknown>(deps, null, "POST", `/app-manifests/${encodeURIComponent(q.code)}/conversions`);
+  const parsed = conversion.safeParse(raw);
+  if (!parsed.success) throw new ApiException(apiError("github_error", undefined, { message: "GitHub's answer to the app registration was not what was expected." }));
+  const app = parsed.data;
+
+  const id = newId(idPrefixes.gitConnection);
+  try {
+    await deps.db.transaction(async (tx) => {
+      await tx.insert(gitConnection).values({
+        id, organisationId: principal.organisationId, githubAppId: String(app.id), slug: app.slug, name: app.name, htmlUrl: app.html_url,
+        ownerLogin: app.owner.login, ownerType: app.owner.type, clientId: app.client_id,
+        clientSecret: encrypt(app.client_secret, deps.key), webhookSecret: encrypt(app.webhook_secret, deps.key), privateKey: encrypt(app.pem, deps.key),
+        createdByUserId: principal.userId,
+      });
+      await recordAudit(tx, {
+        by: principal, action: "github.connect", target: { type: "git_connection", id }, organisationId: principal.organisationId,
+        detail: { app: app.slug, appId: String(app.id), owner: app.owner.login }, ip: info.ip,
+      });
+    });
+  } catch (e) {
+    // Two callbacks at once: the unique index lets one in.
+    if ((e as { cause?: { code?: string } }).cause?.code === "23505") await assertCanStart(deps, principal.organisationId);
+    throw e;
+  }
+  return { installUrl: `${githubUrls(deps.config).web}/apps/${encodeURIComponent(app.slug)}/installations/new` };
+}
+
+const installationFromGitHub = z.object({
+  id: z.number().int(),
+  account: z.object({ login: z.string(), type: z.string().optional() }).nullable(),
+  target_type: z.string().optional(),
+  repository_selection: z.enum(["all", "selected"]),
+});
+
+/**
+ * Step 3: the installation id comes in the query string, which anyone can write: GitHub is asked, as the app, whether
+ * it is one of the app's installations, and what it is. Throws `github_error` when it is not.
+ */
+export async function recordInstallation(deps: Deps, principal: Principal, installationId: number, info: RequestInfo = {}): Promise<void> {
+  const gh = await githubClient(deps, principal.organisationId);
+  let found: z.infer<typeof installationFromGitHub> | undefined;
+  for (let page = 1; page <= MAX_PAGES && !found; page++) {
+    const list = await gh.app<unknown[]>("GET", "/app/installations", { query: { per_page: PAGE_SIZE, page } });
+    found = list.map((i) => installationFromGitHub.safeParse(i)).flatMap((r) => (r.success ? [r.data] : [])).find((i) => i.id === installationId);
+    if (list.length < PAGE_SIZE) break;
+  }
+  if (!found?.account) {
+    throw new ApiException(apiError("github_error", undefined, {
+      message: "GitHub does not list that installation for this server's app.",
+      hint: "Install the app again from the dashboard (Connect GitHub), or check that the link you followed came from GitHub.",
+    }));
+  }
+  const values = { accountLogin: found.account.login, accountType: found.account.type ?? found.target_type ?? "User", repositorySelection: found.repository_selection };
+  await deps.db.transaction(async (tx) => {
+    const [row] = await tx.insert(gitInstallation).values({
+      id: newId(idPrefixes.gitInstallation), organisationId: principal.organisationId, connectionId: gh.connectionId, installationId, ...values,
+    }).onConflictDoUpdate({ target: [gitInstallation.connectionId, gitInstallation.installationId], set: values }).returning();
+    await recordAudit(tx, {
+      by: principal, action: "github.install", target: { type: "git_installation", id: row!.id }, organisationId: principal.organisationId,
+      detail: { installationId, account: values.accountLogin, repositorySelection: values.repositorySelection }, ip: info.ip,
+    });
+  });
+}
+
+const settingsUrlOf = (web: string, c: { ownerLogin: string; ownerType: string; slug: string }) =>
+  c.ownerType === "Organization" ? `${web}/organizations/${encodeURIComponent(c.ownerLogin)}/settings/apps/${c.slug}` : `${web}/settings/apps/${c.slug}`;
+
+/** The connection as the API shows it. No credential is read into it. */
+export async function connectionStatus(deps: Pick<Deps, "db" | "config">, organisationId: string): Promise<GitConnectionStatus> {
+  const { web } = githubUrls(deps.config);
+  const [c] = await deps.db.select({
+    id: gitConnection.id, githubAppId: gitConnection.githubAppId, slug: gitConnection.slug, name: gitConnection.name, htmlUrl: gitConnection.htmlUrl,
+    ownerLogin: gitConnection.ownerLogin, ownerType: gitConnection.ownerType, createdAt: gitConnection.createdAt,
+  }).from(gitConnection).where(eq(gitConnection.organisationId, organisationId));
+  const installs = c ? await deps.db.select().from(gitInstallation).where(eq(gitInstallation.connectionId, c.id)).orderBy(asc(gitInstallation.createdAt), asc(gitInstallation.id)) : [];
+  return {
+    connected: !!c,
+    needsHttps: needsHttps(deps),
+    connection: c ? {
+      id: c.id as NonNullable<GitConnectionStatus["connection"]>["id"], appId: c.githubAppId, slug: c.slug, name: c.name, htmlUrl: c.htmlUrl,
+      settingsUrl: settingsUrlOf(web, c), installUrl: `${web}/apps/${c.slug}/installations/new`,
+      webhookUrl: `${new URL(deps.config.publicBaseUrl).origin}${webhookPath}`, createdAt: c.createdAt.toISOString(),
+    } : null,
+    installations: installs.map((i) => ({
+      id: i.id as GitConnectionStatus["installations"][number]["id"], installationId: i.installationId,
+      account: { login: i.accountLogin, type: i.accountType }, repositorySelection: i.repositorySelection, createdAt: i.createdAt.toISOString(),
+    })),
+  };
+}
+
+const repositoryPage = z.object({
+  repositories: z.array(z.object({ id: z.number().int(), full_name: z.string(), private: z.boolean(), default_branch: z.string(), html_url: z.string() })),
+});
+
+/** Every repository the connection's installations can see (see the shortcut above for the limit). */
+export async function listRepositories(deps: Deps, organisationId: string): Promise<GithubRepository[]> {
+  const gh = await githubClient(deps, organisationId);
+  const installs = await deps.db.select().from(gitInstallation).where(eq(gitInstallation.connectionId, gh.connectionId)).orderBy(asc(gitInstallation.createdAt), asc(gitInstallation.id));
+  const out: GithubRepository[] = [];
+  for (const inst of installs) {
+    for (let page = 1; page <= MAX_PAGES; page++) {
+      const body = repositoryPage.safeParse(await gh.installation(inst.installationId, "GET", "/installation/repositories", { query: { per_page: PAGE_SIZE, page } }));
+      if (!body.success) throw new ApiException(apiError("github_error", undefined, { message: "GitHub's list of repositories was not what was expected." }));
+      for (const r of body.data.repositories) {
+        out.push({ id: r.id, fullName: r.full_name, private: r.private, defaultBranch: r.default_branch, htmlUrl: r.html_url, installationId: inst.installationId });
+      }
+      if (body.data.repositories.length < PAGE_SIZE) break;
+    }
+  }
+  return out;
+}
+
+export const disconnectNote = "The connection is removed from this server. The app still exists on GitHub: delete it there too, at the address above.";
+
+/** The rows go; the app on GitHub does not (this server cannot delete it without the owner's own GitHub login). */
+export async function disconnect(deps: Deps, principal: Principal, info: RequestInfo = {}) {
+  const status = await connectionStatus(deps, principal.organisationId);
+  if (!status.connection) {
+    throw new ApiException(apiError("not_found", { reason: "github_not_connected" }, { message: "GitHub is not connected to this server.", hint: "There is nothing to remove." }));
+  }
+  const { id, slug } = status.connection;
+  await deps.db.transaction(async (tx) => {
+    await tx.delete(gitConnection).where(and(eq(gitConnection.id, id), eq(gitConnection.organisationId, principal.organisationId)));
+    await recordAudit(tx, {
+      by: principal, action: "github.disconnect", target: { type: "git_connection", id }, organisationId: principal.organisationId,
+      detail: { app: slug, installations: status.installations.length }, ip: info.ip,
+    });
+  });
+  forgetInstallationTokens(deps, id);
+  return { id, deleted: true as const, settingsUrl: status.connection.settingsUrl, note: disconnectNote };
+}

@@ -90,6 +90,10 @@ export const routeRoles: Record<OperationId, NeededRole | null> = {
   envSet: "developer", // "env vars"; an existing secret needs more, decided in the handler
   envSetMany: "developer",
   envDelete: "developer",
+  githubManifestStart: "owner", // GitConnection: owner
+  githubStatus: null, // no secret in it; any signed-in caller
+  githubRepositories: "admin", // owner or a project admin: decided in the handler, since the route is not about one project
+  githubDisconnect: "owner",
 };
 
 // Elevated scopes also raise the role floor, so a policy line cannot accidentally let a developer
@@ -124,7 +128,11 @@ export function decide(principal: Principal | null, route: RouteAction, target: 
   if (access.kind === "public") return ok;
   if (!principal) return deny({ code: "auth_required" });
   if (target.organisationId !== principal.organisationId) return deny({ code: "not_found" });
-  if (access.kind === "session") return principal.kind === "session" ? ok : deny({ code: "forbidden", needs: "person" });
+  if (access.kind === "session") {
+    if (principal.kind !== "session") return deny({ code: "forbidden", needs: "person" });
+    // A person-only route may also be the owner's alone (connecting GitHub); the others name no role.
+    return routeRoles[route.operationId] === "owner" && !principal.isOwner ? deny({ code: "forbidden", needs: "owner" }) : ok;
+  }
   // A route that acts on the calling token itself: any token may call it (it can only end its own access), a session may not.
   if (access.kind === "token") return principal.kind === "token" ? ok : deny({ code: "forbidden", needs: "token" });
 

@@ -53,6 +53,8 @@ const apiExitCodes: Record<ErrorCode, ExitCode> = {
   upload_too_large: exitCodes.validation,
   upload_unsafe: exitCodes.validation,
   rollback_target_unusable: exitCodes.operationFailed,
+  github_needs_https: exitCodes.validation,
+  github_error: exitCodes.operationFailed,
   internal: exitCodes.unexpected,
 };
 

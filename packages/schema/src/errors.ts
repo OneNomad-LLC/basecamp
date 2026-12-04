@@ -101,6 +101,16 @@ const defaults = {
     message: "That version cannot be rolled back to.",
     hint: `Pick another recent deployment from \`${nd} deployments list\`. Traffic stays on the current version.`,
   },
+  github_needs_https: {
+    status: 422,
+    message: "GitHub needs this server to have a public HTTPS address, and it has none.",
+    hint: "Give this server a domain name so that its address starts with https://, then connect GitHub again. GitHub sends its webhooks to that address, and HTTPS keeps the webhook secret's signature meaningful.",
+  },
+  github_error: {
+    status: 502,
+    message: "GitHub did not accept the request or could not be reached.",
+    hint: "Try again in a moment. If it keeps happening, check that this server can reach GitHub and, if GitHub was reached, that the app is still installed.",
+  },
   internal: {
     status: 500,
     message: "Something went wrong on the server.",

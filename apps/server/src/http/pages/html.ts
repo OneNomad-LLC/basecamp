@@ -9,7 +9,7 @@ import { PASSWORD_MIN_LENGTH } from "../../auth/password.ts";
 
 export const ASSET_PREFIX = "/_plain";
 
-const doc = (o: { title: string; script?: string; main: string }) => `<!doctype html>
+export const doc = (o: { title: string; script?: string; main: string }) => `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">

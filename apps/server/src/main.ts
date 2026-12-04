@@ -43,6 +43,7 @@ async function main() {
       appsDomain: s.appsDomain, serverIp: s.serverIp, caddyHttpsUrl: s.caddyHttpsUrl, tlsIssuer: s.tlsIssuer,
       cookie: cookieSettings(s.publicBaseUrl), maxUploadBytes: s.maxUploadBytes, trustProxy: s.trustProxy,
       sseHeartbeatMs: SSE_HEARTBEAT_MS, dashboardDir: s.dashboardDir,
+      githubWebUrl: s.githubWebUrl, githubApiUrl: s.githubApiUrl,
       version: (JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string }).version,
     },
     healthChecks: {

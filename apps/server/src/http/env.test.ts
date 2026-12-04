@@ -13,6 +13,13 @@ describe("readSettings", () => {
     expect(readSettings(base).keyFile.replaceAll("\\", "/")).toBe("/data/secret.key");
   });
 
+  it("points at github.com and api.github.com unless told otherwise, and refuses an address with a path", () => {
+    expect(readSettings(base)).toMatchObject({ githubWebUrl: "https://github.com", githubApiUrl: "https://api.github.com" });
+    expect(readSettings({ ...base, CAMP_GITHUB_WEB_URL: "http://127.0.0.1:4000/", CAMP_GITHUB_API_URL: "http://127.0.0.1:4000" }))
+      .toMatchObject({ githubWebUrl: "http://127.0.0.1:4000", githubApiUrl: "http://127.0.0.1:4000" });
+    expect(() => readSettings({ ...base, CAMP_GITHUB_API_URL: "https://ghe.example.com/api/v3" })).toThrow(/CAMP_GITHUB_API_URL must be a full URL with no path/);
+  });
+
   it("accepts a public base URL with or without a trailing slash, and refuses one with a path, query or other scheme", () => {
     expect(() => readSettings({ ...base, CAMP_PUBLIC_BASE_URL: "http://203.0.113.5:8080/" })).not.toThrow();
     for (const bad of ["https://deploy.example.com/app", "https://deploy.example.com/?x=1", "https://deploy.example.com/#top", "ftp://deploy.example.com", "deploy.example.com"]) {
