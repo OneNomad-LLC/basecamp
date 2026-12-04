@@ -10,6 +10,8 @@ You are an AI agent with a shell on a fresh Linux server, or SSH access to one. 
 4. Made your own access token on the server and signed the `camp` command line in with it.
 5. Deployed a small sample app, broken it on purpose, seen the old version keep serving, and rolled back.
 
+After that, section 7.1 to 7.4 are for when the person asks for more: variables and secrets, a preview of a folder, a custom domain, and deploying from a GitHub repository.
+
 ## What you need before you start
 
 - Root, or `sudo` without a password prompt, on the server.
@@ -68,6 +70,8 @@ Nothing is published. There is no server image to pull and no package on npm. So
 - You run the command line from a copy of the repository too. Section 6.1 installs Node 24 and pnpm for it under your home folder, from a pinned download.
 
 The path that will work once publishing is decided is in the section "Published install (not available yet)". It is one `curl | sh` line and one `npm install -g`.
+
+What the platform does today, beyond the sample app: variables and secrets (7.1), previews of a folder (7.2), custom domains (7.3), and apps made from a GitHub repository, with previews for pull requests (7.4). Two of those need something a person does: the owner connects GitHub in a browser (it needs an HTTPS address), and the person creates the DNS record of a custom domain. Everything else you can do from the command line. Of 7.1 to 7.4, what ran is in the last section: GitHub was not run against GitHub, and a domain that verifies was not run.
 
 The public address comes in three forms: `https://` plus the server's IPv4 address (IP mode with HTTPS, the default), `http://` plus the server's IPv4 address (IP mode, plain HTTP on purpose), or `https://` plus a domain the person owns, with automatic certificates (domain mode). No port, no IPv6. Section 3 says what each needs and what happens otherwise. If the person gave you a domain, read section 3.2 before you start.
 
@@ -889,7 +893,7 @@ curl -fsS "$APP_URL/"
 hello from sample-app v1
 ```
 
-If curl cannot resolve the name (`Could not resolve host`), your machine cannot resolve `sslip.io`. Ask Caddy by its address instead (UNVERIFIED): `curl -fsS --resolve "${APP_URL#http://}:80:$SERVER_IP" "$APP_URL/"`.
+The address is `http://` in the output above, which is what a deploy prints when the app's certificate was not in yet (section 3.1). In IP mode with HTTPS it can be `https://` instead if the certificate came within the deploy's 30 seconds, and in domain mode it is `https://`: use what the deploy printed, and `curl` works with both. If curl cannot resolve the name (`Could not resolve host`), your machine cannot resolve `sslip.io`. Ask Caddy by its address instead (UNVERIFIED): `curl -fsS --resolve "${APP_URL#http://}:80:$SERVER_IP" "$APP_URL/"` (for an `https://` address, port 443 and `${APP_URL#https://}`).
 
 Make a second version, so there is something to roll back to:
 
@@ -906,9 +910,100 @@ exit 0
 hello from sample-app v2
 ```
 
-### 7.1 Environment variables and deploys
+### 7.1 Variables and secrets
 
-An app's environment variables, secrets included, are read once when a deploy starts building: the build gets them (as the automatic builder's build environment, or as build args for the `ARG`s a Dockerfile declares) and so does the running container, so a secret can end up visible in build output and baked into an image layer if the app's build copies it. A change to a variable applies to the next deploy, not to one in progress, and a rollback starts the old version with the variables it had. Never print a variable's value into a log you hand to the person. (The full section on variables is written with the variables commands.)
+An app's environment variables are set with `camp env`. A variable belongs to one app and one environment: production, or `--preview`, the one set that every preview of the app shares (section 7.2). The sample app ignores its variables, so the commands below use its names but are for an app of your own.
+
+```sh
+# on the CLI machine
+camp env list --project sample --app sample-app
+printf %s "$VALUE" | camp env set LOG_LEVEL --project sample --app sample-app
+printf %s "$VALUE" | camp env set DATABASE_URL --secret --project sample --app sample-app
+camp env set TLS_KEY --secret --from-file ./key.pem --project sample --app sample-app --dry-run
+camp env import .env.production --project sample --app sample-app
+camp env rm LOG_LEVEL --yes --project sample --app sample-app
+```
+
+- **A value never goes on the command line.** It comes from standard input (above, with `printf %s`) or from `--from-file`. `camp env set KEY=value` and `camp env set KEY value` are refused with exit 2 and nothing is sent: a value on a command line stays in shell history and in the logs of whatever copies the command. Set `$VALUE` in your shell from what the person gave you, and do not echo it. One line break at the end of the input is dropped, so `echo` works too; `printf %s` is exact. The CLI never prints a value it was given.
+- **`--secret`** marks the variable secret: it is stored encrypted, and its value is shown only to those who may read secrets (below). Without `--secret` a new variable is plain and an existing one stays what it is. `camp env import <file>` sets every `KEY=value` line of a `.env` file in one call (all are set or none, at most 500; `--secret` makes them all secret). Names use letters, digits and underscores, a value is at most 64 KiB, and `PORT` is set by the platform. `--dry-run` checks and shows what would change.
+- **Who may read a secret's value.** `camp env list` shows every name and every plain value. A secret's value is shown as `(secret, hidden)` (in `--json`, `"value": null`) unless the caller is the owner or a project admin, or holds the `secrets:read` scope. The token from section 6.2 does not have that scope, so it can set a secret and never read it back: that is on purpose, so do not look for a way around it. If you need the value, ask the person. A developer can create secrets and change plain variables but not replace or delete a secret; a viewer cannot list variables (exit 4).
+- **A change applies on the next deploy.** Every answer says so (`appliesOnNextDeploy` in `--json`). The running version is not touched, and a rollback starts the old version with the variables it had.
+- **What a deploy does with them.** The variables are read once when a deploy starts building. The build gets them (as the automatic builder's build environment, or as build args for the `ARG`s a Dockerfile declares) and so does the running container. So a secret is visible to the app's own build: it can end up in build output and baked into an image layer if the build prints or copies it. The server hides each secret's value in the logs it stores and shows, but a build that changes the value first (encodes or splits it) is not caught. Never print a variable's value into a log you hand to the person.
+
+The answers have no sample here because their values come from you. The shape of one, UNVERIFIED (read from the CLI's source; the end-to-end test checks that set, list and a deploy work and that no log holds the secret):
+
+```text
+Set DATABASE_URL (secret, production). This applies on the next deploy.
+```
+
+### 7.2 Previews from a folder
+
+A preview is a second copy of an app, running beside production at an address of its own, with the preview variables and no effect on production. `camp deploy --preview <branch>` deploys the folder to the preview of that branch. The branch is only a name; it does not have to exist anywhere. The first deploy makes the preview, and the same name again redeploys it at the same address.
+
+```sh
+# on the CLI machine
+printf %s "$VALUE" | camp env set API_BASE --preview --project sample --app sample-app
+camp deploy --preview feature-login --project sample --app sample-app --dry-run --json
+camp deploy --preview feature-login --project sample --app sample-app --json > /tmp/preview.json 2> /tmp/preview.err
+echo "exit $?"
+camp previews list --project sample --app sample-app --json
+camp previews rm feature-login --yes --project sample --app sample-app
+```
+
+- The address is `<app>-<project>-<branch>` made into one label under the same suffix as production (in IP mode `<label>.<ip with dashes>.sslip.io`, in domain mode `<label>.<domain>`). A branch with characters a name cannot hold, or one that makes the label too long, is cleaned or cut and gets a hash, so two branches never share an address. Never build it yourself: the `deployed` event of `--json` has it (`url`, read as in section 7), and `camp previews list --json` lists each preview's `branch`, `url` and live deployment. Its certificate and its `http://` until it comes are as for any app address (section 3.1).
+- The preview variables are one set, shared by all the app's previews (`camp env set KEY --preview`, `camp env list --preview`). They are not production's, and production's are not copied to a preview.
+- **At most 20 previews per app**, because each is a running container. The 21st is refused with exit 11 and the reason `too_many_previews` (section 9): remove one first. `camp previews rm <branch>` stops its containers and takes its address, images and logs away at once. It cannot be undone, but deploying the branch again brings it back at the same address. With no terminal it needs `--yes` (exit 2 without it).
+- A preview is deployed again, not rolled back: `camp rollback` on a preview's deployment is refused (exit 7, reason `preview`). The app's `url`, `camp apps get` and `camp logs <app>` are production's; read a preview's log with `camp logs --deployment <id>`.
+- A developer may deploy to and remove previews. A token needs the `deploy` scope.
+
+### 7.3 Custom domains
+
+A custom domain is a name the person owns, pointed at an app, in place of its automatic address. Adding one needs the `domains` scope, which a token from `camp-admin` cannot have: see section 9, "I need an elevated scope". The name is the person's to choose, and so is the DNS record: you can say which record to create, not create it.
+
+```sh
+# on the CLI machine
+camp domains add shop.example.com --project sample --app sample-app --json
+camp domains verify shop.example.com --project sample --app sample-app --json
+camp domains list --project sample --app sample-app
+camp domains rm shop.example.com --yes --project sample --app sample-app
+```
+
+- `domains add` saves the name as `pending` and answers with `record`: **an A record from the name to the server's public IPv4 address**, DNS only (not proxied, as in section 3.2). On a server with a domain a subdomain can use `alternative` instead, a CNAME to the app's automatic address, which follows the server if its address changes. Nothing is routed yet. A name serves one app on this server: one another app has is refused with exit 11 and the reason `domain_taken` (one this app already has: `domain_exists`). A wildcard, an IP address, the server's own names and the automatic `sslip.io` names are refused with exit 6.
+- Hand the person the record and wait until they say it is in. Then `domains verify` looks the name up **from the server**. It exits **0 either way**, so read the JSON: `check.passed` is `true` and `domain.status` is `verified`, or `check.passed` is `false`, the status stays `pending`, and `check.expected` and `check.found` say what DNS should have returned and what it did. A record only just created fails the first time, and some resolvers remember a missing name for up to an hour. Verify is safe to repeat; do not repeat it more than once a minute.
+- Once verified the app answers at the name with its live version, and follows each deploy and rollback with no further step. `camp domains list` shows `pending` or `verified`, and the record still to create for a pending one.
+- **Certificates.** In domain mode and in IP mode with HTTPS a verified name gets a certificate of its own from Let's Encrypt, asked for by Caddy, and counts toward Let's Encrypt's limits like an app address (section 3.2); `domain.url` is `https://` once it is in. In plain IP mode (`http://<IPv4>`) there are no certificates and the name answers over plain HTTP.
+- `domains rm` takes the name away at once (`--yes` with no terminal). The app's automatic address is not touched.
+
+UNVERIFIED: a name that verifies was not run. The installed server reads DNS with the machine's own resolver, which a test cannot answer for, so the end-to-end test runs the add, the list, a verify that does not pass (`check.passed` false, exit 0) and the removal. The passing check and the routes are covered by the server's own tests with a stub resolver.
+
+### 7.4 GitHub: deploy from a repository
+
+An app can be made from a GitHub repository. Then a push to its production branch deploys it, and a pull request gets a preview. It hangs on one connection that **needs a person once**.
+
+**The person's part.** The owner connects GitHub in a browser: they open `<publicUrl>/github/connect` (or Settings in the dashboard) while signed in, press Continue, and confirm on GitHub's own page. That creates a GitHub App for this server (named `Nomad Basecamp (<host>)`) through GitHub's manifest flow; GitHub then sends them back to install it on their account or organisation, on all repositories or chosen ones. You cannot do this for them: it needs the owner signed in to a browser and GitHub's own confirmation, and you must never ask for a GitHub password. It also needs **an HTTPS address for the server**, because GitHub sends its webhooks only to HTTPS: on a plain-HTTP install connecting is refused with exit 6 and the reason `github_needs_https`. IP mode with HTTPS (`"tls":"acme-ip"`, the default) works; a server that fell back to plain HTTP (section 3.1) or was installed with `http://` must be fixed or moved to a domain first. Tell the person which they have before you start.
+
+**What you can do after that.** `apps import` needs a project admin (or the owner), `github repos` too, and `apps sync` a developer with the `deploy` scope; `github status` any signed-in person or token:
+
+```sh
+# on the CLI machine
+camp github status --json
+camp github repos --json
+camp apps import acme/web --project sample --dry-run --json
+camp apps import acme/web --project sample --no-wait --json
+camp apps sync --app web --project sample --json
+camp apps set web --project sample --fork-previews off
+```
+
+- `camp github status` says whether GitHub is connected and where its app is installed. `needsHttps` true means the server cannot connect yet. `camp github repos` lists the repositories the connection can see (`owner/name`, default branch, public or private): the ones `apps import` takes. None means the app is not installed on anything yet; `status` says where to install it.
+- `camp apps import <owner/name>` makes an app from a repository and deploys the latest commit of its production branch (`--branch`, default the repository's default branch; `--root <dir>` for a folder inside it; `--app <name>`). It follows the deployment like `camp deploy` does, with the same events and exit codes; `--no-wait` returns at once. A deployment from GitHub records its commit: `camp deployments get <id> --json` has `commit` (`sha`, `message`, `author`, `repository`).
+- `camp apps sync` deploys the newest commit of the production branch again, for an app made by import. When that commit is already live it exits 11 (reason `already_live`) and changes nothing; `--force` deploys it again. An app made from an uploaded folder is refused with exit 11 and the reason `not_github_source`.
+- **What pushes and pull requests do.** A push to the production branch deploys that commit to production (skipped when it is already live or already building). A pull request opened, reopened or pushed to deploys a preview of its branch, at an address as in section 7.2; closing it removes the preview. Those previews count toward the 20 per app.
+- **What GitHub shows.** Each deployment of a commit reports a **commit status**, `Nomad Basecamp/production` or `Nomad Basecamp/preview`: pending while it builds, success when live, failure with the failure's kind and reason, error when cancelled or replaced. A pull request's preview also gets **one comment** with its address, commit and state, which is edited in place on each push, never added again. GitHub refusing a report never fails a deploy.
+- **Fork previews are off by default** (`camp apps set <app> --fork-previews off`), and a pull request from a fork does nothing then. A preview builds the pull request's code with the app's **preview variables, which can hold secrets**, so a fork's author, who may be anyone, could read them by changing the build. Only a project admin can turn it on (`--fork-previews on`, applies at once). Do not turn it on yourself: tell the person the risk and let them decide. A fork's preview is for the branch `<fork owner>:<branch>`.
+- **Secrets are visible to builds.** Whoever can push to a connected repository's production branch is running code on this server with the app's production variables, and whoever can open a pull request (with fork previews on) does so with the preview variables. The platform trusts whoever can deploy (section 10); a repository's collaborators now can.
+- If the GitHub App is removed from the account that owns a repository, syncs and deploys for that app are refused with exit 11 and the reason `github_access_removed` (`github_access_lost` when only that repository's access went): the person installs it again. GitHub not answering is exit 7, `github_error`: try again in a moment.
+
+UNVERIFIED: none of 7.4 was run against GitHub itself, only against the repository's fake of it (`apps/server/test/github-deploy.e2e.test.ts`: the manifest flow, installation, import, pushes, pull requests, statuses, the comment, fork refusal) and as dry runs of these commands. The first real connection is the check in task 2.12's last step. What is described here is read from the code. The end-to-end test of the installed server does not cover GitHub: it has no HTTPS address, and the fake cannot be pointed at by the installed server without changing its configuration.
 
 ## 8. When a deploy fails
 
@@ -1068,6 +1163,34 @@ Run the command, read the exit code, find the row. Where a row says "stop", chan
 | 11 | conflict: the request clashes with the current state (already live, a newer deployment won, nothing running to read logs from) | read the message and hint, look at the state (`camp deployments list`), then decide. Repeating the same command will not help |
 | 130 | interrupted | nothing was cancelled |
 
+### Error reasons from variables, previews, domains and GitHub
+
+No new exit code came with these. An error has a `code` (read from `--json`'s `error.code`) and, for most, a `detail.reason`, and the exit code follows the code: `conflict` is 11, `not_found` 5, `validation_failed` 6, and so on, as in the table above. These are the reasons and codes to know:
+
+| Error: `code` and `detail.reason` | Exit | What it means | What to do |
+|---|---|---|---|
+| `github_needs_https` | 6 | connecting GitHub, but the server's address is not HTTPS (GitHub sends events only to HTTPS) | stop: the server needs HTTPS (section 3), and the owner connects. Tell the person |
+| `github_error` | 7 | GitHub did not accept the request or could not be reached | wait a moment and run it again once; then check the server can reach GitHub and that the app is still installed |
+| `conflict`, `github_access_removed` | 11 | the GitHub App was uninstalled from the account that owns the repository | the person installs it again (section 7.4). Do not retry |
+| `conflict`, `github_access_lost` | 11 | GitHub no longer lets the server read that repository | same; the person checks the app's access to it |
+| `conflict`, `github_connected` | 11 | GitHub is already connected on this server | nothing to do; `camp github status` |
+| `conflict`, `not_github_source` | 11 | `apps sync` on an app made from an uploaded folder | deploy the folder with `camp deploy` |
+| `conflict`, `already_live` | 11 | `apps sync`: that commit is already live | `--force` to deploy it again, otherwise nothing to do |
+| `not_found`, `github_not_connected` | 5 | this server has no GitHub connection | the owner connects it (section 7.4) |
+| `not_found`, `repository_not_visible`, `repository_gone`, `branch_not_found` | 5 | `apps import` or `sync`: the connection cannot see the repository, it no longer exists under that name, or it has no such branch | `camp github repos` shows what is visible; check the name and `--branch` |
+| `validation_failed`, `bad_state` | 6 | the GitHub connect step's state is wrong, used already or older than 10 minutes | the owner starts again at `/github/connect` |
+| `conflict`, `too_many_previews` | 11 | the app already has 20 previews | `camp previews list`, remove one with `camp previews rm <branch>` |
+| `conflict`, `not_a_preview` | 11 | tried to remove production as if it were a preview | production goes only when the app is deleted |
+| `rollback_target_unusable`, `preview` | 7 | a rollback of a preview's deployment | deploy the branch again |
+| `conflict`, `domain_taken` | 11 | the name is already on another app of this server | stop: it is the person's to settle, which app should have it |
+| `conflict`, `domain_exists` | 11 | the name is already on this app | `camp domains list` |
+| `validation_failed` on `domains add` | 6 | a wildcard, an IP address, the server's own name or an `sslip.io` name | give a name the person owns |
+| `forbidden` on a secret | 4 | a developer replacing or deleting a secret, or a viewer listing variables | ask a project admin or the owner |
+| `missing_scope` for `domains` or `secrets:read` | 4 | the token lacks the scope | section 9, "I need an elevated scope" |
+| exit 2 on `env set` | 2 | a value on the command line, or empty input | pass it on standard input or with `--from-file` (section 7.1) |
+
+A deployment from GitHub that fails before it builds ends with a `failure.kind`: `source_unavailable` (GitHub did not give the code: the repository or branch is gone, access was removed, or GitHub could not be reached) or `source_too_large` (the code is bigger than the server's upload limit). Both have rows in the table below.
+
 ### Real-server failures
 
 | What you see | Cause | What to do |
@@ -1085,6 +1208,8 @@ Run the command, read the exit code, find the row. Where a row says "stop", chan
 | `camp` sits at "Using project ..." with several projects | Two projects exist | pass `--project <slug>` |
 | `failure.kind` is `address_unavailable` | The server's record has neither an IP address nor a domain it can build an app address from (an install made before domain mode, with a name in its address) | run the installer again with the `--public-url` the server is meant to have (section 3), then deploy again |
 | `failure.kind` is `certificate_not_issued` (domain mode) | The new version is healthy, but Let's Encrypt did not issue a certificate for the app's new address within 120 seconds. Nothing was switched in and nothing is served at that address | section 9, "Certificates". Do not retry in a loop: each failed try counts against Let's Encrypt's limit of 5 failed validations per name per hour |
+| `failure.kind` is `source_unavailable` (a deploy from GitHub) | The code never arrived and nothing was built: the repository was deleted, renamed or moved, the GitHub App lost access, the archive was unsafe, or GitHub could not be reached. The `reason` says which | read `failure.reason` and `failure.nextAction`. If `failure.command` is set (`camp apps sync --app <app> --force`), run it once for a GitHub that could not be reached, or after the person has restored the app's access. A deleted or renamed repository is the person's to settle |
+| `failure.kind` is `source_too_large` (a deploy from GitHub) | The repository's code is larger than the server accepts for one deployment | leave large files (build output, downloads, media) out of the repository, or ask the server's owner to raise the upload limit (`CAMP_MAX_UPLOAD_BYTES`), then `camp apps sync`. `failure.command` is null |
 | `failure.kind` is `build_out_of_memory`, or the build log ends with a killed process | The build went over its own memory limit. A build has its own limit, 1,024 MB unless the app sets another, and the app's `--memory` does not change it | run `failure.command`: it raises the build limit and deploys again (`camp apps set <app> --build-memory 2048 && camp deploy --prod`). The server needs that memory free while it builds: on a 2 GB server a 1,024 MB build leaves little for running apps, so ask the person before going past 1,024 MB |
 | `failure.kind` is `build_timeout` | The build ran past its time limit (30 minutes unless the app sets another) and the server stopped it. Usually the build is short of memory and is thrashing instead of failing, or it is waiting for input or the network | read the end of the log with `failure.command` (`camp logs <app> --deployment <id>`). If it stops in the middle of a compile or bundle step, raise the build memory limit as in the row above. If it stops at an install or download, or at a prompt, fix that in the build. If the build is only slow, allow more time with `camp apps set <app> --build-timeout 60` and deploy again |
 | `failure.kind` is `out_of_memory` | The running app was killed for using more than its memory limit (`camp apps set <app> --memory <mb>`, default 512) | run `failure.command`. This is not the build: a build has its own limit |
@@ -1137,6 +1262,9 @@ The server keeps an encryption key in the file named by `keyFile` in the install
 - Do not run the installer with a different `CAMP_INSTALL_NAME`, `CAMP_INSTALL_DIR` or `--data-dir` on a server that already has an install. Those are for testing. The installer refuses a different `CAMP_INSTALL_NAME`, port or `CAMP_INSTALL_ADMIN_NET` there with exit 2, and a different `CAMP_INSTALL_DIR` would start a second install beside the first.
 - Do not run the installer a second time while the first is still running (it refuses, exit 26). Do not remove its lock folder while it runs.
 - Do not use `--token` on the command line.
+- Do not put a variable's value on a command line, print it, or paste it into a file you leave behind: standard input or `--from-file` only (section 7.1). Do not try to read a secret back; if you cannot, ask the person.
+- Do not turn on `--fork-previews` or connect GitHub for the person: the first lets strangers run code with the preview variables, and the second is the owner's, in a browser (section 7.4). Do not ask for a GitHub password or a GitHub token.
+- Do not create a DNS record, add a custom domain the person did not name, or point a name at the server without being asked (section 7.3).
 - Do not create more tokens than you need. Each one stays valid until the owner revokes it.
 
 ### Security notes: what this version does not protect against
@@ -1150,6 +1278,7 @@ An accepted risk, decided for this first version: the apps you deploy run on the
 - The accepted reason: in this version everyone who can deploy is trusted (the owner, and the tokens the owner made), so an app is code you chose to run. No firewall rule is added, because it is more machinery than this version should carry. Do not deploy code from someone the person does not trust. A hosted version would need this closed first.
 - The server expects Docker to itself: when it starts it removes unused image layers on this Docker, which would also touch layers other software on the same Docker keeps. Do not install it on a Docker that other software shares.
 - If the person decides it must share Docker anyway, run the installer with `CAMP_PRUNE_IMAGE_LAYERS=false` in its environment (`sudo env CAMP_PRUNE_IMAGE_LAYERS=false sh "$CHECKOUT/install/install.sh" ...`): the server then clears no layers at start, and later runs keep that setting unless they give the variable again.
+- Variables and builds. An app's variables, secrets included, are given to its build and to its container, so a secret is visible to the code that builds and runs (section 7.1): it is encrypted at rest and hidden from people and tokens that may not read secrets, but not from the app. A preview's variables are visible to the code of every preview. That is why a pull request from a fork gets no preview unless a project admin turns `--fork-previews on` for that app: a fork's author could read the preview variables by changing the build. With it on, anyone who can open a pull request on the repository can run code with them.
 - Builds. Anyone who can deploy to this server can run code on it while it builds. The automatic builder runs in a container with no privilege, Docker socket or host files, with memory, CPU, time and process limits, Docker's default seccomp profile plus a short list of extra calls (not "unconfined"), and Docker's default AppArmor profile with `mount` and `pivot_root` allowed. It has its own network (`nomad-build`), so it cannot reach the database, the server's API or Caddy's admin address, and the firewall rules the installer adds stop it reaching the cloud provider's metadata address, any private address (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, so not other machines on a provider's private network) outside its own network, and the ports the host itself listens on; it can still reach the internet (package registries). Builds that use a Dockerfile run inside the Docker daemon: they have memory, CPU and time limits, but no process limit and no separation from the host's network. What stays relaxed, and why, is in `docs/builder-confinement.md`. Phase 1 accepts the rest because everyone who can deploy is trusted. Revisit before the server is offered to people you do not trust.
 
 ## 11. Leaving it tidy
@@ -1229,5 +1358,7 @@ Run for this guide, on Windows with Docker Desktop, in Linux containers:
 - The command line in a Linux container (Node 24.23.0, pnpm 10.34.6): `pnpm install --frozen-lockfile --filter @onenomad/cli...`, `camp login --token-stdin`, `whoami`, `version`, `projects create`, `deploy --create` (dry run and real), a second deploy, a failed deploy, the suggested fix, `rollback` (dry run and real), `deployments list` and `get`, `logs`, `apps list`, `apps get`, `apps set`, `tokens create` (refused with `forbidden` when it was session-only; now it answers `missing_scope` without the scope, not re-run), and project creation with a token limited to another project (refused).
 - The sample app, with plain `node`, and through the platform.
 - The installer's waits and locks, in `ubuntu:24.04` containers: Docker's apt packages installed by the installer while another apt process held both of apt's locks (it waited, then installed them; the daemon could not start there, no systemd); the background start and the polling in section 2 (the run survived the shell that started it, a second start was refused with exit 26, the lock was released); a clashing admin range followed by a retry (exit 22, then a good install); the update path with a different server image (database saved, five dumps kept) and the unhealthy server container with its database stopped; the backup command in section 11, with its dump restored into a scratch database.
+
+Run for sections 7.1 to 7.3 (task 2.12), by the end-to-end test `e2e/phase-2.test.ts` on a stack the real installer made in `ubuntu:24.04` on Docker Desktop, with the real `camp` as a child process: `env set` of a plain and a secret variable from standard input (and the refusal of a value on the command line, exit 2), `env list` with the guide's token (secret hidden) and with a token that held `secrets:read` (secret shown), a deploy of a fixture that answers both values (it saw both, and neither the deploy's output, the stored build log nor the app's log held the secret); a preview from a folder with its own variable (own address, production unchanged, `previews list`, `previews rm` refused without `--yes` and done with it, the address no longer served); `domains add` (refused for the guide's token, exit 4), `domains list`, a `domains verify` that did not pass (exit 0, `check.passed` false), and `domains rm`. Not part of that run: a domain that verifies, and the GitHub flow (7.4), for the reasons in 7.3 and 7.4. The guide's test checks that every `camp` command in 7.1 to 7.4 is accepted by the real CLI, and that the error codes, reasons and exit codes in section 9 are the CLI's and the schema's.
 
 Not run, marked UNVERIFIED above: a real server with systemd (so the Docker daemon starting after its apt install, and the first-boot lock of cloud-init and unattended upgrades); `ufw` and iptables; a snap Docker (only a stand-in program was used); a cloud firewall; `scp` and `ssh` steps; Node's download on a real droplet's network; an install on a 2 GB server; the `camp login` browser path with elevated scopes; swap; fetching an app from a machine that cannot resolve `sslip.io`; and any install time on a real network. The first real server will be the 8 GB droplet in task 1.44.
