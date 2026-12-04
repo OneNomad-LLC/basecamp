@@ -252,6 +252,10 @@ No wrong answers, no 502s, and every answer came from a running version. The res
 
 All six builder rules deleted by hand, then `systemctl restart nomad-builder-firewall` (the unit boot runs: oneshot, `After=docker.service`, enabled for `multi-user.target`): the unit went active and all six came back in the same order (RETURN for the build subnet, DROP 10/8, 172.16/12, 192.168/16, 169.254/16, and the INPUT drop). This is the boot path short of the reboot itself; nothing else on the server was touched.
 
+### A full reboot (2026-12-04)
+
+`systemctl reboot` at 00:02:52 UTC. The kernel was up at 00:02:58, SSH answered at 00:03:16, and the first outside check at 00:03:24 found the dashboard, the sample app and the Next.js app all answering 200: at most 32 seconds down. Every container came back by its restart policy (platform and both apps); Docker's API was up at 00:03:15 and `nomad-builder-firewall.service` ran the same second, restoring all six rules in order; the AppArmor profile `nomad-builder` was loaded; the Let's Encrypt certificate was served as before. An automatic build right after the boot succeeded (33 s, live, 200) with no AppArmor denials.
+
 ### Still to measure on the droplet
 
-Behaviour across `docker restart nomad-caddy` and a full reboot (the unit restoring the rules is checked above; a real boot is not); the CLI approval page in a real browser; platform container log sizes after some hours.
+Behaviour across `docker restart nomad-caddy`; the CLI approval page in a real browser; platform container log sizes after some hours.
