@@ -1,7 +1,5 @@
 import { redeployCommand } from "@onenomad/schema/brand";
-import { createReadStream, mkdirSync, statSync, writeFileSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdirSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import type { App } from "@onenomad/schema/entities/app";
 import type { Deployment } from "@onenomad/schema/entities/deployment";
@@ -15,8 +13,9 @@ import { brief, cancelIt, followToOutcome, showState } from "../deploy-outcome.t
 import { linkApplies as linkAppliesTo, linkPath, readLink, usableLink, type Link } from "../folder-link.ts";
 import { helpAfter, nd } from "../help.ts";
 import { describeError, type Context } from "../main.ts";
-import { assertFits, ignoreFileNames, planPack, secretsFlag, size, toolFolder, writeArchive, type PackPlan } from "../pack.ts";
+import { ignoreFileNames, planPack, secretsFlag, size, toolFolder, type PackPlan } from "../pack.ts";
 import { resolveProject } from "../resolve.ts";
+import { packAndUpload, reportPlan } from "../upload.ts";
 
 // `camp deploy`: from a folder to a live URL, for a person or an agent with nobody watching.
 // resolve the app -> pack the folder -> upload -> create the deployment -> follow it to its end -> print the URL.
@@ -122,23 +121,6 @@ async function resolveTarget(ctx: Context, dir: string, flags: Flags, link: Link
 }
 
 // --- the folder ----------------------------------------------------------------------------------------------------
-
-/** Say, on stderr, what the packer left out that a person might not expect. */
-function reportPlan(ctx: Context, plan: PackPlan): void {
-  const secrets = plan.leftOut.filter((l) => l.secret);
-  if (secrets.length) {
-    const names = secrets.slice(0, 8).map((l) => l.path).join(", ");
-    ctx.out.info(`Did not upload ${secrets.length} file${secrets.length === 1 ? "" : "s"} that may hold secrets (${names}${secrets.length > 8 ? ", ..." : ""}): an uploaded secret is a leaked secret. ${secretsFlag} sends them anyway; \`${nd} deploy --dry-run --verbose\` says why each was left out. A build that needs one (a private registry login in .npmrc) needs ${secretsFlag}.`);
-  }
-  const logins = plan.leftOut.filter((l) => !l.secret && l.rule.includes("saved login"));
-  if (logins.length) {
-    ctx.out.warn(`Did not upload ${logins.map((l) => l.path).join(", ")}: it holds a saved login of ${nd}, and that is never uploaded. Keep the config folder (${envNames.configDir}) outside the app folder.`);
-  }
-  if (plan.skipped.length) {
-    const names = plan.skipped.slice(0, 5).map((s) => s.path).join(", ");
-    ctx.out.warn(`Skipped ${plan.skipped.length} entr${plan.skipped.length === 1 ? "y" : "ies"} that cannot be uploaded (${names}${plan.skipped.length > 5 ? ", ..." : ""}). Symbolic links are never followed or sent; copy the file in if the app needs it. \`${nd} deploy --dry-run --verbose\` lists them all.`);
-  }
-}
 
 const filesDocument = (plan: PackPlan, verbose: boolean) => ({
   count: plan.files.length,
@@ -259,25 +241,8 @@ export default function register(program: Command, ctx: Context): void {
     ctx.out.info(`Deploying ${dir} to app ${app.slug} (${target.how}) ${where(flags)}.`);
 
     reportPlan(ctx, plan);
-    assertFits(plan);
-    ctx.out.info(`Packing ${plan.files.length} file${plan.files.length === 1 ? "" : "s"} (${size(plan.totalBytes)}) ...`);
-
-    const work = await mkdtemp(join(tmpdir(), `${nd}-deploy-`));
-    let upload;
-    let deployment: Deployment;
-    let archiveBytes: number;
-    try {
-      ({ sizeBytes: archiveBytes } = await writeArchive(plan, join(work, "source.tar.gz"), ctx.signal));
-      ctx.out.info(`Uploading ${size(archiveBytes)} ...`);
-      upload = await client.uploadsCreate({
-        params: { project, app: app.id },
-        body: { file: createReadStream(join(work, "source.tar.gz")), filename: "source.tar.gz" },
-        signal: ctx.signal,
-      });
-      deployment = await client.deploymentsCreate({ params: { project, app: app.id }, body: { uploadId: upload.id, ...(flags.preview !== undefined ? { preview: { branch: flags.preview } } : {}) }, signal: ctx.signal });
-    } finally {
-      await rm(work, { recursive: true, force: true });
-    }
+    const upload = await packAndUpload(ctx, { project, appId: app.id, plan });
+    const deployment: Deployment = await client.deploymentsCreate({ params: { project, app: app.id }, body: { uploadId: upload.id, ...(flags.preview !== undefined ? { preview: { branch: flags.preview } } : {}) }, signal: ctx.signal });
 
     // Remember the app for this folder, once, so the next deploy needs no flags.
     let linked = false;
