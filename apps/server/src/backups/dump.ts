@@ -1,4 +1,5 @@
 import { createWriteStream } from "node:fs";
+import { hostname } from "node:os";
 import { basename, dirname } from "node:path";
 import { Readable, Writable } from "node:stream";
 import { finished } from "node:stream/promises";
@@ -55,6 +56,8 @@ export async function findPlatformContainer(db: PlatformDb): Promise<string> {
   const d = docker();
   try {
     const list = await d.listContainers({ filters: { status: ["running"] } });
+    // The networks of the container this server runs in (its host name is the container's id); null when it does not run in one.
+    const mine = isLocal(db.host) ? null : await d.getContainer(hostname()).inspect().then((me) => new Set(Object.values(me.NetworkSettings.Networks ?? {}).map((n) => n.NetworkID)), () => null);
     for (const c of list) {
       if (c.Labels?.[LABEL_SERVICE] || !/postgres/i.test(c.Image)) continue; // a data service is not the platform's
       if (isLocal(db.host)) {
@@ -63,6 +66,8 @@ export async function findPlatformContainer(db: PlatformDb): Promise<string> {
       }
       const info = await d.getContainer(c.Id).inspect();
       for (const n of Object.values(info.NetworkSettings.Networks ?? {})) {
+        // Only a network this server is on: another install's Postgres on the same daemon answers to the same alias on its own network (found by e2e/phase-6.test.ts).
+        if (mine && !mine.has(n.NetworkID)) continue;
         if (n.Aliases?.includes(db.host) || n.IPAddress === db.host) return c.Id;
       }
     }

@@ -189,6 +189,11 @@ export async function restoreServer(env: RestoreEnv, input: RestoreInput, log: (
     await db.delete(job).where(inArray(job.status, ["queued", "running"]));
     await db.update(deployment).set({ status: "failed", finishedAt: now }).where(inArray(deployment.status, ["queued", "building", "starting", "checking"]));
 
+    // A backup the old server was still taking when the dump was made (the platform backup's own row is one: the dump holds it as `running`) is not running here.
+    // Left as it is, `backups run` would hand that row back for the next hour and start nothing (found by e2e/phase-6.test.ts).
+    await db.update(backup).set({ status: "succeeded", finishedAt: new Date(m.finishedAt) }).where(and(eq(backup.id, m.id), eq(backup.status, "running")));
+    await db.update(backup).set({ status: "failed", finishedAt: now, error: "Interrupted: the server it ran on was restored from a backup." }).where(eq(backup.status, "running"));
+
     const [owner] = await db.select().from(user).where(eq(user.isOwner, true)).limit(1);
     if (!owner) throw new Error("The restored database has no owner account.");
 

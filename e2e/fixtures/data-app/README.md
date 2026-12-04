@@ -1,0 +1,1 @@
+An app that uses a Postgres database, a Redis (Valkey) service and a bucket (end-to-end test of phase 6). Own Dockerfile (Node, `pg` and `ioredis` installed in the image, the S3 call signed in `server.js`). Listens on PORT: `GET /write?v=...` stores a value in all three, `GET /read` answers them as JSON, `GET /health`.
