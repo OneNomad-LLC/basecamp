@@ -1,9 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type KeyboardEvent } from "react";
 import { brand } from "@onenomad/schema/brand";
 import type { GithubRepository, GitConnectionStatus } from "@onenomad/schema/entities/git-connection";
 import { api, problemOf, useLoad, type Problem } from "../api.ts";
-import { timeSince } from "../new-project.ts";
-import { Link, useLocation } from "../router.tsx";
+import { highlightParts, moveIndex, timeSince } from "../new-project.ts";
+import { Link, navigate, useLocation } from "../router.tsx";
 import { useSession } from "../session.tsx";
 import { Shell } from "../shell.tsx";
 import { Avatar, Cmd, Icon, ProblemNote, Skeleton } from "../ui.tsx";
@@ -14,7 +14,8 @@ import "../new-project.css";
 // "Add New → Project", as Vercel's New Project page: import a Git repository (connect GitHub right here the first time) beside
 // deploying from a terminal. With `?project=<slug>` the same page adds an app to that project. Import leads to ImportProject.
 
-const PAGE = 20;
+// shortcut: the dropdown holds the 50 most recently pushed matches, no paging; keep typing narrows it (page through with `cursor` if people ask).
+const LIMIT = 50;
 
 function useDebounced<T>(value: T, ms: number): T {
   const [v, setV] = useState(value);
@@ -22,40 +23,45 @@ function useDebounced<T>(value: T, ms: number): T {
   return v;
 }
 
-/** The repositories of one account matching a search, newest push first, a page at a time. */
+/** The repositories of one account matching a search, newest push first. */
 function useRepositories(installation: number | undefined, q: string) {
-  const [state, setState] = useState<{ items: GithubRepository[]; next: string | null; loading: boolean; more: boolean; error?: Problem }>({ items: [], next: null, loading: true, more: false });
+  const [state, setState] = useState<{ items: GithubRepository[]; more: boolean; loading: boolean; error?: Problem }>({ items: [], more: false, loading: true });
   useEffect(() => {
     const ac = new AbortController();
-    setState({ items: [], next: null, loading: true, more: false });
-    api.githubRepositories({ query: { ...(installation ? { installation } : {}), ...(q ? { q } : {}), limit: PAGE }, signal: ac.signal }).then(
-      (r) => { if (!ac.signal.aborted) setState({ items: r.items, next: r.nextCursor, loading: false, more: false }); },
-      (e: unknown) => { if (!ac.signal.aborted) setState({ items: [], next: null, loading: false, more: false, error: problemOf(e) }); },
+    setState((s) => ({ ...s, loading: true, error: undefined }));
+    api.githubRepositories({ query: { ...(installation ? { installation } : {}), ...(q ? { q } : {}), limit: LIMIT }, signal: ac.signal }).then(
+      (r) => { if (!ac.signal.aborted) setState({ items: r.items, more: r.nextCursor !== null, loading: false }); },
+      (e: unknown) => { if (!ac.signal.aborted) setState({ items: [], more: false, loading: false, error: problemOf(e) }); },
     );
     return () => ac.abort();
   }, [installation, q]);
-  const loadMore = () => {
-    if (!state.next || state.more) return;
-    setState((s) => ({ ...s, more: true }));
-    api.githubRepositories({ query: { ...(installation ? { installation } : {}), ...(q ? { q } : {}), limit: PAGE, cursor: state.next! } }).then(
-      (r) => setState((s) => ({ ...s, items: [...s.items, ...r.items], next: r.nextCursor, more: false })),
-      (e: unknown) => setState((s) => ({ ...s, more: false, error: problemOf(e) })),
-    );
-  };
-  return { ...state, loadMore };
+  return state;
 }
 
 const installPath = (here: string) => `/github/install?next=${encodeURIComponent(here)}`;
 const AdjustPermissions = ({ here }: { here: string }) => <a className="link" href={installPath(here)}>Adjust GitHub App Permissions →</a>;
 
+function Highlight({ text, q }: { text: string; q: string }) {
+  return <>{highlightParts(text, q).map((p, i) => p.hit ? <mark key={i}>{p.text}</mark> : <span key={i}>{p.text}</span>)}</>;
+}
+
+// Vercel-like search: typing narrows the list; picking a repository goes straight to Configure (no separate Import button).
 function Picker({ status, here, projectRef }: { status: GitConnectionStatus; here: string; projectRef: string | null }) {
   const [installation, setInstallation] = useState(status.installations[0]?.installationId);
   const [q, setQ] = useState("");
-  const dq = useDebounced(q.trim(), 250);
+  const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(0);
+  const dq = useDebounced(q.trim(), 200);
   const repos = useRepositories(installation, dq);
   const account = status.installations.find((i) => i.installationId === installation);
   const importTo = (r: GithubRepository) =>
     `/new/import?repository=${encodeURIComponent(r.fullName)}&installation=${r.installationId}${projectRef ? `&project=${encodeURIComponent(projectRef)}` : ""}`;
+  const optionId = (i: number) => `repo-option-${i}`;
+  const busy = repos.loading || q.trim() !== dq;
+  const showing = !busy && !repos.error;
+
+  useEffect(() => setActive(0), [repos.items]);
+  useEffect(() => { if (open) document.getElementById(optionId(active))?.scrollIntoView({ block: "nearest" }); }, [active, open]);
 
   if (status.installations.length === 0) {
     return (
@@ -66,46 +72,74 @@ function Picker({ status, here, projectRef }: { status: GitConnectionStatus; her
       </div>
     );
   }
+  const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      if (!open) setOpen(true);
+      else setActive((a) => moveIndex(a, repos.items.length, e.key as "ArrowDown" | "ArrowUp"));
+    } else if (e.key === "Enter" && open && showing && repos.items[active]) {
+      e.preventDefault();
+      navigate(importTo(repos.items[active]!));
+    } else if (e.key === "Escape" && open) {
+      e.preventDefault();
+      setOpen(false);
+    }
+  };
   return (
     <div className="stack-4">
       <div className="repo-bar">
-        <div className="repo-account">
-          {account && <Avatar id={account.account.login} src={account.account.avatarUrl} />}
-          <div className="select">
-            <select aria-label="GitHub account" value={installation} onChange={(e) => setInstallation(Number(e.target.value))}>
-              {status.installations.map((i) => <option key={i.id} value={i.installationId}>{i.account.login}</option>)}
-            </select>
+        {status.installations.length > 1 && (
+          <div className="repo-account">
+            {account && <Avatar id={account.account.login} src={account.account.avatarUrl} />}
+            <div className="select">
+              <select aria-label="GitHub account" value={installation} onChange={(e) => setInstallation(Number(e.target.value))}>
+                {status.installations.map((i) => <option key={i.id} value={i.installationId}>{i.account.login}</option>)}
+              </select>
+            </div>
           </div>
-        </div>
-        <div className="search grow">
+        )}
+        <div className="grow combo" onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false); }}>
+          <div className="search">
           <Icon name="search" />
-          <input className="input" type="search" placeholder="Search repositories" aria-label="Search repositories" autoComplete="off" value={q} onChange={(e) => setQ(e.target.value)} />
+          <input
+            className="input" type="text" role="combobox" placeholder="Search your repositories…" aria-label="Search your repositories" autoComplete="off" spellCheck={false}
+            aria-expanded={open} aria-controls="repo-listbox" aria-autocomplete="list" aria-activedescendant={open && showing && repos.items[active] ? optionId(active) : undefined}
+            value={q} onChange={(e) => { setQ(e.target.value); setOpen(true); }} onFocus={() => setOpen(true)} onClick={() => setOpen(true)} onKeyDown={onKeyDown}
+          />
+          </div>
+          {open && (
+            <div className="menu combo-menu">
+              <ul id="repo-listbox" role="listbox" aria-label="Repositories" className="combo-list">
+                {showing && repos.items.map((r, i) => (
+                  <li
+                    key={`${r.installationId}/${r.id}`} id={optionId(i)} role="option" aria-selected={i === active} className="combo-option"
+                    onMouseDown={(e) => e.preventDefault()} onMouseMove={() => setActive(i)} onClick={() => navigate(importTo(r))}
+                  >
+                    <Avatar id={r.owner.login} src={r.owner.avatarUrl} />
+                    <span className="repo-name">
+                      <span className="row-title truncate"><Highlight text={r.fullName} q={dq} /></span>
+                      {r.private && <span className="repo-lock" role="img" aria-label="Private repository" title="Private repository"><Icon name="lock" className="icon-sm" /></span>}
+                    </span>
+                    <span className="fg-2 nowrap text-sm" title={r.pushedAt ?? undefined}>{timeSince(r.pushedAt)}</span>
+                  </li>
+                ))}
+              </ul>
+              {busy && <div className="menu-note">Loading…</div>}
+              {!busy && repos.error && <div className="menu-note"><ProblemNote problem={repos.error} /></div>}
+              {showing && repos.items.length === 0 && (
+                <div className="menu-note">
+                  <div className="medium">No repositories found</div>
+                  <p className="fg-2">{dq ? <>None of {account?.account.login}'s repositories match “{dq}”.</> : <>The GitHub App cannot see any repository of {account?.account.login}.</>}</p>
+                  <AdjustPermissions here={here} />
+                </div>
+              )}
+              {showing && repos.more && <div className="menu-note">Showing the {LIMIT} most recently pushed. Keep typing to narrow.</div>}
+            </div>
+          )}
         </div>
       </div>
-      {repos.error && <ProblemNote problem={repos.error} />}
-      {repos.loading ? <Skeleton rows={5} /> : repos.items.length === 0 && !repos.error ? (
-        <div className="empty">
-          <div className="medium">No repositories found</div>
-          <p className="fg-2">{dq ? <>None of {account?.account.login}'s repositories match “{dq}”.</> : <>The GitHub App cannot see any repository of {account?.account.login}.</>}</p>
-          <div className="mt-2"><AdjustPermissions here={here} /></div>
-        </div>
-      ) : (
-        <ul className="list repo-list" aria-label="Repositories">
-          {repos.items.map((r) => (
-            <li className="list-row repo-pick" key={`${r.installationId}/${r.id}`}>
-              <Avatar id={r.owner.login} src={r.owner.avatarUrl} />
-              <span className="repo-name">
-                <span className="row-title truncate">{r.name}</span>
-                {r.private && <span className="repo-lock" role="img" aria-label="Private repository" title="Private repository"><Icon name="lock" className="icon-sm" /></span>}
-              </span>
-              <span className="fg-2 nowrap text-sm" title={r.pushedAt ?? undefined}>{timeSince(r.pushedAt)}</span>
-              <Link className="btn btn-primary" to={importTo(r)} aria-label={`Import ${r.fullName}`}>Import</Link>
-            </li>
-          ))}
-        </ul>
-      )}
-      {repos.next && <button className="btn" type="button" disabled={repos.more} onClick={repos.loadMore}>{repos.more ? "Loading…" : "Load more"}</button>}
-      {(repos.loading || repos.items.length > 0) && <p className="help">Missing a repository? <AdjustPermissions here={here} /></p>}
+      <div className="sr-only" role="status" aria-live="polite">{open && showing ? `${repos.items.length}${repos.more ? "+" : ""} ${repos.items.length === 1 ? "repository" : "repositories"} found` : ""}</div>
+      <p className="help">Missing a repository? <AdjustPermissions here={here} /></p>
     </div>
   );
 }

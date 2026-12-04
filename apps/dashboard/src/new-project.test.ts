@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { commandHint, frameworkLabel, frameworkOptions, importEnv, repositoryName, timeSince } from "./new-project.ts";
+import { commandHint, frameworkLabel, frameworkOptions, highlightParts, importEnv, moveIndex, repositoryName, timeSince } from "./new-project.ts";
 
 const NOW = Date.parse("2026-12-03T12:00:00Z");
 const before = (ms: number) => new Date(NOW - ms).toISOString();
@@ -43,4 +43,26 @@ describe("importEnv", () => {
 
 describe("repositoryName", () => {
   it("drops the owner", () => expect(repositoryName("acme/web")).toBe("web"));
+});
+
+describe("highlightParts", () => {
+  it("flags the first match, whatever its case, and keeps the text as it was", () => {
+    expect(highlightParts("Acme/Web-App", "web")).toEqual([{ text: "Acme/", hit: false }, { text: "Web", hit: true }, { text: "-App", hit: false }]);
+    expect(highlightParts("acme/web", "acme")).toEqual([{ text: "acme", hit: true }, { text: "/web", hit: false }]);
+  });
+  it("returns the text whole when nothing matches or nothing was typed", () => {
+    expect(highlightParts("acme/web", "zzz")).toEqual([{ text: "acme/web", hit: false }]);
+    expect(highlightParts("acme/web", "  ")).toEqual([{ text: "acme/web", hit: false }]);
+  });
+});
+
+describe("moveIndex", () => {
+  it("steps down from nothing to the first, up from nothing to the last, and wraps", () => {
+    expect(moveIndex(-1, 3, "ArrowDown")).toBe(0);
+    expect(moveIndex(2, 3, "ArrowDown")).toBe(0);
+    expect(moveIndex(-1, 3, "ArrowUp")).toBe(2);
+    expect(moveIndex(0, 3, "ArrowUp")).toBe(2);
+    expect(moveIndex(1, 3, "ArrowUp")).toBe(0);
+  });
+  it("has nowhere to go in an empty list", () => expect(moveIndex(0, 0, "ArrowDown")).toBe(-1));
 });
