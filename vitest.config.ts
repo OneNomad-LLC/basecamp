@@ -27,6 +27,7 @@ const containerTests = [
   "apps/server/test/sweep.test.ts",
   "apps/server/test/teardown.test.ts",
   "e2e/core-loop.test.ts",
+  "e2e/mcp.test.ts",
 ];
 
 /** How many container test files run at once. */

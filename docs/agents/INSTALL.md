@@ -12,6 +12,8 @@ You are an AI agent with a shell on a fresh Linux server, or SSH access to one. 
 
 After that, section 7.1 to 7.4 are for when the person asks for more: variables and secrets, a preview of a folder, a custom domain, and deploying from a GitHub repository.
 
+If the person wants an agent product (Claude Code, Claude Desktop, Cursor, VS Code, Codex) to operate the install by itself, tools and all, [MCP.md](MCP.md) in this folder connects it, remotely or from the person's own machine. It starts from a working install and needs nothing from the sections above except a token (section 6.2).
+
 ## What you need before you start
 
 - Root, or `sudo` without a password prompt, on the server.
