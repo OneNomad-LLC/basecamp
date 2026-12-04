@@ -86,6 +86,10 @@ export const routeRoles: Record<OperationId, NeededRole | null> = {
   appsLogs: "viewer",
   appsLogsStream: "viewer",
   appsRollback: "developer",
+  envList: "developer", // SOW: a viewer reads status, deploys and logs, not variables; secret values are decided in the handler (see env.ts)
+  envSet: "developer", // "env vars"; an existing secret needs more, decided in the handler
+  envSetMany: "developer",
+  envDelete: "developer",
 };
 
 // Elevated scopes also raise the role floor, so a policy line cannot accidentally let a developer

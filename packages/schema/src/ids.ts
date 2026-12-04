@@ -26,6 +26,7 @@ export const idPrefixes = {
   setupLink: "stp",
   job: "job",
   sourceUpload: "upl",
+  envVar: "evr",
 } as const;
 
 export type IdPrefix = (typeof idPrefixes)[keyof typeof idPrefixes];

@@ -18,6 +18,7 @@ export const auditActions = [
   "app.create", "app.update", "app.delete",
   "upload.create",
   "deployment.create", "deployment.cancel", "deployment.rollback",
+  "env.set", "env.delete",
 ] as const;
 export type AuditAction = (typeof auditActions)[number];
 
@@ -62,6 +63,10 @@ export const routeAuditAction = {
   appsLogs: null,
   appsLogsStream: null,
   appsRollback: "deployment.rollback",
+  envList: null,
+  envSet: "env.set",
+  envSetMany: "env.set",
+  envDelete: "env.delete",
 } as const satisfies Record<OperationId, AuditAction | null>;
 
 /** The server-only admin command: no session or token, so it names the organisation's owner. Recorded with origin "server". */

@@ -1,6 +1,7 @@
 import * as auth from "./auth.ts";
 import * as apps from "./apps.ts";
 import * as deployments from "./deployments.ts";
+import * as env from "./env.ts";
 import { health } from "./health.ts";
 import * as logs from "./logs.ts";
 import * as projects from "./projects.ts";
@@ -43,6 +44,10 @@ export const routeList = [
   logs.deploymentsLogsStream,
   logs.appsLogs,
   logs.appsLogsStream,
+  env.list,
+  env.set,
+  env.setMany,
+  env.remove,
   rollback,
 ] as const;
 
