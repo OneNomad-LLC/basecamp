@@ -19,7 +19,6 @@ export const GARAGE_S3_PORT = 3900;
 export const GARAGE_WEB_PORT = 3902;
 export const GARAGE_ADMIN_PORT = 3903;
 export const GARAGE_MEMORY_BYTES = 256 * 1024 * 1024;
-const CONFIG_PATH = "/etc/garage.toml";
 
 /**
  * The names of Garage's objects. A server has one Garage; `suffix` exists so that a test can run its own beside another test's (or a real one) and never touch it.

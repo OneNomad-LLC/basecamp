@@ -69,7 +69,7 @@ async function start(deps: GarageDeps): Promise<GarageOps> {
   const token = adminTokenOf(deps.key);
   const end = Date.now() + STARTUP_MS;
   let layoutVersion: number | undefined;
-  let nodeId = "";
+  let nodeId: string | undefined;
   let last = "";
   for (; ;) {
     const addr = await garageAddress(suffix, network, reach);
@@ -79,7 +79,7 @@ async function start(deps: GarageDeps): Promise<GarageOps> {
         if (res.ok) {
           const s = await res.json() as { layoutVersion: number; nodes: { id: string; isUp: boolean }[] };
           layoutVersion = s.layoutVersion;
-          nodeId = s.nodes.find((n) => n.isUp)?.id ?? s.nodes[0]?.id ?? "";
+          nodeId = s.nodes.find((n) => n.isUp)?.id ?? s.nodes[0]?.id;
           if (nodeId) break;
         } else last = `its admin API answered ${res.status}`;
       } catch (e) { last = e instanceof Error ? e.message : String(e); }
@@ -95,7 +95,7 @@ async function start(deps: GarageDeps): Promise<GarageOps> {
   const ops = new HttpGarageOps({ ...addr, token });
   // The first start has no role: it serves nothing until one zone with a (nominal) capacity is applied. A single node, one zone: the capacity is a weight, not a quota.
   if (layoutVersion === 0) {
-    await ops.admin("POST", "UpdateClusterLayout", { roles: [{ id: nodeId, zone: "dc1", capacity: 1_073_741_824, tags: [] }] });
+    await ops.admin("POST", "UpdateClusterLayout", { roles: [{ id: nodeId!, zone: "dc1", capacity: 1_073_741_824, tags: [] }] });
     await ops.admin("POST", "ApplyClusterLayout", { version: 1 });
   }
   for (; ;) {

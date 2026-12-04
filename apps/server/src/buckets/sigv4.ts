@@ -38,7 +38,7 @@ export async function s3Fetch(endpoint: string, creds: S3Credentials, req: S3Req
   const scope = `${date}/${creds.region}/s3/aws4_request`;
   const sig = createHmac("sha256", signingKey(creds.secret, date, creds.region)).update(`AWS4-HMAC-SHA256\n${amz}\n${scope}\n${hex(canonical)}`).digest("hex");
   const authorization = `AWS4-HMAC-SHA256 Credential=${creds.accessKeyId}/${scope}, SignedHeaders=${names.join(";")}, Signature=${sig}`;
-  const { host: _host, ...send } = headers; // fetch sets Host itself, from the URL
+  const send = Object.fromEntries(Object.entries(headers).filter(([k]) => k !== "host")); // fetch sets Host itself, from the URL
   return fetch(`${u.origin}${encodePath(req.path)}${query ? `?${query}` : ""}`, { method: req.method, headers: { ...send, authorization }, ...(req.body === undefined ? {} : { body }) });
 }
 
