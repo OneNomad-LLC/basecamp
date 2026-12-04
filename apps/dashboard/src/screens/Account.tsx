@@ -7,6 +7,9 @@ import { Shell } from "../shell.tsx";
 import { ProblemNote, Skeleton, toast } from "../ui.tsx";
 import { TwoFactorCard } from "./TwoFactor.tsx";
 
+/** Account Settings, as on Vercel: your own settings and your access tokens, reached from your email at the foot of the sidebar. */
+export const accountTabs = [{ label: "General", to: "/account" }, { label: "Access Tokens", to: "/account/tokens" }];
+
 // F2. The signed-in person's own account: the password (the current one is needed; every other session is signed out, this one stays,
 // tokens are not touched), the browser sessions that are still valid, and two-factor sign-in (TwoFactor.tsx).
 
@@ -73,8 +76,8 @@ export function Account() {
   };
 
   return (
-    <Shell nav="Account" title="Account" narrow>
-      <div className="page-head"><div><h1 className="h1">Account</h1><p className="lede">Signed in as <span className="mono">{user.email}</span>{user.isOwner && " (owner)"}.</p></div></div>
+    <Shell nav="Account" title="Account Settings" subtabs={accountTabs} narrow>
+      <div className="page-head"><div><h1 className="h1">Account Settings</h1><p className="lede">Signed in as <span className="mono">{user.email}</span>{user.isOwner && " (owner)"}.</p></div></div>
       <div className="stack-6">
         <PasswordCard onChanged={sessions.reload} />
 

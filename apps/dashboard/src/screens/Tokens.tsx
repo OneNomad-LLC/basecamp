@@ -6,6 +6,7 @@ import { ago, scopeLabel } from "../format.ts";
 import { navigate, useLocation } from "../router.tsx";
 import { useSession } from "../session.tsx";
 import { Shell } from "../shell.tsx";
+import { accountTabs } from "./Account.tsx";
 import { Cmd, Dialog, Icon, Menu, ProblemNote, Skeleton, toast } from "../ui.tsx";
 
 // S15. A token lets an agent or a script act as you. Creating, listing and revoking tokens needs a signed-in person; the
@@ -152,10 +153,10 @@ export function Tokens() {
     catch (e) { setProblem(problemOf(e)); }
     setRevoking(null);
   };
-  const close = () => navigate("/tokens", { replace: true });
+  const close = () => navigate("/account/tokens", { replace: true });
 
   return (
-    <Shell nav="Access Tokens" title="Access Tokens" narrow>
+    <Shell nav="Account" title="Access Tokens" subtabs={accountTabs} narrow>
       {creating && <CreateTokenDialog projects={projects.data ?? []} onClose={close} onCreated={(t) => { setCreated(t); close(); setTick((n) => n + 1); }} />}
       {revoking && (
         <Dialog title="Revoke Token" lede={<>Anything using <span className="mono">{revoking.name}</span> stops working at once. This cannot be undone.</>} onClose={() => setRevoking(null)} onSubmit={revoke}
@@ -169,7 +170,7 @@ export function Tokens() {
           <p className="lede">An access token lets something other than this browser use {brand.productName} as you, without your password: an AI agent over MCP, the <span className="mono">{brand.cliCommand}</span> command on a CI server, or your own scripts. Each token is limited to the scopes and projects you choose, and you can revoke it at any time.</p>
           <p className="fg-2">Signing in with <span className="mono">{brand.cliCommand} login</span> on your own computer does not need one.</p>
         </div>
-        <button className="btn btn-primary" type="button" onClick={() => navigate("/tokens?new=1")}>Create Token</button>
+        <button className="btn btn-primary" type="button" onClick={() => navigate("/account/tokens?new=1")}>Create Token</button>
       </div>
 
       {created && (

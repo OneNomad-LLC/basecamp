@@ -1,7 +1,7 @@
 import { lazy, StrictMode, Suspense } from "react";
 import { createRoot } from "react-dom/client";
 import { api, useLoad } from "./api.ts";
-import { Link, match, useLocation } from "./router.tsx";
+import { Link, Redirect, match, useLocation } from "./router.tsx";
 import { SessionProvider } from "./session.tsx";
 import { Shell } from "./shell.tsx";
 import { ProblemNote, Toasts } from "./ui.tsx";
@@ -48,7 +48,8 @@ function Screen({ path }: { path: string }) {
   if (path === "/domains") return <AccountDomains />;
   if (path === "/storage") return <AccountStorage />;
   if (path === "/flags") return <AccountFlags />;
-  if (path === "/tokens") return <Tokens />;
+  if (path === "/account/tokens") return <Tokens />;
+  if (path === "/tokens") return <Redirect to={`/account/tokens${location.search}`} />; // the old address, in links people kept
   if (path === "/settings") return <Settings />;
   if (path === "/account") return <Account />;
   if (path === "/activity") return <Activity />;

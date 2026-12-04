@@ -100,7 +100,7 @@ function FirstRun({ onEmpty }: { onEmpty: () => void }) {
                 <Cmd multi text={`${nd} login ${location.origin}\n${nd} projects create "My project"\n${nd} deploy --project my-project --app web --create`} />
               </div>
             </div>
-            <p className="note">Working with an agent? <Link className="link" to="/tokens?new=1">Create a token</Link> and it can deploy for you.</p>
+            <p className="note">Working with an agent? <Link className="link" to="/account/tokens?new=1">Create a token</Link> and it can deploy for you.</p>
           </div>
         </li>
         <GitHubStep />

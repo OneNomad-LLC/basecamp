@@ -177,7 +177,7 @@ function Terminal({ slug }: { slug: string | null }) {
       <Cmd prompt text={slug ? `${nd} deploy --project ${slug} --app web --create` : `${nd} deploy`} />
       <div>
         <div className="medium">Working with an agent?</div>
-        <p className="fg-2 mb-2">Connect it over MCP at this address, with a <Link className="link" to="/tokens?new=1">token</Link>.</p>
+        <p className="fg-2 mb-2">Connect it over MCP at this address, with a <Link className="link" to="/account/tokens?new=1">token</Link>.</p>
         <Cmd text={`${location.origin}/mcp`} />
       </div>
     </div>

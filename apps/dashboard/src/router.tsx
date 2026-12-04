@@ -1,4 +1,4 @@
-import { useSyncExternalStore, type AnchorHTMLAttributes, type MouseEvent } from "react";
+import { useEffect, useSyncExternalStore, type AnchorHTMLAttributes, type MouseEvent } from "react";
 
 // A history router small enough to read: the dashboard has eight routes and no nested layouts.
 
@@ -45,4 +45,10 @@ export function Link({ to, onClick, ...rest }: AnchorHTMLAttributes<HTMLAnchorEl
     navigate(to);
   };
   return <a href={to} onClick={go} {...rest} />;
+}
+
+/** Replaces the current address with `to`: for pages that moved. */
+export function Redirect({ to }: { to: string }) {
+  useEffect(() => navigate(to, { replace: true }), [to]);
+  return null;
 }

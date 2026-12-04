@@ -107,7 +107,7 @@ case "$CAMP_TOKEN" in camp_*) echo "token stored" ;; *) echo "no token" ;; esac
 
 That token has the three default scopes, for every project the owner can reach, and never expires. It is enough to deploy, diagnose, fix settings, set plain variables and roll back, which is the whole story in section 7.
 
-For an elevated scope (`domains`, `secrets:read`, `audit:read`, `delete`), the owner makes the token in the dashboard, on the Tokens page, signed in with a browser, and ticks the scopes. Say which ones and why when you ask the person. Give a token no more than the agent needs, and limit it to one project when you can. An agent whose token has `tokens:manage` can make narrower tokens for itself:
+For an elevated scope (`domains`, `secrets:read`, `audit:read`, `delete`), the owner makes the token in the dashboard, under Account Settings → Access Tokens (click your email at the foot of the sidebar, or open `/account/tokens`), signed in with a browser, and ticks the scopes. Say which ones and why when you ask the person. Give a token no more than the agent needs, and limit it to one project when you can. An agent whose token has `tokens:manage` can make narrower tokens for itself:
 
 ```sh
 # on the CLI machine
