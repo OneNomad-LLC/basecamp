@@ -97,6 +97,15 @@ const requests: Partial<Record<keyof typeof routes, (x: Seeded) => Req>> = {
   cronRuns: (x) => ({ params: { ...appParams(x), job: "crn_aaaaaaaaaaaaaaaaaaaaaaaaaa" } }),
   cronSecretGet: (x) => ({ params: appParams(x) }),
   cronSecretRotate: (x) => ({ params: appParams(x) }),
+  notificationsList: (x) => ({ params: { project: x.s.project.slug } }),
+  notificationsCreate: (x) => ({ params: { project: x.s.project.slug }, body: { name: "ops", kind: "webhook", url: "https://hooks.example.test/x" } }),
+  notificationsUpdate: (x) => ({ params: { project: x.s.project.slug, channel: "ops" }, body: { name: "ops2" } }),
+  notificationsDelete: (x) => ({ params: { project: x.s.project.slug, channel: "ops" } }),
+  notificationsTest: (x) => ({ params: { project: x.s.project.slug, channel: "ops" } }),
+  notificationsDeliveries: (x) => ({ params: { project: x.s.project.slug } }),
+  notificationsServerUpdate: () => ({ params: { channel: "ops" }, body: { name: "ops2" } }),
+  notificationsServerDelete: () => ({ params: { channel: "ops" } }),
+  notificationsServerTest: () => ({ params: { channel: "ops" } }),
   uploadsCreate: (x) => ({ params: appParams(x) }),
   tokensRevoke: (x) => ({ params: { token: x.tokenId } }),
   membersList: (x) => ({ params: { project: x.s.project.slug } }),
@@ -151,7 +160,7 @@ describe("every non-public route with path parameters", () => {
       expect(res.statusCode, res.body).not.toBe(500);
       const mine = authorizeCalls.filter((c) => c.operationId === operationId);
       expect(mine.length, `${operationId} answered ${res.statusCode} without authorising`).toBeGreaterThan(0);
-      const projectScoped = !["tokensRevoke", "backupsGet", "backupsDelete", "usersRemove"].includes(operationId);
+      const projectScoped = !["tokensRevoke", "backupsGet", "backupsDelete", "usersRemove", "notificationsServerUpdate", "notificationsServerDelete", "notificationsServerTest"].includes(operationId);
       expect(mine.at(-1)!.target).toEqual({ organisationId: seeded.owner.organisationId, projectId: projectScoped ? seeded.s.project.id : null });
     });
 

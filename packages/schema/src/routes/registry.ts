@@ -12,6 +12,7 @@ import * as github from "./github.ts";
 import * as invites from "./invites.ts";
 import { health } from "./health.ts";
 import * as logs from "./logs.ts";
+import * as notifications from "./notifications.ts";
 import * as members from "./members.ts";
 import * as projects from "./projects.ts";
 import * as buckets from "./buckets.ts";
@@ -113,6 +114,24 @@ export const routeList = [
   backups.get,
   backups.remove,
   backups.restore,
+  notifications.list,
+  notifications.create,
+  notifications.update,
+  notifications.remove,
+  notifications.test,
+  notifications.deliveries,
+  notifications.serverList,
+  notifications.serverCreate,
+  notifications.serverUpdate,
+  notifications.serverRemove,
+  notifications.serverTest,
+  notifications.serverDeliveries,
+  notifications.smtpGet,
+  notifications.smtpUpdate,
+  notifications.smtpRemove,
+  notifications.smtpTest,
+  notifications.settingsGet,
+  notifications.settingsUpdate,
   invites.create,
   invites.list,
   invites.revoke,

@@ -65,6 +65,9 @@ export const conflictReasons = [
   "backup_running", // the backup has not finished (`status`): wait for it
   "backup_unusable", // the backup cannot be restored here: it failed, its file is gone, it is of another database or of a newer Postgres major (the message says which)
   "no_backup_target", // no off-server target is saved
+  "channel_limit", // a project (or the server) already has the most notification channels it may
+  "channel_name_taken", // another notification channel of the project (or the server) has this name
+  "smtp_not_configured", // email needs SMTP settings and the owner has not saved any
   "no_storage_address", // the server has no address a storage name can be made from, so no signed address can be made
   "owner_not_removable", // the owner cannot be removed or changed this way
 ] as const;
