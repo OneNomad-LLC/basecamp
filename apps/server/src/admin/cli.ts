@@ -6,7 +6,9 @@ import { ApiException, apiError, toApiError } from "@onenomad/schema/errors";
 import type { ApiError } from "@onenomad/schema/errors";
 import { recordAudit, serverOrigin } from "../audit.ts";
 import { createSetupLink, ensureOrganisation, getSetupStatus } from "../auth/setup.ts";
+import { revokeAllSessionsForUser } from "../auth/sessions.ts";
 import { createToken } from "../auth/tokens.ts";
+import { clearTwoFactor } from "../auth/two-factor.ts";
 import { closeDb, createDb } from "../db/client.ts";
 import type { Db } from "../db/client.ts";
 import { organisation, project, user } from "../db/schema.ts";
@@ -48,6 +50,8 @@ Commands:
   token create --name <name>      Create an API token for the owner, with the default scopes only
         [--project <id|slug>]...    (${defaultTokenScopes.join(", ")}). The secret is printed once.
         [--expires <ISO date>]      Fails with exit code 3 until the owner has finished setup.
+  user reset-two-factor <email>   Turn off that person's two-factor sign-in (the owner too) and end their browser sessions. Their tokens
+                                  keep working. For someone who lost their authenticator app and recovery codes. Prints a warning.
   status                          Whether setup is complete, the public base URL, database reachability.
   key export [--out <path>]       Print the install key (base64) so you can keep it OFF this server, or write it to a new file (mode 600).
                                   A backup never holds this key and cannot be restored without it.
@@ -82,7 +86,7 @@ const valueFlags = new Set(["name", "project", "expires", "out", "from", "key-fi
 const switchFlags = new Set(["force", "passphrase-stdin"]);
 /** The options each command takes; anything else is a usage error. */
 const optionsOf: Record<string, string[]> = {
-  "token create": ["name", "project", "expires"], "key export": ["out"], "key offsite enable": ["passphrase-stdin"], "key offsite disable": [],
+  "token create": ["name", "project", "expires"], "user reset-two-factor": [], "key export": ["out"], "key offsite enable": ["passphrase-stdin"], "key offsite disable": [],
   restore: ["from", "key-file", "passphrase-stdin", "force", "s3-endpoint", "s3-region", "s3-access-key-id"],
 };
 
@@ -188,6 +192,30 @@ async function tokenCreateCommand(db: Db, p: Parsed) {
   };
 }
 
+async function resetTwoFactorCommand(db: Db, emailArg: string) {
+  const email = emailArg.trim().toLowerCase();
+  const found = await findOwner(db);
+  const [row] = found ? await db.select().from(user).where(and(eq(user.organisationId, found.org.id), eq(user.email, email))) : [];
+  if (!found || !row) {
+    throw new Fail(exitCodes.refused, apiError("not_found", undefined, { message: `No user has the email ${email}.`, hint: "Check the address. People sign in with the email they were invited with." }));
+  }
+  if (!row.twoFactorEnabled) {
+    throw new Fail(exitCodes.refused, apiError("conflict", { reason: "two_factor_off" }, { message: `Two-factor sign-in is not on for ${email}.`, hint: "There is nothing to reset." }));
+  }
+  await db.transaction(async (tx) => {
+    await clearTwoFactor(tx, row.id);
+    await revokeAllSessionsForUser(tx, row.id);
+    await recordAudit(tx, {
+      by: serverOrigin(found.org.id, found.owner.id), action: "user.two_factor_reset", target: { type: "user", id: row.id }, organisationId: found.org.id,
+      detail: { email, via: "admin_command" },
+    });
+  });
+  return {
+    ok: true, reset: { id: row.id, email },
+    warning: "Two-factor sign-in is now OFF for this account and its browser sessions are signed out. Its tokens still work. Anyone who knows the password can sign in until two-factor is turned on again on the Account screen.",
+  };
+}
+
 async function statusCommand(db: Db, baseUrl: string) {
   const s = await getSetupStatus(db);
   return { ok: true, setupComplete: !s.needed, hasLiveSetupLink: s.hasLiveLink, publicBaseUrl: baseUrl, database: "reachable" };
@@ -197,6 +225,7 @@ function human(r: Record<string, unknown>): string {
   const lines: string[] = [];
   if (r.status === "link_created") lines.push(String(r.message), `  ${r.url}`, `Expires: ${r.expiresAt}`);
   else if (r.status === "setup_complete") lines.push(String(r.message));
+  else if (r.warning) lines.push(`Reset two-factor sign-in for ${(r.reset as { email: string }).email}.`, `WARNING: ${r.warning}`);
   else if (r.secret) {
     const t = r.token as { id: string; name: string; scopes: string[]; projectIds: string[] | null; expiresAt: string | null };
     lines.push(`Created token "${t.name}" (${t.id}). Scopes: ${t.scopes.join(", ")}.`,
@@ -224,7 +253,9 @@ export async function runAdmin(argv: string[], io: AdminIo): Promise<number> {
       return exitCodes.ok;
     }
     const [a] = p.words;
-    const name = p.words.join(" ");
+    const isUserReset = p.words[0] === "user" && p.words[1] === "reset-two-factor";
+    const name = isUserReset ? "user reset-two-factor" : p.words.join(" ");
+    if (isUserReset && p.words.length !== 3) throw usageError("user reset-two-factor takes one email address.", `Example: ${cmd} user reset-two-factor owner@example.com`);
     if (name !== "setup-link" && name !== "status" && !(name in optionsOf)) throw usageError(`Unknown command "${name}".`);
     const allowed = optionsOf[name] ?? [];
     for (const f of p.flags.keys()) if (!allowed.includes(f)) throw usageError(`${name} does not take --${f}.`);
@@ -282,7 +313,8 @@ export async function runAdmin(argv: string[], io: AdminIo): Promise<number> {
       io.stdout(json ? JSON.stringify({ ok: true, restore: result.report, restartRequired: true }) + "\n" : `${result.text}\nThe server must now be started again to take the restored key and database and build the apps. ${cmd} does that when this ends.\n`);
       return exitCodes.ok;
     }
-    const result = a === "setup-link" ? await setupLinkCommand(db, baseUrl)
+    const result = isUserReset ? await resetTwoFactorCommand(db, p.words[2]!)
+      : a === "setup-link" ? await setupLinkCommand(db, baseUrl)
       : a === "status" ? await statusCommand(db, baseUrl)
         : await tokenCreateCommand(db, p);
     io.stdout(json ? JSON.stringify(result) + "\n" : human(result));

@@ -198,11 +198,12 @@ describe("sign in", () => {
     expect(await t.db.select().from(auditEvent).where(eq(auditEvent.action, "auth.sign_in_failed"))).toHaveLength(20);
   });
 
-  it("refuses a user who has two-factor on, even with the right password", async () => {
+  it("gives no session to a user who has two-factor on, only a challenge for the code step (two-factor.test.ts covers the rest)", async () => {
     const u = await seedPerson("c@example.test");
     await t.db.update(userTable).set({ twoFactorEnabled: true }).where(eq(userTable.id, u.id));
-    const res = await call(routes.authSignIn, { email: "c@example.test", password: PASSWORD, totpCode: "123456" });
-    expect(res.statusCode).toBe(403);
+    const res = await call(routes.authSignIn, { email: "c@example.test", password: PASSWORD });
+    expect(res.statusCode).toBe(401);
+    expect(json(res).code).toBe("two_factor_required");
     expect(res.headers["set-cookie"]).toBeUndefined();
     expect(await t.db.select().from(sessionTable)).toHaveLength(0);
   });

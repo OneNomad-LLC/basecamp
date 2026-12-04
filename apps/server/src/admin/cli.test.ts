@@ -7,9 +7,10 @@ import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { seedProject, withTestDb } from "../../test/db.ts";
 import { completeSetup } from "../auth/setup.ts";
+import { createSession, getSession } from "../auth/sessions.ts";
 import { verifyToken } from "../auth/tokens.ts";
 import { readKeyInput } from "../backups/keyfile.ts";
-import { auditEvent, backupSetting, organisation, setupLink, token } from "../db/schema.ts";
+import { auditEvent, backupSetting, organisation, recoveryCode, setupLink, token, user } from "../db/schema.ts";
 import { exitCodes, runAdmin } from "./cli.ts";
 
 const t = withTestDb();
@@ -233,5 +234,46 @@ describe("key export, the locked copy and restore (task 6.6)", () => {
     const r = await run(["restore", "--from", "s3://bucket/prefix", "--key-file", join(dir, "secret.key")], env);
     expect(r.code).toBe(exitCodes.usage);
     expect(r.err).toContain("standard input");
+  });
+});
+
+describe("user reset-two-factor", () => {
+  async function ownerWithTwoFactor() {
+    await ownerExists();
+    const [u] = await t.db.select().from(user);
+    await t.db.update(user).set({ twoFactorEnabled: true, twoFactorSecret: "x", twoFactorLastStep: 5 }).where(eq(user.id, u!.id));
+    await t.db.insert(recoveryCode).values({ userId: u!.id, codeHash: "h" });
+    return u!;
+  }
+
+  it("turns two-factor off for the owner, ends sessions, keeps tokens, audits with origin server and warns", async () => {
+    const u = await ownerWithTwoFactor();
+    const s = await createSession(t.db, { userId: u.id, organisationId: u.organisationId });
+    await run(["token", "create", "--name", "agent"]);
+    const r = await run(["user", "reset-two-factor", "Owner@Example.test", "--json"]);
+    expect(r.code).toBe(0);
+    expect(one(r.out)).toMatchObject({ ok: true, reset: { id: u.id, email: "owner@example.test" }, warning: expect.stringContaining("OFF") });
+    const [after] = await t.db.select().from(user);
+    expect(after).toMatchObject({ twoFactorEnabled: false, twoFactorSecret: null, twoFactorLastStep: null });
+    expect(await t.db.select().from(recoveryCode)).toHaveLength(0);
+    expect(await getSession(t.db, s.token)).toBeNull();
+    expect(await t.db.select().from(token)).toHaveLength(1);
+    const [ev] = await t.db.select().from(auditEvent).where(eq(auditEvent.action, "user.two_factor_reset"));
+    expect(ev).toMatchObject({ origin: "server", targetId: u.id });
+    expect((await run(["user", "reset-two-factor", "owner@example.test"])).code).toBe(exitCodes.refused); // already off now
+  });
+
+  it("prints the warning in plain output", async () => {
+    await ownerWithTwoFactor();
+    const r = await run(["user", "reset-two-factor", "owner@example.test"]);
+    expect(r.out).toContain("WARNING:");
+  });
+
+  it("refuses an unknown email, a missing email and extra options", async () => {
+    await ownerWithTwoFactor();
+    expect((await run(["user", "reset-two-factor", "nobody@example.test"])).code).toBe(exitCodes.refused);
+    expect((await run(["user", "reset-two-factor"])).code).toBe(exitCodes.usage);
+    expect((await run(["user", "reset-two-factor", "owner@example.test", "--name", "x"])).code).toBe(exitCodes.usage);
+    expect((await t.db.select().from(user))[0]!.twoFactorEnabled).toBe(true);
   });
 });

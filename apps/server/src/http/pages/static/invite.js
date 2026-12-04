@@ -12,7 +12,8 @@ const form = $("invite-form");
 const email = $("email");
 const password = $("password");
 const confirm = $("confirm");
-const inputs = [password, confirm];
+const code = $("code");
+const inputs = [password, confirm, code];
 let existing = false;
 
 const invalid = () => { showOnly(sections, "invalid-link"); $("invite-lede").hidden = true; $("invalid-link").focus(); };
@@ -51,15 +52,30 @@ form.addEventListener("submit", async (event) => {
     }
   }
   setBusy(form, true);
-  const r = await api("POST", "/v1/invites/accept", { token, password: password.value });
+  const body = { token, password: password.value };
+  if (!$("code-field").hidden) body.code = code.value;
+  const r = await api("POST", "/v1/invites/accept", body);
   if (r.ok) {
     password.value = "";
     confirm.value = "";
+    code.value = "";
     location.assign("/");
     return;
   }
   setBusy(form, false);
   if (r.error.code === "invite_invalid") { invalid(); return; }
+  if (r.error.code === "two_factor_required") { // the password was right: ask for the code, keep the password for the next try
+    $("code-field").hidden = false;
+    showApiError(r.error, inputs);
+    code.focus();
+    return;
+  }
+  if (r.error.code === "two_factor_invalid" || r.error.code === "two_factor_locked") {
+    code.value = "";
+    showApiError(r.error, inputs);
+    code.focus();
+    return;
+  }
   password.value = "";
   confirm.value = "";
   showApiError(r.error, inputs);

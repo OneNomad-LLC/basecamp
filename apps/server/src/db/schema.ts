@@ -52,9 +52,21 @@ export const user = pgTable("user", {
   passwordHash: text("password_hash").notNull(), // argon2 hash, never the password
   twoFactorSecret: text("two_factor_secret"), // encrypted at rest; null until set up
   twoFactorEnabled: boolean("two_factor_enabled").notNull().default(false), // true once the first code is confirmed
+  twoFactorPendingSecret: text("two_factor_pending_secret"), // encrypted; a secret made by "start" that no code has confirmed yet
+  twoFactorLastStep: integer("two_factor_last_step"), // the 30-second step of the last code accepted: a code is never accepted twice
+  twoFactorFailures: integer("two_factor_failures").notNull().default(0), // wrong codes in a row; 10 lock it
+  twoFactorLockedUntil: tstz("two_factor_locked_until"),
   isOwner: boolean("is_owner").notNull().default(false),
   createdAt: createdAt(),
 }, (t) => [uniqueIndex("user_org_email_uq").on(t.organisationId, t.email)]);
+
+// Two-factor recovery codes: only the hash is kept, and a code works once (used_at).
+export const recoveryCode = pgTable("recovery_code", {
+  userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+  codeHash: text("code_hash").notNull(),
+  createdAt: createdAt(),
+  usedAt: tstz("used_at"),
+}, (t) => [primaryKey({ columns: [t.userId, t.codeHash] })]);
 
 export const project = pgTable("project", {
   id: text("id").primaryKey(),

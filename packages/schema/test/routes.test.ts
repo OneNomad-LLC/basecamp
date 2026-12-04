@@ -79,7 +79,7 @@ describe("route registry", () => {
     expect(Object.keys(routes).sort()).toEqual(
       [
         "appsCreate", "appsDelete", "appsGet", "appsImport", "appsList", "appsSync", "appsUpdate", "auditList",
-        "authMe", "authSetup", "authSignIn", "authSignOut",
+        "authMe", "authSetup", "authSignIn", "authSignInTwoFactor", "authSignOut",
         "cliLoginApprove", "cliLoginLookup", "cliLoginPoll", "cliLoginStart",
         "deploymentsCancel", "deploymentsCreate", "deploymentsGet", "deploymentsList", "deploymentsLogs", "deploymentsLogsStream",
         "healthGet",
@@ -96,8 +96,8 @@ describe("route registry", () => {
         "notificationsCreate", "notificationsDelete", "notificationsDeliveries", "notificationsList", "notificationsServerCreate", "notificationsServerDelete", "notificationsServerDeliveries", "notificationsServerList", "notificationsServerTest", "notificationsServerUpdate", "notificationsSmtpDelete", "notificationsSmtpGet", "notificationsSettingsGet", "notificationsSettingsUpdate", "notificationsSmtpTest", "notificationsSmtpUpdate", "notificationsTest", "notificationsUpdate",
         "tokensCreate", "tokensList", "tokensRevoke", "tokensRevokeCurrent",
         "invitesAccept", "invitesCreate", "invitesList", "invitesPreview", "invitesRevoke",
-        "membersList", "membersRemove", "membersSet", "usersList", "usersRemove",
-        "accountPasswordChange", "accountSessionsList", "accountSessionsRevokeOthers",
+        "membersList", "membersRemove", "membersSet", "usersList", "usersRemove", "usersTwoFactorReset",
+        "accountPasswordChange", "accountSessionsList", "accountSessionsRevokeOthers", "accountTwoFactorStart", "accountTwoFactorConfirm", "accountTwoFactorDisable", "accountTwoFactorRecoveryCodes",
         "uploadsCreate",
       ].sort(),
     );

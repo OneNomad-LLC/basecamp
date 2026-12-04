@@ -113,6 +113,7 @@ const requests: Partial<Record<keyof typeof routes, (x: Seeded) => Req>> = {
   membersRemove: (x) => ({ params: { project: x.s.project.slug, user: x.memberId } }),
   invitesRevoke: (x) => ({ params: { invite: x.inviteId } }),
   usersRemove: (x) => ({ params: { user: x.memberId } }),
+  usersTwoFactorReset: (x) => ({ params: { user: x.memberId } }),
 };
 void ({} as RouteParams<Route> & RouteQuery<Route>);
 
@@ -160,7 +161,7 @@ describe("every non-public route with path parameters", () => {
       expect(res.statusCode, res.body).not.toBe(500);
       const mine = authorizeCalls.filter((c) => c.operationId === operationId);
       expect(mine.length, `${operationId} answered ${res.statusCode} without authorising`).toBeGreaterThan(0);
-      const projectScoped = !["tokensRevoke", "backupsGet", "backupsDelete", "usersRemove", "notificationsServerUpdate", "notificationsServerDelete", "notificationsServerTest"].includes(operationId);
+      const projectScoped = !["tokensRevoke", "backupsGet", "backupsDelete", "usersRemove", "usersTwoFactorReset", "notificationsServerUpdate", "notificationsServerDelete", "notificationsServerTest"].includes(operationId);
       expect(mine.at(-1)!.target).toEqual({ organisationId: seeded.owner.organisationId, projectId: projectScoped ? seeded.s.project.id : null });
     });
 

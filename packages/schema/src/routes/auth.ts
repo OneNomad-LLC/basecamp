@@ -38,11 +38,24 @@ export const signIn = defineRoute({
   operationId: "authSignIn",
   method: "POST",
   path: "/v1/auth/sign-in",
-  summary: "Sign in with email and password. Sets the session cookie.",
+  summary: "Sign in with email and password. Sets the session cookie. When the account has two-factor sign-in on and the password is right, no session is made: the answer is `two_factor_required` with a `challenge` in its detail, to send with the code to `authSignInTwoFactor`.",
   access: access.public,
-  body: z.object({ email, password: z.string().min(1).max(PASSWORD_MAX_LENGTH), totpCode: z.string().regex(/^\d{6}$/).optional() }),
+  body: z.object({ email, password: z.string().min(1).max(PASSWORD_MAX_LENGTH) }),
   response: userResultSchema,
-  errors: ["invalid_credentials"],
+  errors: ["invalid_credentials", "two_factor_required"],
+});
+
+export const twoFactorCodeSchema = z.string().trim().min(1).max(32).describe("The 6-digit code from the authenticator app, or a recovery code.");
+
+export const signInTwoFactor = defineRoute({
+  operationId: "authSignInTwoFactor",
+  method: "POST",
+  path: "/v1/auth/sign-in/two-factor",
+  summary: "The second step of a sign-in that answered `two_factor_required`: the challenge from that answer and a code (from the authenticator app, or a recovery code, which works once). Sets the session cookie. A challenge lasts 5 minutes and allows 5 wrong codes; 10 wrong codes in a row lock the account's two-factor sign-in for 15 minutes. If the challenge has expired the answer is `two_factor_required` without a challenge: enter the password again.",
+  access: access.public,
+  body: z.object({ challenge: z.string().min(1).max(200), code: twoFactorCodeSchema }),
+  response: userResultSchema,
+  errors: ["two_factor_required", "two_factor_invalid", "two_factor_locked"],
 });
 
 export const signOut = defineRoute({

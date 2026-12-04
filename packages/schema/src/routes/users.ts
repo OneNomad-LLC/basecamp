@@ -26,3 +26,14 @@ export const remove = defineRoute({
   response: deleted(idPrefixes.user, "DeletedUser"),
   errors: ["conflict"], // the owner
 });
+
+export const twoFactorReset = defineRoute({
+  operationId: "usersTwoFactorReset",
+  method: "POST",
+  path: "/v1/users/{user}/two-factor/reset",
+  summary: "Turn off another person's two-factor sign-in, for someone who lost their authenticator app and recovery codes. Their browser sessions end; their tokens keep working. Owner only, and only in the browser: a token cannot do it. Not for your own account (use the Account screen).",
+  access: access.session,
+  params: userParams,
+  response: z.object({ id: idSchema(idPrefixes.user), reset: z.literal(true) }).meta({ id: "TwoFactorReset" }),
+  errors: ["conflict"], // own_account, two_factor_off
+});

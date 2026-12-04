@@ -3,6 +3,8 @@ import { ApiException, apiError } from "@onenomad/schema/errors";
 import type { UserListItem } from "@onenomad/schema/entities/user";
 import { routes } from "@onenomad/schema/routes/registry";
 import { recordAudit, routeAuditAction } from "../audit.ts";
+import { revokeAllSessionsForUser } from "../auth/sessions.ts";
+import { clearTwoFactor } from "../auth/two-factor.ts";
 import { toUser } from "../auth/user-view.ts";
 import { project, projectMember, user } from "../db/schema.ts";
 import type { Registrar } from "../http/handle.ts";
@@ -48,5 +50,34 @@ export default (handle: Registrar) => {
       });
     });
     return { id: row.id as UserListItem["id"], deleted: true as const };
+  });
+
+  // For someone who lost their authenticator app and recovery codes. Their sessions end (so a stolen session does not outlive the reset); tokens are not touched.
+  handle(routes.usersTwoFactorReset, async (ctx) => {
+    const { db } = ctx.deps;
+    const p = await ctx.authorize({ organisationId: ctx.principal!.organisationId, projectId: null });
+    const [row] = await db.select().from(user).where(eq(user.id, ctx.params.user));
+    if (!row || row.organisationId !== p.organisationId) throw new ApiException(apiError("not_found"));
+    if (row.id === p.userId) {
+      throw new ApiException(apiError("conflict", { reason: "own_account" }, { message: "You cannot reset your own two-factor sign-in here.", hint: "Turn it off from the Account screen with your password and a code." }));
+    }
+    if (!row.twoFactorEnabled) {
+      throw new ApiException(apiError("conflict", { reason: "two_factor_off" }, { message: "Two-factor sign-in is not on for that person.", hint: "There is nothing to reset." }));
+    }
+    if (ctx.dryRun) {
+      return ctx.plan({
+        summary: `Would turn off two-factor sign-in for ${row.email}.`,
+        wouldDo: [{ action: "turn off two-factor", target: row.email }, { action: "sign out their browser sessions", target: row.email }],
+        warnings: ["Their tokens keep working."],
+      });
+    }
+    await db.transaction(async (tx) => {
+      await clearTwoFactor(tx, row.id);
+      await revokeAllSessionsForUser(tx, row.id);
+      await recordAudit(tx, {
+        by: p, action: routeAuditAction.usersTwoFactorReset!, target: { type: "user", id: row.id }, organisationId: row.organisationId, ip: ctx.ip, detail: { email: row.email },
+      });
+    });
+    return { id: row.id as UserListItem["id"], reset: true as const };
   });
 };

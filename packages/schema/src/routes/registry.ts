@@ -28,6 +28,7 @@ export const routeList = [
   health,
   auth.setup,
   auth.signIn,
+  auth.signInTwoFactor,
   auth.signOut,
   auth.me,
   auth.cliLoginStart,
@@ -142,9 +143,14 @@ export const routeList = [
   members.remove,
   users.list,
   users.remove,
+  users.twoFactorReset,
   account.passwordChange,
   account.sessionsList,
   account.sessionsRevokeOthers,
+  account.twoFactorStart,
+  account.twoFactorConfirm,
+  account.twoFactorDisable,
+  account.twoFactorRecoveryCodes,
 ] as const;
 
 export type AnyRoute = (typeof routeList)[number];

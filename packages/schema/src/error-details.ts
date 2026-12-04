@@ -16,7 +16,6 @@ const id = z.string().describe("An id, for example dep_...");
 
 export const forbiddenReasons = [
   "cross_site", // a cookie request that did not come from the server's own pages
-  "two_factor_unsupported", // the account has two-factor on, which this version cannot check
   "role_too_low", // the person's role on the project is below what the action needs (`needs` is the role)
   "owner_only", // only the owner may do it
   "person_only", // a token was used on a route for signed-in people (`needs` is "person")
@@ -70,6 +69,10 @@ export const conflictReasons = [
   "smtp_not_configured", // email needs SMTP settings and the owner has not saved any
   "no_storage_address", // the server has no address a storage name can be made from, so no signed address can be made
   "owner_not_removable", // the owner cannot be removed or changed this way
+  "two_factor_on", // two-factor sign-in is already on for this account
+  "two_factor_off", // two-factor sign-in is not on for this account
+  "two_factor_not_started", // there is no enrolment waiting for a code: start one first
+  "own_account", // the owner cannot do this to their own account (turn two-factor off from the Account screen instead)
 ] as const;
 export type ConflictReason = (typeof conflictReasons)[number];
 
@@ -167,6 +170,8 @@ export const errorDetailSchemas = {
     apps: z.array(str).optional().describe("For `bucket_attached`: the slugs of the apps it is attached to."),
   }),
   rate_limited: z.object({ retryAfterSeconds: z.number().int().positive() }),
+  two_factor_required: z.object({ challenge: str.optional().describe("From a password sign-in: send it back with the code to `authSignInTwoFactor`. Absent when the sign-in step has expired and the password must be entered again.") }),
+  two_factor_locked: z.object({ retryAfterSeconds: z.number().int().positive() }),
   upload_unsafe: z.object({
     reason: openEnum(uploadUnsafeReasons),
     path: str.optional(),
@@ -196,7 +201,7 @@ export const errorDetailSchemas = {
 
 export type ErrorDetailSchemas = typeof errorDetailSchemas;
 /** Codes whose `detail` is always sent: `apiError` requires it for them. */
-export const detailRequiredCodes = ["missing_scope", "forbidden", "validation_failed", "conflict", "rate_limited", "upload_unsafe", "rollback_target_unusable"] as const;
+export const detailRequiredCodes = ["missing_scope", "forbidden", "validation_failed", "conflict", "rate_limited", "two_factor_locked", "upload_unsafe", "rollback_target_unusable"] as const;
 
 /** What a client reads: the detail of a code, with open enums. */
 export type ErrorDetail<C extends keyof ErrorDetailSchemas> = z.output<ErrorDetailSchemas[C]>;
