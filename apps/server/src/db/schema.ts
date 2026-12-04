@@ -201,6 +201,11 @@ export const deployment = pgTable("deployment", {
   failure: jsonb("failure").$type<StoredFailure>(),
   // What a rollback needs besides the image: the app settings (port, health path, limits, start command) at deploy time.
   configSnapshot: jsonb("config_snapshot").$type<Record<string, unknown>>(),
+  // The environment variables this deployment was built and runs with, read once when its build starts (task 2.3).
+  // `envSnapshot` is the whole set, encrypted (crypto.ts): plain values are in it too, so it is never stored in clear.
+  // `envHash` is the set's HMAC (env-vars.ts) and the only part the API shows. Both null for a deployment from before variables.
+  envHash: text("env_hash"),
+  envSnapshot: text("env_snapshot"),
   actorType: text("actor_type").$type<"user" | "token">().notNull(),
   actorUserId: text("actor_user_id").references(() => user.id, { onDelete: "set null" }),
   actorTokenId: text("actor_token_id").references(() => token.id, { onDelete: "set null" }),

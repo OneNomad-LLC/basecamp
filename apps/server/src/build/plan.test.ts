@@ -8,7 +8,7 @@ import { inspectContainer, removeContainer, runContainer } from "../docker/conta
 import { removeImage } from "../docker/images.ts";
 import { ensureNetwork, removeNetwork } from "../docker/networks.ts";
 import { BUILDER_PIDS_LIMIT, builderHostConfig, ensureBuilderImage, RailpackFailure, runRailpack } from "./railpack.ts";
-import { type BuildPlan, BuildPlanError, BuildStepError, executePlan, planBuild } from "./plan.ts";
+import { type BuildPlan, BuildPlanError, BuildStepError, declaredArgs, executePlan, planBuild } from "./plan.ts";
 import { slowIt } from "../../test/slow.ts";
 
 const fixtures = resolve(import.meta.dirname, "../../../../e2e/fixtures");
@@ -290,5 +290,12 @@ describe("executePlan (real Docker)", () => {
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("declaredArgs", () => {
+  it("lists the names a Dockerfile declares with ARG, with or without a default, and nothing else", () => {
+    const text = 'FROM x\nARG A\n  arg B=1\nARG C D=2\nENV E=3\nRUN echo "ARG F"\n# ARG G\n';
+    expect([...declaredArgs(text)].sort()).toEqual(["A", "B", "C", "D"]);
   });
 });

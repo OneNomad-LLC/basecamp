@@ -5,13 +5,14 @@ import type { StoredStep } from "@onenomad/schema/entities/deployment";
 import { deploymentStepNames } from "@onenomad/schema/entities/deployment";
 import { ApiException } from "@onenomad/schema/errors";
 import type { Db, DbOrTx } from "../db/client.ts";
-import { app, deployment } from "../db/schema.ts";
+import { app, deployment, environment } from "../db/schema.ts";
 import { removeImage } from "../docker/images.ts";
 import type { Deps } from "../http/deps.ts";
 import { diagnose } from "../deploy/diagnose.ts";
 import { buildLimitsFor, loadBaseFacts } from "../deploy/facts.ts";
 import { enqueue, registerHandler, type JobInfo } from "../jobs/queue.ts";
-import { appendLog, closeLog, lastLines, type LogTarget } from "../logs/store.ts";
+import { appendLog, closeLog, lastLines, redact, type LogTarget } from "../logs/store.ts";
+import { envRecord, secretValues, snapshotEnv } from "../projects/env-vars.ts";
 import { sleep } from "../sleep.ts";
 import { BuildPlanError, BuildStepError, executePlan, planBuild } from "./plan.ts";
 import { extractUpload } from "./upload.ts";
@@ -35,13 +36,15 @@ export const imageTag = (appId: string, deploymentId: string): string => `nomad/
 export interface BuildContext {
   db: Db;
   dataDir: string;
+  /** The install key: reads the app's secret variables when a build starts. */
+  encryptionKey: Buffer;
   /** Tests only: a time limit in milliseconds that replaces the app's (or the server's) limit in minutes. */
   timeoutMs?: number;
 }
 
 /** `*.job.ts` convention: the default export receives the server deps and registers the handler. */
-export default function registerBuildJob(deps: Pick<Deps, "db"> & { config: Pick<Deps["config"], "dataDir"> }): void {
-  const ctx = { db: deps.db, dataDir: deps.config.dataDir };
+export default function registerBuildJob(deps: Pick<Deps, "db" | "key"> & { config: Pick<Deps["config"], "dataDir"> }): void {
+  const ctx = { db: deps.db, dataDir: deps.config.dataDir, encryptionKey: deps.key };
   registerHandler(BUILD_JOB_TYPE, (job, signal) => runBuild(ctx, job, signal));
 }
 
@@ -134,7 +137,7 @@ export async function runBuild(ctx: BuildContext, job: Pick<JobInfo, "payload">,
   if (!theApp) return;
 
   const target: LogTarget = { dataDir, deploymentId };
-  const secrets: string[] = []; // phase 2 fills this with the app's environment variable values
+  const secrets: string[] = []; // the values of the app's secret variables, once read below: masked in the log and the diagnosis
   const writes: Promise<void>[] = [];
   const log = (stream: "stdout" | "system", text: string) => {
     writes.push(appendLog(target, { stream, step: "build", text }, { secrets }).catch(() => undefined));
@@ -199,6 +202,12 @@ export async function runBuild(ctx: BuildContext, job: Pick<JobInfo, "payload">,
 
     try {
       if (!dep.sourceUploadId) throw new Error("This deployment has no uploaded source to build.");
+      // The variables are read here, once: this set builds the image and (from the row) starts its container, so a change made
+      // meanwhile applies to the next deploy. Encrypted on the row because plain values are in it too.
+      const [env] = await db.select({ kind: environment.kind }).from(environment).where(eq(environment.id, dep.environmentId));
+      const vars = await snapshotEnv(db, ctx.encryptionKey, theApp.id, env?.kind ?? "production");
+      secrets.push(...secretValues(vars.vars));
+      await db.update(deployment).set({ envHash: vars.hash, envSnapshot: vars.stored }).where(eq(deployment.id, deploymentId));
       await mkdir(workDir, { recursive: true });
       log("system", "Unpacking the upload.");
       await extractUpload({ dataDir, uploadId: dep.sourceUploadId, destDir: workDir });
@@ -211,6 +220,7 @@ export async function runBuild(ctx: BuildContext, job: Pick<JobInfo, "payload">,
         limits: { cpus: theApp.cpuLimit, memoryBytes: buildLimits.memoryLimitMb * 1024 * 1024 },
         onOutput: (line) => log("stdout", line),
         signal: stop.signal,
+        env: { vars: envRecord(vars.vars), hash: vars.hash },
       });
       if (signal.aborted) {
         await removeImage(tag).catch(() => undefined);
@@ -235,6 +245,8 @@ export async function runBuild(ctx: BuildContext, job: Pick<JobInfo, "payload">,
         steps: stepsWith({ status: "failed", startedAt: iso(startedAt), finishedAt: iso() }, "skipped"),
       }).where(and(eq(deployment.id, deploymentId), eq(deployment.status, "building")));
       await finishLog();
+      // The queue stores the error's message as the job's last error: a secret must not be in it (a Dockerfile build's failing line can hold one).
+      if (err instanceof Error) err.message = redact(err.message, secrets);
       throw err;
     }
 

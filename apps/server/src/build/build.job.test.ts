@@ -8,7 +8,9 @@ import { create } from "tar";
 import { deploymentSchema } from "@onenomad/schema/entities/deployment";
 import { idPrefixes, newId } from "@onenomad/schema/ids";
 import { eq, sql } from "drizzle-orm";
-import { app, deployment, environment, job, sourceUpload } from "../db/schema.ts";
+import { app, deployment, envVar, environment, job, sourceUpload } from "../db/schema.ts";
+import { encrypt } from "../crypto.ts";
+import { envVarsFor, varsOfSnapshot } from "../projects/env-vars.ts";
 import { docker } from "../docker/client.ts";
 import { listImages, removeImage } from "../docker/images.ts";
 import { registerHandler, resetHandlers, runWorker } from "../jobs/queue.ts";
@@ -21,6 +23,7 @@ import registerBuildJob, { BUILD_GROUP, enqueueBuild, imageTag, runBuild } from 
 import { uploadPath } from "./upload.ts";
 
 const t = withTestDb();
+const KEY = randomBytes(32);
 const fixtures = resolve(import.meta.dirname, "../../../../e2e/fixtures");
 const dataDirs: string[] = [];
 const images: string[] = [];
@@ -71,13 +74,13 @@ const fixture = (name: string) => join(fixtures, name);
 const row = async (id: string) => (await t.db.select().from(deployment).where(eq(deployment.id, id)))[0]!;
 const deployJobs = () => t.db.select().from(job).where(eq(job.type, "deploy"));
 const run = (s: Seeded, id: string, signal = new AbortController().signal) =>
-  runBuild({ db: t.db, dataDir: s.dataDir }, { payload: { deploymentId: id } }, signal);
+  runBuild({ db: t.db, dataDir: s.dataDir, encryptionKey: KEY }, { payload: { deploymentId: id } }, signal);
 
 /** The row as the API would show it: it must satisfy the public entity. */
 function expectValidEntity(r: Awaited<ReturnType<typeof row>>) {
   const parsed = deploymentSchema.safeParse({
     id: r.id, organisationId: r.organisationId, appId: r.appId, environmentId: r.environmentId, environmentKind: "production", ref: r.ref, image: r.image,
-    status: r.status, url: null, rolledBackFrom: null, steps: r.steps, failure: r.failure, createdBy: { type: "user", userId: r.actorUserId, label: null },
+    status: r.status, url: null, rolledBackFrom: null, steps: r.steps, failure: r.failure, envHash: r.envHash, createdBy: { type: "user", userId: r.actorUserId, label: null },
     createdAt: r.createdAt.toISOString(), startedAt: r.startedAt?.toISOString() ?? null, finishedAt: r.finishedAt?.toISOString() ?? null,
   });
   expect(parsed.error?.issues).toBeUndefined();
@@ -121,6 +124,97 @@ describe("build job", () => {
     expect(jobs[0]).toMatchObject({ payload: { deploymentId: id }, concurrencyGroup: null, status: "queued", organisationId: s.orgId });
     expect(existsSync(join(s.dataDir, "builds", id))).toBe(false);
   }, 120_000);
+
+  async function setVars(s: Seeded, vars: Record<string, { value: string; secret?: boolean }>) {
+    for (const [key, v] of Object.entries(vars)) {
+      await t.db.insert(envVar).values({
+        id: newId(idPrefixes.envVar), organisationId: s.orgId, appId: s.appId, kind: "production", key,
+        value: v.secret ? encrypt(v.value, KEY) : v.value, secret: v.secret ?? false, actorType: "user", actorUserId: s.userId,
+      });
+    }
+  }
+  const PLAIN = "plain-build-value-91";
+  const SECRET = "s3cret-build-value-77";
+
+  it("gives a Dockerfile build the variables it declares as build args, masks secrets in the log, and records the set on the deployment", async () => {
+    const s = await seedApp();
+    await setVars(s, { PLAIN_VAR: { value: PLAIN }, SECRET_VAR: { value: SECRET, secret: true }, UNDECLARED_VAR: { value: "not-declared-value-5" } });
+    const id = await seedDeployment(s, fixture("env-app"));
+    images.push(imageTag(s.appId, id));
+    await run(s, id);
+
+    const r = await row(id);
+    expect(r.status).toBe("starting");
+    const text = (await readLogs({ dataDir: s.dataDir, deploymentId: id })).map((l) => l.text);
+    expect(text).toContain(`build sees plain: ${PLAIN}`);
+    expect(text).toContain("build sees secret: ***");
+    expect(text.join("\n")).not.toContain(SECRET);
+    // An undeclared ARG is not sent, so Docker has nothing to warn about (and nothing to print).
+    expect(text.join("\n")).not.toMatch(/not consumed|UNDECLARED_VAR|not-declared-value/);
+
+    // The set is on the row: its hash is the one envVarsFor gives, and the stored set is encrypted (plain values are in it too).
+    const now = await envVarsFor(t.db, KEY, s.appId, "production");
+    expect(r.envHash).toBe(now.hash);
+    expect(r.envSnapshot).toMatch(/^v1:/);
+    expect(r.envSnapshot).not.toContain(PLAIN);
+    expect(varsOfSnapshot(r.envSnapshot, KEY).map((v) => [v.key, v.value, v.secret])).toEqual(now.vars.map((v) => [v.key, v.value, v.secret]));
+    expectValidEntity(r);
+  }, 120_000);
+
+  it("a variable changed after the build started does not change what that deployment holds; the next one sees it", async () => {
+    const s = await seedApp();
+    await setVars(s, { PLAIN_VAR: { value: PLAIN } });
+    const first = await seedDeployment(s, fixture("env-app"));
+    images.push(imageTag(s.appId, first));
+    await run(s, first);
+    await t.db.update(envVar).set({ value: "changed-after-build-1" }).where(eq(envVar.appId, s.appId));
+    const second = await seedDeployment(s, fixture("env-app"));
+    images.push(imageTag(s.appId, second));
+    await run(s, second);
+
+    expect(varsOfSnapshot((await row(first)).envSnapshot, KEY).map((v) => v.value)).toEqual([PLAIN]);
+    expect(varsOfSnapshot((await row(second)).envSnapshot, KEY).map((v) => v.value)).toEqual(["changed-after-build-1"]);
+    expect((await row(first)).envHash).not.toBe((await row(second)).envHash);
+  }, 180_000);
+
+  it("a deployment of an app with no variables records the hash of the empty set", async () => {
+    const s = await seedApp();
+    const id = await seedDeployment(s, fixture("dockerfile-app"));
+    images.push(imageTag(s.appId, id));
+    await run(s, id);
+    expect((await row(id)).envHash).toBe((await envVarsFor(t.db, KEY, s.appId, "production")).hash);
+    expect(varsOfSnapshot((await row(id)).envSnapshot, KEY)).toEqual([]);
+  }, 120_000);
+
+  it("a failing Dockerfile step that prints a secret leaves it out of the log, the diagnosis and the job's error", async () => {
+    const s = await seedApp();
+    await setVars(s, { SECRET_VAR: { value: SECRET, secret: true } });
+    const dir = await mkdtemp(join(tmpdir(), "nd-envfail-"));
+    dataDirs.push(dir);
+    await writeFile(join(dir, "Dockerfile"), `FROM busybox:1.36\nARG SECRET_VAR\nRUN echo "boom $SECRET_VAR" && exit 3\n`);
+    const id = await seedDeployment(s, dir);
+    const err = await run(s, id).then(() => null, (e: unknown) => e as Error);
+    expect(err).not.toBeNull();
+    const r = await row(id);
+    expect(r.status).toBe("failed");
+    const everything = JSON.stringify([err!.message, r.failure, (await readLogs({ dataDir: s.dataDir, deploymentId: id })).map((l) => l.text)]);
+    expect(everything).toContain("boom ***");
+    expect(everything).not.toContain(SECRET);
+  }, 120_000);
+
+  slowIt("gives an automatic build the variables as its build environment, secrets included, masking the secret in the log", async () => {
+    const s = await seedApp();
+    await setVars(s, { PLAIN_VAR: { value: PLAIN }, SECRET_VAR: { value: SECRET, secret: true } });
+    const id = await seedDeployment(s, fixture("env-app-auto"));
+    images.push(imageTag(s.appId, id));
+    await run(s, id);
+
+    expect((await row(id)).status).toBe("starting");
+    const text = (await readLogs({ dataDir: s.dataDir, deploymentId: id })).map((l) => l.text);
+    // BuildKit prefixes each line with its step ("#12 0.4 ").
+    expect(text.filter((l) => l.includes("build sees"))).toEqual([expect.stringContaining(`build sees plain: ${PLAIN}`), expect.stringContaining("build sees secret: ***")]);
+    expect(text.join("\n")).not.toContain(SECRET);
+  }, 400_000);
 
   // The broken fixture needs the automatic builder: a cold build of about a minute.
   slowIt("fails the broken fixture with its step, the last lines and the reason in the log, and rethrows", async () => {
@@ -281,7 +375,7 @@ describe("deleting an app while its build is running (B5)", () => {
     await writeFile(join(dir, "Dockerfile"), "FROM busybox:1.36\nRUN echo started && sleep 120\nCMD [\"true\"]\n");
     const s = await seedApp();
     const id = await seedDeployment(s, dir);
-    registerHandler("build", (j, signal) => runBuild({ db: t.db, dataDir: s.dataDir }, j, signal));
+    registerHandler("build", (j, signal) => runBuild({ db: t.db, dataDir: s.dataDir, encryptionKey: KEY }, j, signal));
     const stop = new AbortController();
     const worker = runWorker({ db: t.db, workerId: "test", pollIntervalMs: 50, concurrency: 2, groupLimits: { build: 2 }, signal: stop.signal });
     await enqueueBuild(t.db, { id, organisationId: s.orgId });
@@ -313,7 +407,7 @@ describe("job wiring", () => {
   });
 
   it("the default export registers the handler once, from deps", () => {
-    const deps = { db: t.db, config: { dataDir: "x" } };
+    const deps = { db: t.db, key: KEY, config: { dataDir: "x" } };
     registerBuildJob(deps);
     expect(() => registerBuildJob(deps)).toThrow(/already registered/);
   });

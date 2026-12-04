@@ -174,6 +174,8 @@ export async function createRollbackRow(db: Db, req: Omit<RollbackRequest, "show
       // No build happened: the step is recorded as skipped, which reads as what it is.
       steps: deploymentStepNames.map((name) => ({ name, status: name === "build" ? ("skipped" as const) : ("pending" as const), startedAt: null, finishedAt: null })),
       configSnapshot: snapshot,
+      // The old image starts with the variables it had (the same encrypted set), not the current ones: a rollback restores a version as it ran.
+      envHash: target.envHash, envSnapshot: target.envSnapshot,
       actorType: principal.kind === "token" ? "token" : "user", actorUserId: principal.userId, actorTokenId: principal.kind === "token" ? principal.tokenId : null,
       createdAt: req.now, startedAt: req.now,
     }).returning();

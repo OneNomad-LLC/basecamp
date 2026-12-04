@@ -59,7 +59,7 @@ export function toDeployment(r: DeploymentRow, how: { url: string | null; logs: 
   return {
     id: r.id as Deployment["id"], organisationId: r.organisationId as Deployment["organisationId"],
     appId: r.appId as Deployment["appId"], environmentId: r.environmentId as Deployment["environmentId"], environmentKind,
-    ref: r.ref, image: r.image, status: r.status, url, rolledBackFrom: rolledBackFromOf(r), steps: r.steps, failure: r.failure && toFailure(r.failure, logs), createdBy,
+    ref: r.ref, image: r.image, status: r.status, url, rolledBackFrom: rolledBackFromOf(r), steps: r.steps, failure: r.failure && toFailure(r.failure, logs), envHash: r.envHash, createdBy,
     createdAt: r.createdAt.toISOString(), startedAt: r.startedAt?.toISOString() ?? null, finishedAt: r.finishedAt?.toISOString() ?? null,
   };
 }
