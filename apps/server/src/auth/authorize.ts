@@ -76,6 +76,8 @@ export const routeRoles: Record<OperationId, NeededRole | null> = {
   appsGet: "viewer",
   appsUpdate: "developer", // app config, non-secret vars
   appsDelete: "admin",
+  appsImport: "admin", // creating an app, as appsCreate does
+  appsSync: "developer", // deploying, as deploymentsCreate does
   uploadsCreate: "developer",
   deploymentsCreate: "developer",
   deploymentsList: "viewer",

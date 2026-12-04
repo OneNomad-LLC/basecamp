@@ -74,10 +74,10 @@ describe("appsCreate", () => {
     const owner = await t.signedInOwner();
     const shop = await seedShop(owner);
     const before = await counts();
-    const github = await create(owner, shop.slug, { name: "Gh", source: { type: "github", repo: "acme/api", branch: "main" } });
+    const github = await create(owner, shop.slug, { name: "Gh", source: { type: "github", repo: "acme/api", branch: "main", repositoryId: 1, installationId: 2 } });
     expect(github.statusCode).toBe(400);
     expect(github.json()).toMatchObject({ code: "validation_failed", detail: { reason: "invalid_request" } });
-    expect(JSON.stringify(github.json().detail.issues)).toMatch(/later version/);
+    expect(JSON.stringify(github.json().detail.issues)).toMatch(/apps import/);
     for (const bad of [{ buildSettings: { rootDirectory: "../x" } }, { buildSettings: { rootDirectory: "/etc" } }, { buildSettings: { rootDirectory: "a\b" } }, { memoryLimitMb: 99_999_999 }, { cpuLimit: 0.0001 }, { healthCheckPath: "/a b" }, { buildSettings: { startCommand: "x".repeat(5000) } }]) {
       const res = await create(owner, shop.slug, { name: "Bad", ...(bad as Partial<CreateBody>) });
       expect(res.statusCode, JSON.stringify(bad).slice(0, 60)).toBe(400);

@@ -40,6 +40,9 @@ export function actorLabel(actor: Actor): string {
   return actor.label ? `token ${actor.label}` : actor.tokenId ? `token ${actor.tokenId}` : "deleted token";
 }
 
+/** What identifies a deployment's source in a list: the commit's short sha and message for a git deployment, the ref for an upload. */
+export const refLabel = (d: Deployment): string => (d.commit ? `${d.commit.sha.slice(0, 7)} ${d.commit.message.length > 40 ? `${d.commit.message.slice(0, 39)}...` : d.commit.message}` : d.ref);
+
 /** A rollback names the deployment whose image it reuses; a built deployment has none. */
 export const kindLabel = (d: Deployment): string => (d.rolledBackFrom ? `rollback to ${d.rolledBackFrom}` : "build");
 
@@ -68,6 +71,7 @@ export function describeDeployment(d: Deployment, now: Date): string {
     `  status:   ${d.status}${d.status === "live" ? " (serving traffic)" : ""}`,
     `  kind:     ${d.rolledBackFrom ? `rollback to ${d.rolledBackFrom} (no build: it reuses that deployment's image)` : "build"}`,
     `  ref:      ${d.ref}`,
+    ...(d.commit ? [`  commit:   ${d.commit.sha.slice(0, 7)} ${d.commit.message}`, `            ${d.commit.repository}${d.commit.author ? `, by ${d.commit.author}` : ""}`] : []),
     `  url:      ${d.url ?? "-"}`,
     `  by:       ${actorLabel(d.createdBy)}`,
     `  created:  ${when(d.createdAt)}`,

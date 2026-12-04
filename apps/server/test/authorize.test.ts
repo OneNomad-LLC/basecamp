@@ -28,7 +28,7 @@ const sow: Record<string, ProjectRole | "owner" | "none"> = {
   cliLoginStart: "none", cliLoginLookup: "none", cliLoginApprove: "none", cliLoginPoll: "none",
   tokensCreate: "none", tokensList: "none", tokensRevoke: "none", tokensRevokeCurrent: "none",
   projectsCreate: "owner", projectsList: "none", projectsGet: "viewer", projectsUpdate: "admin", projectsDelete: "admin",
-  appsCreate: "admin", appsList: "viewer", appsGet: "viewer", appsUpdate: "developer", appsDelete: "admin",
+  appsCreate: "admin", appsList: "viewer", appsGet: "viewer", appsUpdate: "developer", appsDelete: "admin", appsImport: "admin", appsSync: "developer",
   uploadsCreate: "developer", deploymentsCreate: "developer", deploymentsList: "viewer", deploymentsGet: "viewer",
   deploymentsCancel: "developer", deploymentsLogs: "viewer", deploymentsLogsStream: "viewer",
   appsLogs: "viewer", appsLogsStream: "viewer", appsRollback: "developer",

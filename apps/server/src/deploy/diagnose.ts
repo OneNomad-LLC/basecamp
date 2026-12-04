@@ -54,6 +54,8 @@ export interface DiagnoseFacts {
   /** The deployment is cancelled; `cancelledBy` is a display name, if known. */
   cancelled?: boolean;
   cancelledBy?: string | null;
+  /** The code could not be fetched from GitHub (a deployment from a repository): what went wrong, and where. */
+  source?: { problem: "gone" | "access" | "unavailable" | "unsafe" | "too_large"; repository: string; detail?: string };
   /** The server stopped while this deployment was in progress, so nothing finished it. */
   interrupted?: boolean;
   /** The app's address could not be worked out (the server's address is not an IP, or a row is gone): what went wrong, in a sentence. */
@@ -216,6 +218,56 @@ const matchServerRestarted: Matcher = {
           command: c.redeploy,
         }
       : null,
+};
+
+// The code never arrived (task 2.8): GitHub said no, or was not reachable, or sent something that cannot be unpacked. The step is "build": nothing started.
+const matchSourceUnavailable: Matcher = {
+  kind: "source_unavailable",
+  match: (c) => {
+    const s = c.facts.source;
+    if (!s || s.problem === "too_large") return null;
+    const sync = c.cmd("apps", "sync", "--app", c.facts.appSlug, "--force");
+    const detail = s.detail ? ` (${s.detail})` : "";
+    switch (s.problem) {
+      case "gone":
+        return {
+          reason: `GitHub has no repository ${s.repository} any more, or this server's GitHub App can no longer see it: it was deleted, renamed or moved.`,
+          nextAction: `Check the repository on GitHub. If it was renamed or moved, import it again under its new name with \`${c.cmd("apps", "import", "<owner/name>")}\`; if it was deleted, deploy a folder with \`${c.cmd("deploy")}\`.`,
+          command: null,
+        };
+      case "access":
+        return {
+          reason: `GitHub no longer lets this server read ${s.repository}${detail}. The GitHub App was probably uninstalled, or its access to the repository was removed.`,
+          nextAction: `Give the GitHub App access to the repository again (\`${c.cmd("github", "status")}\` shows where it is installed), then run \`${sync}\`.`,
+          command: sync,
+        };
+      case "unsafe":
+        return {
+          reason: `The code of ${s.repository} was refused because the archive is not safe to unpack${detail}.`,
+          nextAction: "Remove the file named from the repository (device files, hard links and links that point outside the folder are not accepted), push, then run the sync again.",
+          command: null,
+        };
+      default:
+        return {
+          reason: `GitHub could not be reached or did not send the code of ${s.repository}${detail}. Nothing is wrong with the app.`,
+          nextAction: `Try again in a moment with \`${sync}\`. If it keeps happening, check that this server can reach GitHub.`,
+          command: sync,
+        };
+    }
+  },
+};
+
+const matchSourceTooLarge: Matcher = {
+  kind: "source_too_large",
+  match: (c) => {
+    const s = c.facts.source;
+    if (s?.problem !== "too_large") return null;
+    return {
+      reason: `The code of ${s.repository} is larger than this server accepts for one deployment${s.detail ? ` (${s.detail})` : ""}.`,
+      nextAction: "Leave large files out of the repository (build output, downloads, media), or ask the server owner to raise the upload limit (CAMP_MAX_UPLOAD_BYTES), then sync again.",
+      command: null,
+    };
+  },
 };
 
 // No address for the app, so nothing was started. Nothing is wrong with the app.
@@ -666,6 +718,8 @@ export const matchers: readonly Matcher[] = [
   matchBuildTimeout,
   matchCancelled,
   matchServerRestarted,
+  matchSourceUnavailable,
+  matchSourceTooLarge,
   matchAddressUnavailable,
   matchAddressConflict,
   matchCertificateNotIssued,

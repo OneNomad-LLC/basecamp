@@ -10,6 +10,7 @@ import type { DbOrTx } from "../db/client.ts";
 import { app, deployment, environment, job, sourceUpload, user } from "../db/schema.ts";
 import { uploadPath } from "../build/upload.ts";
 import { enqueueBuild, BUILD_JOB_TYPE, DEPLOY_JOB_TYPE } from "../build/build.job.ts";
+import { FETCH_JOB_TYPE } from "../github/source.ts";
 import { loadActorLabels, toActor, type ActorLabels } from "../auth/actors.ts";
 import { canReadLogs } from "../auth/authorize.ts";
 import { diagnose } from "../deploy/diagnose.ts";
@@ -59,10 +60,14 @@ export function toDeployment(r: DeploymentRow, how: { url: string | null; logs: 
   return {
     id: r.id as Deployment["id"], organisationId: r.organisationId as Deployment["organisationId"],
     appId: r.appId as Deployment["appId"], environmentId: r.environmentId as Deployment["environmentId"], environmentKind,
-    ref: r.ref, image: r.image, status: r.status, url, rolledBackFrom: rolledBackFromOf(r), steps: r.steps, failure: r.failure && toFailure(r.failure, logs), envHash: r.envHash, createdBy,
+    ref: r.ref, commit: commitOf(r), image: r.image, status: r.status, url, rolledBackFrom: rolledBackFromOf(r), steps: r.steps, failure: r.failure && toFailure(r.failure, logs), envHash: r.envHash, createdBy,
     createdAt: r.createdAt.toISOString(), startedAt: r.startedAt?.toISOString() ?? null, finishedAt: r.finishedAt?.toISOString() ?? null,
   };
 }
+
+/** The commit a git deployment was built from; null for an upload. */
+const commitOf = (r: DeploymentRow): Deployment["commit"] =>
+  r.commitSha ? { sha: r.commitSha, message: r.commitMessage ?? "", author: r.commitAuthor, repository: r.repository ?? "" } : null;
 
 /** The kind of an environment (production, in this version). One query per request, not per row: a list passes the map of its app. */
 export async function environmentKinds(db: DbOrTx, appId: string): Promise<Map<string, string>> {
@@ -212,7 +217,7 @@ export default (handle: Registrar) => {
 
     // The job first, so nothing new starts; then the guarded status change. The jobs also stop on their own if the status moves first.
     const jobs = await db.select({ id: job.id }).from(job).where(and(
-      inArray(job.type, [BUILD_JOB_TYPE, DEPLOY_JOB_TYPE]), inArray(job.status, ["queued", "running"]), sql`${job.payload}->>'deploymentId' = ${dep.id}`,
+      inArray(job.type, [FETCH_JOB_TYPE, BUILD_JOB_TYPE, DEPLOY_JOB_TYPE]), inArray(job.status, ["queued", "running"]), sql`${job.payload}->>'deploymentId' = ${dep.id}`,
     ));
     for (const j of jobs) await cancelJob(db, j.id);
 

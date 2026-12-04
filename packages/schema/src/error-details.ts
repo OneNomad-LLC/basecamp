@@ -37,7 +37,7 @@ export const conflictReasons = [
   "no_environment", // the app has no environment of the kind asked for (`environment`)
   "no_running_version", // the app has nothing running to read logs from
   "deployment_ended", // the deployment already ended, so it cannot be cancelled (`status`)
-  "already_live", // a rollback to the deployment that is live now
+  "already_live", // a rollback to the deployment that is live now, or a sync whose latest commit is live (`liveDeploymentId`)
   "same_image", // a rollback to a deployment whose image the live one already runs
   "rollback_running", // the rollback is still starting (`status`): do not retry
   "rollback_not_switched", // the rollback ended without going live, for example because a newer deployment won (`status`)
@@ -45,6 +45,8 @@ export const conflictReasons = [
   "domain_exists", // the name is already on this app
   "source_removed", // a redeploy from an earlier deployment whose source is no longer kept (`deploymentId`)
   "github_connected", // GitHub is already connected: remove the connection before connecting again
+  "not_github_source", // a sync of an app whose source is an upload, not a GitHub repository
+  "github_access_lost", // GitHub no longer lets this server read the repository (the app was uninstalled or its access removed)
 ] as const;
 export type ConflictReason = (typeof conflictReasons)[number];
 
@@ -54,6 +56,9 @@ export const notFoundReasons = [
   "no_login_waiting", // no CLI login is waiting under that code
   "projects_missing", // the server-only command was given projects that do not exist (`missing`)
   "github_not_connected", // this server has no GitHub connection
+  "repository_not_visible", // no repository by that name or id is visible to the connected GitHub App
+  "repository_gone", // the repository no longer exists at that name (deleted or renamed)
+  "branch_not_found", // the repository has no such branch
 ] as const;
 export type NotFoundReason = (typeof notFoundReasons)[number];
 

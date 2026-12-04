@@ -55,6 +55,8 @@ export const routeAuditAction = {
   appsGet: null,
   appsUpdate: "app.update",
   appsDelete: "app.delete",
+  appsImport: "app.create",
+  appsSync: "deployment.create",
   uploadsCreate: "upload.create",
   deploymentsCreate: "deployment.create",
   deploymentsList: null,

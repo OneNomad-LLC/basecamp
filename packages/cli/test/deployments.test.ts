@@ -48,7 +48,7 @@ const stepsOf = (states: [StepState, StepState, StepState, StepState], ago = 10)
     return { name, status, startedAt: started, finishedAt: finished };
   });
 const dep = (over: Record<string, unknown> = {}) => ({
-  id: newId(idPrefixes.deployment), organisationId: org, appId, environmentId: envId, environmentKind: "production", ref: "abc1234", image: "nomad/app:img", status: "superseded",
+  id: newId(idPrefixes.deployment), organisationId: org, appId, environmentId: envId, environmentKind: "production", ref: "abc1234", commit: null, image: "nomad/app:img", status: "superseded",
   url: null, rolledBackFrom: null, envHash: null, steps: stepsOf(["succeeded", "succeeded", "succeeded", "succeeded"]), failure: null, createdBy: { type: "user", userId, label: null },
   createdAt: minutesAgo(10), startedAt: minutesAgo(10), finishedAt: minutesAgo(9), ...over,
 });
@@ -841,7 +841,7 @@ describe("the commands the server prints", () => {
     for (const file of ["deploy/diagnose.ts", "deploy/rollback.ts", "api/logs.ts"]) {
       for (const m of sourceOf(file).matchAll(/(?:cmd\(|\$\{nd\} |`nd )"?(\w+)/g)) heads.add(m[1]!);
     }
-    expect([...heads].sort()).toEqual(["apps", "deploy", "deployments", "logs"]);
+    expect([...heads].sort()).toEqual(["apps", "deploy", "deployments", "github", "logs"]);
   });
 
   it("runs every printed command through the real CLI parser and each does what it says", async () => {

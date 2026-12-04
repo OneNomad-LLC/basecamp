@@ -51,6 +51,8 @@ const requests: Partial<Record<keyof typeof routes, (x: Seeded) => Req>> = {
   projectsUpdate: (x) => ({ params: { project: x.s.project.slug }, body: { name: "Renamed" } satisfies Partial<RouteBody<typeof routes.projectsUpdate>> }),
   projectsDelete: (x) => ({ params: { project: x.s.project.slug } }),
   appsRollback: (x) => ({ params: appParams(x), body: {} }),
+  appsImport: (x) => ({ params: { project: x.s.project.slug }, body: { repository: "acme/web" } }),
+  appsSync: (x) => ({ params: appParams(x), body: {} }),
   envList: (x) => ({ params: { ...appParams(x), kind: "production" } }),
   envSet: (x) => ({ params: { ...appParams(x), kind: "production" }, body: { key: "A", value: "1" } }),
   envSetMany: (x) => ({ params: { ...appParams(x), kind: "production" }, body: { variables: [{ key: "A", value: "1" }] } }),

@@ -37,6 +37,8 @@ export const routeList = [
   apps.get,
   apps.update,
   apps.remove,
+  apps.importRepository,
+  apps.sync,
   uploads.create,
   deployments.create,
   deployments.list,
