@@ -104,6 +104,8 @@ const requests: Partial<Record<keyof typeof routes, (x: Seeded) => Req>> = {
   membersRemove: (x) => ({ params: { project: x.s.project.slug, user: x.memberId } }),
   invitesRevoke: (x) => ({ params: { invite: x.inviteId } }),
   usersRemove: (x) => ({ params: { user: x.memberId } }),
+  usageApp: (x) => ({ params: appParams(x) }),
+  usageProject: (x) => ({ params: { project: x.s.project.slug } }),
 };
 void ({} as RouteParams<Route> & RouteQuery<Route>);
 

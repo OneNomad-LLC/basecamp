@@ -140,6 +140,9 @@ export const routeAuditAction = {
   accountPasswordChange: "account.password_change",
   accountSessionsList: null,
   accountSessionsRevokeOthers: "account.sessions_revoke",
+  usageApp: null,
+  usageProject: null,
+  usageHost: null,
 } as const satisfies Record<OperationId, AuditAction | null>;
 
 /** The server-only admin command: no session or token, so it names the organisation's owner. Recorded with origin "server". */

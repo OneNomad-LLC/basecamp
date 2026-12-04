@@ -564,3 +564,58 @@ export const bucketAttachment = pgTable("bucket_attachment", {
   primaryKey({ columns: [t.bucketId, t.appId] }),
   uniqueIndex("bucket_attachment_app_prefix_uq").on(t.appId, t.prefix),
 ]);
+
+// Usage of an app's containers (task 7.4), one row per container per minute, kept a day. `cpu` is percent of one core; `net_*` and `blk_*` are the bytes
+// moved in that minute (not the container's running totals). `disk` is null until the first 10-minute measurement. Not tied to the deployment row by key:
+// deleting an app removes its samples, and a deployment pruned from history leaves its last day to age out.
+export const usageSample = pgTable("usage_sample", {
+  deploymentId: text("deployment_id").notNull(),
+  at: tstz("at").notNull(), // the minute
+  appId: text("app_id").notNull().references(() => app.id, { onDelete: "cascade" }),
+  environmentId: text("environment_id").notNull().references(() => environment.id, { onDelete: "cascade" }),
+  cpu: doublePrecision("cpu").notNull(),
+  mem: bigint("mem", { mode: "number" }).notNull(),
+  memLimit: bigint("mem_limit", { mode: "number" }).notNull(),
+  netRx: bigint("net_rx", { mode: "number" }).notNull(),
+  netTx: bigint("net_tx", { mode: "number" }).notNull(),
+  blkR: bigint("blk_r", { mode: "number" }).notNull(),
+  blkW: bigint("blk_w", { mode: "number" }).notNull(),
+  disk: bigint("disk", { mode: "number" }),
+}, (t) => [
+  primaryKey({ columns: [t.deploymentId, t.at] }),
+  index("usage_sample_app_at_idx").on(t.appId, t.at),
+  index("usage_sample_at_idx").on(t.at),
+]);
+
+// The same per container per hour: averages, and the highest cpu and memory minute. Kept 7 days. `samples` is how many minutes it covers.
+export const usageHourly = pgTable("usage_hourly", {
+  deploymentId: text("deployment_id").notNull(),
+  hour: tstz("hour").notNull(),
+  appId: text("app_id").notNull().references(() => app.id, { onDelete: "cascade" }),
+  environmentId: text("environment_id").notNull().references(() => environment.id, { onDelete: "cascade" }),
+  samples: integer("samples").notNull(),
+  cpuAvg: doublePrecision("cpu_avg").notNull(),
+  cpuMax: doublePrecision("cpu_max").notNull(),
+  memAvg: doublePrecision("mem_avg").notNull(),
+  memMax: bigint("mem_max", { mode: "number" }).notNull(),
+  memLimit: bigint("mem_limit", { mode: "number" }).notNull(),
+  netRxAvg: doublePrecision("net_rx_avg").notNull(),
+  netTxAvg: doublePrecision("net_tx_avg").notNull(),
+  blkRAvg: doublePrecision("blk_r_avg").notNull(),
+  blkWAvg: doublePrecision("blk_w_avg").notNull(),
+  diskAvg: doublePrecision("disk_avg"),
+}, (t) => [
+  primaryKey({ columns: [t.deploymentId, t.hour] }),
+  index("usage_hourly_app_hour_idx").on(t.appId, t.hour),
+  index("usage_hourly_hour_idx").on(t.hour),
+]);
+
+// The server itself, one row a minute, kept 7 days. A week of minutes is about 10,000 rows, so no roll-up: the 7-day chart averages by the hour when read.
+export const hostSample = pgTable("host_sample", {
+  at: tstz("at").primaryKey(),
+  cpu: doublePrecision("cpu").notNull(), // percent of all cores
+  memUsed: bigint("mem_used", { mode: "number" }).notNull(),
+  memTotal: bigint("mem_total", { mode: "number" }).notNull(),
+  diskFree: bigint("disk_free", { mode: "number" }).notNull(),
+  diskTotal: bigint("disk_total", { mode: "number" }).notNull(),
+});

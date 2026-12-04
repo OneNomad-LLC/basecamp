@@ -2,6 +2,7 @@ import type { Deployment } from "@onenomad/schema/entities/deployment";
 import { deploymentStatuses } from "@onenomad/schema/entities/deployment";
 import { idSchema } from "@onenomad/schema/entities/common";
 import { environmentKinds } from "@onenomad/schema/entities/environment";
+import { usageRanges } from "@onenomad/schema/entities/usage";
 import { idPrefixes } from "@onenomad/schema/ids";
 import { dryRunPlanSchema, type DryRunPlan } from "@onenomad/schema/routes/define";
 import { routeList } from "@onenomad/schema/routes/registry";
@@ -267,6 +268,23 @@ export function createTools(opts: McpOptions = {}): ToolDef[] {
       run: async (a, { client, signal }) => {
         const r = await client.appsLogs({ params: { project: a.project, app: a.app }, query: { tail: a.tail, since: a.since }, signal });
         return read(r, logText(r.lines));
+      },
+    }),
+
+    tool({
+      name: "get_app_usage", title: "Get an app's CPU, memory, network and disk", ops: ["usageApp"],
+      input: z.object({
+        project, app,
+        range: z.enum(usageRanges).default("1h").describe("How far back: `1h` or `24h` by the minute, `7d` by the hour."),
+        environment: z.string().min(1).optional().describe("`production` (the default), `all` (previews and kept older versions too) or an environment id from list_environments."),
+      }),
+      description: "An app's usage, sampled every minute: CPU percent (100 is one core), memory in use against its limit, network bytes in and out per minute, block IO and disk, summed over the containers counted. Returns `{ points, latest, peak, resolution, ... }`; `latest` is null when nothing was sampled (the app is not running). Kept by the minute for a day and by the hour for 7 days.",
+      run: async (a, { client, signal }) => {
+        const u = await client.usageApp({ params: { project: a.project, app: a.app }, query: { range: a.range, ...(a.environment ? { environment: a.environment } : {}) }, signal });
+        const l = u.latest;
+        return read(u, l && u.peak
+          ? `Over ${a.range} (${plural(u.points.length, u.resolution === "hour" ? "hourly sample" : "minute sample")}): now CPU ${l.cpuPercent}%, memory ${l.memoryBytes} of ${l.memoryLimitBytes} bytes, network ${l.networkRxBytes} in and ${l.networkTxBytes} out bytes per ${u.resolution === "hour" ? "hour-average minute" : "minute"}, disk ${l.diskBytes ?? "not measured yet"} bytes. Peak CPU ${u.peak.cpuPercent}%, memory ${u.peak.memoryBytes} bytes.`
+          : `No usage in the last ${a.range}: no sampled container is running.`);
       },
     }),
 
