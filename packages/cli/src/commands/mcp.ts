@@ -86,6 +86,7 @@ export default function register(program: Command, ctx: Context): void {
     ctx.out.info(`Serving MCP on stdio for ${server} (protocol on stdout, logs on stderr). Stops when the client closes the pipe.`);
     // The transport closes itself when the client ends stdin; Ctrl-C ends it too.
     await new Promise<void>((done) => {
+      if (ctx.signal.aborted) return done(); // an abort that already happened fires no event
       ctx.signal.addEventListener("abort", () => done(), { once: true });
       ctx.io.stdin.once("end", () => done());
       ctx.io.stdin.once("close", () => done());

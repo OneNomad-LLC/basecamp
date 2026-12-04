@@ -16,31 +16,43 @@ const containerTests = [
   "apps/server/src/proxy/caddy.skew.test.ts",
   "apps/server/src/deploy/rollback.test.ts",
   "apps/server/test/apps.test.ts",
-  "apps/server/test/backups.e2e.test.ts",
   "apps/server/test/build-limits.test.ts",
   "apps/server/test/builder-confinement.test.ts",
   "apps/server/test/cron.scheduler.test.ts",
   "apps/server/test/deployments.e2e.test.ts",
   "apps/server/test/docker/docker.test.ts",
   "apps/server/test/install.dryrun.test.ts",
-  "apps/server/test/install.e2e.test.ts",
   "apps/server/test/install.upgrade.test.ts",
-  "apps/server/test/upgrade.e2e.test.ts",
   "apps/server/test/measure-memory.test.ts",
   "apps/server/test/next-caches.e2e.test.ts",
   "apps/server/test/notify.monitor.test.ts",
   "apps/server/test/next-skew.e2e.test.ts",
   "apps/server/test/previews.e2e.test.ts",
   "apps/server/test/services.e2e.test.ts",
-  "apps/server/test/buckets.e2e.test.ts",
-  "apps/server/test/garage-backup.e2e.test.ts",
   "apps/server/test/projects.test.ts",
   "apps/server/test/start-prune.test.ts",
   "apps/server/test/sweep.test.ts",
   "apps/server/test/teardown.test.ts",
   "apps/server/test/usage.sampler.test.ts",
+];
+
+/**
+ * Test files that install a whole stack, or use the one real storage container (Garage runs under a fixed name, as on a
+ * real server). Two of them at once on one Docker daemon interfere: one's clean-up removes the other's storage
+ * container or server image. They run one at a time, after the container tests.
+ */
+const stackTests = [
+  "apps/server/test/install.e2e.test.ts",
+  "apps/server/test/install.domain.e2e.test.ts",
+  "apps/server/test/upgrade.e2e.test.ts",
+  "apps/server/test/backups.e2e.test.ts",
+  "apps/server/test/bucket-objects.e2e.test.ts",
+  "apps/server/test/buckets.e2e.test.ts",
+  "apps/server/test/garage-backup.e2e.test.ts",
+  "apps/server/test/restore.e2e.test.ts",
   "e2e/core-loop.test.ts",
   "e2e/mcp.test.ts",
+  "e2e/phase-2.test.ts",
   "e2e/phase-5.test.ts",
   "e2e/phase-6.test.ts",
   "e2e/phase-7.test.ts",
@@ -61,12 +73,16 @@ export default defineConfig({
           name: "fast",
           sequence: { groupOrder: 1 },
           include: ["packages/*/{src,test}/**/*.test.ts", "apps/*/{src,test}/**/*.test.ts", "e2e/**/*.test.ts", "scripts/**/*.test.ts"],
-          exclude: ["**/node_modules/**", ...containerTests],
+          exclude: ["**/node_modules/**", ...containerTests, ...stackTests],
         },
       },
       {
         extends: true,
         test: { name: "containers", include: containerTests, maxWorkers: CONTAINER_WORKERS, sequence: { groupOrder: 2 } },
+      },
+      {
+        extends: true,
+        test: { name: "stacks", include: stackTests, maxWorkers: 1, sequence: { groupOrder: 3 } },
       },
     ],
     // A ceiling for a test that hangs, not an expectation of speed: a loaded machine takes many times longer.

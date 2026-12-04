@@ -25,10 +25,13 @@ export function needsPrompt(ctx: Context, options: { yes: boolean | undefined; w
 export async function confirmByName(ctx: Context, options: { prompt: string; accept: readonly string[]; unchanged?: string }): Promise<void> {
   ctx.io.stderr.write(`${options.prompt} `);
   const rl = createInterface({ input: ctx.io.stdin, terminal: false });
-  ctx.signal.addEventListener("abort", () => rl.close(), { once: true }); // Ctrl-C ends the question (the shell then exits 130)
   const answer = await new Promise<string>((resolve) => {
     rl.once("line", resolve);
     rl.once("close", () => resolve(""));
+    // Ctrl-C ends the question (the shell then exits 130), also one pressed before the question was asked: an abort that
+    // already happened fires no event, so check it first. After the listeners above, since closing emits "close" at once.
+    if (ctx.signal.aborted) rl.close();
+    else ctx.signal.addEventListener("abort", () => rl.close(), { once: true });
   });
   rl.close();
   if (!options.accept.includes(answer.trim())) {

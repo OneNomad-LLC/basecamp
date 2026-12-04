@@ -67,6 +67,18 @@ describe("nits", () => {
     });
     expect(r.code).toBe(130);
   });
+
+  it("a Ctrl-C pressed before the question is asked also ends it (an abort that already happened fires no event)", async () => {
+    const stdin = Object.assign(new PassThrough(), { isTTY: true }); // never answers
+    const started = Date.now();
+    const r = await runCli(["rollback", "web"], {
+      tty: true, stdin, signal: AbortSignal.abort(),
+      client: { appsRollback: async () => ({ dryRun: true, summary: "Would roll back.", wouldDo: [], warnings: [] }) },
+      env: { CAMP_SERVER: "http://x.test", CAMP_TOKEN: "camp_aaaaaaaaaaaaaaaaaaaaaaaa", CAMP_PROJECT: "p" },
+    });
+    expect(r.code).toBe(130);
+    expect(Date.now() - started).toBeLessThan(10_000);
+  });
 });
 
 describe("sleep", () => {
