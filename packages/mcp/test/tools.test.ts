@@ -1,0 +1,210 @@
+import { Client as McpClient, InMemoryTransport } from "@modelcontextprotocol/client";
+import { apiError } from "@onenomad/schema/errors";
+import { idPrefixes, newId } from "@onenomad/schema/ids";
+import { routeList } from "@onenomad/schema/routes/registry";
+import { createClient, type Client } from "@onenomad/sdk/client";
+import { describe, expect, it } from "vitest";
+import { z } from "zod";
+import { createMcpServer } from "../src/server.ts";
+import { createTools } from "../src/tools.ts";
+
+// A real MCP client talks to the real server over an in-memory transport; the SDK client under it is the real one, with a stubbed fetch.
+
+const SECRET = "s3cr3t-value-do-not-print";
+const org = newId(idPrefixes.organisation);
+const user = newId(idPrefixes.user);
+const appId = newId(idPrefixes.app);
+const depId = newId(idPrefixes.deployment);
+const T = "2026-12-03T10:00:00.000Z";
+
+const envVar = (key: string, value: string | null, secret: boolean) => ({
+  id: newId(idPrefixes.envVar), appId, kind: "production", key, value, secret, createdAt: T, updatedAt: T, updatedBy: { type: "user", userId: user, label: "o@example.com" },
+});
+
+const deployment = (over: Record<string, unknown> = {}) => ({
+  id: depId, organisationId: org, appId, environmentId: newId(idPrefixes.environment), environmentKind: "production", ref: "abc", commit: null, image: null, status: "live", url: null, rolledBackFrom: null,
+  steps: [], failure: null, envHash: null, createdBy: { type: "user", userId: user, label: "o@example.com" }, createdAt: T, startedAt: T, finishedAt: T, ...over,
+});
+
+interface Seen { method: string; path: string; query: URLSearchParams; body: unknown }
+type Answer = [status: number, body: unknown];
+
+function stub(answer: (s: Seen) => Answer) {
+  const seen: Seen[] = [];
+  const fetch = (async (url: URL, init: RequestInit) => {
+    const s = { method: init.method ?? "GET", path: url.pathname, query: url.searchParams, body: init.body ? JSON.parse(String(init.body)) : undefined };
+    seen.push(s);
+    const [status, body] = answer(s);
+    return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+  }) as unknown as typeof globalThis.fetch;
+  return { seen, client: createClient({ baseUrl: "http://basecamp.test", token: "camp_testtoken0000000000000000", fetch }) };
+}
+
+async function connect(client: Client, local?: Parameters<typeof createMcpServer>[1]) {
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  await createMcpServer(client, local).connect(b);
+  const mcp = new McpClient({ name: "test", version: "0.0.0" });
+  await mcp.connect(a);
+  return mcp;
+}
+
+const text = (r: { content?: unknown }) => (r.content as { type: string; text: string }[]).map((c) => c.text).join("\n");
+
+describe("tool list", () => {
+  it("lists every tool with annotations that match what it does", async () => {
+    const mcp = await connect(stub(() => [200, {}]).client);
+    const { tools } = await mcp.listTools();
+    const by = Object.fromEntries(tools.map((t) => [t.name, t]));
+    expect(Object.keys(by).sort()).toEqual(createTools().map((t) => t.name).sort());
+    expect(by.whoami!.annotations).toMatchObject({ readOnlyHint: true, destructiveHint: false, idempotentHint: true });
+    expect(by.rollback!.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: true, idempotentHint: false });
+    expect(by.set_env_vars!.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: false, idempotentHint: true });
+    expect(by.redeploy!.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: false, idempotentHint: false });
+    for (const name of ["rollback", "cancel_deployment", "remove_domain", "remove_preview", "delete_env_var"]) {
+      expect(by[name]!.annotations?.destructiveHint, name).toBe(true);
+      expect(by[name]!.description, name).toContain("dry_run: true");
+    }
+    for (const t of tools) {
+      expect(t.description, t.name).toBeTruthy();
+      expect(t.outputSchema, t.name).toBeTruthy();
+      expect("dry_run" in ((t.inputSchema.properties as object | undefined) ?? {}), t.name).toBe(t.annotations?.readOnlyHint === false);
+      expect(t.name).toMatch(/^[a-z]+(_[a-z]+)*$/);
+    }
+  });
+
+  it("adds deploy_folder only in local mode, and calls the hook", async () => {
+    const { client } = stub(() => [200, {}]);
+    expect((await (await connect(client)).listTools()).tools.map((t) => t.name)).not.toContain("deploy_folder");
+    const calls: unknown[] = [];
+    const mcp = await connect(client, { local: { deployFolder: async (input) => { calls.push(input); return { dryRun: true, summary: "Would upload ./site", wouldDo: [], warnings: [] }; } } });
+    const r = await mcp.callTool({ name: "deploy_folder", arguments: { project: "p", app: "a", path: "./site", dry_run: true } });
+    expect(calls).toEqual([{ project: "p", app: "a", path: "./site", dry_run: true }]);
+    expect(r.structuredContent).toMatchObject({ dryRun: true, plan: { summary: "Would upload ./site" } });
+  });
+});
+
+describe("calls", () => {
+  it("whoami answers from authMe", async () => {
+    const me = { user: { id: user, organisationId: org, email: "o@example.com", isOwner: true, twoFactorEnabled: false, createdAt: T }, organisation: { id: org, name: "Acme" }, token: { id: newId(idPrefixes.token), scopes: ["deploy", "logs:read"] } };
+    const { client, seen } = stub(() => [200, me]);
+    const r = await (await connect(client)).callTool({ name: "whoami", arguments: {} });
+    expect(r.isError).toBeFalsy();
+    expect(r.structuredContent).toMatchObject({ organisation: { name: "Acme" }, token: { scopes: ["deploy", "logs:read"] } });
+    expect(text(r)).toContain("o@example.com in Acme. Scopes: deploy, logs:read.");
+    expect(seen[0]).toMatchObject({ method: "GET", path: "/v1/auth/me" });
+  });
+
+  it("a dry-run rollback returns the plan and changes nothing", async () => {
+    const plan = { dryRun: true, summary: "Would make dpl_old live", wouldDo: [{ action: "stop deployment", target: "dpl_new" }, { action: "start deployment", target: "dpl_old" }], warnings: ["Settings differ"] };
+    const { client, seen } = stub(() => [200, plan]);
+    const r = await (await connect(client)).callTool({ name: "rollback", arguments: { project: "p", app: "a", dry_run: true } });
+    expect(r.isError).toBeFalsy();
+    expect(r.structuredContent).toEqual({ dryRun: true, plan, result: null });
+    expect(text(r)).toContain("nothing was changed");
+    expect(text(r)).toContain("would stop deployment: dpl_new");
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toMatchObject({ method: "POST", path: "/v1/projects/p/apps/a/rollback" });
+    expect(seen[0]!.query.get("dryRun")).toBe("true");
+  });
+
+  it("a changing tool sends dryRun only when asked, and the body it was given", async () => {
+    const { client, seen } = stub(() => [200, { id: newId(idPrefixes.envVar), key: "K", kind: "production", deleted: true, appliesOnNextDeploy: true, note: "Next deploy." }]);
+    const mcp = await connect(client);
+    const r = await mcp.callTool({ name: "delete_env_var", arguments: { project: "p", app: "a", environment: "production", key: "K" } });
+    expect(r.isError).toBeFalsy();
+    expect(seen[0]).toMatchObject({ method: "DELETE", path: "/v1/projects/p/apps/a/env/production/K" });
+    expect(seen[0]!.query.has("dryRun")).toBe(false);
+    expect(r.structuredContent).toMatchObject({ dryRun: false, plan: null, result: { key: "K" } });
+    seen.length = 0;
+    const planned = stub(() => [200, { dryRun: true, summary: "Would delete K", wouldDo: [{ action: "delete variable", target: "K" }], warnings: [] }]);
+    const p = await (await connect(planned.client)).callTool({ name: "delete_env_var", arguments: { project: "p", app: "a", environment: "production", key: "K", dry_run: true } });
+    expect(planned.seen[0]!.query.get("dryRun")).toBe("true");
+    expect(p.structuredContent).toMatchObject({ dryRun: true, plan: { summary: "Would delete K" } });
+  });
+
+  it("redeploy without an id uses the newest deployment's source", async () => {
+    const { client, seen } = stub((s) => (s.method === "GET" ? [200, { items: [deployment()], nextCursor: null }] : [200, { dryRun: true, summary: "Would redeploy", wouldDo: [], warnings: [] }]));
+    await (await connect(client)).callTool({ name: "redeploy", arguments: { project: "p", app: "a", preview_branch: "feat/x", dry_run: true } });
+    expect(seen.map((s) => `${s.method} ${s.path}`)).toEqual(["GET /v1/projects/p/apps/a/deployments", "POST /v1/projects/p/apps/a/deployments"]);
+    expect(seen[1]!.body).toEqual({ fromDeploymentId: depId, preview: { branch: "feat/x" } });
+  });
+
+  it("an API error is an error result with the API's code, message, hint and detail", async () => {
+    const { client } = stub(() => [403, apiError("missing_scope", { scope: "rollback" })]);
+    const r = await (await connect(client)).callTool({ name: "rollback", arguments: { project: "p", app: "a" } });
+    expect(r.isError).toBe(true);
+    expect(r.structuredContent).toMatchObject({ code: "missing_scope", detail: { scope: "rollback" } });
+    expect((r.structuredContent as { hint: string }).hint).toContain('"rollback" scope');
+    expect(text(r)).toContain("missing_scope");
+  });
+
+  it("a network failure is an error result, not a thrown error", async () => {
+    const client = createClient({ baseUrl: "http://basecamp.test", fetch: (async () => { throw new Error("connect ECONNREFUSED"); }) as unknown as typeof fetch });
+    const r = await (await connect(client)).callTool({ name: "list_projects", arguments: {} });
+    expect(r.isError).toBe(true);
+    expect(r.structuredContent).toMatchObject({ code: "client_error" });
+  });
+
+  it("never puts a secret value in text, and set_env_vars does not echo values", async () => {
+    const { client, seen } = stub((s) => (s.method === "GET"
+      ? [200, { items: [envVar("PLAIN", "visible", false), envVar("API_KEY", SECRET, true)] }]
+      : [200, { items: [envVar("API_KEY", SECRET, true)], appliesOnNextDeploy: true, note: "Next deploy." }]));
+    const mcp = await connect(client);
+    const listed = await mcp.callTool({ name: "list_env_vars", arguments: { project: "p", app: "a", environment: "production" } });
+    const set = await mcp.callTool({ name: "set_env_vars", arguments: { project: "p", app: "a", environment: "production", variables: [{ key: "API_KEY", value: SECRET, secret: true }] } });
+    expect(seen[1]!.body).toEqual({ variables: [{ key: "API_KEY", value: SECRET, secret: true }] });
+    for (const r of [listed, set]) {
+      expect(r.isError).toBeFalsy();
+      expect(text(r)).not.toContain(SECRET);
+      expect(text(r)).not.toContain("visible");
+    }
+    expect(text(listed)).toContain("API_KEY (secret)");
+    expect(JSON.stringify(set.structuredContent)).not.toContain(SECRET);
+    expect(listed.structuredContent).toMatchObject({ items: [{ value: "visible" }, { value: SECRET }] }); // as the API returned it to this caller
+  });
+
+  it("explains a failed deployment in its text", async () => {
+    const failed = deployment({
+      status: "failed", steps: [{ name: "build", status: "failed", startedAt: T, finishedAt: T }],
+      failure: { step: "build", kind: "lockfile_missing", reason: "No lockfile", lastLines: ["npm ERR!"], nextAction: "Commit your lockfile", command: "npm install", servingDeploymentId: null, logsHidden: false },
+    });
+    const r = await (await connect(stub(() => [200, failed]).client)).callTool({ name: "get_deployment", arguments: { deployment_id: depId } });
+    expect(r.isError).toBeFalsy();
+    expect(text(r)).toContain("failed at step build (lockfile_missing): No lockfile");
+    expect(text(r)).toContain("Next: Commit your lockfile");
+    expect(text(r)).toContain("Run: npm install");
+  });
+
+  it("filters build logs by step", async () => {
+    const line = (step: string | null, l: string) => ({ timestamp: T, stream: "stdout", line: l, step });
+    const { client } = stub(() => [200, { lines: [line("build", "compiling"), line("health_check", "waiting")] }]);
+    const r = await (await connect(client)).callTool({ name: "get_build_logs", arguments: { deployment_id: depId, step: "build" } });
+    expect(r.structuredContent).toEqual({ lines: [line("build", "compiling")] });
+  });
+});
+
+describe("contract", () => {
+  const tools = createTools({ local: { deployFolder: async () => { throw new Error("not called"); } } });
+  const operations = new Map(routeList.map((r) => [r.operationId as string, r]));
+
+  // Made-up arguments: the first candidate each required field accepts.
+  const candidates = ["x", newId(idPrefixes.deployment), newId(idPrefixes.environment), 1, false, "production", [{ key: "K", value: "v" }]];
+  const sample = (schema: z.ZodObject): Record<string, unknown> =>
+    Object.fromEntries(Object.entries(schema.shape).filter(([, f]) => !f.safeParse(undefined).success).map(([k, f]) => [k, candidates.find((c) => f.safeParse(c).success)]));
+
+  it.each(tools.map((t) => [t.name, t] as const))("%s calls only real operations, and a write is a state-changing one", async (_name, t) => {
+    const called: string[] = [];
+    const client = new Proxy({}, { get: (_t, op: string) => async () => { called.push(op); throw new Error("stop"); } }) as unknown as Client;
+    const args = { ...sample(t.input), dry_run: true };
+    await t.run(args, { client }).catch(() => {});
+    if (t.name === "deploy_folder") called.push("deploymentsCreate"); // the hook (3.6) makes the call; here it is declared only
+    expect(called.length).toBeGreaterThan(0);
+    for (const op of t.ops) expect(operations.has(op), `${t.name}: ${op}`).toBe(true);
+    for (const op of called) expect(t.ops, `${t.name} called ${op}`).toContain(op);
+    const main = operations.get(t.ops[0]!)!;
+    expect(t.changes).toBe(main.stateChanging);
+    expect("dry_run" in t.input.shape).toBe(main.stateChanging);
+    expect(t.annotations.readOnlyHint).toBe(!main.stateChanging);
+    expect(main.stream).toBeNull();
+  });
+});
