@@ -74,6 +74,24 @@ describe("planBuild", () => {
     expect(plan.warnings).toEqual([]);
   });
 
+  it("marks a Next.js app (automatic or Dockerfile build) and nothing else (task 5.2)", async () => {
+    expect((await planBuild(fx("nextjs"))).framework).toBe("nextjs");
+    expect((await planBuild(fx("nextjs-isr"))).framework).toBe("nextjs");
+    expect((await planBuild(fx("node-api"))).framework).toBeUndefined();
+    expect((await planBuild(fx("static-site"))).framework).toBeUndefined();
+    expect((await planBuild(fx("dockerfile-app"))).framework).toBeUndefined();
+    const dir = await mkdtemp(join(tmpdir(), "nd-planfw-"));
+    try {
+      await writeFile(join(dir, "Dockerfile"), "FROM busybox:1.36\n");
+      await writeFile(join(dir, "package.json"), JSON.stringify({ dependencies: { next: "^16.0.0" } }));
+      expect((await planBuild(dir)).framework).toBe("nextjs");
+      await writeFile(join(dir, "package.json"), "not json");
+      expect((await planBuild(dir)).framework).toBeUndefined();
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it("detects a plain Node API and warns that it has no lockfile", async () => {
     const plan = await planBuild(fx("node-api"));
     expect(plan.stack).toEqual({ name: "Node.js", version: "22", source: "package.json engines" });

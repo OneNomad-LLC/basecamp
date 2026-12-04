@@ -77,7 +77,7 @@ export async function runVolumeHelper(o: RunHelperOptions): Promise<string> {
     let timer: NodeJS.Timeout | undefined;
     const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new DockerError("docker_error", `The helper for volume "${o.volume}" took too long.`)), o.timeoutMs ?? 60_000); });
     const { StatusCode } = await Promise.race([c.wait() as Promise<{ StatusCode: number }>, late]).finally(() => clearTimeout(timer));
-    const out = (await c.logs({ stdout: true, stderr: true })).toString("utf8").trim();
+    const out = (await c.logs({ stdout: true, stderr: true })).toString("utf8").replace(/\r\n/g, "\n").trim(); // a TTY ends lines with CRLF
     if (StatusCode !== 0) throw new DockerError("docker_error", `The helper for volume "${o.volume}" exited with ${StatusCode}: ${out.slice(-300)}`);
     return out;
   } catch (err) {

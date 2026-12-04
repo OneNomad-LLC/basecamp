@@ -55,8 +55,9 @@ export async function prepareNextCache(o: { appId: string; image: string; note: 
   const owner: Owner = { appId: o.appId };
   try {
     const runtime = await inspectImageRuntime(o.image);
-    const path = runtime && cachePathOf(runtime.workingDir);
-    if (!runtime || !path) {
+    if (!runtime) throw new Error(`image "${o.image}" was not found`);
+    const path = cachePathOf(runtime.workingDir);
+    if (!path) {
       o.note("This looks like a Next.js app, but its image has no working directory to keep the cache in, so its caches start empty on each deploy.");
       return undefined;
     }
