@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { idPrefixes } from "../ids.ts";
 import { openEnum } from "../open-enum.ts";
-import { appSchema } from "./app.ts";
+import { appSchema, importAppInputSchema, importedAppSchema } from "./app.ts";
 import { idSchema, slug, timestamp } from "./common.ts";
 import { deploymentStatuses } from "./deployment.ts";
 
@@ -36,3 +36,11 @@ export type CreateProjectInput = z.infer<typeof createProjectInputSchema>;
 // sending one is a validation error, not silently ignored.
 export const updateProjectInputSchema = z.strictObject({ name: projectSchema.shape.name.optional() }).meta({ id: "UpdateProjectInput" });
 export type UpdateProjectInput = z.infer<typeof updateProjectInputSchema>;
+
+// One call for "Import Git Repository" (as Vercel does): the project too, then the app, its variables and the first deploy.
+export const importProjectInputSchema = importAppInputSchema.extend({
+  projectName: projectSchema.shape.name.optional().describe("The new project's name. Defaults to the repository's name. Its slug comes from it."),
+}).meta({ id: "ImportProjectInput" });
+export type ImportProjectInput = z.infer<typeof importProjectInputSchema>;
+
+export const projectImportedSchema = importedAppSchema.extend({ project: projectSchema }).meta({ id: "ProjectImported" });

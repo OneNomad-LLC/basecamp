@@ -3,6 +3,8 @@ import { brand } from "../brand.ts";
 import { idPrefixes } from "../ids.ts";
 import { idSchema, slug, timestamp } from "./common.ts";
 import { deploymentSchema } from "./deployment.ts";
+import { envVarInputSchema, envVarLimits } from "./env-var.ts";
+import { environmentKindSchema, environmentKinds } from "./environment.ts";
 
 export const appSourceSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("upload") }),
@@ -172,13 +174,38 @@ export const branchNameSchema = z.string().min(1).max(250)
   .refine((b) => !controlCharacter.test(b) && !/[\s~^:?*[\\]/.test(b), "A branch name has no spaces, control characters, backslash or any of ~ ^ : ? * [")
   .refine((b) => !b.startsWith("-") && !b.startsWith("/") && !b.endsWith("/") && !b.includes("..") && !b.includes("//") && !b.endsWith(".lock"), "Not a valid branch name.");
 
+/** The build settings an import sets. A field left out keeps the default (`null` commands: what the automatic build detects). */
+export const importBuildSettingsSchema = z.object({
+  rootDirectory: rootDirectory.optional().describe("The folder of the repository to build. Defaults to the repository root (`.`)."),
+  installCommand: command.optional(),
+  buildCommand: command.optional(),
+  startCommand: command.optional(),
+}).meta({ id: "ImportBuildSettings" });
+
+/** A variable set at import time: for the kinds in `target`, before the first deploy is queued, so the first build sees it. */
+export const importEnvVarSchema = z.object({
+  key: envVarInputSchema.shape.key,
+  value: envVarInputSchema.shape.value,
+  secret: z.boolean().default(false).describe("A secret is encrypted at rest and hidden from the log of the build."),
+  target: z.array(environmentKindSchema).min(1).max(environmentKinds.length).default([...environmentKinds]).describe("`production`, `preview`, or both (the default)."),
+}).meta({ id: "ImportEnvVar" });
+
+export const importEnvVarsSchema = z.array(importEnvVarSchema).max(envVarLimits.perAppAndKind)
+  .refine((vs) => {
+    const seen = new Set<string>();
+    for (const v of vs) for (const t of v.target) { const k = `${t}\0${v.key}`; if (seen.has(k)) return false; seen.add(k); }
+    return true;
+  }, "A name appears twice for the same target.");
+
 export const importAppInputSchema = z.object({
   repository: z.string().trim().min(1).max(200).describe("The repository as `owner/name`, or GitHub's numeric repository id. It must be one this server's GitHub App can see."),
-  name: appSchema.shape.name.optional().describe("Defaults to the repository's name."),
+  name: appSchema.shape.name.optional().describe("The app's name. Defaults to the repository's name."),
   branch: branchNameSchema.optional().describe("The production branch. Defaults to the repository's default branch."),
-  rootDirectory: rootDirectory.optional().describe("The folder of the repository to build, relative to its root. Defaults to the repository root (`.`)."),
+  rootDirectory: rootDirectory.optional().describe("The folder of the repository to build, relative to its root. Defaults to the repository root (`.`). `buildSettings.rootDirectory` wins when both are sent."),
+  buildSettings: importBuildSettingsSchema.optional(),
   port: port.optional(),
   healthCheckPath: healthCheckPath.optional(),
+  env: importEnvVarsSchema.optional().describe("Environment variables to set before the first deploy is queued."),
 }).meta({ id: "ImportAppInput" });
 export type ImportAppInput = z.infer<typeof importAppInputSchema>;
 

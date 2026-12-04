@@ -1,11 +1,15 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { redeployCommand } from "@onenomad/schema/brand";
 import {
   appLimits, buildMemoryLimitBounds, buildTimeoutBounds, defaultBuildMemoryLimitMb, defaultBuildTimeoutMinutes, healthCheckPathProblem, rootDirectoryProblem,
   type App, type UpdateAppInput,
 } from "@onenomad/schema/entities/app";
+import { envVarInputSchema, envVarLimits } from "@onenomad/schema/entities/env-var";
 import type { Command } from "commander";
 import type { Deployment } from "@onenomad/schema/entities/deployment";
 import { canPrompt, confirmByName, needsPrompt } from "../confirm.ts";
+import { parseDotenv } from "../dotenv.ts";
 import { brief, cancelIt, followToOutcome, showState } from "../deploy-outcome.ts";
 import { exitCodes, usageError } from "../errors.ts";
 import { helpAfter, nd } from "../help.ts";
@@ -123,6 +127,27 @@ const describe = (a: App): string =>
 
 interface FollowFlags { wait: boolean; timeout: string }
 
+/** The variables of a .env file for `apps import`: each is set for production and preview. Problems name the line or the variable, never a value. */
+function readEnvFile(ctx: Context, file: string, secret: boolean) {
+  let text: string;
+  try {
+    text = readFileSync(resolve(ctx.cwd, file), "utf8");
+  } catch {
+    throw usageError(`Could not read "${file}".`, "Check the path and that this user may read the file.");
+  }
+  const parsed = parseDotenv(text);
+  ctx.out.hide(...parsed.variables.map((v) => v.value));
+  if (parsed.problems.length) {
+    throw usageError(`${file} has lines that are not KEY=value, so nothing was sent:\n${parsed.problems.slice(0, 10).map((p) => `  line ${p.line}: ${p.reason}`).join("\n")}`, "Fix those lines. Comments start with #; values with spaces or # can be put in quotes.");
+  }
+  if (!parsed.variables.length) throw usageError(`${file} has no variables, so nothing was sent.`, "A line looks like KEY=value.");
+  if (parsed.variables.length > envVarLimits.perAppAndKind) throw usageError(`${file} has ${parsed.variables.length} variables; at most ${envVarLimits.perAppAndKind} are taken.`, "Split the file.");
+  const bad = parsed.variables.flatMap((v) => { const r = envVarInputSchema.safeParse(v); return r.success ? [] : [`${v.key}: ${r.error.issues.map((i) => i.message).join(" ")}`]; });
+  if (bad.length) throw usageError(`${bad.length === 1 ? "A variable is" : `${bad.length} variables are`} not acceptable, so nothing was sent.\n  ${bad.join("\n  ")}`, "Names use letters, digits and underscores; PORT is set by the platform.");
+  if (parsed.repeated.length) ctx.out.warn(`${parsed.repeated.join(", ")} appear more than once in ${file}; the last value is used.`);
+  return parsed.variables.map((v) => ({ key: v.key, value: v.value, secret, target: ["production", "preview"] as Array<"production" | "preview"> }));
+}
+
 /** What `import` and `sync` do once the deployment is queued: say what was queued, then follow it to its outcome like `deploy` (or stop at once with --no-wait). */
 async function followNew(ctx: Context, input: { project: string; app: App; deployment: Deployment; flags: FollowFlags; extra?: Record<string, unknown> }): Promise<void> {
   const { project, app, deployment, flags } = input;
@@ -234,17 +259,32 @@ export default function register(program: Command, ctx: Context): void {
       .option("--app <name>", "the app's name (default: the repository's name); its slug comes from it")
       .option("--branch <branch>", "the production branch (default: the repository's default branch)")
       .option("--root <dir>", "the folder of the repository to build: relative, with / between folders, no .. (default .)")
-      .option("--port <n>", `the port the app listens on (${appLimits.port.min} to ${appLimits.port.max}, default 3000)`),
-  ).action(async (repository: string, opts: FollowFlags & { app?: string; branch?: string; root?: string; port?: string }) => {
+      .option("--port <n>", `the port the app listens on (${appLimits.port.min} to ${appLimits.port.max}, default 3000)`)
+      .option("--install-command <cmd>", "install command (default: what the automatic build detects)")
+      .option("--build-command <cmd>", "build command (default: what the automatic build detects)")
+      .option("--start-command <cmd>", "start command (default: what the automatic build detects)")
+      .option("--env-file <file>", "a .env file: its variables are set for production and preview before the first build, so the build uses them")
+      .option("--secret", "with --env-file: mark every variable secret"),
+  ).action(async (repository: string, opts: FollowFlags & { app?: string; branch?: string; root?: string; port?: string; installCommand?: string; buildCommand?: string; startCommand?: string; envFile?: string; secret?: boolean }) => {
     if (opts.root !== undefined) {
       const problem = rootDirectoryProblem(opts.root);
       if (problem) throw usageError(`--root "${opts.root}" is not usable. ${problem}`, "For example --root apps/web, or leave it out for the repository's top folder.");
     }
+    const settings: Record<string, string | null> = {};
+    for (const [flag, value, key] of [["--install-command", opts.installCommand, "installCommand"], ["--build-command", opts.buildCommand, "buildCommand"], ["--start-command", opts.startCommand, "startCommand"]] as const) {
+      if (value === undefined) continue;
+      if (value.length > appLimits.commandMaxLength) throw usageError(`${flag} is ${value.length} characters long; the limit is ${appLimits.commandMaxLength}.`, "Put the steps in a script in the app and run that.");
+      settings[key] = value || null;
+    }
+    if (opts.secret && opts.envFile === undefined) throw usageError("--secret needs --env-file: it marks the file's variables secret.", "Add --env-file <file>.");
+    const env = opts.envFile === undefined ? undefined : readEnvFile(ctx, opts.envFile, opts.secret === true);
     const project = await resolveProject(ctx);
     const body = {
       repository,
       ...(opts.app !== undefined && { name: opts.app }), ...(opts.branch !== undefined && { branch: opts.branch }), ...(opts.root !== undefined && { rootDirectory: opts.root }),
       ...(opts.port !== undefined && { port: whole("--port", opts.port, appLimits.port.min, appLimits.port.max) }),
+      ...(Object.keys(settings).length && { buildSettings: settings }),
+      ...(env && { env }),
     };
     const res = await ctx.client().appsImport({ params: { project }, body, dryRun: ctx.dryRun, signal: ctx.signal });
     if ("dryRun" in res) return ctx.out.plan(res);
@@ -254,11 +294,12 @@ export default function register(program: Command, ctx: Context): void {
   ctx.supportsDryRun(imp);
   helpAfter(
     imp,
-    [`${nd} apps import acme/web`, `${nd} apps import acme/monorepo --app admin --root apps/admin --branch release --no-wait --json`, `${nd} apps import acme/web --dry-run`],
+    [`${nd} apps import acme/web`, `${nd} apps import acme/monorepo --app admin --root apps/admin --branch release --no-wait --json`, `${nd} apps import acme/web --env-file .env.production --secret --dry-run`, `${nd} apps import acme/web --build-command "npm run build:prod"`],
     [exitCodes.usage, exitCodes.forbidden, exitCodes.notFound, exitCodes.validation, exitCodes.operationFailed, exitCodes.timedOut, exitCodes.conflict],
     [
       `Needs a project admin (or the owner) and the \`deploy\` scope. The repository must be one the server's GitHub app can see (\`${nd} github repos\` lists them); one it cannot see is exit 5 (not found), with the reason in --json. \`${nd} github status\` says whether GitHub is connected.`,
       "It creates the app and deploys the latest commit of the production branch to production, then follows the build as `deploy` does. The deployment records the commit (see `deployments get`). Later, `apps sync` deploys the branch's newest commit.",
+      "--env-file sets the file's variables (production and preview) in the same step, before the first build is queued, so the first build uses them; values are read from the file and never printed. Without --secret they are plain.",
       projectNote,
     ].join("\n"),
   );

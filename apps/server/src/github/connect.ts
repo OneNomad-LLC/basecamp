@@ -1,8 +1,8 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { and, asc, eq, isNull, lt } from "drizzle-orm";
 import { z } from "zod";
 import { brand } from "@onenomad/schema/brand";
-import type { GitConnectionStatus, GithubManifestStart, GithubRepository } from "@onenomad/schema/entities/git-connection";
+import { isLocalPath, type GitConnectionStatus, type GithubManifestStart, type GithubRepository } from "@onenomad/schema/entities/git-connection";
 import { ApiException, apiError } from "@onenomad/schema/errors";
 import { idPrefixes, newId } from "@onenomad/schema/ids";
 import { recordAudit } from "../audit.ts";
@@ -71,10 +71,48 @@ export async function assertCanStart(deps: Pick<Deps, "db" | "config">, organisa
 
 export interface RequestInfo { ip?: string | null }
 
-/** Step 1. `principal` must be the owner (the caller authorises). The state is bound to this person and used once. */
-export async function beginManifest(deps: Deps, principal: Principal, organisation: string | undefined, info: RequestInfo = {}): Promise<GithubManifestStart> {
+// Where the browser returns after GitHub's install screen (`next`, a path on this server) travels in the `state` GitHub hands back, twice:
+//   - to the manifest callback: the state we issued, `<random>.<next as base64url>`; the database holds its hash, so `next` cannot be changed on the way;
+//   - to the setup address: a token signed with the install key, bound to the person and valid an hour (the install page may take a while).
+// Anything that does not check out sends the browser to `/`: a bad `next` never becomes a redirect.
+const NEXT_TOKEN_TTL_MS = 60 * 60_000;
+const nextMac = (deps: Pick<Deps, "key">, body: string) => createHmac("sha256", deps.key).update(`github-next:${body}`).digest("base64url");
+
+export function signNext(deps: Pick<Deps, "key" | "clock">, userId: string, next: string): string {
+  const body = Buffer.from(JSON.stringify({ n: next, u: userId, e: deps.clock().getTime() + NEXT_TOKEN_TTL_MS })).toString("base64url");
+  return `${body}.${nextMac(deps, body)}`;
+}
+
+/** The path a signed token names, or null when it is not ours, not this person's, expired, or not a local path. */
+export function readNext(deps: Pick<Deps, "key" | "clock">, userId: string, token: string | undefined): string | null {
+  const [body, mac, ...more] = (token ?? "").split(".");
+  if (!body || !mac || more.length) return null;
+  const want = Buffer.from(nextMac(deps, body));
+  const got = Buffer.from(mac);
+  if (want.length !== got.length || !timingSafeEqual(want, got)) return null;
+  try {
+    const v = JSON.parse(Buffer.from(body, "base64url").toString()) as { n?: unknown; u?: unknown; e?: unknown };
+    return typeof v.n === "string" && isLocalPath(v.n) && v.u === userId && typeof v.e === "number" && v.e > deps.clock().getTime() ? v.n : null;
+  } catch {
+    return null;
+  }
+}
+
+const nextOfState = (state: string): string | null => {
+  const at = state.indexOf(".");
+  if (at < 1) return null;
+  const next = Buffer.from(state.slice(at + 1), "base64url").toString();
+  return isLocalPath(next) ? next : null;
+};
+
+const withState = (url: string, deps: Pick<Deps, "key" | "clock">, userId: string, next: string | null | undefined) =>
+  next ? `${url}?state=${encodeURIComponent(signNext(deps, userId, next))}` : url;
+
+/** Step 1. `principal` must be the owner (the caller authorises). The state is bound to this person and used once. `info.next`: where to return after the install. */
+export async function beginManifest(deps: Deps, principal: Principal, organisation: string | undefined, info: RequestInfo & { next?: string } = {}): Promise<GithubManifestStart> {
   await assertCanStart(deps, principal.organisationId);
-  const state = randomBytes(24).toString("base64url");
+  const next = info.next !== undefined && isLocalPath(info.next) ? info.next : undefined;
+  const state = randomBytes(24).toString("base64url") + (next ? `.${Buffer.from(next).toString("base64url")}` : "");
   const now = deps.clock();
   const expiresAt = new Date(now.getTime() + STATE_TTL_MS);
   const { web } = githubUrls(deps.config);
@@ -145,7 +183,16 @@ export async function completeManifest(deps: Deps, principal: Principal, q: { co
     if ((e as { cause?: { code?: string } }).cause?.code === "23505") await assertCanStart(deps, principal.organisationId);
     throw e;
   }
-  return { installUrl: `${githubUrls(deps.config).web}/apps/${encodeURIComponent(app.slug)}/installations/new` };
+  return { installUrl: withState(`${githubUrls(deps.config).web}/apps/${encodeURIComponent(app.slug)}/installations/new`, deps, principal.userId, nextOfState(q.state)) };
+}
+
+/**
+ * GitHub's page to add repositories or another account to the connected app, and back to `next` afterwards (the setup address reads it).
+ * Null when GitHub is not connected.
+ */
+export async function installPageUrl(deps: Deps, principal: Principal, next: string | undefined): Promise<string | null> {
+  const status = await connectionStatus(deps, principal.organisationId);
+  return status.connection ? withState(status.connection.installUrl, deps, principal.userId, next) : null;
 }
 
 const installationFromGitHub = z.object({
@@ -206,31 +253,52 @@ export async function connectionStatus(deps: Pick<Deps, "db" | "config">, organi
     } : null,
     installations: installs.map((i) => ({
       id: i.id as GitConnectionStatus["installations"][number]["id"], installationId: i.installationId,
-      account: { login: i.accountLogin, type: i.accountType }, repositorySelection: i.repositorySelection, createdAt: i.createdAt.toISOString(),
+      account: { login: i.accountLogin, type: i.accountType, avatarUrl: `${web}/${encodeURIComponent(i.accountLogin)}.png` },
+      settingsUrl: i.accountType === "Organization" ? `${web}/organizations/${encodeURIComponent(i.accountLogin)}/settings/installations/${i.installationId}` : `${web}/settings/installations/${i.installationId}`,
+      repositorySelection: i.repositorySelection, createdAt: i.createdAt.toISOString(),
     })),
   };
 }
 
+// https://docs.github.com/en/rest/apps/installations#list-repositories-accessible-to-the-app-installation (`pushed_at` and `owner` as in a repository object)
 const repositoryPage = z.object({
-  repositories: z.array(z.object({ id: z.number().int(), full_name: z.string(), private: z.boolean(), default_branch: z.string(), html_url: z.string() })),
+  repositories: z.array(z.object({
+    id: z.number().int(), name: z.string(), full_name: z.string(), private: z.boolean(), default_branch: z.string(), html_url: z.string(),
+    pushed_at: z.string().nullish(),
+    owner: z.object({ login: z.string(), type: z.string().optional(), avatar_url: z.string().optional() }),
+  })),
 });
 
-/** Every repository the connection's installations can see (see the shortcut above for the limit). */
-export async function listRepositories(deps: Deps, organisationId: string): Promise<GithubRepository[]> {
+const isoOrNull = (t: string | null | undefined): string | null => {
+  const ms = t ? Date.parse(t) : NaN;
+  return Number.isNaN(ms) ? null : new Date(ms).toISOString();
+};
+
+/**
+ * Every repository the connection's installations can see (see the shortcut above for the limit), newest push first; one that was never pushed to last.
+ * `installation` limits it to one installation (GitHub's id); one this connection does not have is an empty list.
+ */
+export async function listRepositories(deps: Deps, organisationId: string, only: { installation?: number } = {}): Promise<GithubRepository[]> {
   const gh = await githubClient(deps, organisationId);
-  const installs = await deps.db.select().from(gitInstallation).where(and(eq(gitInstallation.connectionId, gh.connectionId), isNull(gitInstallation.removedAt))).orderBy(asc(gitInstallation.createdAt), asc(gitInstallation.id));
+  const installs = (await deps.db.select().from(gitInstallation).where(and(eq(gitInstallation.connectionId, gh.connectionId), isNull(gitInstallation.removedAt))).orderBy(asc(gitInstallation.createdAt), asc(gitInstallation.id)))
+    .filter((i) => only.installation === undefined || i.installationId === only.installation);
+  const { web } = githubUrls(deps.config);
   const out: GithubRepository[] = [];
   for (const inst of installs) {
     for (let page = 1; page <= MAX_PAGES; page++) {
       const body = repositoryPage.safeParse(await gh.installation(inst.installationId, "GET", "/installation/repositories", { query: { per_page: PAGE_SIZE, page } }));
       if (!body.success) throw new ApiException(apiError("github_error", undefined, { message: "GitHub's list of repositories was not what was expected." }));
       for (const r of body.data.repositories) {
-        out.push({ id: r.id, fullName: r.full_name, private: r.private, defaultBranch: r.default_branch, htmlUrl: r.html_url, installationId: inst.installationId });
+        out.push({
+          id: r.id, fullName: r.full_name, name: r.name, private: r.private, defaultBranch: r.default_branch, htmlUrl: r.html_url, installationId: inst.installationId,
+          owner: { login: r.owner.login, type: r.owner.type ?? "User", avatarUrl: r.owner.avatar_url ?? `${web}/${encodeURIComponent(r.owner.login)}.png` },
+          pushedAt: isoOrNull(r.pushed_at),
+        });
       }
       if (body.data.repositories.length < PAGE_SIZE) break;
     }
   }
-  return out;
+  return out.sort((a, b) => (b.pushedAt ?? "").localeCompare(a.pushedAt ?? "") || a.fullName.localeCompare(b.fullName));
 }
 
 export const disconnectNote = "The connection is removed from this server. The app still exists on GitHub: delete it there too, at the address above.";

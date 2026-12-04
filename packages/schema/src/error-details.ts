@@ -62,6 +62,7 @@ export const notFoundReasons = [
   "repository_not_visible", // no repository by that name or id is visible to the connected GitHub App
   "repository_gone", // the repository no longer exists at that name (deleted or renamed)
   "branch_not_found", // the repository has no such branch
+  "root_directory_not_found", // the repository has no such folder at that branch
 ] as const;
 export type NotFoundReason = (typeof notFoundReasons)[number];
 

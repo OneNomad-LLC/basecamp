@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { createProjectInputSchema, projectListItemSchema, projectSchema, updateProjectInputSchema } from "../entities/project.ts";
+import { createProjectInputSchema, importProjectInputSchema, projectImportedSchema, projectListItemSchema, projectSchema, updateProjectInputSchema } from "../entities/project.ts";
 import { idPrefixes } from "../ids.ts";
 import { access, defineRoute, deleted, pageOf, pageQueryShape } from "./define.ts";
 
@@ -16,6 +16,18 @@ export const create = defineRoute({
   successStatus: 201,
   response: projectSchema,
   errors: ["conflict"],
+});
+
+export const importRepository = defineRoute({
+  operationId: "projectsImport",
+  method: "POST",
+  path: "/v1/projects/import",
+  summary: "Import a GitHub repository as a new project, the way Vercel's \"Import Git Repository\" does, in one call: create the project (named `projectName`, else the repository's name), create the app in it from the repository (named `name`, else the repository's name) with its build settings, set its environment variables (production and preview, secrets encrypted) and only then queue the first deploy of the production branch, so the first build uses them. For an existing project use appsImport. Same rules as projectsCreate (the owner, or a token with the deploy scope and no project list). `?dryRun=true` lists everything it would create.",
+  access: access.scope("deploy"),
+  body: importProjectInputSchema,
+  successStatus: 201,
+  response: projectImportedSchema,
+  errors: ["conflict", "github_error", "not_found"],
 });
 
 export const list = defineRoute({

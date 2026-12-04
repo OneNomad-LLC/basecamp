@@ -67,7 +67,7 @@ export const importRepository = defineRoute({
   operationId: "appsImport",
   method: "POST",
   path: "/v1/projects/{project}/apps/import",
-  summary: "Create an app from a GitHub repository the connected GitHub App can see, and deploy its production branch's latest commit. The repository is `owner/name` or its numeric id; one the app cannot see is 404 `not_found`.",
+  summary: "Create an app from a GitHub repository the connected GitHub App can see, with its build settings and environment variables (production and preview, secrets encrypted, set before the first deploy is queued so the first build uses them), and deploy its production branch's latest commit. The repository is `owner/name` or its numeric id; one the app cannot see is 404 `not_found`.",
   access: access.scope("deploy"),
   params: projectParams,
   body: importAppInputSchema,

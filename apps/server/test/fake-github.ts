@@ -58,6 +58,8 @@ export interface FakeInstallation {
   /** "all": every repository of the account, including ones added later. "selected": exactly `repositories`. */
   repositorySelection: "all" | "selected";
   repositories: string[];
+  /** The account's type on GitHub. */
+  accountType: "User" | "Organization";
 }
 
 export interface PullRequestInfo {
@@ -114,6 +116,10 @@ export interface AddRepositoryOptions {
   defaultBranch?: string;
   private?: boolean;
   message?: string;
+  /** The owner's account type (`Organization` shows in the repository list and the installation). */
+  ownerType?: "User" | "Organization";
+  /** The repository's last push, ISO 8601. Defaults to now; each `push` sets it to now. */
+  pushedAt?: string;
 }
 export interface PushOptions {
   files?: FileChanges;
@@ -146,7 +152,9 @@ export interface FakeGitHub {
   apps(): FakeApp[];
   installations(): FakeInstallation[];
   /** Install an app without the browser page: returns the installation. */
-  install(slug: string, opts?: { account?: string; repositories?: string[] }): FakeInstallation;
+  install(slug: string, opts?: { account?: string; accountType?: "User" | "Organization"; repositories?: string[] }): FakeInstallation;
+  /** Make the recursive tree answer cut off after this many entries with `truncated: true`, as GitHub does for a very large repository. Null: no limit. */
+  limitTree(entries: number | null): void;
   /** Make every issued installation token invalid (they expire after an hour on GitHub). */
   expireInstallationTokens(): void;
 
@@ -205,6 +213,8 @@ interface Repo {
   owner: string;
   name: string;
   private: boolean;
+  ownerType: "User" | "Organization";
+  pushedAt: string;
   defaultBranch: string;
   branches: Map<string, string>;
   commits: Map<string, Commit>;
@@ -312,6 +322,7 @@ export async function startFakeGitHub(): Promise<FakeGitHub> {
   const pendingCodes = new Map<string, { app: StoredApp }>();
   const tokens = new Map<string, Token>();
   let baseUrl = "";
+  let treeLimit: number | null = null;
 
   // ---- data helpers
 
@@ -326,6 +337,7 @@ export async function startFakeGitHub(): Promise<FakeGitHub> {
     login,
     id: accountId(login),
     node_id: `N_${accountId(login)}`,
+    avatar_url: `${baseUrl}/_avatars/${accountId(login)}`,
     type,
     site_admin: false,
     html_url: `${baseUrl}/${login}`,
@@ -336,12 +348,14 @@ export async function startFakeGitHub(): Promise<FakeGitHub> {
     name: r.name,
     full_name: full(r),
     private: r.private,
-    owner: userJson(r.owner),
+    owner: userJson(r.owner, r.ownerType),
     html_url: `${baseUrl}/${full(r)}`,
     url: `${baseUrl}/repos/${full(r)}`,
     clone_url: `${baseUrl}/${full(r)}.git`,
     fork: false,
     default_branch: r.defaultBranch,
+    // https://docs.github.com/en/rest/repos/repos#get-a-repository: the time of the last push to any branch.
+    pushed_at: r.pushedAt,
   });
   const appJson = (a: StoredApp) => ({
     id: a.id,
@@ -362,12 +376,12 @@ export async function startFakeGitHub(): Promise<FakeGitHub> {
     const a = apps.get(i.appSlug)!;
     return {
       id: i.id,
-      account: userJson(i.account),
+      account: userJson(i.account, i.accountType),
       repository_selection: i.repositorySelection,
       app_id: a.id,
       app_slug: a.slug,
       target_id: accountId(i.account),
-      target_type: "User",
+      target_type: i.accountType,
       permissions: (a.manifest.default_permissions as Json | undefined) ?? {},
       events: (a.manifest.default_events as string[] | undefined) ?? [],
       created_at: a.createdAt,
@@ -462,7 +476,7 @@ export async function startFakeGitHub(): Promise<FakeGitHub> {
     return app;
   };
 
-  const install = (slug: string, opts: { account?: string; repositories?: string[] } = {}): FakeInstallation => {
+  const install = (slug: string, opts: { account?: string; accountType?: "User" | "Organization"; repositories?: string[] } = {}): FakeInstallation => {
     const app = apps.get(slug);
     if (!app) throw new Error(`fake-github: no app ${slug}`);
     const account = opts.account ?? app.owner.login;
@@ -472,6 +486,7 @@ export async function startFakeGitHub(): Promise<FakeGitHub> {
       account,
       repositorySelection: opts.repositories ? "selected" : "all",
       repositories: opts.repositories ?? [],
+      accountType: opts.accountType ?? (account === app.owner.login ? app.owner.type : "User"),
     };
     installs.set(i.id, i);
     return i;
@@ -487,6 +502,8 @@ export async function startFakeGitHub(): Promise<FakeGitHub> {
       owner,
       name,
       private: o.private ?? true,
+      ownerType: o.ownerType ?? "User",
+      pushedAt: o.pushedAt ?? iso(),
       defaultBranch: o.defaultBranch ?? "main",
       branches: new Map(),
       commits: new Map(),
@@ -511,6 +528,7 @@ export async function startFakeGitHub(): Promise<FakeGitHub> {
     const c = newCommit(r, parent, applyChanges(parent.files, o.files), o.message ?? `Update ${branch}`);
     const before = exists ? parent.sha : "0".repeat(40);
     r.branches.set(branch, c.sha);
+    r.pushedAt = iso();
     r.pushes.set(branch, { before, after: c.sha, created: !exists });
     for (const pr of r.prs.values()) {
       if (pr.state === "open" && !pr.fork && pr.headRef === branch) {
@@ -835,7 +853,7 @@ export async function startFakeGitHub(): Promise<FakeGitHub> {
   type Handler = (c: Ctx) => void;
   const routes: [string, RegExp, Handler][] = [];
   const route = (method: string, pattern: string, h: Handler) =>
-    routes.push([method, new RegExp(`^${pattern.replace(/\{(\w+)\}/g, "([^/]+)")}$`), h]);
+    routes.push([method, new RegExp(`^${pattern.replace(/\{(\w+)\*\}/g, "(.+)").replace(/\{(\w+)\}/g, "([^/]+)")}$`), h]);
 
   // Manifest flow pages (github.com)
   const registerFromForm = (c: Ctx, org?: string) => {
@@ -915,7 +933,9 @@ export async function startFakeGitHub(): Promise<FakeGitHub> {
   route("GET", "/installation/repositories", (c) => {
     const a = authInstallation(c.req);
     const list = [...repos.values()].filter((r) => covers(a.inst, r));
-    send(c.res, 200, { total_count: list.length, repository_selection: a.inst.repositorySelection, repositories: list.map(repoJson) });
+    const perPage = Math.min(100, Number(c.url.searchParams.get("per_page") ?? 30));
+    const page = Math.max(1, Number(c.url.searchParams.get("page") ?? 1));
+    send(c.res, 200, { total_count: list.length, repository_selection: a.inst.repositorySelection, repositories: list.slice((page - 1) * perPage, page * perPage).map(repoJson) });
   });
   route("GET", "/repos/{owner}/{repo}", (c) => send(c.res, 200, repoJson(repoFor(authInstallation(c.req), c.m[1]!, c.m[2]!))));
   route("GET", "/repos/{owner}/{repo}/branches/{branch}", (c) => {
@@ -926,6 +946,65 @@ export async function startFakeGitHub(): Promise<FakeGitHub> {
     const sha = r.branches.get(name);
     if (!sha) throw new HttpError(404, "Branch not found");
     send(c.res, 200, { name, commit: commitJson(r, r.commits.get(sha)!), protected: false });
+  });
+  // https://docs.github.com/en/rest/branches/branches#list-branches
+  route("GET", "/repos/{owner}/{repo}/branches", (c) => {
+    const a = authInstallation(c.req);
+    need(a.app, "contents", "read");
+    const r = repoFor(a, c.m[1]!, c.m[2]!);
+    const perPage = Math.min(100, Number(c.url.searchParams.get("per_page") ?? 30));
+    const page = Math.max(1, Number(c.url.searchParams.get("page") ?? 1));
+    const names = [...r.branches.keys()].sort();
+    send(c.res, 200, names.slice((page - 1) * perPage, page * perPage).map((name) => ({ name, commit: { sha: r.branches.get(name)!, url: `${baseUrl}/repos/${full(r)}/commits/${r.branches.get(name)}` }, protected: false })));
+  });
+  // https://docs.github.com/en/rest/git/trees#get-a-tree : the ref is a tree or commit sha (a branch name works here too). Without `recursive`, only the top level.
+  route("GET", "/repos/{owner}/{repo}/git/trees/{ref}", (c) => {
+    const a = authInstallation(c.req);
+    need(a.app, "contents", "read");
+    const r = repoFor(a, c.m[1]!, c.m[2]!);
+    const commit = resolveRef(r, decodeURIComponent(c.m[3]!));
+    if (!commit) throw new HttpError(404, "Not Found");
+    const recursive = c.url.searchParams.has("recursive");
+    const entries: { path: string; mode: string; type: "blob" | "tree"; sha: string; size?: number; url: string }[] = [];
+    const dirs = new Set<string>();
+    for (const p of commit.files.keys()) {
+      const parts = p.split("/");
+      for (let i = 1; i < parts.length; i++) dirs.add(parts.slice(0, i).join("/"));
+    }
+    for (const d of dirs) entries.push({ path: d, mode: "040000", type: "tree", sha: sha1(`tree ${d}`), url: `${baseUrl}/repos/${full(r)}/git/trees/${sha1(`tree ${d}`)}` });
+    for (const [p, body] of commit.files) entries.push({ path: p, mode: "100644", type: "blob", sha: sha1(body), size: body.length, url: `${baseUrl}/repos/${full(r)}/git/blobs/${sha1(body)}` });
+    entries.sort((x, y) => (x.path < y.path ? -1 : 1));
+    const shown = recursive ? entries : entries.filter((e) => !e.path.includes("/"));
+    const truncated = treeLimit !== null && shown.length > treeLimit;
+    send(c.res, 200, { sha: sha1(`tree ${commit.sha}`), url: `${baseUrl}/repos/${full(r)}/git/trees/${commit.sha}`, tree: truncated ? shown.slice(0, treeLimit!) : shown, truncated });
+  });
+  // https://docs.github.com/en/rest/repos/contents#get-repository-content : a file is an object with base64 `content` (wrapped at 60 characters), a folder an array.
+  route("GET", "/repos/{owner}/{repo}/contents/{path*}", (c) => {
+    const a = authInstallation(c.req);
+    need(a.app, "contents", "read");
+    const r = repoFor(a, c.m[1]!, c.m[2]!);
+    const ref = c.url.searchParams.get("ref");
+    const commit = ref ? resolveRef(r, ref) : tip(r, r.defaultBranch);
+    if (!commit) throw new HttpError(404, `No commit found for the ref ${ref}`);
+    const path = decodeURIComponent(c.m[3]!).replace(/\/+$/, "");
+    const meta = (p: string, type: "file" | "dir", body?: Buffer) => ({
+      type, name: p.split("/").pop(), path: p, sha: sha1(body ?? `tree ${p}`), size: body?.length ?? 0,
+      url: `${baseUrl}/repos/${full(r)}/contents/${p}?ref=${commit.sha}`, html_url: `${baseUrl}/${full(r)}/blob/${commit.sha}/${p}`,
+    });
+    const file = commit.files.get(path);
+    if (file) {
+      send(c.res, 200, { ...meta(path, "file", file), encoding: "base64", content: `${(file.toString("base64").match(/.{1,60}/g) ?? []).join("\n")}\n` });
+      return;
+    }
+    const prefix = `${path}/`;
+    const kids = new Map<string, "file" | "dir">();
+    for (const p of commit.files.keys()) {
+      if (!p.startsWith(prefix)) continue;
+      const rest = p.slice(prefix.length);
+      kids.set(`${prefix}${rest.split("/")[0]!}`, rest.includes("/") ? "dir" : "file");
+    }
+    if (!kids.size) throw new HttpError(404, "Not Found");
+    send(c.res, 200, [...kids].sort(([x], [y]) => (x < y ? -1 : 1)).map(([p, t]) => meta(p, t, t === "file" ? commit.files.get(p) : undefined)));
   });
   route("GET", "/repos/{owner}/{repo}/commits/{ref}", (c) => {
     const a = authInstallation(c.req);
@@ -1095,6 +1174,7 @@ export async function startFakeGitHub(): Promise<FakeGitHub> {
     apps: () => [...apps.values()],
     installations: () => [...installs.values()],
     install,
+    limitTree: (n) => { treeLimit = n; },
     expireInstallationTokens: () => tokens.forEach((t) => (t.expired = true)),
     addRepository,
     push,

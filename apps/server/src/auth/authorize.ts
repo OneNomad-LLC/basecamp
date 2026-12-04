@@ -67,6 +67,7 @@ export const routeRoles: Record<OperationId, NeededRole | null> = {
   tokensRevoke: null,
   tokensRevokeCurrent: null,
   projectsCreate: "owner", // a project has no admin before it exists
+  projectsImport: "owner", // creates a project, as projectsCreate does
   projectsList: null, // the endpoint filters with filterVisibleProjectIds
   projectsGet: "viewer",
   projectsUpdate: "admin", // "all project settings"
@@ -95,6 +96,8 @@ export const routeRoles: Record<OperationId, NeededRole | null> = {
   githubManifestStart: "owner", // GitConnection: owner
   githubStatus: null, // no secret in it; any signed-in caller
   githubRepositories: "admin", // owner or a project admin: decided in the handler, since the route is not about one project
+  githubBranches: "admin", // as githubRepositories
+  githubInspect: "admin",
   githubDisconnect: "owner",
   domainsList: "viewer", // SOW: members see a domain, a change needs admin
   domainsAdd: "admin",

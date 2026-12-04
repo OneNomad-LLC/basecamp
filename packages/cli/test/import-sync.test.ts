@@ -1,10 +1,12 @@
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { brand } from "@onenomad/schema/brand";
 import { deploymentStepNames } from "@onenomad/schema/entities/deployment";
 import { apiError } from "@onenomad/schema/errors";
 import { idPrefixes, newId } from "@onenomad/schema/ids";
 import { exitCodes } from "../src/errors.ts";
-import { cleanTempDirs, runCli, sendJson, startFakeServer } from "../src/testing.ts";
+import { cleanTempDirs, makeTempDir, runCli, sendJson, startFakeServer } from "../src/testing.ts";
 
 // `apps import`, `apps sync`, `github status` and `github repos`, and the commit in `deployments`, through the real SDK against a fake server.
 
@@ -72,6 +74,46 @@ describe("apps import", () => {
     expect(r.code).toBe(0);
     expect(r.stdout).toContain("Would create the app.");
     expect(s.calls[0]!.query.get("dryRun")).toBe("true");
+  });
+
+  it("sends the commands, and the variables of --env-file for production and preview (all secret with --secret), without printing a value", async () => {
+    const file = join(makeTempDir(), ".env");
+    writeFileSync(file, "# a comment\nAPI_URL=https://api.example.com\nexport TOKEN=\"s3cret value\"\n");
+    const s = await fake({ [importPath]: [201, { app: made, deployment: queued }] });
+    const r = await s.cli(["apps", "import", "acme/web", "--install-command", "npm ci", "--build-command", "npm run build:prod", "--start-command", "node dist/server.js", "--env-file", file, "--secret", "--no-wait"]);
+    expect(r.code, r.stderr).toBe(0);
+    expect(s.calls[0]!.body).toEqual({
+      repository: "acme/web",
+      buildSettings: { installCommand: "npm ci", buildCommand: "npm run build:prod", startCommand: "node dist/server.js" },
+      env: [
+        { key: "API_URL", value: "https://api.example.com", secret: true, target: ["production", "preview"] },
+        { key: "TOKEN", value: "s3cret value", secret: true, target: ["production", "preview"] },
+      ],
+    });
+    expect(r.stdout + r.stderr).not.toContain("s3cret value");
+    const plain = await s.cli(["apps", "import", "acme/web", "--env-file", file, "--no-wait"]);
+    expect((s.calls[1]!.body as { env: { secret: boolean }[] }).env.map((v) => v.secret)).toEqual([false, false]);
+    expect(plain.code, plain.stderr).toBe(0);
+  });
+
+  it("refuses a bad .env file, a missing one, and --secret without one, before sending anything, and never repeats a value", async () => {
+    const s = await fake({ [importPath]: [201, { app: made, deployment: queued }] });
+    const dir = makeTempDir();
+    const bad = join(dir, "bad.env");
+    writeFileSync(bad, "GOOD=1\nthis is not a variable but it holds hunter2\n");
+    const reserved = join(dir, "reserved.env");
+    writeFileSync(reserved, "PORT=9\n1BAD=x\n");
+    const empty = join(dir, "empty.env");
+    writeFileSync(empty, "# nothing\n");
+    for (const [argv, words] of [
+      [["--env-file", bad], "line 2"], [["--env-file", reserved], "PORT"], [["--env-file", empty], "no variables"], [["--env-file", join(dir, "missing.env")], "Could not read"], [["--secret"], "--env-file"],
+    ] as const) {
+      const r = await s.cli(["apps", "import", "acme/web", ...argv]);
+      expect(r.code, argv.join(" ")).toBe(exitCodes.usage);
+      expect(r.stderr).toContain(words);
+      expect(r.stderr).not.toContain("hunter2");
+    }
+    expect(s.calls).toHaveLength(0);
   });
 
   it("refuses a root directory that leaves the repository before sending anything", async () => {
@@ -143,7 +185,7 @@ describe("the commit in deployments", () => {
 
 describe("github status and repos", () => {
   const conn = { id: newId(idPrefixes.gitConnection), appId: "123", slug: "nomad-basecamp-x", name: "Nomad", htmlUrl: "https://github.com/apps/x", settingsUrl: "https://github.com/settings/apps/x", installUrl: "https://github.com/apps/x/installations/new", webhookUrl: "https://d.example.com/v1/github/webhook", createdAt: stamp };
-  const install = { id: newId(idPrefixes.gitInstallation), installationId: 9, account: { login: "acme", type: "Organization" }, repositorySelection: "selected", createdAt: stamp };
+  const install = { id: newId(idPrefixes.gitInstallation), installationId: 9, account: { login: "acme", type: "Organization", avatarUrl: "https://github.com/acme.png" }, settingsUrl: "https://github.com/organizations/acme/settings/installations/9", repositorySelection: "selected", createdAt: stamp };
 
   it("status says where the app is installed, never a secret", async () => {
     const s = await fake({ "GET /v1/github/connection": [200, { connected: true, needsHttps: false, connection: conn, installations: [install] }] });
@@ -155,16 +197,44 @@ describe("github status and repos", () => {
     expect((await none.cli(["github", "status"])).stdout).toContain("needs a public https address");
   });
 
-  it("repos lists what the app can see, and says what to do when it sees nothing", async () => {
-    const repo = { id: 7, fullName: "acme/web", private: true, defaultBranch: "main", htmlUrl: "https://github.com/acme/web", installationId: 9 };
-    const s = await fake({ "GET /v1/github/repositories": [200, { items: [repo] }] });
+  it("repos lists what the app can see with the last push, and says what to do when it sees nothing", async () => {
+    const repo = { id: 7, fullName: "acme/web", name: "web", owner: { login: "acme", type: "Organization", avatarUrl: "https://github.com/acme.png" }, private: true, defaultBranch: "main", htmlUrl: "https://github.com/acme/web", installationId: 9, pushedAt: "2026-01-01T00:00:00.000Z" };
+    const s = await fake({ "GET /v1/github/repositories": [200, { items: [repo, { ...repo, id: 8, fullName: "acme/old", name: "old", private: false, pushedAt: null }], nextCursor: null }] });
     const r = await s.cli(["github", "repos"]);
-    expect(r.stdout).toMatch(/REPOSITORY\s+DEFAULT BRANCH\s+VISIBILITY/);
-    expect(r.stdout).toMatch(/acme\/web\s+main\s+private/);
-    expect((await s.cli(["github", "repos", "--json"])).json<{ items: unknown[] }>().items).toHaveLength(1);
-    const empty = await fake({ "GET /v1/github/repositories": [200, { items: [] }] });
+    expect(r.stdout).toMatch(/REPOSITORY\s+DEFAULT BRANCH\s+VISIBILITY\s+LAST PUSH/);
+    expect(r.stdout).toMatch(/acme\/web\s+main\s+private\s+1h ago/); // NOW is an hour after the push
+    expect(r.stdout).toMatch(/acme\/old\s+main\s+public\s+never/);
+    expect((await s.cli(["github", "repos", "--json"])).json<{ items: unknown[] }>().items).toHaveLength(2);
+    const empty = await fake({ "GET /v1/github/repositories": [200, { items: [], nextCursor: null }] });
     expect((await empty.cli(["github", "repos"])).stdout).toContain(`${nd} github status`);
     const gone = await fake({ "GET /v1/github/repositories": [404, apiError("not_found", { reason: "github_not_connected" })] });
     expect((await gone.cli(["github", "repos"])).code).toBe(exitCodes.notFound);
+  });
+
+  it("repos --search and --account are sent (the account by its installation id), --all follows the pages, and an unknown account is a usage error", async () => {
+    const item = (n: number) => ({ id: n, fullName: `acme/shop${n}`, name: `shop${n}`, owner: { login: "acme", type: "Organization", avatarUrl: "x" }, private: false, defaultBranch: "main", htmlUrl: "x", installationId: 9, pushedAt: stamp });
+    const pages: Record<string, unknown> = { "": { items: [item(1)], nextCursor: "1" }, "1": { items: [item(2)], nextCursor: null } };
+    // The table of replies is by method and path only: the pages come from the cursor, so this server answers by cursor.
+    const calls: string[] = [];
+    const paged = await startFakeServer((req, res) => {
+      const u = new URL(req.url ?? "/", "http://x");
+      calls.push(`${u.pathname}?${u.searchParams.toString()}`);
+      if (u.pathname === "/v1/github/connection") return sendJson(res, 200, { connected: true, needsHttps: false, connection: conn, installations: [install] });
+      sendJson(res, 200, pages[u.searchParams.get("cursor") ?? ""]);
+    });
+    closers.push(paged.close);
+    const run = (argv: string[]) => runCli(argv, { env: { CAMP_SERVER: paged.url, CAMP_TOKEN: TOKEN }, now: () => NOW });
+    const all = await run(["github", "repos", "--search", "shop", "--account", "ACME", "--all", "--json"]);
+    expect(all.code, all.stderr).toBe(0);
+    expect(all.json<{ items: { fullName: string }[] }>().items.map((r) => r.fullName)).toEqual(["acme/shop1", "acme/shop2"]);
+    const repoCalls = calls.filter((c) => c.startsWith("/v1/github/repositories"));
+    expect(repoCalls).toHaveLength(2);
+    expect(repoCalls[0]).toContain("q=shop");
+    expect(repoCalls[0]).toContain("installation=9");
+    expect(repoCalls[0]).toContain("limit=100");
+    expect(repoCalls[1]).toContain("cursor=1");
+    const unknown = await run(["github", "repos", "--account", "nobody"]);
+    expect(unknown.code).toBe(exitCodes.usage);
+    expect(unknown.stderr).toContain("nobody");
   });
 });

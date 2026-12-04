@@ -8,7 +8,12 @@ export const githubAccountLogin = z.string().min(1).max(39).regex(/^[A-Za-z0-9](
 export const gitInstallationSchema = z.object({
   id: idSchema(idPrefixes.gitInstallation),
   installationId: z.number().int().describe("GitHub's id of the installation."),
-  account: z.object({ login: z.string(), type: z.string().describe("`User` or `Organization`.") }).describe("Where the app is installed."),
+  account: z.object({
+    login: z.string(),
+    type: z.string().describe("`User` or `Organization`."),
+    avatarUrl: z.string().describe("The account's picture on GitHub."),
+  }).describe("Where the app is installed."),
+  settingsUrl: z.string().describe("The installation's page on GitHub: add or remove repositories, or uninstall."),
   repositorySelection: z.enum(["all", "selected"]).describe("`all`: every repository of the account, including later ones. `selected`: the ones chosen on GitHub."),
   createdAt: timestamp,
 }).meta({ id: "GitInstallation" });
@@ -33,8 +38,13 @@ export const gitConnectionStatusSchema = z.object({
 }).meta({ id: "GitConnectionStatus" });
 export type GitConnectionStatus = z.infer<typeof gitConnectionStatusSchema>;
 
+/** A path on this server to come back to (`/new`, `/projects/x?tab=y`): starts with one `/`, no scheme, host, backslash or control character, so it can only lead to this server. */
+export const isLocalPath = (p: string): boolean => /^\/(?![/\\])/.test(p) && !/[\u0000-\u001f\u007f\\]/.test(p); // eslint-disable-line no-control-regex
+export const nextPathSchema = z.string().max(300).refine(isLocalPath, "Use a path on this server that starts with one /, for example /new.");
+
 export const githubManifestStartInputSchema = z.object({
   organisation: githubAccountLogin.optional().describe("A GitHub organisation to register the app under. Leave out for the owner's personal account."),
+  next: nextPathSchema.optional().describe("Where the browser goes after GitHub's install screen: a path on this server, for example `/new`. Defaults to `/`."),
 }).meta({ id: "GithubManifestStartInput" });
 
 export const githubManifestStartSchema = z.object({
@@ -53,10 +63,69 @@ export const githubRepositorySchema = z.object({
   defaultBranch: z.string(),
   htmlUrl: z.string(),
   installationId: z.number().int().describe("The installation that reaches it."),
+  name: z.string().describe("The repository's name without the owner."),
+  owner: z.object({ login: z.string(), type: z.string().describe("`User` or `Organization`."), avatarUrl: z.string() }),
+  pushedAt: timestamp.nullable().describe("The last push to any branch, as GitHub reports it (UTC with milliseconds). Null for a repository never pushed to."),
 }).meta({ id: "GithubRepository" });
 export type GithubRepository = z.infer<typeof githubRepositorySchema>;
 
-export const githubRepositoryListSchema = z.object({ items: z.array(githubRepositorySchema) }).meta({ id: "GithubRepositoryList" });
+export const githubRepositoryListSchema = z.object({
+  items: z.array(githubRepositorySchema).describe("Newest push first."),
+  nextCursor: z.string().nullable().describe("Pass it as `cursor` to get the next page; null means this was the last."),
+}).meta({ id: "GithubRepositoryList" });
+
+export const githubRepositoriesQueryShape = {
+  q: z.string().trim().min(1).max(100).optional().describe("Keep the repositories whose name contains this text, in any case."),
+  installation: z.coerce.number().int().positive().optional().describe("Only the repositories of this installation (an account): `installationId` of an item, or of an entry of `githubStatus`."),
+  limit: z.coerce.number().int().min(1).max(100).default(50).describe("How many items to return, 1 to 100."),
+  cursor: z.string().min(1).max(20).optional().describe("Opaque. Pass the previous page's `nextCursor` to get the next page; leave it out for the first."),
+};
+
+/** The repository on the query of the routes that look into one. */
+export const githubRepositoryQueryShape = {
+  repository: z.string().trim().min(3).max(200).regex(/^[\w.-]+\/[\w.-]+$/, "Use owner/name.").describe("The repository as `owner/name`. It must be one this server's GitHub App can see."),
+  installation: z.coerce.number().int().positive().optional().describe("The installation that reaches it (`installationId` of an item of the repository list). Left out, it is looked up, which is slower."),
+};
+
+export const githubBranchSchema = z.object({
+  name: z.string(),
+  default: z.boolean().describe("True for the repository's default branch, which is listed first."),
+}).meta({ id: "GithubBranch" });
+export const githubBranchListSchema = z.object({
+  items: z.array(githubBranchSchema).describe("The default branch first, then the others by name. A page after the first can hold one fewer than `limit` (the default branch is skipped where it falls)."),
+  nextCursor: z.string().nullable().describe("Pass it as `cursor` to get the next page; null means this was the last."),
+}).meta({ id: "GithubBranchList" });
+
+/** What `githubInspect` tells apart. `docker`: a Dockerfile in the root directory, which the build uses as it is. */
+export const githubFrameworks = ["nextjs", "vite", "react", "remix", "astro", "sveltekit", "nuxt", "node", "static", "python", "go", "ruby", "php", "docker", "other"] as const;
+export const githubFrameworkSchema = z.enum(githubFrameworks);
+export type GithubFramework = z.infer<typeof githubFrameworkSchema>;
+
+export const githubPackageManagers = ["npm", "pnpm", "yarn", "bun"] as const;
+
+export const githubRootDirectorySchema = z.object({
+  path: z.string().describe("Relative to the repository root, with / between folders."),
+  framework: githubFrameworkSchema,
+  frameworkName: z.string(),
+}).meta({ id: "GithubRootDirectory" });
+
+export const githubInspectionSchema = z.object({
+  repository: z.string().describe("`owner/name`."),
+  ref: z.string().describe("The branch or commit that was read."),
+  rootDirectory: z.string().describe("The folder that was inspected (`.` is the repository root)."),
+  framework: githubFrameworkSchema,
+  frameworkName: z.string().describe("For display, for example `Next.js` or `Python (Django)`."),
+  rootDirectories: z.array(githubRootDirectorySchema).describe("Folders that look like apps (a monorepo), each with its own detection; empty when the repository has one app at the top. At most 20."),
+  hasDockerfile: z.boolean().describe("A Dockerfile in `rootDirectory`: the build uses it and ignores the commands."),
+  packageManager: z.enum(githubPackageManagers).nullable().describe("From the lockfile; null when there is none or this is not a Node.js app."),
+  installCommand: z.string().nullable().describe("What to put in the install command, or null when the build's own default is right."),
+  buildCommand: z.string().nullable(),
+  startCommand: z.string().nullable(),
+  port: z.number().int().nullable().describe("The port the app listens on when that can be told (a Dockerfile's EXPOSE, a script's --port); null: leave the default."),
+  notes: z.array(z.string()).describe("Sentences to show next to the settings: why a command is left empty, a missing lockfile, what was not read."),
+  truncated: z.boolean().describe("True when the repository is so large that GitHub cut its file list short: root directories may be missing."),
+}).meta({ id: "GithubInspection" });
+export type GithubInspection = z.infer<typeof githubInspectionSchema>;
 
 export const githubDisconnectedSchema = z.object({
   id: idSchema(idPrefixes.gitConnection),
