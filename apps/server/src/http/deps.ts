@@ -13,6 +13,8 @@ export interface Config {
   caddyAdminUrl: string;
   /** Domain mode (an https public URL): the server's own domain, which apps sit one label below. Null or unset: IP mode, plain http. */
   appsDomain?: string | null;
+  /** IP mode with HTTPS (an https public URL at an IPv4 address): the address and the apps' sslip.io names get certificates, and an app's address is https once its certificate is in. Unset or false: plain http. */
+  ipTls?: boolean;
   /** Domain mode: this machine's IPv4 address (CAMP_SERVER_IP), recorded as the server's address at setup. */
   serverIp?: string | null;
   /** Domain mode: where Caddy's HTTPS listener is reached from here (CAMP_CADDY_HTTPS_URL), to check a new app address has its certificate before it goes live. */

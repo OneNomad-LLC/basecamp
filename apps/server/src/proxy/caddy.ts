@@ -83,9 +83,14 @@ async function call(
   return { status: res.status, json: res.ok && text ? JSON.parse(text) : null };
 }
 
-/** Domain mode: the server is reached at `domain` over HTTPS and so is each app (one label below it), each with its own certificate. */
+/**
+ * HTTPS. Domain mode: the server is reached at `domain` over HTTPS and so is each app (one label below it), each with its own
+ * certificate. IP mode with HTTPS (`ip`): the server is reached at its own address with Let's Encrypt's short-lived certificate for
+ * it, and each app at its sslip.io name with an ordinary certificate, while plain http keeps answering on every name but the address.
+ */
 export interface TlsMode {
-  domain: string;
+  domain?: string;
+  ip?: string;
   /** `acme` is Let's Encrypt; `acme-staging` its rehearsal directory; `internal` Caddy's own authority (tests, trials without DNS). */
   issuer: "acme" | "acme-staging" | "internal";
   email?: string | null;
@@ -94,16 +99,23 @@ export interface TlsMode {
 const LETS_ENCRYPT = "https://acme-v02.api.letsencrypt.org/directory";
 const LETS_ENCRYPT_STAGING = "https://acme-staging-v02.api.letsencrypt.org/directory";
 
+const issuer = (tls: TlsMode, profile?: string) => tls.issuer === "internal" ? { module: "internal" } : {
+  module: "acme", ca: tls.issuer === "acme" ? LETS_ENCRYPT : LETS_ENCRYPT_STAGING, ...(profile ? { profile } : {}), ...(tls.email ? { email: tls.email } : {}),
+};
+
 // One policy for every name, with the issuer named, so Caddy never falls back to its default pair (Let's Encrypt and ZeroSSL).
+// The server's own address has a policy first: Let's Encrypt only issues a certificate for an address under its short-lived profile.
 const tlsApp = (tls: TlsMode) => ({
   automation: {
-    policies: [{
-      issuers: [tls.issuer === "internal" ? { module: "internal" } : {
-        module: "acme", ca: tls.issuer === "acme" ? LETS_ENCRYPT : LETS_ENCRYPT_STAGING, ...(tls.email ? { email: tls.email } : {}),
-      }],
-    }],
+    policies: [...(tls.ip ? [{ subjects: [tls.ip], issuers: [issuer(tls, "shortlived")] }] : []), { issuers: [issuer(tls)] }],
   },
 });
+
+const REDIRECT_ID = "nd-http-redirect";
+
+async function dropKey(what: string, path: string, opts: CaddyOptions): Promise<void> {
+  if ((await call(what, "GET", path, opts, undefined, [400, 404])).json !== null) await call(what, "DELETE", path, opts);
+}
 
 // Writes a value only when it differs: every write is a config reload.
 async function setKey(what: string, path: string, value: unknown, opts: CaddyOptions): Promise<void> {
@@ -116,6 +128,11 @@ async function setKey(what: string, path: string, value: unknown, opts: CaddyOpt
 
 // Puts Caddy into the known starting state, from the settings, every time the server starts.
 //   IP mode (tls null):  one HTTP server on port 80, automatic HTTPS off, no certificates.
+//   IP mode with HTTPS: one server on ports 80 and 443. Caddy gets a certificate for every host name in a route (the address, and
+//                       each app's sslip.io name) but redirects nothing by itself: an app answers on http while its certificate is
+//                       pending, and the address redirects once it has one (setIpRedirect). Clients send no server name to an
+//                       address, and behind Docker's port publishing Caddy cannot tell which address was dialled, so the
+//                       connection policy names the address as the default (spike 2.1).
 //   Domain mode:        one server on port 443 with automatic HTTPS on. Caddy then gets a certificate for every host name in
 //                       a route (the dashboard's and one per app), and itself serves port 80: a redirect to HTTPS for those
 //                       names and the certificate authority's challenge, nothing else. Certificates and the account are
@@ -142,17 +159,37 @@ export async function ensureBaseConfig(opts: CaddyOptions = {}, tls: TlsMode | n
   }
   if (tls) {
     await setKey(what, "/config/apps/tls", tlsApp(tls), opts);
-    for (const r of await rawRoutes(opts)) {
-      if (r["@id"] && !r["@id"].startsWith(DOMAIN_ID_PREFIX) && !r.match?.[0]?.host?.every((h) => h === tls.domain || h.endsWith(`.${tls.domain}`))) await call(what, "DELETE", `/id/${r["@id"]}`, opts, undefined, [404]);
+    const { domain } = tls;
+    if (domain) {
+      for (const r of await rawRoutes(opts)) {
+        if (r["@id"] && !r["@id"].startsWith(DOMAIN_ID_PREFIX) && !r.match?.[0]?.host?.every((h) => h === domain || h.endsWith(`.${domain}`))) await call(what, "DELETE", `/id/${r["@id"]}`, opts, undefined, [404]);
+      }
     }
-    await setKey(what, `${SERVER_PATH}/listen`, [":443"], opts);
-    await setKey(what, `${SERVER_PATH}/automatic_https`, {}, opts);
+    await setKey(what, `${SERVER_PATH}/listen`, tls.ip ? [":80", ":443"] : [":443"], opts);
+    await setKey(what, `${SERVER_PATH}/automatic_https`, tls.ip ? { disable_redirects: true } : {}, opts);
+    if (tls.ip) await setKey(what, `${SERVER_PATH}/tls_connection_policies`, [{ default_sni: tls.ip }], opts);
+    else await dropKey(what, `${SERVER_PATH}/tls_connection_policies`, opts);
   } else {
     await setKey(what, `${SERVER_PATH}/automatic_https`, { disable: true }, opts);
     await setKey(what, `${SERVER_PATH}/listen`, [":80"], opts);
     // Only when there is one: an IP install that never had it must not depend on how Caddy answers a delete of nothing.
-    if ((await call(what, "GET", "/config/apps/tls", opts, undefined, [400, 404])).json !== null) await call(what, "DELETE", "/config/apps/tls", opts);
+    await dropKey(what, `${SERVER_PATH}/tls_connection_policies`, opts);
+    await dropKey(what, "/config/apps/tls", opts);
   }
+  if (!tls?.ip) await call(what, "DELETE", `/id/${REDIRECT_ID}`, opts, undefined, [404]);
+}
+
+/** IP mode with HTTPS: whether plain http on the server's own address goes to https (once the address has its certificate, and not before). */
+export async function setIpRedirect(ip: string, on: boolean, opts: CaddyOptions = {}): Promise<void> {
+  const what = "set the redirect to https";
+  const there = (await call(what, "GET", `/id/${REDIRECT_ID}`, opts, undefined, [404])).status !== 404;
+  if (on === there) return;
+  if (!on) return void (await call(what, "DELETE", `/id/${REDIRECT_ID}`, opts, undefined, [404]));
+  // First in the list: the route to the dashboard matches the same host.
+  await call(what, "PUT", `${SERVER_PATH}/routes/0`, opts, {
+    "@id": REDIRECT_ID, match: [{ host: [ip], protocol: "http" }], terminal: true,
+    handle: [{ handler: "static_response", status_code: 308, headers: { Location: ["https://{http.request.host}{http.request.uri}"] } }],
+  });
 }
 
 async function rawRoutes(opts: CaddyOptions): Promise<{ "@id"?: string; match?: { host?: string[] }[] }[]> {

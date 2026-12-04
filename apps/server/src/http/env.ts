@@ -21,9 +21,11 @@ export interface Settings {
   publicBaseUrl: string;
   /**
    * Domain mode: the public URL is https://<domain>; the dashboard and the apps (one label below) are served under that domain
-   * with certificates Caddy gets by itself. Null: IP mode, plain http at an IPv4 address, apps under sslip.io.
+   * with certificates Caddy gets by itself. Null: IP mode, at an IPv4 address, apps under sslip.io.
    */
   appsDomain: string | null;
+  /** IP mode with HTTPS: the public URL is https://<IPv4>. Caddy gets Let's Encrypt's short-lived certificate for the address, and an ordinary one for each sslip.io app name. */
+  ipTls: boolean;
   /** This server's own IPv4 address (CAMP_SERVER_IP), recorded at setup. Domain mode only: in IP mode the address is the public URL's. */
   serverIp: string | null;
   tlsIssuer: TlsIssuer;
@@ -122,11 +124,13 @@ export function readSettings(env: Record<string, string | undefined>): Settings 
     if (raw === "false") return false;
     throw new SettingsError(`${name("PRUNE_IMAGE_LAYERS")} must be true or false, but it is "${raw}".`);
   };
-  // https needs a name: a certificate for a bare address is not something this version asks for.
-  const appsDomain = parsed.protocol === "https:" ? parsed.hostname : null;
-  if (appsDomain && isIP(appsDomain.replace(/^\[|\]$/g, ""))) {
-    throw new SettingsError(`${name("PUBLIC_BASE_URL")} is https, which needs a domain name, but it is "${publicBaseUrl}". Use http with the address, or a domain.`);
+  // https at an IPv4 address is IP mode with a certificate for the address; at a name it is domain mode. An IPv6 address has neither.
+  const ipVersion = isIP(parsed.hostname.replace(/^\[|\]$/g, ""));
+  if (parsed.protocol === "https:" && ipVersion === 6) {
+    throw new SettingsError(`${name("PUBLIC_BASE_URL")} is https at an IPv6 address, which this version does not support, but it is "${publicBaseUrl}". Use the IPv4 address, or a domain.`);
   }
+  const appsDomain = parsed.protocol === "https:" && !ipVersion ? parsed.hostname : null;
+  const ipTls = parsed.protocol === "https:" && ipVersion === 4;
   const serverIp = optional("SERVER_IP") ?? null;
   if (serverIp !== null && isIP(serverIp) !== 4) throw new SettingsError(`${name("SERVER_IP")} must be an IPv4 address, but it is "${serverIp}".`);
   const tlsIssuer = (optional("TLS_ISSUER") ?? "acme") as TlsIssuer;
@@ -172,12 +176,13 @@ export function readSettings(env: Record<string, string | undefined>): Settings 
     port: integer("PORT", 3000),
     publicBaseUrl,
     appsDomain,
+    ipTls,
     serverIp,
     tlsIssuer,
     acmeEmail,
     caddyAdminUrl,
     caddyHttpUrl: caddyHttpUrl(),
-    caddyHttpsUrl: appsDomain ? caddyHttpsUrl() : null,
+    caddyHttpsUrl: appsDomain || ipTls ? caddyHttpsUrl() : null,
     appsNetwork: optional("APPS_NETWORK") ?? DEFAULT_APPS_NETWORK,
     trustProxy: parseTrustProxy(optional("TRUST_PROXY")),
     maxUploadBytes: integer("MAX_UPLOAD_BYTES", 512 * 1024 * 1024),

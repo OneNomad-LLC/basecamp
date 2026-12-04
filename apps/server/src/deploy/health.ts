@@ -1,5 +1,6 @@
 import { request, type IncomingMessage } from "node:http";
 import { request as requestTls } from "node:https";
+import { isIP } from "node:net";
 import { checkServerIdentity, type TLSSocket } from "node:tls";
 import { sleep } from "../sleep.ts";
 import type { HealthCheckResult } from "./diagnose.ts";
@@ -65,7 +66,7 @@ function requestWithHost(url: string, host: string, timeoutMs: number, signal: A
       resolve({ status: res.statusCode ?? 0 });
     };
     const req = tls
-      ? requestTls({ ...common, port: u.port || 443, servername: host, rejectUnauthorized: false }, answer)
+      ? requestTls({ ...common, port: u.port || 443, ...(isIP(host) ? {} : { servername: host }), checkServerIdentity: () => undefined, rejectUnauthorized: false }, answer)
       : request({ ...common, port: u.port || 80 }, answer);
     req.setTimeout(timeoutMs, () => req.destroy(Object.assign(new Error("timeout"), { name: "TimeoutError" })));
     req.on("error", reject);

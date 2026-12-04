@@ -42,7 +42,7 @@ export async function dnsTargets(db: DbOrTx, config: Pick<Deps["config"], "appsD
 // A name like shop.co.uk is then treated as an apex and shows the A record only, which always works. Upgrade if that matters.
 const isSubdomain = (hostname: string): boolean => hostname.split(".").length > 2;
 
-export function toDomain(row: Row, targets: DnsTargets, config: Pick<Deps["config"], "appsDomain">): Domain {
+export function toDomain(row: Row, targets: DnsTargets, config: Pick<Deps["config"], "appsDomain" | "ipTls">): Domain {
   const record: DnsRecord = { type: "A", name: row.hostname, value: targets.serverIp };
   const alternative: DnsRecord | null = targets.automaticAddress && isSubdomain(row.hostname) ? { type: "CNAME", name: row.hostname, value: targets.automaticAddress } : null;
   return {

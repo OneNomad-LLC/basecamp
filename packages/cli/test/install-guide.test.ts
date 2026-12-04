@@ -132,6 +132,36 @@ describe("the install guide: domain mode (task 1.49)", () => {
   });
 });
 
+describe("the install guide: IP mode with HTTPS (task 2.13)", () => {
+  const ip = () => section("### 3.1 IP mode");
+
+  it("names the three forms of the address, https://<IPv4> as the default, and the installer takes each", () => {
+    expect(section("## 3. The public address")).toContain("`https://<IPv4>`, for example `https://203.0.113.9` (also what you get with no flag)");
+    expect(guide).toContain('export PUBLIC_URL="https://$SERVER_IP"');
+    for (const form of ["https://<IPv4 address>", "http://<IPv4 address> for plain HTTP", "https://<domain>"]) expect(installSh, form).toContain(form);
+  });
+
+  it("says the certificate is the short-lived one, that a missing one is a fallback and not a failure, and what to tell the person", () => {
+    expect(ip()).toContain("`shortlived`");
+    expect(ip()).toMatch(/not a failure/);
+    expect(ip()).toContain('"tls":"http-fallback"');
+    expect(section("### Security notes")).toMatch(/`"tls":"acme-ip"`\) the dashboard is HTTPS/);
+    expect(guide).toMatch(/\[Only if the result says `"tls":"http-fallback"` or `"tls":"none"`, add:/);
+  });
+
+  it("documents every value of the result's tls field that the installer can print, and no other", () => {
+    const printed = new Set([...installSh.matchAll(/tls_kind=([a-z-]+)/g)].map((m) => m[1]!));
+    expect(printed).toEqual(new Set(["none", "acme-domain", "acme-ip", "http-fallback"]));
+    const install = guide.slice(guide.indexOf("## 2. Install"), guide.indexOf("## 3. The public address"));
+    for (const value of printed) expect(install, value).toContain(`\`${value}\``);
+  });
+
+  it("says the address is http until its own certificate is in, and that an upgrade moves an older install", () => {
+    expect(guide).toMatch(/`https:\/\/` once Caddy holds the certificate for that name and `http:\/\/` until then/);
+    expect(ip()).toContain("**A server installed by IP address before this**");
+  });
+});
+
 describe("the install guide: camp-admin and the CLI's exit codes", () => {
   it("uses only subcommands and flags the admin command has", async () => {
     let help = "";

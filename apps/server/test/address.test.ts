@@ -2,8 +2,9 @@ import { eq } from "drizzle-orm";
 import { beforeEach, expect, it } from "vitest";
 import type { DbOrTx } from "../src/db/client.ts";
 import { server } from "../src/db/schema.ts";
-import { environmentUrl } from "../src/projects/address.ts";
+import { environmentUrl, urlFor } from "../src/projects/address.ts";
 import { routeHostname } from "../src/proxy/address.ts";
+import { setHttpsReady } from "../src/proxy/certs.ts";
 import { seedDeployable } from "./deploy-seed.ts";
 import { seedOrganisation, withTestDb } from "./db.ts";
 
@@ -46,4 +47,23 @@ it("on a server with a domain, an app's address is one label below the domain, o
   expect(await environmentUrl(t.db, { appsDomain: "basecamp.example.com" }, { appId: s.app.id, environmentId: s.env.id })).toBe("https://web-proj.basecamp.example.com");
   // The mode decides the scheme, and nothing about the public URL does.
   expect(await environmentUrl(t.db, { appsDomain: null }, { appId: s.app.id, environmentId: s.env.id })).toBe("http://web-proj.basecamp.example.com");
+});
+
+// Task 2.13: IP mode with HTTPS. The address is https only while the name has a certificate; http answers on it before.
+it("with HTTPS in IP mode, an app's address is http until its certificate is in, https after, and http again if it lapses", async () => {
+  const org = await seedOrganisation(t.db);
+  const s = await seedDeployable(t.db, org.id);
+  const d = { appId: s.app.id, environmentId: s.env.id };
+  const host = await routeHostname(t.db, d);
+  const ipTls = { appsDomain: null, ipTls: true };
+  expect(await environmentUrl(t.db, ipTls, d)).toBe(`http://${host}`);
+  setHttpsReady(host);
+  expect(await environmentUrl(t.db, ipTls, d)).toBe(`https://${host}`);
+  expect(await environmentUrl(t.db, { appsDomain: null, ipTls: false }, d)).toBe(`http://${host}`); // plain http on purpose stays http
+  expect(urlFor(ipTls, "shop.customer.test")).toBe("http://shop.customer.test"); // a custom domain follows its own certificate
+  setHttpsReady("shop.customer.test");
+  expect(urlFor(ipTls, "shop.customer.test")).toBe("https://shop.customer.test");
+  setHttpsReady(host, false);
+  setHttpsReady("shop.customer.test", false);
+  expect(await environmentUrl(t.db, ipTls, d)).toBe(`http://${host}`);
 });
