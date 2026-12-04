@@ -55,6 +55,7 @@ export const conflictReasons = [
   "service_attached", // the service is already attached to this app
   "variable_taken", // the app already gets a variable of that name from another service (`variable`)
   "service_busy", // the service is still being set up or changed (`status`): wait for it, then try again
+  "never_public", // this kind of service (Redis) is never published on the server: it is reached on the private network only
 ] as const;
 export type ConflictReason = (typeof conflictReasons)[number];
 

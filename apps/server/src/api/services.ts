@@ -70,8 +70,9 @@ export default (handle: Registrar) => {
   handle(routes.servicesCreate, async (ctx) => {
     const { db, key, clock } = ctx.deps;
     const { proj, principal } = await open(ctx);
-    const { kind: kindName, name, memoryMb = serviceLimits.memoryDefaultMb } = ctx.body;
+    const { kind: kindName, name } = ctx.body;
     const kind = kinds[kindName]!;
+    const memoryMb = ctx.body.memoryMb ?? kind.defaultMemoryMb;
     const version = ctx.body.version ?? kind.defaultVersion;
     if (!kind.versions.includes(version)) {
       throw validationFailed([{ in: "body", path: "version", message: `${kindName} comes in ${kind.versions.join(", ")}: ${version} is not offered.` }]);
@@ -147,6 +148,12 @@ export default (handle: Registrar) => {
 
   handle(routes.servicesPublicAccess, async (ctx) => {
     const { enabled } = ctx.body;
+    if (enabled) {
+      const { proj } = await open(ctx);
+      const row = await findService(ctx, proj.id);
+      const why = kinds[row.kind]?.neverPublic;
+      if (why) throw new ApiException(apiError("conflict", { reason: "never_public" }, { message: `${row.slug} cannot be made public: ${why}`, hint: "Connect from an app attached to it, which reaches it on the private network." }));
+    }
     const r = await recreate(ctx, "servicesPublicAccess", async () => ({ publicAccess: enabled, publicPort: enabled ? await freeHostPort() : null }), { enabled }, {
       summary: enabled ? "Would publish the database's port on the server, TLS required." : "Would stop publishing the database's port.",
       acts: [enabled ? "publish port" : "unpublish port", "recreate container"], warnings: enabled ? [servicePublicWarning] : [],

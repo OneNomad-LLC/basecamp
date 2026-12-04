@@ -49,6 +49,7 @@ export const postgres: ServiceKind = {
   defaultVersion: defaultPostgresVersion,
   defaultVariable: "DATABASE_URL",
   port: 5432,
+  defaultMemoryMb: 256,
   newCredentials() {
     const tls = selfSignedCertificate("postgres");
     return { database: "app", user: "app", password: randomBytes(24).toString("base64url"), tlsCert: tls.cert, tlsKey: tls.key };
