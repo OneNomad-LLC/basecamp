@@ -10,7 +10,7 @@ Two things this assumes, to confirm as you go:
   one-liner, the raw file addresses in `install/install.sh` (`RAW_BASE`), the image name (`ghcr.io/onenomad/basecamp-server`, in
   `install/install.sh` and `.github/workflows/release.yml`), the packages' `repository` field and the docs. If you choose another
   name, change it everywhere in one go: `git grep onenomad/basecamp`.
-- **The npm organisation is `onenomad`**, so the packages are `@onenomad/schema`, `@onenomad/sdk`, `@onenomad/mcp` and `@onenomad/cli`.
+- **The npm organisation is `onenomad`**, so the packages are `@onenomad/schema`, `@onenomad/sdk`, `@onenomad/flags`, `@onenomad/mcp` and `@onenomad/cli`.
 
 ## 1. Before anything: check the code
 

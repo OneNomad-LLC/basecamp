@@ -9,6 +9,7 @@ For people and for AI agents who install, use or connect to Nomad Basecamp.
 - [agents/INSTALL.md](agents/INSTALL.md): install the server and the command line on a fresh Linux server, step by step. Written for an AI agent; a person can follow it too.
 - [agents/MCP.md](agents/MCP.md): connect an agent client (Claude Code, Claude Desktop, Cursor, VS Code, Codex) over MCP, remotely or with `camp mcp`.
 - [guides/vercel.md](guides/vercel.md): move a Next.js app from Vercel.
+- [guides/flags.md](guides/flags.md): feature flags: make one, read it from a Next.js app with `@onenomad/flags`.
 - [../packages/cli/agent-guide.md](../packages/cli/agent-guide.md): the short guide for an AI agent that `camp agent-guide` prints.
 
 ## Reference

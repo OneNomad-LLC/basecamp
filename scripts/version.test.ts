@@ -10,7 +10,7 @@ const read = (path: string) => JSON.parse(readFileSync(path, "utf8")) as Record<
 const manifests = () => manifestPaths(root).map((path) => ({ path, ...read(path) }) as { path: string; name: string; version: string; private?: boolean; license?: string });
 
 // The release's licence rules (docs/release.md, LICENSING.md): the libraries and the CLI are MIT and published; the server and dashboard are AGPL and stay private.
-const published = ["@onenomad/schema", "@onenomad/sdk", "@onenomad/cli", "@onenomad/mcp"];
+const published = ["@onenomad/schema", "@onenomad/sdk", "@onenomad/flags", "@onenomad/cli", "@onenomad/mcp"];
 const agpl = ["@onenomad/server", "@onenomad/dashboard"];
 
 describe("one version everywhere", () => {
@@ -36,7 +36,7 @@ describe("one version everywhere", () => {
 });
 
 describe("what is published and under which licence", () => {
-  it("publishes the four MIT packages, publicly, with a repository, and keeps the server, the dashboard and the root private", () => {
+  it("publishes the five MIT packages, publicly, with a repository, and keeps the server, the dashboard and the root private", () => {
     for (const m of manifests()) {
       if (published.includes(m.name)) {
         expect(m.private, m.name).toBeUndefined();

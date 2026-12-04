@@ -8,7 +8,7 @@ import { ApiException } from "@onenomad/schema/errors";
 import type { Db, DbOrTx } from "../db/client.ts";
 import { app, deployment, environment } from "../db/schema.ts";
 import { removeImage } from "../docker/images.ts";
-import type { UrlConfig } from "../buckets/view.ts";
+import { flagsBaseUrlFor } from "../flags/store.ts";
 import type { Deps } from "../http/deps.ts";
 import { ensureCronSecret } from "../cron/secret.ts";
 import { readVercelCrons } from "../cron/vercel-json.ts";
@@ -17,7 +17,7 @@ import { buildLimitsFor, loadBaseFacts } from "../deploy/facts.ts";
 import { NEXT_DEPLOYMENT_ID_ENV } from "../deploy/skew.ts";
 import { enqueue, registerHandler, type JobInfo } from "../jobs/queue.ts";
 import { appendLog, closeLog, lastLines, redact, type LogTarget } from "../logs/store.ts";
-import { envRecord, secretValues, snapshotEnv } from "../projects/env-vars.ts";
+import { envRecord, secretValues, snapshotEnv, type EnvUrls } from "../projects/env-vars.ts";
 import { sleep } from "../sleep.ts";
 import { tryReport } from "../github/report.ts";
 import { tryRecordDeployFailed } from "../notify/events.ts";
@@ -52,14 +52,17 @@ export interface BuildContext {
   /** The install key: reads the app's secret variables when a build starts. */
   encryptionKey: Buffer;
   /** The server's mode, which decides the address of the object storage an attached bucket injects (task 6.5). */
-  urls?: UrlConfig;
+  urls?: EnvUrls;
   /** Tests only: a time limit in milliseconds that replaces the app's (or the server's) limit in minutes. */
   timeoutMs?: number;
 }
 
 /** `*.job.ts` convention: the default export receives the server deps and registers the handler. */
-export default function registerBuildJob(deps: Pick<Deps, "db" | "key"> & { config: Pick<Deps["config"], "dataDir"> & Partial<Pick<Deps["config"], "appsDomain" | "ipTls">> }): void {
-  const ctx = { db: deps.db, dataDir: deps.config.dataDir, encryptionKey: deps.key, urls: { appsDomain: deps.config.appsDomain ?? null, ipTls: deps.config.ipTls ?? false } };
+export default function registerBuildJob(deps: Pick<Deps, "db" | "key"> & { config: Pick<Deps["config"], "dataDir"> & Partial<Pick<Deps["config"], "appsDomain" | "ipTls" | "publicBaseUrl">> }): void {
+  const ctx = {
+    db: deps.db, dataDir: deps.config.dataDir, encryptionKey: deps.key,
+    urls: { appsDomain: deps.config.appsDomain ?? null, ipTls: deps.config.ipTls ?? false, ...(deps.config.publicBaseUrl ? { flagsBaseUrl: flagsBaseUrlFor(deps.config.publicBaseUrl) } : {}) },
+  };
   registerHandler(BUILD_JOB_TYPE, (job, signal) => runBuild(ctx, job, signal));
 }
 

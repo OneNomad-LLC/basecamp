@@ -1,13 +1,18 @@
 import { api, useLoad } from "../api.ts";
 import { Shell } from "../shell.tsx";
+import { ProblemNote } from "../ui.tsx";
+import { FlagsList, FlagsTokens } from "./flags-parts.tsx";
 
-// Placeholder for the project's Flags tab: 8.6 replaces the body of this component.
+// The project's Flags tab: the same list as the account page, for this project only.
 export function ProjectFlags({ projectRef }: { projectRef: string }) {
-  const project = useLoad(async (signal) => api.projectsGet({ params: { project: projectRef }, signal }), [projectRef]).data;
+  const loaded = useLoad(async (signal) => api.projectsGet({ params: { project: projectRef }, signal }), [projectRef]);
+  const project = loaded.data;
   return (
     <Shell nav="Flags" project={project} title="Flags">
       <div className="page-head"><div><h1 className="h1">Flags</h1><p className="lede">Feature flags for this project, switched per environment without a deploy.</p></div></div>
-      <div className="empty">No flags yet.</div>
+      {loaded.error && <ProblemNote problem={loaded.error} className="mb-4" />}
+      {project && <FlagsList key={project.id} projects={[project]} slug={null} />}
+      {project && <FlagsTokens project={project} />}
     </Shell>
   );
 }

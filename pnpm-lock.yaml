@@ -112,6 +112,9 @@ importers:
       '@modelcontextprotocol/client':
         specifier: 2.4.0
         version: 2.4.0
+      '@onenomad/flags':
+        specifier: workspace:*
+        version: link:../../packages/flags
       '@testcontainers/postgresql':
         specifier: 12.2.2
         version: 12.2.2(bare-buffer@3.7.4)
@@ -161,6 +164,12 @@ importers:
       '@modelcontextprotocol/client':
         specifier: 2.4.0
         version: 2.4.0
+
+  packages/flags:
+    devDependencies:
+      '@onenomad/schema':
+        specifier: workspace:*
+        version: link:../schema
 
   packages/mcp:
     dependencies:

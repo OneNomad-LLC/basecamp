@@ -76,6 +76,16 @@ export async function rotateFlagsToken(db: DbOrTx, key: Key, app: Owner, environ
   return { token, rotatedAt: now };
 }
 
+/**
+ * Where an app's containers reach this server, for `CAMP_FLAGS_URL`: the public address (a domain or the server's IP, which a container reaches like anyone else).
+ * A development server on localhost is not reachable from a container under that name, so it is given as Docker's name for the host.
+ */
+export function flagsBaseUrlFor(publicBaseUrl: string): string {
+  const u = new URL(publicBaseUrl);
+  if (["localhost", "127.0.0.1", "[::1]"].includes(u.hostname)) u.hostname = "host.docker.internal";
+  return u.origin;
+}
+
 /** Whose token this is, or null for anything that is not a current flags token. */
 export async function findFlagsToken(db: DbOrTx, token: string) {
   if (!token.startsWith(FLAGS_TOKEN_PREFIX)) return null;

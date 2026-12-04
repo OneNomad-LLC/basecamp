@@ -10,6 +10,7 @@ text of the GNU Affero General Public License, because most of the code is the s
 | `apps/dashboard` (`@onenomad/dashboard`) | AGPL-3.0-only | no: built into the server image |
 | `packages/schema` (`@onenomad/schema`) | MIT | yes |
 | `packages/sdk` (`@onenomad/sdk`) | MIT | yes |
+| `packages/flags` (`@onenomad/flags`) | MIT | yes |
 | `packages/mcp` (`@onenomad/mcp`) | MIT | yes |
 | `packages/cli` (`@onenomad/cli`, the `camp` command) | MIT | yes |
 

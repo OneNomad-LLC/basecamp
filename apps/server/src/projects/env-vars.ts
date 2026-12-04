@@ -8,6 +8,11 @@ import { decrypt, encrypt } from "../crypto.ts";
 import { bucketEnvFor } from "../buckets/env.ts";
 import type { UrlConfig } from "../buckets/view.ts";
 import { serviceEnvFor } from "../services/env.ts";
+import { FLAGS_TOKEN_ENV, FLAGS_URL_ENV } from "@onenomad/schema/entities/flag";
+import { ensureFlagsToken } from "../flags/store.ts";
+
+/** What a deploy needs to know about the server's addresses: the object storage's mode, and where an app's containers reach this server (task 8.6; none: no flag variables). */
+export type EnvUrls = UrlConfig & { flagsBaseUrl?: string };
 
 export interface EnvEntry {
   key: string;
@@ -25,7 +30,7 @@ export interface EnvEntry {
  * (an HMAC under the install key, so a hash kept on a deployment cannot be used to guess a secret). The same set always has the same hash;
  * any change to a name, a value or whether it is secret changes it.
  */
-export async function envVarsFor(db: DbOrTx, encryptionKey: Buffer, appId: string, kind: EnvironmentKind, urls: UrlConfig = {}): Promise<{ vars: EnvEntry[]; hash: string }> {
+export async function envVarsFor(db: DbOrTx, encryptionKey: Buffer, appId: string, kind: EnvironmentKind, urls: EnvUrls = {}): Promise<{ vars: EnvEntry[]; hash: string }> {
   const rows = await db.select().from(envVar).where(and(eq(envVar.appId, appId), eq(envVar.kind, kind)));
   const entries = rows.map((r): EnvEntry => ({ key: r.key, value: r.secret ? decrypt(r.value, encryptionKey) : r.value, secret: r.secret }));
   // The app's cron secret (task 5.4) rides along as CRON_SECRET, unless the user has a variable of that name: theirs wins, so an app that
@@ -37,6 +42,15 @@ export async function envVarsFor(db: DbOrTx, encryptionKey: Buffer, appId: strin
   // Attached data services (task 6.2), for production and previews alike. The user's own variable of that name wins.
   // Attached buckets (task 6.5) the same way: the storage endpoint is the public one, so it depends on `urls` (the server's mode).
   for (const s of [...await serviceEnvFor(db, encryptionKey, appId), ...await bucketEnvFor(db, encryptionKey, appId, urls)]) if (!entries.some((e) => e.key === s.key)) entries.push(s);
+  // Flags (task 8.6): where to read them and the app's read-only token for this kind of environment. Runtime only (a build needs neither), the token masked like a secret.
+  if (urls.flagsBaseUrl) {
+    const [owner] = await db.select({ id: app.id, organisationId: app.organisationId, projectId: app.projectId }).from(app).where(eq(app.id, appId));
+    if (owner) {
+      const { token } = await ensureFlagsToken(db, encryptionKey, owner, kind, new Date());
+      const url = `${urls.flagsBaseUrl}/v1/flags/definitions?environment=${kind}`;
+      for (const f of [{ key: FLAGS_URL_ENV, value: url, secret: false }, { key: FLAGS_TOKEN_ENV, value: token, secret: true }]) if (!entries.some((e) => e.key === f.key)) entries.push({ ...f, runtimeOnly: true });
+    }
+  }
   // Shared variables (task 8.2) linked to the app's project and to this kind of environment, last: anything set for this app wins, its own variables
   // and what is attached to it (the cron secret, a database's or bucket's variables), so an account-wide name cannot point an app away from its own data.
   const shared = await db.select({ key: sharedEnvVar.key, value: sharedEnvVar.value, secret: sharedEnvVar.secret }).from(sharedEnvVar)
@@ -55,7 +69,7 @@ export async function envVarsFor(db: DbOrTx, encryptionKey: Buffer, appId: strin
  * (`deployment.envSnapshot`), so the deploy job starts the container with exactly this set and a rollback can start the old image with
  * the variables it had. A variable changed after this read applies to the next deploy.
  */
-export async function snapshotEnv(db: DbOrTx, encryptionKey: Buffer, appId: string, kind: EnvironmentKind, urls: UrlConfig = {}): Promise<{ vars: EnvEntry[]; hash: string; stored: string }> {
+export async function snapshotEnv(db: DbOrTx, encryptionKey: Buffer, appId: string, kind: EnvironmentKind, urls: EnvUrls = {}): Promise<{ vars: EnvEntry[]; hash: string; stored: string }> {
   const { vars, hash } = await envVarsFor(db, encryptionKey, appId, kind, urls);
   return { vars, hash, stored: encrypt(JSON.stringify(vars), encryptionKey) };
 }
