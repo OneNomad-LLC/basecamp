@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import {
   bigint,
+  date,
   boolean,
   check,
   doublePrecision,
@@ -107,6 +108,8 @@ export const app = pgTable("app", {
   previewsFromForks: boolean("previews_from_forks").notNull().default(false),
   // Next.js skew protection (task 5.3): minutes the previous version keeps running after a switch. 0: off.
   skewProtectionMinutes: integer("skew_protection_minutes").notNull().default(60),
+  // Speed Insights (task 9.3): on, the app's Caddy routes send /_basecamp/insights/* to the server, and the intake takes reports for the app.
+  insightsEnabled: boolean("insights_enabled").notNull().default(false),
   createdAt: createdAt(),
 }, (t) => [
   uniqueIndex("app_project_slug_uq").on(t.projectId, t.slug),
@@ -744,6 +747,43 @@ export const requestLogCursor = pgTable("request_log_cursor", {
   offset: bigint("byte_offset", { mode: "number" }).notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true, precision: 3 }).notNull().defaultNow(),
 });
+
+// Speed Insights (task 9.3). A report from one page view, kept 2 days, only so that the day's 75th percentile can be worked out exactly (insights/store.ts).
+// What identifies a visitor is not here: no address, no user agent, no cookie. `route` is normalised (metrics/parse.ts); `deployment_id` is what the app's route
+// served when the report arrived. Each vital may be null (INP needs an interaction).
+export const insightSample = pgTable("insight_sample", {
+  appId: text("app_id").notNull().references(() => app.id, { onDelete: "cascade" }),
+  environmentId: text("environment_id").notNull().references(() => environment.id, { onDelete: "cascade" }),
+  deploymentId: text("deployment_id").notNull().default(""),
+  at: tstz("at").notNull(),
+  route: text("route").notNull(),
+  device: text("device").$type<"mobile" | "desktop">().notNull(),
+  lcp: doublePrecision("lcp"),
+  inp: doublePrecision("inp"),
+  cls: doublePrecision("cls"),
+  fcp: doublePrecision("fcp"),
+  ttfb: doublePrecision("ttfb"),
+}, (t) => [index("insight_sample_app_at_idx").on(t.appId, t.at), index("insight_sample_at_idx").on(t.at)]);
+
+// The 75th percentile of each vital per app, environment, UTC day, route, device and deployment ('' when unknown), and the Real Experience Score they give. Kept 90 days.
+export const insightDaily = pgTable("insight_daily", {
+  appId: text("app_id").notNull().references(() => app.id, { onDelete: "cascade" }),
+  environmentId: text("environment_id").notNull().references(() => environment.id, { onDelete: "cascade" }),
+  day: date("day", { mode: "string" }).notNull(),
+  route: text("route").notNull(),
+  device: text("device").$type<"mobile" | "desktop">().notNull(),
+  deploymentId: text("deployment_id").notNull().default(""),
+  samples: integer("samples").notNull(),
+  lcp: doublePrecision("lcp"),
+  inp: doublePrecision("inp"),
+  cls: doublePrecision("cls"),
+  fcp: doublePrecision("fcp"),
+  ttfb: doublePrecision("ttfb"),
+  score: smallint("score"),
+}, (t) => [
+  primaryKey({ name: "insight_daily_pk", columns: [t.appId, t.environmentId, t.day, t.route, t.device, t.deploymentId] }),
+  index("insight_daily_day_idx").on(t.day),
+]);
 
 // A place that hears about events (task 7.3, F24). `project_id` null: a server channel, for events that belong to no project. `config` is encrypted with the
 // install key: JSON `{ "url": ... }` for a webhook (the address carries a token) or `{ "to": [...] }` for email. `events` are the ones it is switched on for.

@@ -71,6 +71,8 @@ services:
       # and would forge the caller's address in rate limits and the audit log.
       CAMP_TRUST_PROXY: ${CAMP_ADMIN_NET:?}.2
       CAMP_CADDY_ADMIN_URL: http://${CAMP_ADMIN_NET:?}.2:2019
+      # Where Caddy reaches this server (the address in the network comment above): an app's Speed Insights route sends /_basecamp/insights/* here (task 9.3).
+      CAMP_SERVER_DIAL: ${CAMP_ADMIN_NET:?}.3:3000
       CAMP_APPS_NETWORK: ${CAMP_NAME:?}-apps
       # The automatic builder's own network and AppArmor profile, both made by install.sh (see docs/builder-confinement.md).
       CAMP_BUILDER_NETWORK: ${CAMP_NAME:?}-build

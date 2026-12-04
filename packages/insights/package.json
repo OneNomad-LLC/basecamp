@@ -1,0 +1,37 @@
+{
+  "name": "@onenomad/insights",
+  "version": "0.1.0",
+  "description": "Speed Insights for apps deployed with Basecamp: the script tag and a React component for Next.js. Measures Core Web Vitals in the visitor's browser and reports them to your own server. No cookies, no third party.",
+  "license": "MIT",
+  "repository": { "type": "git", "url": "git+https://github.com/onenomad/basecamp.git", "directory": "packages/insights" },
+  "homepage": "https://github.com/onenomad/basecamp#readme",
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "exports": {
+    ".": "./src/index.ts",
+    "./react": "./src/react.ts"
+  },
+  "files": ["dist", "LICENSE", "README.md"],
+  "publishConfig": {
+    "access": "public",
+    "exports": {
+      ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
+      "./react": { "types": "./dist/react.d.ts", "default": "./dist/react.js" }
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc -p .",
+    "build": "node -e \"fs.rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.build.json && node scripts/inline-collector.ts"
+  },
+  "peerDependencies": {
+    "react": ">=18"
+  },
+  "peerDependenciesMeta": {
+    "react": { "optional": true }
+  },
+  "devDependencies": {
+    "@onenomad/schema": "workspace:*",
+    "@types/react": "19.3.3",
+    "react": "19.3.1"
+  }
+}

@@ -13,6 +13,7 @@ import { BACKUP_GROUP } from "./backups/run.ts";
 import { clearRestoring, isRestoring } from "./backups/maintenance.ts";
 import { startBackupScheduler } from "./backups/scheduler.ts";
 import { createHostResolver, startMetricsScheduler } from "./metrics/scheduler.ts";
+import { startInsightsScheduler } from "./insights/scheduler.ts";
 import { startUsageScheduler } from "./usage/scheduler.ts";
 import { startNotifyScheduler } from "./notify/scheduler.ts";
 import { runWorker } from "./jobs/queue.ts";
@@ -55,6 +56,7 @@ async function main() {
   });
   await proxy.setUp();
 
+  const resolveHost = createHostResolver(db, { adminUrl: s.caddyAdminUrl });
   const deps: Deps = {
     db, key, clock: () => new Date(),
     config: {
@@ -65,6 +67,7 @@ async function main() {
       githubWebUrl: s.githubWebUrl, githubApiUrl: s.githubApiUrl,
       version: serverVersion(),
     },
+    resolveHost,
     healthChecks: {
       proxy: async () => {
         if (!proxy.isReady()) await proxy.setUp();
@@ -109,9 +112,11 @@ async function main() {
   const usage = startUsageScheduler({ db, clock: deps.clock, dataDir: s.dataDir, holder: `${hostname()}-${process.pid}`, log: app.log });
   // Request metrics (9.1): what Caddy's access log says about each app's traffic, by minute, kept a week (see metrics/scheduler.ts).
   const metrics = s.accessLogFile
-    ? startMetricsScheduler({ db, clock: deps.clock, file: s.accessLogFile, resolve: createHostResolver(db, { adminUrl: s.caddyAdminUrl }), holder: `${hostname()}-${process.pid}`, log: app.log })
+    ? startMetricsScheduler({ db, clock: deps.clock, file: s.accessLogFile, resolve: resolveHost, holder: `${hostname()}-${process.pid}`, log: app.log })
     : undefined;
   if (!metrics) app.log.info("Request metrics are off: CAMP_ACCESS_LOG_FILE is not set, or the folder for it is not there (a compose file from before request metrics).");
+  // Speed Insights (9.3): the day's reports rolled into 75th percentiles every two minutes (see insights/scheduler.ts).
+  const insights = startInsightsScheduler({ db, clock: deps.clock, holder: `${hostname()}-${process.pid}`, log: app.log });
   // Notifications (F24): sends what is waiting and asks the live apps' health paths once a minute (see notify/scheduler.ts).
   const notify = startNotifyScheduler({ db, key, clock: deps.clock, baseUrl: s.publicBaseUrl, holder: `${hostname()}-${process.pid}`, log: app.log });
 
@@ -130,6 +135,7 @@ async function main() {
       await backups.stop();
       await usage.stop();
       await metrics?.stop();
+      await insights.stop();
       await notify.stop();
       await closeDb(db);
       process.exit(0);

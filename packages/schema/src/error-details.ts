@@ -75,6 +75,7 @@ export const conflictReasons = [
   "own_account", // the owner cannot do this to their own account (turn two-factor off from the Account screen instead)
   "too_many_flags", // the project already has the most flags allowed (`limit`)
   "flag_archived", // an archived flag cannot be changed: unarchive it first
+  "insights_unavailable", // Speed Insights cannot be routed: the server was installed before it and does not know its own address for the proxy (run the upgrade)
 ] as const;
 export type ConflictReason = (typeof conflictReasons)[number];
 

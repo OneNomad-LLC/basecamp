@@ -3,6 +3,7 @@ import type { DeployTuning } from "../deploy/deploy.job.ts";
 import type { Resolver } from "../domains/dns.ts";
 import type { GarageOps } from "../buckets/garage-ops.ts";
 import type { Logger } from "../logger.ts";
+import type { HostResolver } from "../metrics/scheduler.ts";
 
 // Everything a handler needs, in one plain object. Nothing in the HTTP shell reads module-level state,
 // so tests build as many servers as they like.
@@ -53,6 +54,8 @@ export interface Deps {
   key: Buffer;
   config: Config;
   clock: () => Date;
+  /** Which app and environment a host name belongs to (from the routes in Caddy), for the Speed Insights intake (task 9.3). Unset: the intake answers 404. main.ts shares it with the request metrics. */
+  resolveHost?: HostResolver;
   /** The server's logger, for background work (jobs). main.ts sets it once the HTTP server exists; tests may leave it out. */
   log?: Logger;
   /** Tests only: timings for deploys and rollbacks (a short grace period, quick health checks). Leave unset on a server. */

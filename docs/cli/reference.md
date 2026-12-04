@@ -13,7 +13,7 @@ Nomad Basecamp: deploy and operate apps from the terminal. Every command accepts
 - [Data](#data): `camp db`, `camp buckets`, `camp backups`
 - [People and access](#people-and-access): `camp users`, `camp members`, `camp invites`, `camp tokens`, `camp audit`
 - [Integrations](#integrations): `camp github`, `camp mcp`, `camp notify`
-- [Operations](#operations): `camp usage`, `camp metrics`, `camp server`
+- [Operations](#operations): `camp usage`, `camp metrics`, `camp insights`, `camp server`
 
 ## Global options and environment
 
@@ -3154,6 +3154,88 @@ Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
   4  refused: the token lacks a scope or your role does not allow it
   5  not found
   2  usage error: unknown command, missing argument or bad flag
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+### `camp insights`
+
+An app's Speed Insights: Core Web Vitals from real visitors and the Real Experience Score; `on` and `off` switch it
+
+Usage: `camp insights [options] [command]`
+
+Options:
+
+- `--app <app>`: app slug or id (default: the app linked to this folder)
+- `--range <range>`: how far back: 1d, 7d, 30d, 90d (default 7d) (default: `7d`)
+- `--environment <environment>`: production (the default), preview, all, or an environment id
+- `--device <device>`: mobile, desktop or all (default all) (default: `all`)
+- `--routes <n>`: how many routes to list (default 10) (default: `10`)
+
+````text
+Examples:
+  camp insights
+  camp insights --range 30d --device mobile --app web
+  camp insights --routes 20 --json
+
+The 75th percentile of LCP, INP, CLS, FCP and TTFB from real visitors' browsers, and the Real Experience Score (0 to 100: 90 and up good, 50 to 89 needs work, below 50 poor; the formula is in docs/guides/speed-insights.md). The 75th percentile is exact for each day, route, device and deployment; a range is the mean of its days' figures weighted by page views. Nothing about the visitor is kept. --json: the whole answer ({totals, devices, days, routes, deployments, ...}).
+Which app: --app <slug>, else the one linked to this folder by `deploy`; at a terminal, else the project's only app (it says so). The project comes from --project, then CAMP_PROJECT. A viewer may read.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+  2  usage error: unknown command, missing argument or bad flag
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp insights on`
+
+Turn Speed Insights on for the app: its addresses send /_basecamp/insights/* to the server
+
+Usage: `camp insights on [options]`
+
+Options:
+
+- `--app <app>`: app slug or id (default: the app linked to this folder)
+
+````text
+Examples:
+  camp insights on
+  camp insights on --app web --dry-run
+
+Caddy sends /_basecamp/insights/* on every address of the app (its own, previews, custom domains) to the server, which serves the script and takes the reports. Nothing is collected until the app's pages carry the script tag. Needs the developer role and, for a token, the `deploy` scope. Safe to repeat.
+Which app: --app <slug>, else the one linked to this folder by `deploy`. With no terminal it never guesses for a change.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+  11  conflict: the request clashes with the current state (already live, a newer deployment won, nothing running). Read the state, then decide; repeating it unchanged will not help
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp insights off`
+
+Turn Speed Insights off: the route is removed and reports are refused
+
+Usage: `camp insights off [options]`
+
+Options:
+
+- `--app <app>`: app slug or id (default: the app linked to this folder)
+
+````text
+Examples:
+  camp insights off
+  camp insights off --app web --dry-run
+
+Removes the route from every address of the app and refuses reports. What was kept stays until it expires. Needs the developer role and, for a token, the `deploy` scope. Safe to repeat.
+Which app: --app <slug>, else the one linked to this folder by `deploy`. With no terminal it never guesses for a change.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+  11  conflict: the request clashes with the current state (already live, a newer deployment won, nothing running). Read the state, then decide; repeating it unchanged will not help
 Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
 ````
 
