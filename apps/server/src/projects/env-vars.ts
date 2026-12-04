@@ -2,7 +2,8 @@ import { createHmac } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import type { EnvironmentKind } from "@onenomad/schema/entities/environment";
 import type { DbOrTx } from "../db/client.ts";
-import { envVar } from "../db/schema.ts";
+import { CRON_SECRET_ENV } from "@onenomad/schema/entities/cron";
+import { cronSecret, envVar } from "../db/schema.ts";
 import { decrypt, encrypt } from "../crypto.ts";
 
 export interface EnvEntry {
@@ -19,8 +20,14 @@ export interface EnvEntry {
  */
 export async function envVarsFor(db: DbOrTx, encryptionKey: Buffer, appId: string, kind: EnvironmentKind): Promise<{ vars: EnvEntry[]; hash: string }> {
   const rows = await db.select().from(envVar).where(and(eq(envVar.appId, appId), eq(envVar.kind, kind)));
-  const vars = rows
-    .map((r): EnvEntry => ({ key: r.key, value: r.secret ? decrypt(r.value, encryptionKey) : r.value, secret: r.secret }))
+  const entries = rows.map((r): EnvEntry => ({ key: r.key, value: r.secret ? decrypt(r.value, encryptionKey) : r.value, secret: r.secret }));
+  // The app's cron secret (task 5.4) rides along as CRON_SECRET, unless the user has a variable of that name: theirs wins, so an app that
+  // already checks its own secret keeps working. It is not a user variable: the env API never lists it. Production only: cron calls production.
+  if (kind === "production" && !entries.some((e) => e.key === CRON_SECRET_ENV)) {
+    const [cron] = await db.select({ secret: cronSecret.secret }).from(cronSecret).where(eq(cronSecret.appId, appId));
+    if (cron) entries.push({ key: CRON_SECRET_ENV, value: decrypt(cron.secret, encryptionKey), secret: true });
+  }
+  const vars = entries
     .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
   const hash = createHmac("sha256", encryptionKey).update(JSON.stringify(vars.map((v) => [v.key, v.value, v.secret]))).digest("hex");
   return { vars, hash };

@@ -106,6 +106,14 @@ export const routeRoles: Record<OperationId, NeededRole | null> = {
   environmentsList: "viewer",
   auditList: null, // owner, or a project admin for their projects: decided in the handler, which narrows the list
   environmentsRemove: "developer", // SOW: a developer may delete a preview; production goes with the app (admin)
+  cronList: "viewer", // SOW: cron jobs are for members
+  cronRuns: "viewer",
+  cronCreate: "developer", // SOW: a developer creates cron jobs
+  cronUpdate: "developer",
+  cronDelete: "developer",
+  cronRun: "developer",
+  cronSecretGet: "admin", // the secret is the app's; the scope `secrets:read` raises the floor to admin as well
+  cronSecretRotate: "admin",
 };
 
 // Elevated scopes also raise the role floor, so a policy line cannot accidentally let a developer

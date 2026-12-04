@@ -1,0 +1,290 @@
+# Connect an AI agent to Nomad Basecamp over MCP
+
+This file is for a person and for the agent they want to connect. Nomad Basecamp runs an MCP server (Model Context Protocol) so an agent client, such as Claude Code, Claude Desktop, Cursor, VS Code or Codex, can deploy apps, read why a deploy failed, change settings, roll back and read the audit log, without a shell. The install guide ([INSTALL.md](INSTALL.md)) gets Basecamp onto a server. This file connects an agent to one that is already installed.
+
+There are two ways to connect, and the same tools in both:
+
+| | Remote | Local |
+|---|---|---|
+| What runs | the Basecamp server itself, at `https://<your address>/mcp` | the `camp mcp` command, started by the agent client on the person's own machine |
+| How the client connects | Streamable HTTP, with `Authorization: Bearer <token>` | stdio |
+| Credentials | the token, in the client's configuration | the saved `camp login`, or `CAMP_SERVER` and `CAMP_TOKEN` in the environment |
+| Extra tool | none | `deploy_folder`, which deploys a folder on that machine |
+| Needs the server reachable from the internet | for claude.ai and Claude Desktop connectors, yes; for the others, only from the machine the client runs on | no, only from the machine `camp` runs on |
+
+If you are the agent: ask the person which one they want, or use section 4 to choose.
+
+## How this file is marked
+
+| Mark | Meaning |
+|---|---|
+| a `sh` code block | a command to run exactly as written. A test parses every `camp` command in them with the real CLI. |
+| a `json` or `toml` code block | the contents of a client's configuration file, or of a request body. It is something you write, not output you should see. |
+| `UNVERIFIED:` | nobody has run it. It comes from the client's documentation (the source is named), or from `camp mcp --help`. Run it, but do not rely on it being exactly right. |
+| `$NAME` | a shell variable or an environment variable you set. |
+| `basecamp.example.com` | a stand-in for the address of the install. Use the real one (the `publicUrl` of the install, `https://` and no trailing slash). |
+
+What was run, in this file: the tools, the scopes and the failure the story in section 7 shows were run against a real install, with the repository's own end-to-end test (`e2e/mcp.test.ts`): an MCP client from the official TypeScript SDK, talking to `/mcp` over Streamable HTTP with a bearer token, and to `camp mcp` over stdio. **No agent product was run.** Every client configuration below (Claude Code, Claude Desktop, claude.ai, Cursor, VS Code, Codex) is taken from that client's documentation, read on 2026-12-03, and is UNVERIFIED until someone runs it. No output of a real client is shown anywhere in this file.
+
+## 1. What the server offers
+
+The tools are the same for every client. Each is one or two calls of the same API that `camp` and the dashboard use, so the same rules apply to them: the token's scopes, its project list, and the person's role. A tool that the token's scopes do not allow answers with an error, not silence: `isError` with the code `missing_scope`, the scope's name, and a hint. `whoami` shows the scopes of the token you are using: call it first.
+
+| Tool | Scope | What it does |
+|---|---|---|
+| `whoami` | none | who the token acts as, and its scopes |
+| `list_projects` | none | the projects the token can reach |
+| `list_apps` | none | the apps in a project |
+| `get_app` | none | one app: its settings and address |
+| `list_deployments` | none | an app's deployments, newest first |
+| `get_deployment` | none | one deployment: status, the four steps, and when it failed `failure` with the step, a stable `kind` (for example `wrong_port`), the reason, `nextAction` and one fixing command. Without the `logs:read` scope the last log lines are hidden |
+| `list_environments` | none | production and the previews of an app, with their addresses |
+| `list_env_vars` | none | an app's variables by name. A secret's value is `null` unless the token has `secrets:read` (or the person behind it is the owner or a project admin) |
+| `list_domains` | none | an app's custom domains |
+| `redeploy` | `deploy` | build and deploy again from an earlier deployment's source, with the app's current settings and variables |
+| `sync_from_git` | `deploy` | deploy the latest commit of a GitHub app |
+| `cancel_deployment` | `deploy` | stop a deployment that is queued or building |
+| `rollback` | `rollback` | make an earlier deployment live again, without a build |
+| `get_build_logs` | `logs:read` | a deployment's log |
+| `get_app_logs` | `logs:read` | the running app's log |
+| `create_project` | `deploy` | create a project |
+| `create_app` | `deploy` | create an app that takes uploaded folders |
+| `update_app` | `deploy` | change an app's name, port, health check, limits or build settings. It reaches the running app on the next deploy |
+| `set_env_vars` | `deploy` | set variables, secrets included. Changing a secret that already exists needs `secrets:read` (or an owner or project admin behind the token) |
+| `delete_env_var` | `deploy` | delete a variable (a secret needs the same as above) |
+| `remove_preview` | `deploy` | remove a preview environment |
+| `add_domain` | `domains` | add a custom domain to an app |
+| `verify_domain` | `domains` | check a custom domain's DNS record |
+| `remove_domain` | `domains` | remove a custom domain |
+| `list_audit_events` | `audit:read` | who did what, to what, when |
+| `deploy_folder` | `deploy` | pack a folder and deploy it. **Local mode only** (section 4) |
+
+The scope column is the scope the API route needs; `none` means any valid token (the project list and the person's role still limit what it sees). A token made by `camp-admin` has `deploy`, `logs:read` and `rollback` only. `domains`, `secrets:read`, `audit:read`, `delete` and `tokens:manage` are elevated scopes that only the owner can give (section 2). There is no tool that deletes a project or an app, and none that manages tokens or reads the owner's account.
+
+**Dry runs.** Every tool that changes something takes `dry_run: true`. The answer is `{ dryRun: true, plan, result: null }`: a plan saying what would happen, and nothing is changed. Without it the answer is `{ dryRun: false, plan: null, result }`. Tools that remove or replace something (`rollback`, `cancel_deployment`, `delete_env_var`, `remove_domain`, `remove_preview`) are marked destructive to the client, and their descriptions tell the agent to dry-run first. Do it: a dry run of `rollback` names the version that would come back and the one that would stop serving. An agent that changes things should dry-run every step the person has not asked for by name.
+
+**Errors.** A failed call is a result with `isError` true and `{ code, message, hint }`, not a broken connection. The codes are the API's (`missing_scope`, `not_found`, `conflict`, `validation_failed`, and so on). Secret values never appear in any tool's text. Deploys are asynchronous: `redeploy` and `deploy_folder` answer at once with the status `queued`; poll `get_deployment` until it says `live` or `failed`, and read `failure` before you change anything.
+
+## 2. Make a token for the agent
+
+Each agent gets its own token, so the audit log says which agent did what and the person can revoke it alone. Never give an agent the owner's browser session or reuse a token that something else uses.
+
+On the server, as the install guide does (section 6.2 there). The secret is printed once and is a secret: keep it in a variable, do not print it.
+
+```sh
+# on the server
+CAMP_TOKEN="$(sudo camp-admin token create --name "mcp-agent" --json | sed -n 's/.*"secret":"\([^"]*\)".*/\1/p')"
+case "$CAMP_TOKEN" in camp_*) echo "token stored" ;; *) echo "no token" ;; esac
+```
+
+That token has the three default scopes, for every project the owner can reach, and never expires. It is enough to deploy, diagnose, fix settings, set plain variables and roll back, which is the whole story in section 7.
+
+For an elevated scope (`domains`, `secrets:read`, `audit:read`, `delete`), the owner makes the token in the dashboard, on the Tokens page, signed in with a browser, and ticks the scopes. Say which ones and why when you ask the person. Give a token no more than the agent needs, and limit it to one project when you can. An agent whose token has `tokens:manage` can make narrower tokens for itself:
+
+```sh
+# on the CLI machine
+camp tokens create --name "mcp-agent" --scope deploy --scope logs:read --scope rollback --expires 30d --json
+```
+
+Revoke a token (it stops working at once) from the dashboard, or with `camp tokens revoke <token id>`: the id starts with `tok_`, and `camp tokens list` shows them.
+
+## 3. Remote: connect to `/mcp`
+
+The endpoint is `POST https://basecamp.example.com/mcp`, the install's public address and `/mcp`. It speaks Streamable HTTP and keeps no sessions: every request carries its token in `Authorization: Bearer <token>`. A missing or wrong token gets `401`, a browser cookie is never accepted, and `GET` and `DELETE` get `405`. The endpoint allows 300 requests a minute per token and 30 failed sign-ins a minute per address.
+
+Check it before you configure a client (this prints the HTTP status and the first part of the answer; `200` and a body that names `basecamp` mean it works, `401` means the token is wrong):
+
+```sh
+# on the CLI machine
+curl -sS -o /dev/null -w '%{http_code}\n' -X POST "$CAMP_SERVER/mcp" -H "Authorization: Bearer $CAMP_TOKEN" -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' -d '{}'
+```
+
+UNVERIFIED: the status this `curl` prints for an empty body. An MCP request needs more headers than this (the protocol version and the method), so a `400` with a message about them is also a reachable, authenticated server. The `401` case was run.
+
+The configuration of each client follows. All six take a plain `Authorization` header, and none needs OAuth: Basecamp has no OAuth server, which is why the token goes in the header. Replace `basecamp.example.com`. Put the token in an environment variable wherever the client can read one (section 6).
+
+### Claude Code
+
+```sh
+# on the CLI machine
+claude mcp add --transport http basecamp https://basecamp.example.com/mcp --header "Authorization: Bearer $CAMP_TOKEN"
+```
+
+UNVERIFIED. Source: https://code.claude.com/docs/en/mcp (the `--transport http` form and `--header`). This form writes the token into Claude Code's configuration file, because the shell expands `$CAMP_TOKEN` first. To keep the token out of the file, commit a project file with the variable and set `CAMP_TOKEN` in the environment of the person who runs Claude Code: the same source says `headers` in `.mcp.json` expand `${VAR}`. The file's exact shape is UNVERIFIED:
+
+```json
+{
+  "mcpServers": {
+    "basecamp": {
+      "type": "http",
+      "url": "https://basecamp.example.com/mcp",
+      "headers": { "Authorization": "Bearer ${CAMP_TOKEN}" }
+    }
+  }
+}
+```
+
+If the header is rejected, Claude Code reports a failed connection and does not fall back to OAuth. Do not use the names `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` for the token: Claude Code reads those as empty in a remote server's settings.
+
+### Claude Desktop and claude.ai (custom connector)
+
+Both use the same custom connectors, and a connector runs **from Anthropic's cloud**, not from the person's machine. So the install must be reachable from the public internet on port 443: a domain install, or an IP install with HTTPS (INSTALL.md section 3). A server on a private network or behind a firewall cannot be reached; use local mode (section 4) with Claude Desktop instead. Anthropic's connections come from `160.79.104.0/21`, if the firewall needs an allow rule.
+
+Steps, UNVERIFIED (source: https://claude.com/docs/connectors/custom/remote-mcp and https://claude.com/docs/connectors/building/authentication):
+
+1. Settings, Connectors, Add custom connector.
+2. URL: `https://basecamp.example.com/mcp`.
+3. Request headers: add `authorization` with the value `Bearer <the token>`. Claude sends the value exactly as typed, so include the word `Bearer` and a space.
+4. Save, and switch the connector on in a conversation.
+
+On a Team or Enterprise plan an Owner adds the connector and the credential is shared by every member: every call acts as that one token. Make a dedicated token for it, with only the scopes that team should have, and name it after the connector. The only way to give each member their own identity is OAuth, which Basecamp does not have.
+
+### Cursor (now Grok Build)
+
+`.cursor/mcp.json` in the project, or the user-level file. Source: https://docs.grok.com/build/agents-window/mcp (Cursor was renamed Grok Build on 2026-11-30). The `${env:NAME}` form reads the token from the environment:
+
+```json
+{
+  "mcpServers": {
+    "basecamp": {
+      "url": "https://basecamp.example.com/mcp",
+      "headers": { "Authorization": "Bearer ${env:CAMP_TOKEN}" }
+    }
+  }
+}
+```
+
+UNVERIFIED. The page did not quote the top-level `mcpServers` key; it is unchanged from Cursor's earlier documentation.
+
+### VS Code (GitHub Copilot agent mode)
+
+`.vscode/mcp.json`. Source: https://code.visualstudio.com/docs/agents/reference/mcp-configuration. VS Code asks for the token once, stores it in its secret storage and never writes it into the file:
+
+```json
+{
+  "inputs": [
+    { "type": "promptString", "id": "basecamp-token", "description": "Basecamp API token", "password": true }
+  ],
+  "servers": {
+    "basecamp": {
+      "type": "http",
+      "url": "https://basecamp.example.com/mcp",
+      "headers": { "Authorization": "Bearer ${input:basecamp-token}" }
+    }
+  }
+}
+```
+
+UNVERIFIED. The same page marks this editor-managed format deprecated in favour of a portable `.mcp.json` with `mcpServers` and no `inputs`; if your VS Code asks for that one, use the Claude Code shape above with `${CAMP_TOKEN}` (its expansion in VS Code's portable format is UNVERIFIED).
+
+### Codex (OpenAI)
+
+`~/.codex/config.toml`. Source: https://learn.chatgpt.com/docs/extend/mcp?surface=cli. There is no command-line flag for headers, so the file is the way, and `bearer_token_env_var` reads the token from the environment, so it is not in the file:
+
+```toml
+[mcp_servers.basecamp]
+url = "https://basecamp.example.com/mcp"
+bearer_token_env_var = "CAMP_TOKEN"
+```
+
+UNVERIFIED. `CAMP_TOKEN` must be set in the environment Codex starts in.
+
+## 4. Local: `camp mcp`
+
+`camp mcp` serves the same tools over stdio. The agent client starts it as a child process and talks to it on stdin and stdout; nothing is listening on a port. It uses the login that `camp login` saved (INSTALL.md section 6.3), or `CAMP_SERVER` and `CAMP_TOKEN` from its environment. With neither, it exits with code 3 and serves nothing. `--server <address>` picks one of several saved logins.
+
+It has one more tool than the remote endpoint, `deploy_folder`, because only a process on the person's machine can read their files. It takes `project`, `app` and `path` (a folder, relative to where the client started `camp mcp`, or absolute), and `preview_branch` to deploy a preview instead of production. It packs the folder the way `camp deploy` does: `.gitignore` and `.campignore` are honoured, `.env` files and other files that may hold secrets are **never** sent (there is no way to include them from an agent; only a person running `camp deploy --include-secrets` can), and neither is the CLI's own saved login. With `dry_run: true` it packs nothing and uploads nothing: it lists the files that would be sent, the files left out and the reason, and what the server would do.
+
+**Choose local when** the agent has a folder to deploy (a first deploy of an app always comes from a folder or from GitHub, and remote mode cannot read folders); when the install is not reachable from the internet and the client is Claude Desktop; or when you would rather not put a token in a client's configuration file (the saved login is in `camp`'s own file, mode 600). **Choose remote when** the agent runs somewhere with no `camp` (claude.ai, a hosted agent), when several people or machines share one install and each client should hold its own token, or when the agent only needs to operate apps that already exist.
+
+Log in once on the machine (the token comes from section 2, on standard input so it is not in a process list):
+
+```sh
+# on the CLI machine
+printf '%s' "$CAMP_TOKEN" | camp login "$CAMP_SERVER" --token-stdin --json
+```
+
+Then check that `camp mcp` starts. It serves until its input closes, so an empty input ends it at once:
+
+```sh
+# on the CLI machine
+camp mcp < /dev/null
+```
+
+It prints `Serving MCP on stdio for <address>` on stderr (never the token), then stops. UNVERIFIED: that exact line on a real run; `camp mcp --help` is the source for the rest of this section.
+
+The configuration of each client. The command is `camp` and the arguments are `["mcp"]`. If you are logged in, leave the `env` block out. Set `CAMP_SERVER` and `CAMP_TOKEN` only when the client should not use the saved login (a different machine user, a narrower token), and know that then the token is in the client's file (section 6). Replace `basecamp.example.com`.
+
+Claude Code, UNVERIFIED (from `camp mcp --help`):
+
+```sh
+# on the CLI machine
+claude mcp add basecamp -- camp mcp
+```
+
+Claude Desktop, `claude_desktop_config.json` (`%APPDATA%\Claude\` on Windows, `~/Library/Application Support/Claude/` on macOS), and Cursor, `.cursor/mcp.json`, UNVERIFIED (from `camp mcp --help` and https://modelcontextprotocol.io/docs/develop/connect-local-servers):
+
+```json
+{
+  "mcpServers": {
+    "basecamp": { "command": "camp", "args": ["mcp"] }
+  }
+}
+```
+
+VS Code, `.vscode/mcp.json`, UNVERIFIED (from `camp mcp --help`):
+
+```json
+{
+  "servers": {
+    "basecamp": { "type": "stdio", "command": "camp", "args": ["mcp"] }
+  }
+}
+```
+
+With a token and address of their own, in any of the JSON forms, add `"env": { "CAMP_SERVER": "https://basecamp.example.com", "CAMP_TOKEN": "<the token>" }` next to `args`. For Codex, UNVERIFIED (source above, section 3: `codex mcp add <name> -- <command>`):
+
+```sh
+# on the CLI machine
+codex mcp add basecamp -- camp mcp
+```
+
+On Windows a client may not find `camp` if it is a script on the `PATH`; give the full path to it in `command`. UNVERIFIED.
+
+## 5. Check the connection
+
+Whatever the client, the first thing an agent does is call `whoami` and read the scopes, then `list_projects`. If the client lists no Basecamp tools, or says the connection failed:
+
+| Sign | Cause | Fix |
+|---|---|---|
+| `401`, or "failed to connect", on a remote server | the token is wrong, revoked or not sent. A header with the value `Bearer` and nothing after it, or a variable that is empty in the client's environment, looks like this | check with `whoami` through `camp` (INSTALL.md 6.3); make a new token; make sure the header is `Bearer ` and the token |
+| the client wants to sign in with OAuth, or says "couldn't reach the MCP server" | the server answered `401`, which clients read as "needs OAuth"; Basecamp has no OAuth, so the header did not arrive | same as above: fix the header |
+| a tool answers `missing_scope` | the token lacks the scope in the answer | section 2: ask the person for a token with it |
+| claude.ai or Claude Desktop cannot connect | the install is not reachable from the internet on 443, or it is on plain HTTP | INSTALL.md section 3; or use local mode |
+| `camp mcp` exits at once with code 3 | no saved login and no `CAMP_SERVER` and `CAMP_TOKEN` | log in (section 4) |
+| `camp mcp` shows nothing in the client, or the client says the server sent bad data | something wrote to stdout: the protocol uses stdout and nothing else | run the command in a terminal with `< /dev/null` and read stderr; do not wrap it in a script that prints |
+
+## 6. Security
+
+- **A token in a client's file is a secret.** Anyone who can read the file can do what the token can do, until it is revoked. Do not commit the file, do not paste it into a chat, do not put a token on a command line (it shows in process lists and shell history; the `claude mcp add` form above does both). Prefer what keeps it out of the file: Claude Code's `${CAMP_TOKEN}` in `.mcp.json`, Cursor's `${env:CAMP_TOKEN}`, VS Code's `promptString` input, Codex's `bearer_token_env_var`, or local mode with the saved login. Claude Desktop and claude.ai keep the header inside the product's own settings, and on Team and Enterprise plans the whole organisation shares it.
+- **Give each agent its own token with the fewest scopes, and a project list or an expiry when the work allows** (`camp tokens create --expires 30d`). Do not hand an agent `delete`, `tokens:manage` or `secrets:read` unless the job needs it. A token that can read secret values can put them in the agent's context, and from there in anything the agent writes.
+- **Secret files are not sent.** `deploy_folder` never sends `.env` files or other files that may hold secrets, and never the saved login. A person who wants them sent runs `camp deploy --include-secrets` themselves. Variables set through `set_env_vars` are encrypted at rest and never printed in a tool's text.
+- **Use HTTPS.** Over plain HTTP the token crosses the network in the clear (INSTALL.md section 3.1). Prefer a domain, or an IP install with a certificate, for anything remote. Do not connect claude.ai or Desktop to a plain-HTTP install.
+- **Every call is in the audit log under the token** (`list_audit_events`, `camp audit`, the dashboard's Activity screen). The end-to-end test found no event for a dry-run `rollback`.
+- **Rotate or revoke.** To rotate: make a new token (section 2), change the client's configuration, then revoke the old one with `camp tokens revoke <token id>` or from the dashboard. A token that was pasted somewhere it should not have been is revoked at once, not rotated later. Revoking takes effect on the next request.
+- **A prompt-injected agent can do what its token can do.** Anything the agent reads (a web page, an issue, a log line from the app it deploys) may try to instruct it. Dry-run, scope, and an expiry are what bound the damage.
+
+## 7. A story to try: deploy, see it fail, fix it, go live
+
+This is what the repository's end-to-end test (`e2e/mcp.test.ts`) does against a real install, with the tools above. It uses the sample app of the install guide (`e2e/fixtures/sample-app/`) with its port changed to 4000, so the platform's default port (3000) is wrong on purpose. The agent runs in local mode, so that it can deploy a folder, and the same token checks the result over the remote endpoint.
+
+1. `whoami`: the scopes are `deploy`, `logs:read`, `rollback`.
+2. `create_project` with `dry_run: true`, then for real (`{ "name": "Mcp Demo" }`); `create_app` (`{ "project": "mcp-demo", "name": "Sample App" }`): port 3000.
+3. `deploy_folder` with `dry_run: true` (`{ "project": "mcp-demo", "app": "sample-app", "path": "sample-app" }`): the plan lists the files and says a `.env` was left out. Then for real: it answers `queued`.
+4. Poll `get_deployment` until `failed`. `failure` has the step `health_check`, the `kind` `wrong_port`, the reason, the `nextAction`, and the app's last log lines (`listening on 0.0.0.0:4000`): the app listens on 4000 and the platform asked 3000.
+5. `update_app` `{ "port": 4000, "dry_run": true }`: a plan. Then for real. The app's port is now 4000, and the answer says it applies on the next deploy.
+6. `redeploy`: poll `get_deployment` until `live`. Its `url` answers `hello from sample-app v1`.
+7. Over the remote endpoint with the same token: `get_deployment` shows the same live deployment, `redeploy` again, and `rollback` with `dry_run: true` names the earlier version that would come back, and changes nothing.
+8. `list_audit_events` with the agent's own token answers `missing_scope` (it has no `audit:read`). With a token that has `audit:read`, the steps appear under the agent's token: `project.create`, `app.create`, `app.update`, and one `deployment.create` for each deploy. The dry-run rollback is not there.
+
+What this story does not cover, because it was not run: a real agent product doing it (section 3 and 4 clients), a remote `rollback` that is not a dry run, a custom domain, GitHub apps with `sync_from_git`, secrets with `secrets:read`, and any install behind HTTPS. The tests for those tools run against the API and a fake client only.

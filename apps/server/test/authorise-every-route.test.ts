@@ -63,6 +63,14 @@ const requests: Partial<Record<keyof typeof routes, (x: Seeded) => Req>> = {
   domainsRemove: (x) => ({ params: { ...appParams(x), domain: "shop.example.com" } }),
   environmentsList: (x) => ({ params: appParams(x) }),
   environmentsRemove: (x) => ({ params: { ...appParams(x), environment: x.s.env.id } }),
+  cronList: (x) => ({ params: appParams(x) }),
+  cronCreate: (x) => ({ params: appParams(x), body: { schedule: "*/5 * * * *", path: "/api/cron" } }),
+  cronUpdate: (x) => ({ params: { ...appParams(x), job: "crn_aaaaaaaaaaaaaaaaaaaaaaaaaa" }, body: { enabled: false } }),
+  cronDelete: (x) => ({ params: { ...appParams(x), job: "crn_aaaaaaaaaaaaaaaaaaaaaaaaaa" } }),
+  cronRun: (x) => ({ params: { ...appParams(x), job: "crn_aaaaaaaaaaaaaaaaaaaaaaaaaa" } }),
+  cronRuns: (x) => ({ params: { ...appParams(x), job: "crn_aaaaaaaaaaaaaaaaaaaaaaaaaa" } }),
+  cronSecretGet: (x) => ({ params: appParams(x) }),
+  cronSecretRotate: (x) => ({ params: appParams(x) }),
   uploadsCreate: (x) => ({ params: appParams(x) }),
   tokensRevoke: (x) => ({ params: { token: x.tokenId } }),
 };
@@ -86,7 +94,7 @@ const call = (route: Route, as: SignedIn, req: Req, dryRun: boolean) => t.call(r
   query: { ...req.query, ...(dryRun && route.method !== "GET" ? { dryRun: true } : {}) } as never,
 });
 
-const watched = ["project", "app", "environment", "deployment", "token", "audit_event", "job", "source_upload", "project_member", "env_var", "domain"];
+const watched = ["project", "app", "environment", "deployment", "token", "audit_event", "job", "source_upload", "project_member", "env_var", "domain", "cron_job", "cron_run", "cron_secret"];
 async function snapshot(): Promise<string> {
   const out: Record<string, unknown> = {};
   for (const table of watched) out[table] = (await t.db.execute(sql.raw(`select * from "${table}" t order by to_jsonb(t)::text`))).rows;
