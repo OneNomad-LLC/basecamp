@@ -1,11 +1,12 @@
 import { and, eq } from "drizzle-orm";
 import type { ForbiddenReason } from "@onenomad/schema/error-details";
 import { ApiException, apiError, type ApiError } from "@onenomad/schema/errors";
+import type { Id, idPrefixes } from "@onenomad/schema/ids";
 import type { ProjectRole } from "@onenomad/schema/entities/project-role";
 import type { TokenScope } from "@onenomad/schema/entities/token";
 import { routes, type AnyRoute, type OperationId } from "@onenomad/schema/routes/registry";
 import type { DbOrTx } from "../db/client.ts";
-import { projectMember } from "../db/schema.ts";
+import { project, projectMember } from "../db/schema.ts";
 import type { SessionWithUser } from "./sessions.ts";
 import type { TokenPrincipal } from "./tokens.ts";
 
@@ -374,4 +375,11 @@ export function filterVisibleProjectIds(principal: Principal, candidateIds: read
   const member = new Set(memberProjectIds);
   const listed = principal.kind === "token" && principal.projectIds ? new Set(principal.projectIds) : null;
   return candidateIds.filter((id) => (principal.isOwner || member.has(id)) && (!listed || listed.has(id)));
+}
+
+/** The projects of the caller's organisation they may see, as list endpoints show them: the owner sees all, anyone else their memberships, a token only those it lists. */
+export async function visibleProjects(db: DbOrTx, principal: Principal): Promise<{ id: Id<typeof idPrefixes.project>; slug: string; name: string }[]> {
+  const all = await db.select({ id: project.id, slug: project.slug, name: project.name }).from(project).where(eq(project.organisationId, principal.organisationId));
+  const visible = new Set(filterVisibleProjectIds(principal, all.map((p) => p.id), principal.isOwner ? [] : await loadMemberProjectIds(db, principal)));
+  return all.filter((p) => visible.has(p.id)).map((p) => ({ ...p, id: p.id as Id<typeof idPrefixes.project> }));
 }

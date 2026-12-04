@@ -2,6 +2,7 @@ import { takeLease } from "../cron/scheduler.ts";
 import type { Db } from "../db/client.ts";
 import { logError, type Logger } from "../logger.ts";
 import { sleep } from "../sleep.ts";
+import { DAY_MS, HOUR_MS } from "../usage/maths.ts";
 import { prune, rollUp, startOfDay } from "./store.ts";
 
 // Speed Insights (task 9.3): every two minutes, under a database lease like the other timers, the day's reports are rolled into the daily figures. The hour
@@ -9,7 +10,6 @@ import { prune, rollUp, startOfDay } from "./store.ts";
 
 export const INSIGHTS_TICK_MS = 120_000;
 const LEASE = "insights";
-const HOUR_MS = 3_600_000;
 const PRUNE_EVERY_MS = 30 * 60_000;
 
 export interface InsightsSchedulerOptions {
@@ -30,7 +30,7 @@ export function startInsightsScheduler(o: InsightsSchedulerOptions): { tick(): P
   async function round(): Promise<void> {
     const now = o.clock();
     if ((await takeLease(o.db, o.holder, now, LEASE)) === "no") { first = true; return; }
-    const since = startOfDay(first ? now.getTime() - 24 * HOUR_MS : now.getTime() - HOUR_MS);
+    const since = startOfDay(first ? now.getTime() - DAY_MS : now.getTime() - HOUR_MS);
     await rollUp(o.db, new Date(since));
     first = false;
     if (now.getTime() - lastPrune >= PRUNE_EVERY_MS) { lastPrune = now.getTime(); await prune(o.db, now); }

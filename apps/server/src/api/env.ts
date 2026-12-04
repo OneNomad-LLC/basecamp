@@ -5,8 +5,8 @@ import { idPrefixes, newId } from "@onenomad/schema/ids";
 import { access } from "@onenomad/schema/routes/define";
 import { routes } from "@onenomad/schema/routes/registry";
 import { recordAudit, routeAuditAction } from "../audit.ts";
-import { loadActorLabels, toActor } from "../auth/actors.ts";
-import { decide, denialToError, loadMemberRole, type Principal } from "../auth/authorize.ts";
+import { actorOf, loadActorLabels, toActor } from "../auth/actors.ts";
+import { decide, denialToError, loadMemberRole } from "../auth/authorize.ts";
 import { decrypt, encrypt } from "../crypto.ts";
 import { envVar } from "../db/schema.ts";
 import { validationFailed } from "../http/errors.ts";
@@ -40,7 +40,6 @@ async function views(ctx: Ctx<EnvRoute>, rows: Row[], reveal: boolean): Promise<
   })).sort((a, b) => (a.key < b.key ? -1 : 1));
 }
 
-const actorOf = (p: Principal) => ({ actorType: p.kind === "token" ? "token" as const : "user" as const, actorUserId: p.userId, actorTokenId: p.kind === "token" ? p.tokenId : null });
 const visibility = (secret: boolean) => (secret ? "secret" : "plain");
 
 export default (handle: Registrar) => {

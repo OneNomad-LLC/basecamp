@@ -3,9 +3,9 @@ import { ApiException, apiError } from "@onenomad/schema/errors";
 import type { StorageProject } from "@onenomad/schema/entities/service";
 import { idPrefixes, isId } from "@onenomad/schema/ids";
 import { access } from "@onenomad/schema/routes/define";
-import { decide, denialToError, filterVisibleProjectIds, loadMemberProjectIds, loadMemberRole, type Principal, type RouteAction, type Target } from "../auth/authorize.ts";
+import { decide, denialToError, filterVisibleProjectIds, loadMemberProjectIds, loadMemberRole, visibleProjects, type Principal, type RouteAction, type Target } from "../auth/authorize.ts";
 import type { DbOrTx } from "../db/client.ts";
-import { app as appTable, project as projectTable } from "../db/schema.ts";
+import { app as appTable } from "../db/schema.ts";
 import { validationFailed } from "../http/errors.ts";
 import type { Deps } from "../http/deps.ts";
 import { findApp, findProject, type AppRow, type ProjectRow } from "../projects/lookup.ts";
@@ -37,8 +37,7 @@ export async function openScope(ctx: StoreCtx): Promise<Asker> {
 /** The projects of `connected` the caller may see: null for the owner of an unlimited sign-in (all of them). */
 export async function seenProjects(db: DbOrTx, principal: Principal): Promise<Set<string> | null> {
   if (principal.isOwner && !(principal.kind === "token" && principal.projectIds)) return null;
-  const all = (await db.select({ id: projectTable.id }).from(projectTable).where(eq(projectTable.organisationId, principal.organisationId))).map((r) => r.id);
-  return new Set(filterVisibleProjectIds(principal, all, principal.isOwner ? [] : await loadMemberProjectIds(db, principal)));
+  return new Set((await visibleProjects(db, principal)).map((p) => p.id));
 }
 
 /**

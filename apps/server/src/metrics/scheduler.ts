@@ -6,6 +6,7 @@ import { deployment } from "../db/schema.ts";
 import { logError, type Logger } from "../logger.ts";
 import { listDomainRoutes, listRoutes, type CaddyOptions } from "../proxy/caddy.ts";
 import { sleep } from "../sleep.ts";
+import { DAY_MS } from "../usage/maths.ts";
 import { Aggregator, type Row } from "./aggregate.ts";
 import { readNext, type Position } from "./follow.ts";
 import { normaliseRoute, parseLine, statusClassOf } from "./parse.ts";
@@ -85,7 +86,7 @@ export function startMetricsScheduler(o: MetricsSchedulerOptions): { tick(): Pro
       position = stored;
       started = true;
     }
-    const oldest = now.getTime() - metricsLimits.keepMinutesDays * 86_400_000;
+    const oldest = now.getTime() - metricsLimits.keepMinutesDays * DAY_MS;
     const rows: Row[] = [];
     for (let i = 0; i < MAX_CHUNKS_PER_ROUND; i++) {
       const chunk = await readNext(o.file, position, CHUNK_BYTES);

@@ -1,13 +1,12 @@
 import { eq, inArray, lt, sql, type SQL } from "drizzle-orm";
 import { metricsLimits, metricsStepSeconds, type MetricsOverview, type MetricsPoint, type MetricsRange, type MetricsSeries, type MetricsTotals } from "@onenomad/schema/entities/metrics";
+import type { idPrefixes, Id } from "@onenomad/schema/ids";
 import type { Db } from "../db/client.ts";
 import { environment, requestLogCursor, requestMetric, requestMetricHourly } from "../db/schema.ts";
+import { DAY_MS, HOUR_MS, MINUTE_MS } from "../usage/maths.ts";
 import { addCell, type Row } from "./aggregate.ts";
 import { mergeInto, percentile, type Hist } from "./hist.ts";
 
-const MINUTE_MS = 60_000;
-const HOUR_MS = 3_600_000;
-const DAY_MS = 86_400_000;
 export const minuteOf = (ms: number): number => Math.floor(ms / MINUTE_MS) * MINUTE_MS;
 export const hourOf = (ms: number): number => Math.floor(ms / HOUR_MS) * HOUR_MS;
 
@@ -15,6 +14,8 @@ const keyOf = (r: Pick<Row, "appId" | "environmentId" | "route" | "statusClass">
 const toRow = (r: { appId: string; environmentId: string; route: string; statusClass: number; requests: number; bytes: number; hist: Hist }, at: number): Row => ({ ...r, at });
 
 // ---- Writing
+
+export const CURSOR = "access";
 
 /** Adds `rows` (whole minutes) to the minute table: a row that is already there (a late line, a restart) is merged with, not replaced. */
 export async function writeMinutes(db: Db, rows: Row[], cursor: { inode: string; offset: number } | null): Promise<void> {
@@ -50,7 +51,6 @@ export async function writeMinutes(db: Db, rows: Row[], cursor: { inode: string;
   });
 }
 
-export const CURSOR = "access";
 
 export async function readCursor(db: Db): Promise<{ inode: string; offset: number } | null> {
   const [row] = await db.select().from(requestLogCursor).where(eq(requestLogCursor.name, CURSOR));
@@ -154,9 +154,10 @@ async function figures(db: Db, o: Scope, by: Group[], routes?: string[]): Promis
   return out;
 }
 
+const add = (t: Fig, f: Fig): void => { t.requests += f.requests; t.bytes += f.bytes; for (let i = 0; i < 4; i++) t.c[i]! += f.c[i]!; mergeInto(t.hist, f.hist); };
 const sum = (figs: Iterable<Fig>): Fig => {
   const t = emptyFig();
-  for (const f of figs) { t.requests += f.requests; t.bytes += f.bytes; for (let i = 0; i < 4; i++) t.c[i]! += f.c[i]!; mergeInto(t.hist, f.hist); }
+  for (const f of figs) add(t, f);
   return t;
 };
 
@@ -177,25 +178,29 @@ export async function appMetrics(db: Db, appId: string, env: EnvSelect, range: M
 }
 
 /** The projects' requests over the range: all together by step, and each project's totals and requests by step. */
-export async function overviewMetrics(db: Db, projects: { id: string; slug: string; name: string }[], env: EnvSelect, range: MetricsRange, now: Date): Promise<MetricsOverview> {
+export async function overviewMetrics(db: Db, projects: { id: Id<typeof idPrefixes.project>; slug: string; name: string }[], env: EnvSelect, range: MetricsRange, now: Date): Promise<MetricsOverview> {
   const head = { range, stepSeconds: metricsStepSeconds[range], from: new Date(now.getTime() - rangeMs[range]).toISOString(), to: now.toISOString(), environment: envLabel(env) };
   if (projects.length === 0) return { ...head, points: [], totals: totalsOf(emptyFig()), projects: [] };
   const scope: Scope = { range, now, env, apps: { projectIds: projects.map((p) => p.id) } };
   const byStepProject = await figures(db, scope, ["step", "project"]);
-  const byStep = await figures(db, scope, ["step"]);
-  const byProject = await figures(db, scope, ["project"]);
+  // One query, folded two ways: by step (all projects together) and by project.
+  const byStep = new Map<string, Fig>();
+  const byProject = new Map<string, Fig>();
+  const into = (m: Map<string, Fig>, k: string, f: Fig): void => { let t = m.get(k); if (!t) { t = emptyFig(); m.set(k, t); } add(t, f); };
   const perProject = new Map<string, { time: string; requests: number; status5xx: number }[]>();
   for (const [k, f] of byStepProject) {
     const [at, id] = k.split("\u0000") as [string, string];
+    into(byStep, at, f);
+    into(byProject, id, f);
     const list = perProject.get(id) ?? [];
     list.push({ time: new Date(Number(at)).toISOString(), requests: f.requests, status5xx: f.c[3] });
     perProject.set(id, list);
   }
-  const named = new Map(projects.map((p) => [p.id, p]));
+  const named = new Map<string, (typeof projects)[number]>(projects.map((p) => [p.id, p]));
   return {
     ...head, points: pointsOf(byStep), totals: totalsOf(sum(byStep.values())),
     projects: [...byProject].filter(([id]) => named.has(id)).sort((a, b) => b[1].requests - a[1].requests || (a[0] < b[0] ? -1 : 1)).slice(0, 50).map(([id, f]) => ({
-      projectId: id as never, projectSlug: named.get(id)!.slug, projectName: named.get(id)!.name, totals: totalsOf(f),
+      projectId: named.get(id)!.id, projectSlug: named.get(id)!.slug, projectName: named.get(id)!.name, totals: totalsOf(f),
       points: (perProject.get(id) ?? []).sort((a, b) => a.time.localeCompare(b.time)),
     })),
   };

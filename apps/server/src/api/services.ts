@@ -4,7 +4,7 @@ import { serviceAttachNote, serviceLimits, servicePublicWarning, type Service, t
 import { idPrefixes, newId } from "@onenomad/schema/ids";
 import { routes } from "@onenomad/schema/routes/registry";
 import { recordAudit, routeAuditAction } from "../audit.ts";
-import type { Principal } from "../auth/authorize.ts";
+import { actorOf } from "../auth/actors.ts";
 import { encrypt } from "../crypto.ts";
 import { app, envVar, service, serviceAttachment } from "../db/schema.ts";
 import { freeHostPort } from "../docker/services.ts";
@@ -32,7 +32,6 @@ const busyError = (r: ServiceRow) => new ApiException(apiError("conflict", { rea
   hint: "Wait until its status is running (or failed), then try again.",
 }));
 
-const actorOf = (p: Principal) => ({ actorType: p.kind === "token" ? "token" as const : "user" as const, actorUserId: p.userId, actorTokenId: p.kind === "token" ? p.tokenId : null });
 
 /** The projects a service is connected to, by id. */
 const projectsOfService = async (ctx: StoreCtx, serviceId: string): Promise<string[]> =>

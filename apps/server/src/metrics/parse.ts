@@ -1,5 +1,5 @@
 // One line of Caddy's JSON access log, and the route it belongs to. The log is written with the visitor's address, headers and query string
-// taken out (proxy/caddy.ts `ensureAccessLog`); this reads only what is left, and drops the query string again in case a line has one.
+// taken out (proxy/caddy.ts `ensureAccessLog`), but the path is as the visitor sent it; this reads only the path, host, status, time and size, and drops the query string again in case a line has one.
 
 export interface RequestLine {
   /** When Caddy wrote the line (the request has finished), milliseconds since the epoch. */
@@ -11,20 +11,32 @@ export interface RequestLine {
   bytes: number;
 }
 
+const MIN_LINE_LENGTH = 20; // shorter than any line with a time, a host and a uri
+/** The route the table keeps for everything past the per-minute (or per-day) limit of distinct routes. */
+export const OTHER_ROUTE = "other";
+
+/** A Host header as the routes name it: lower case, without a port. */
+export const hostName = (host: string): string => host.toLowerCase().replace(/:\d+$/, "");
+
+/** A path or uri without its query string or fragment. */
+export function pathOf(uri: string): string {
+  const cut = uri.search(/[?#]/);
+  return cut === -1 ? uri : uri.slice(0, cut);
+}
+
 /** Null for anything that is not a finished request: a blank line, a line that is not JSON, one without a host or a time. */
 export function parseLine(line: string): RequestLine | null {
-  if (line.length < 20 || line.charCodeAt(0) !== 123) return null;
+  if (line.length < MIN_LINE_LENGTH || line[0] !== "{") return null;
   let j: { ts?: unknown; request?: { host?: unknown; uri?: unknown }; duration?: unknown; size?: unknown; status?: unknown };
   try { j = JSON.parse(line); } catch { return null; }
   const host = j.request?.host;
   const uri = j.request?.uri;
   if (typeof j.ts !== "number" || typeof host !== "string" || typeof uri !== "string" || !host) return null;
-  const cut = uri.search(/[?#]/);
   const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : 0);
   return {
     at: Math.round(j.ts * 1000),
-    host: host.toLowerCase().replace(/:\d+$/, ""),
-    path: cut === -1 ? uri : uri.slice(0, cut),
+    host: hostName(host),
+    path: pathOf(uri),
     status: num(j.status),
     durationMs: num(j.duration) * 1000,
     bytes: Math.round(num(j.size)),

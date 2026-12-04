@@ -4,7 +4,7 @@ import { bucketAttachNote, bucketLimits, objectUrlSeconds, bucketPublicWarning, 
 import { idPrefixes, newId } from "@onenomad/schema/ids";
 import { routes } from "@onenomad/schema/routes/registry";
 import { recordAudit, routeAuditAction } from "../audit.ts";
-import type { Principal } from "../auth/authorize.ts";
+import { actorOf } from "../auth/actors.ts";
 import { PROVISION_BUCKET_JOB_TYPE } from "../buckets/provision.job.ts";
 import { garageFor, peekGarage } from "../buckets/garage.ts";
 import { GARAGE_REGION } from "../buckets/garage-ops.ts";
@@ -32,7 +32,6 @@ const notRunning = (r: BucketRow) => new ApiException(apiError("conflict", { rea
   hint: r.status === "failed" ? "Delete it and create it again." : "Wait until its status is running, then try again.",
 }));
 
-const actorOf = (p: Principal) => ({ actorType: p.kind === "token" ? "token" as const : "user" as const, actorUserId: p.userId, actorTokenId: p.kind === "token" ? p.tokenId : null });
 const aliasOf = (id: string) => `nd-${id.slice(idPrefixes.bucket.length + 1, idPrefixes.bucket.length + 17)}`;
 const mib = (bytes: number) => (bytes / 1024 / 1024).toFixed(bytes < 1024 * 1024 ? 2 : 1);
 

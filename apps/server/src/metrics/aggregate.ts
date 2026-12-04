@@ -1,4 +1,5 @@
 import { addTo, mergeInto, type Hist } from "./hist.ts";
+import { OTHER_ROUTE } from "./parse.ts";
 
 export interface Cell { requests: number; bytes: number; hist: Hist }
 /** One row of the minute table (or, with `at` the hour, of the hourly one). */
@@ -18,7 +19,6 @@ export function addCell(map: Map<string, Row>, base: Row, c: Cell): void {
 
 /** Past this many distinct routes for one app and environment in one minute, the rest count as `other`: a scanner trying random paths must not fill the table. */
 export const MAX_ROUTES_PER_MINUTE = 100;
-export const OTHER_ROUTE = "other";
 const MINUTE_MS = 60_000;
 
 /**

@@ -5,8 +5,8 @@ import { sharedEnvVarLimits, type SharedEnvVar, type SharedEnvVarInput } from "@
 import { idPrefixes, newId } from "@onenomad/schema/ids";
 import { routes } from "@onenomad/schema/routes/registry";
 import { recordAudit, routeAuditAction } from "../audit.ts";
-import { loadActorLabels, toActor } from "../auth/actors.ts";
-import { filterVisibleProjectIds, loadMemberProjectIds, type Principal } from "../auth/authorize.ts";
+import { actorOf, loadActorLabels, toActor } from "../auth/actors.ts";
+import { visibleProjects, type Principal } from "../auth/authorize.ts";
 import { encrypt } from "../crypto.ts";
 import { project, sharedEnvVar, sharedEnvVarProject } from "../db/schema.ts";
 import { validationFailed } from "../http/errors.ts";
@@ -18,16 +18,15 @@ import type { Ctx, Registrar } from "../http/handle.ts";
 type Row = typeof sharedEnvVar.$inferSelect;
 type SharedRoute = typeof routes.envSharedList | typeof routes.envSharedSet | typeof routes.envSharedSetMany | typeof routes.envSharedDelete;
 
-const actorOf = (p: Principal) => ({ actorType: p.kind === "token" ? "token" as const : "user" as const, actorUserId: p.userId, actorTokenId: p.kind === "token" ? p.tokenId : null });
 const visibility = (secret: boolean) => (secret ? "secret" : "plain");
 
 /** The list's shape. `seeAll`: the owner, who also sees a variable linked to nothing. Everyone else sees a variable only through a project they may see. */
 async function views(ctx: Ctx<SharedRoute>, principal: Principal, rows: Row[], seeAll: boolean): Promise<SharedEnvVar[]> {
   const { db } = ctx.deps;
-  const all = await db.select({ id: project.id, slug: project.slug, name: project.name }).from(project).where(eq(project.organisationId, principal.organisationId));
-  const visible = new Set(filterVisibleProjectIds(principal, all.map((p) => p.id), seeAll ? all.map((p) => p.id) : await loadMemberProjectIds(db, principal)));
+  const all = await visibleProjects(db, principal);
+  const visible = new Set<string>(all.map((p) => p.id));
   const links = rows.length ? await db.select().from(sharedEnvVarProject).where(inArray(sharedEnvVarProject.variableId, rows.map((r) => r.id))) : [];
-  const byId = new Map(all.map((p) => [p.id, p]));
+  const byId = new Map<string, (typeof all)[number]>(all.map((p) => [p.id, p]));
   const labels = await loadActorLabels(db, rows);
   return rows.flatMap((r) => {
     const projects = links.filter((l) => l.variableId === r.id && visible.has(l.projectId)).map((l) => byId.get(l.projectId)!).sort((a, b) => (a.slug < b.slug ? -1 : 1));

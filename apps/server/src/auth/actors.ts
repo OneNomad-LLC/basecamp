@@ -3,6 +3,7 @@ import type { KnownActor } from "@onenomad/schema/entities/actor";
 import type { Id, idPrefixes } from "@onenomad/schema/ids";
 import type { DbOrTx } from "../db/client.ts";
 import { token, user } from "../db/schema.ts";
+import type { Principal } from "./authorize.ts";
 
 /** The actor columns a deployment row and an audit row both have. */
 export interface ActorRow {
@@ -10,6 +11,9 @@ export interface ActorRow {
   actorUserId: string | null;
   actorTokenId: string | null;
 }
+
+/** The actor columns a row gets when this principal creates or changes it. */
+export const actorOf = (p: Principal): ActorRow => ({ actorType: p.kind === "token" ? "token" : "user", actorUserId: p.userId, actorTokenId: p.kind === "token" ? p.tokenId : null });
 
 /** What to show for each actor: a user's email by user id, a token's name by token id. A deleted user or token is not in it. */
 export interface ActorLabels {

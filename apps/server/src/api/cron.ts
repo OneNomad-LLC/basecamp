@@ -4,8 +4,7 @@ import { CRON_SECRET_ENV, cronLimits, cronSecretNote, type CronJob } from "@onen
 import { idPrefixes, newId } from "@onenomad/schema/ids";
 import { routes } from "@onenomad/schema/routes/registry";
 import { recordAudit, routeAuditAction } from "../audit.ts";
-import { loadActorLabels } from "../auth/actors.ts";
-import type { Principal } from "../auth/authorize.ts";
+import { actorOf, loadActorLabels } from "../auth/actors.ts";
 import { decrypt, encrypt } from "../crypto.ts";
 import { afterCursor, pageOfRows } from "../db/paging.ts";
 import { cronJob, cronRun, cronSecret, envVar } from "../db/schema.ts";
@@ -27,7 +26,6 @@ async function open(ctx: Ctx<CronRoute>) {
   return { proj, app, principal };
 }
 
-const actorOf = (p: Principal) => ({ actorType: p.kind === "token" ? "token" as const : "user" as const, actorUserId: p.userId, actorTokenId: p.kind === "token" ? p.tokenId : null });
 const notFound = () => new ApiException(apiError("not_found"));
 
 /** A schedule and zone that parse and that run sometime: or the issues, as the request's. */

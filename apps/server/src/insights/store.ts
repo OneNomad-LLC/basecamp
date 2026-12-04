@@ -1,16 +1,17 @@
 import { and, eq, inArray, lt, sql, type SQL } from "drizzle-orm";
 import { insightsLimits, insightsRangeDays, type Insights, type InsightsFigures, type InsightsOverview, type InsightsRange } from "@onenomad/schema/entities/insights";
+import type { idPrefixes, Id } from "@onenomad/schema/ids";
 import { INSIGHTS_SCRIPT_PATH } from "@onenomad/schema/insights/collector";
 import { realExperienceScore, scoreRating, vitals, type Vital } from "@onenomad/schema/insights/score";
 import type { Db } from "../db/client.ts";
 import { app as appTable, environment, insightDaily, insightSample } from "../db/schema.ts";
-import type { EnvSelect } from "../metrics/store.ts";
+import { envLabel, type EnvSelect } from "../metrics/store.ts";
+import { DAY_MS } from "../usage/maths.ts";
 
 // Speed Insights (task 9.3). Reports are kept as rows for 2 days and rolled into one row per app, environment, UTC day, route, device and deployment, holding
 // the exact 75th percentile of each vital (Postgres percentile_disc, which is the nearest rank of insights/score.ts p75Of) and the Real Experience Score of
 // those. A range is read from the daily rows only.
 
-const DAY_MS = 86_400_000;
 export const dayOf = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
 export const startOfDay = (ms: number): number => Math.floor(ms / DAY_MS) * DAY_MS;
 
@@ -19,12 +20,13 @@ export const scriptTag = (): string => `<script defer src="${INSIGHTS_SCRIPT_PAT
 // ---- Writing
 
 export interface Report {
-  appId: string; environmentId: string; deploymentId: string; at: Date; route: string; device: "mobile" | "desktop";
+  appId: string; environmentId: string; deploymentId: string | null; at: Date; route: string; device: "mobile" | "desktop";
   lcp?: number; inp?: number; cls?: number; fcp?: number; ttfb?: number;
 }
 
 export async function addReport(db: Db, r: Report): Promise<void> {
-  await db.insert(insightSample).values({ ...r, lcp: r.lcp ?? null, inp: r.inp ?? null, cls: r.cls ?? null, fcp: r.fcp ?? null, ttfb: r.ttfb ?? null });
+  // The daily table's key cannot hold a null, so a report without a deployment is stored with an empty id (read back as null).
+  await db.insert(insightSample).values({ ...r, deploymentId: r.deploymentId ?? "", lcp: r.lcp ?? null, inp: r.inp ?? null, cls: r.cls ?? null, fcp: r.fcp ?? null, ttfb: r.ttfb ?? null });
 }
 
 /**
@@ -112,7 +114,7 @@ export async function appInsights(db: Db, a: { id: string; enabled: boolean }, e
     .sort((x, y) => (x.last < y.last ? 1 : x.last > y.last ? -1 : y.figs.samples - x.figs.samples)).slice(0, 50);
   return {
     enabled: a.enabled, scriptTag: scriptTag(), range, from, to,
-    environment: typeof env === "string" ? env : env.environmentId, device,
+    environment: envLabel(env), device,
     totals: merge(rows),
     devices: {
       mobile: all.some((r) => r.device === "mobile") ? merge(all.filter((r) => r.device === "mobile")) : null,
@@ -120,16 +122,16 @@ export async function appInsights(db: Db, a: { id: string; enabled: boolean }, e
     },
     days: byDay.map(([day, l]) => ({ day, ...merge(l) })),
     routes: byRoute,
-    deployments: byDeployment.map((d) => ({ deploymentId: (d.id || null) as never, ...d.figs })),
+    deployments: byDeployment.map((d) => ({ deploymentId: (d.id || null) as Insights["deployments"][number]["deploymentId"], ...d.figs })),
   };
 }
 
 
 /** Every project's figures, as the sum of its apps': the projects given are the ones the caller may see, busiest first. */
-export async function overviewInsights(db: Db, projects: { id: string; slug: string; name: string }[], env: EnvSelect, range: InsightsRange, device: "all" | "mobile" | "desktop", now: Date): Promise<InsightsOverview> {
+export async function overviewInsights(db: Db, projects: { id: Id<typeof idPrefixes.project>; slug: string; name: string }[], env: EnvSelect, range: InsightsRange, device: "all" | "mobile" | "desktop", now: Date): Promise<InsightsOverview> {
   const to = dayOf(now.getTime());
   const from = dayOf(startOfDay(now.getTime()) - (insightsRangeDays[range] - 1) * DAY_MS);
-  const head = { range, from, to, environment: typeof env === "string" ? env : env.environmentId, device };
+  const head = { range, from, to, environment: envLabel(env), device };
   if (projects.length === 0) return { ...head, totals: emptyFigures(), enabledApps: 0, projects: [] };
   const apps = await db.select({ id: appTable.id, projectId: appTable.projectId, slug: appTable.slug, name: appTable.name, enabled: appTable.insightsEnabled })
     .from(appTable).where(inArray(appTable.projectId, projects.map((p) => p.id)));
@@ -141,7 +143,7 @@ export async function overviewInsights(db: Db, projects: { id: string; slug: str
     const mine = apps.filter((a) => a.projectId === p.id && byApp.has(a.id));
     const figs = merge(mine.flatMap((a) => byApp.get(a.id)!));
     return {
-      projectId: p.id as never, projectSlug: p.slug, projectName: p.name, ...figs,
+      projectId: p.id, projectSlug: p.slug, projectName: p.name, ...figs,
       apps: mine.map((a) => ({ appSlug: a.slug, appName: a.name, ...merge(byApp.get(a.id)!) })).sort((x, y) => y.samples - x.samples || (x.appSlug < y.appSlug ? -1 : 1)),
     };
   }).filter((p) => p.samples > 0).sort((x, y) => y.samples - x.samples || (x.projectSlug < y.projectSlug ? -1 : 1)).slice(0, 50);

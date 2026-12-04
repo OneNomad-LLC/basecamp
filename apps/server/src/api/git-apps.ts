@@ -5,7 +5,7 @@ import { ApiException, apiError } from "@onenomad/schema/errors";
 import { idPrefixes, newId } from "@onenomad/schema/ids";
 import { routes } from "@onenomad/schema/routes/registry";
 import { recordAudit, routeAuditAction } from "../audit.ts";
-import { loadActorLabels } from "../auth/actors.ts";
+import { actorOf, loadActorLabels } from "../auth/actors.ts";
 import type { Principal } from "../auth/authorize.ts";
 import { encrypt } from "../crypto.ts";
 import { app, envVar, environment, project, projectMember, server } from "../db/schema.ts";
@@ -94,7 +94,7 @@ async function createImport(ctx: ImportCtx, principal: Principal, existing: Proj
   const { db, clock, key } = ctx.deps;
   const orgId = p.orgId;
   const id = newId(idPrefixes.app);
-  const actor = { actorType: principal.kind === "token" ? "token" as const : "user" as const, actorUserId: principal.userId, actorTokenId: principal.kind === "token" ? principal.tokenId : null };
+  const actor = actorOf(principal);
   try {
     return await db.transaction(async (tx) => {
       let proj = existing;
