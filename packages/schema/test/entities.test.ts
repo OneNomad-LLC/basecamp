@@ -87,11 +87,11 @@ describe("entity schemas validate fixtures", () => {
     auditEventSchema.parse({
       id: newId("aud"),
       organisationId: org,
-      projectId: null,
+      project: null,
       actor: { type: "user", userId: usr, label: "a@example.com" },
       origin: "server",
       action: "token.created",
-      target: { type: "token", id: token.id },
+      target: { type: "token", id: token.id, label: null },
       detail: { scopes: ["deploy"] },
       ip: null,
       createdAt: now,
@@ -110,7 +110,7 @@ describe("enums", () => {
     expect(deploymentStatuses).toHaveLength(8);
     expect(deploymentStepNames).toEqual(["build", "start_container", "health_check", "switch_traffic"]);
     expect(defaultTokenScopes).toHaveLength(3);
-    expect(elevatedTokenScopes).toHaveLength(4);
+    expect(elevatedTokenScopes).toHaveLength(5);
     expect(setProjectMemberRoleInputSchema.safeParse({ role: "owner" }).success).toBe(false);
   });
 });

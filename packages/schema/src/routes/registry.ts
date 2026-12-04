@@ -1,3 +1,4 @@
+import * as audit from "./audit.ts";
 import * as auth from "./auth.ts";
 import * as apps from "./apps.ts";
 import * as deployments from "./deployments.ts";
@@ -64,6 +65,7 @@ export const routeList = [
   domains.remove,
   environments.list,
   environments.remove,
+  audit.list,
 ] as const;
 
 export type AnyRoute = (typeof routeList)[number];

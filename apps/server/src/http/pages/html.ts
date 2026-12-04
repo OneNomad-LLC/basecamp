@@ -101,6 +101,7 @@ const scopeWords: Record<TokenScope, { name: string; line: string }> = {
   domains: { name: "Domains", line: "Add, change and remove domains and addresses." },
   "secrets:read": { name: "Read secret values", line: "See the values of secrets, such as passwords and keys." },
   "tokens:manage": { name: "Manage tokens", line: "Create, list and revoke access tokens, never with more access than this one has." },
+  "audit:read": { name: "Read the audit log", line: "See who changed what, and when." },
 };
 
 const defaultList = defaultTokenScopes

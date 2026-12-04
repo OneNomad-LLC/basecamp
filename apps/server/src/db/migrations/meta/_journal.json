@@ -78,6 +78,13 @@
       "when": 1796349532401,
       "tag": "0010_github_webhooks",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796353430309,
+      "tag": "0011_audit_event_immutable",
+      "breakpoints": true
     }
   ]
 }

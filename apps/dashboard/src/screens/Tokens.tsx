@@ -19,6 +19,7 @@ const scopeHelp: Record<string, string> = {
   domains: "Add, remove or repoint the addresses your apps answer on.",
   "secrets:read": "See secret environment variables and database passwords.",
   "tokens:manage": "Create, list and revoke access tokens, never with more access than this one has.",
+  "audit:read": "Read the audit log: who changed what, and when.",
 };
 const elevated = new Set<string>(elevatedTokenScopes);
 const DAY = 86_400_000;

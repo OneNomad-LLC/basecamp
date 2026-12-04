@@ -249,7 +249,8 @@ export const deployment = pgTable("deployment", {
 export const auditEvent = pgTable("audit_event", {
   id: text("id").primaryKey(),
   organisationId: orgId(),
-  projectId: text("project_id").references(() => project.id, { onDelete: "set null" }),
+  // Plain text, no foreign key: the event outlives its project, and the table refuses every change (a cascade or SET NULL would be one).
+  projectId: text("project_id"),
   actorType: text("actor_type").$type<"user" | "token">().notNull(),
   // Null for an attempt nobody was signed in for (a failed sign-in).
   actorUserId: text("actor_user_id"),
