@@ -22,6 +22,15 @@ export const metricsTools: ToolDef[] = [
       },
     }),
     tool({
+      name: "get_project_usage", title: "Get the usage of a project's apps", ops: ["usageProject"], input: z.object({ project }),
+      description: "The newest production usage of every app in a project, one row each: CPU percent, memory against its limit, network and disk. `latest` is null for an app with no running, sampled container. For one app over time use get_app_usage. Returns `{ items }`.",
+      run: async (a, { client, signal }) => {
+        const u = await client.usageProject({ params: { project: a.project }, signal });
+        return read(u, `${plural(u.items.length, "app")}.${u.items.map((x) => `
+${x.appSlug}: ${x.latest ? `CPU ${x.latest.cpuPercent}%, memory ${x.latest.memoryBytes} of ${x.latest.memoryLimitBytes} bytes` : "not running"}`).join("")}`);
+      },
+    }),
+    tool({
       name: "get_app_metrics", title: "Get an app's requests, errors and response times", ops: ["metricsApp"],
       input: z.object({
         project, app,

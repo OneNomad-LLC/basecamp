@@ -60,7 +60,7 @@ describe("tool list", () => {
     expect(by.rollback!.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: true, idempotentHint: false });
     expect(by.set_env_vars!.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: false, idempotentHint: true });
     expect(by.redeploy!.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: false, idempotentHint: false });
-    for (const name of ["rollback", "cancel_deployment", "remove_domain", "remove_preview", "delete_env_var", "delete_cron_job", "delete_database", "restore_database", "delete_bucket", "archive_flag", "remove_notification_channel"]) {
+    for (const name of ["rollback", "cancel_deployment", "remove_domain", "remove_preview", "delete_env_var", "delete_cron_job", "delete_database", "restore_database", "delete_bucket", "archive_flag", "remove_notification_channel", "remove_member", "revoke_invite", "remove_user", "delete_backup", "remove_server_notification_channel", "remove_smtp_settings"]) {
       expect(by[name]!.annotations?.destructiveHint, name).toBe(true);
       expect(by[name]!.description, name).toContain("dry_run: true");
     }
@@ -361,6 +361,127 @@ describe("notification channels", () => {
     expect(dry.structuredContent).toMatchObject({ dryRun: true });
     const done = await mcp.callTool({ name: "remove_notification_channel", arguments: { project: "shop", channel: "ops" } });
     expect(done.structuredContent).toMatchObject({ dryRun: false, result: { id: ntf, deleted: true } });
+  });
+});
+
+describe("project settings, people, the server and GitHub", () => {
+  const backup = newId(idPrefixes.backup);
+  const inv = newId(idPrefixes.invite);
+  const usr = newId(idPrefixes.user);
+  // [tool, arguments, method, path, query it must carry, body it must send]
+  const rows: [string, Record<string, unknown>, string, string, Record<string, string>, unknown][] = [
+    ["get_project", { project: "p" }, "GET", "/v1/projects/p", {}, undefined],
+    ["update_project", { project: "p", name: "Shop" }, "PATCH", "/v1/projects/p", {}, { name: "Shop" }],
+    ["get_project_usage", { project: "p" }, "GET", "/v1/projects/p/usage", {}, undefined],
+    ["list_members", { project: "p" }, "GET", "/v1/projects/p/members", {}, undefined],
+    ["set_member_role", { project: "p", user: "a@example.com", role: "viewer" }, "PATCH", "/v1/projects/p/members/a%40example.com", {}, { role: "viewer" }],
+    ["remove_member", { project: "p", user: usr, dry_run: true }, "DELETE", `/v1/projects/p/members/${usr}`, { dryRun: "true" }, undefined],
+    ["create_invite", { email: "a@example.com", projects: [{ project: "p", role: "developer" }] }, "POST", "/v1/invites", {}, { email: "a@example.com", projects: [{ project: "p", role: "developer" }] }],
+    ["list_invites", {}, "GET", "/v1/invites", {}, undefined],
+    ["revoke_invite", { invite: inv, dry_run: true }, "DELETE", `/v1/invites/${inv}`, { dryRun: "true" }, undefined],
+    ["list_users", {}, "GET", "/v1/users", {}, undefined],
+    ["remove_user", { user: usr, dry_run: true }, "DELETE", `/v1/users/${usr}`, { dryRun: "true" }, undefined],
+    ["server_doctor", {}, "GET", "/v1/server/doctor", {}, undefined],
+    ["get_host_usage", { range: "24h" }, "GET", "/v1/usage/host", { range: "24h" }, undefined],
+    ["get_backup", { backup_id: backup }, "GET", `/v1/backups/${backup}`, {}, undefined],
+    ["get_backup_settings", {}, "GET", "/v1/backups/settings", {}, undefined],
+    ["update_backup_settings", { daily_at: "02:30", keep_daily: 10, off_server: null }, "PATCH", "/v1/backups/settings", {}, { dailyAt: "02:30", keepDaily: 10, offServer: null }],
+    ["test_backup_target", {}, "POST", "/v1/backups/settings/test-target", {}, undefined],
+    ["delete_backup", { backup_id: backup, dry_run: true }, "DELETE", `/v1/backups/${backup}`, { dryRun: "true" }, undefined],
+    ["update_notification_channel", { project: "shop", channel: "ops", events: [] }, "PATCH", "/v1/projects/shop/notifications/channels/ops", {}, { events: [] }],
+    ["list_notification_deliveries", { project: "shop" }, "GET", "/v1/projects/shop/notifications/deliveries", {}, undefined],
+    ["list_server_notification_channels", {}, "GET", "/v1/notifications/channels", {}, undefined],
+    ["add_server_notification_channel", { name: "ops", kind: "email", to: ["a@example.com"] }, "POST", "/v1/notifications/channels", {}, { name: "ops", kind: "email", to: ["a@example.com"] }],
+    ["update_server_notification_channel", { channel: "ops", format: "slack" }, "PATCH", "/v1/notifications/channels/ops", {}, { format: "slack" }],
+    ["remove_server_notification_channel", { channel: "ops", dry_run: true }, "DELETE", "/v1/notifications/channels/ops", { dryRun: "true" }, undefined],
+    ["test_server_notification_channel", { channel: "ops" }, "POST", "/v1/notifications/channels/ops/test", {}, undefined],
+    ["list_server_notification_deliveries", {}, "GET", "/v1/notifications/deliveries", {}, undefined],
+    ["get_smtp_settings", {}, "GET", "/v1/notifications/smtp", {}, undefined],
+    ["remove_smtp_settings", { dry_run: true }, "DELETE", "/v1/notifications/smtp", { dryRun: "true" }, undefined],
+    ["test_smtp_settings", { to: "a@example.com" }, "POST", "/v1/notifications/smtp/test", {}, { to: "a@example.com" }],
+    ["get_notification_settings", {}, "GET", "/v1/notifications/settings", {}, undefined],
+    ["update_notification_settings", { allow_private_webhook_targets: true }, "PATCH", "/v1/notifications/settings", {}, { allowPrivateWebhookTargets: true }],
+    ["update_database", { database: "main", memory_mb: 512 }, "PATCH", "/v1/storage/services/main", {}, { memoryMb: 512 }],
+    ["get_bucket", { bucket: "uploads" }, "GET", "/v1/storage/buckets/uploads", {}, undefined],
+    ["update_bucket", { bucket: "uploads", public: true, max_size_mb: null, dry_run: true }, "PATCH", "/v1/storage/buckets/uploads", { dryRun: "true" }, { public: true, maxSizeMb: null }],
+    ["github_status", {}, "GET", "/v1/github/connection", {}, undefined],
+    ["list_github_repositories", { q: "shop", installation: 7, limit: 5 }, "GET", "/v1/github/repositories", { q: "shop", installation: "7", limit: "5" }, undefined],
+    ["list_github_branches", { repository: "acme/shop", cursor: "c1" }, "GET", "/v1/github/branches", { repository: "acme/shop", cursor: "c1" }, undefined],
+    ["inspect_github_repository", { repository: "acme/shop", ref: "main", root_directory: "apps/web" }, "GET", "/v1/github/inspect", { repository: "acme/shop", ref: "main", rootDirectory: "apps/web" }, undefined],
+    ["import_github_app", { project: "p", repository: "acme/shop", root_directory: "apps/web", build_command: "pnpm build", port: 3000, env: [{ key: "K", value: "v", secret: true }], dry_run: true }, "POST", "/v1/projects/p/apps/import", { dryRun: "true" },
+      { repository: "acme/shop", rootDirectory: "apps/web", port: 3000, buildSettings: { buildCommand: "pnpm build" }, env: [{ key: "K", value: "v", secret: true }] }],
+    ["import_github_project", { project_name: "Shop", repository: "acme/shop" }, "POST", "/v1/projects/import", {}, { projectName: "Shop", repository: "acme/shop" }],
+  ];
+
+  it.each(rows)("%s sends the API's own request", async (name, args, method, path, query, body) => {
+    const { client, seen } = stub(() => [200, {}]);
+    await (await connect(client)).callTool({ name, arguments: args });
+    expect(seen[0], name).toMatchObject({ method, path });
+    for (const [k, v] of Object.entries(query)) expect(seen[0]!.query.get(k), `${name} ${k}`).toBe(v);
+    if (body !== undefined) expect(seen[0]!.body, name).toEqual(body);
+    if (method === "GET") expect(seen[0]!.query.has("dryRun")).toBe(false);
+  });
+
+  it("every one of them is a registered tool", () => {
+    const names = createTools().map((t) => t.name);
+    expect(rows.map((r) => r[0]).filter((n) => !names.includes(n))).toEqual([]);
+  });
+
+  it("keeps the SMTP password, the backup bucket's key, the invite link, a bucket's access keys and imported variables out of the text", async () => {
+    const smtp = { smtp: { host: "mail.example.com", port: 587, tls: "starttls", username: "u", passwordSet: true, from: "camp@example.com" } };
+    const settings = { dailyAt: "03:00", keepDaily: 7, keepWeekly: 4, lastDailyOn: null, offServer: { endpoint: "https://s3.example.com", region: "eu", bucket: "bk", accessKeyId: "AKIA", prefix: "", secretSet: true } };
+    const invite = { id: inv, email: "a@example.com", projects: [{ project: { id: newId(idPrefixes.project), slug: "shop", name: "Shop" }, role: "developer" }], createdBy: null, createdAt: T, expiresAt: T, link: `https://basecamp.test/invite#${SECRET}` };
+    const bucket = {
+      id: newId(idPrefixes.bucket), name: "uploads", public: false, maxSizeMb: null, status: "running", statusReason: null, projects: [], attachments: [], createdAt: T, updatedAt: T, updatedBy: { type: "user", userId: user, label: "o@example.com" },
+      access: { endpoint: "https://s3.test", region: "garage", bucket: "uploads", publicUrl: null, usage: { objects: 2, bytes: 30 } }, credentials: [{ app: "web", accessKeyId: "GK1", secretAccessKey: SECRET }],
+    };
+    const imported = { app: { id: appId, organisationId: org, projectId: newId(idPrefixes.project), serverId: newId(idPrefixes.server), name: "Shop", slug: "shop", source: { type: "upload" }, url: null, rollbackVersionsKept: 3, createdAt: T }, deployment: deployment({ status: "queued" }) };
+    const { client, seen } = stub((s) => {
+      if (s.path === "/v1/notifications/smtp") return [200, smtp];
+      if (s.path === "/v1/backups/settings") return [200, settings];
+      if (s.path === "/v1/invites") return [201, invite];
+      if (s.path.startsWith("/v1/storage/buckets")) return [200, bucket];
+      return [201, imported];
+    });
+    const mcp = await connect(client);
+    const results = [
+      await mcp.callTool({ name: "update_smtp_settings", arguments: { host: "mail.example.com", port: 587, tls: "starttls", username: "u", password: SECRET, from: "camp@example.com" } }),
+      await mcp.callTool({ name: "update_backup_settings", arguments: { off_server: { endpoint: "https://s3.example.com", region: "eu", bucket: "bk", access_key_id: "AKIA", secret_access_key: SECRET } } }),
+      await mcp.callTool({ name: "create_invite", arguments: { email: "a@example.com", projects: [{ project: "shop", role: "developer" }] } }),
+      await mcp.callTool({ name: "get_bucket", arguments: { bucket: "uploads" } }),
+      await mcp.callTool({ name: "import_github_app", arguments: { project: "shop", repository: "acme/shop", env: [{ key: "API_KEY", value: SECRET, secret: true }] } }),
+    ];
+    expect(seen[0]!.body).toMatchObject({ password: SECRET });
+    expect(seen[1]!.body).toMatchObject({ offServer: { accessKeyId: "AKIA", secretAccessKey: SECRET } });
+    expect(seen[4]!.body).toMatchObject({ env: [{ key: "API_KEY", value: SECRET, secret: true }] });
+    for (const r of results) {
+      expect(r.isError, text(r)).toBeFalsy();
+      expect(text(r)).not.toContain(SECRET);
+    }
+    expect(text(results[0]!)).toContain("password set");
+    expect(JSON.stringify(results[0]!.structuredContent)).not.toContain(SECRET);
+    expect(JSON.stringify(results[1]!.structuredContent)).not.toContain(SECRET);
+    expect((results[2]!.structuredContent as { result: { link: string } }).result.link).toContain(SECRET); // shown once, to this caller only, in the data
+    expect(text(results[3]!)).toContain("Access keys: see `credentials`");
+    expect(JSON.stringify(results[3]!.structuredContent)).toContain(SECRET); // as the API returned it to this caller
+  });
+
+  it("says what the doctor found, the host's figures and who is in a project", async () => {
+    const report = { ok: false, version: "1.2.3", checkedAt: T, checks: [{ name: "disk", status: "fail", message: "2% free", fix: "Free some space." }] };
+    const host = { range: "1h", resolution: "minute", from: T, to: T, points: [], latest: { time: T, cpuPercent: 5, memoryUsedBytes: 10, memoryTotalBytes: 20, diskFreeBytes: 30, diskTotalBytes: 40 } };
+    const members = { items: [{ user: { id: usr, email: "a@example.com" }, role: "admin", createdAt: T }] };
+    const { client } = stub((s) => (s.path === "/v1/server/doctor" ? [200, report] : s.path === "/v1/usage/host" ? [200, host] : [200, members]));
+    const mcp = await connect(client);
+    expect(text(await mcp.callTool({ name: "server_doctor", arguments: {} }))).toContain("FAIL  disk: 2% free");
+    expect(text(await mcp.callTool({ name: "get_host_usage", arguments: {} }))).toContain("CPU 5%, memory 10 of 20 bytes, disk 30 of 40 bytes free");
+    expect(text(await mcp.callTool({ name: "list_members", arguments: { project: "p" } }))).toContain(`a@example.com (${usr}): admin`);
+  });
+
+  it("a dry-run delete_backup plans and changes nothing", async () => {
+    const { client, seen } = stub(() => [200, { dryRun: true, summary: "Would delete the backup.", wouldDo: [{ action: "delete file", target: backup }], warnings: [] }]);
+    const r = await (await connect(client)).callTool({ name: "delete_backup", arguments: { backup_id: backup, dry_run: true } });
+    expect(r.structuredContent).toMatchObject({ dryRun: true, result: null });
+    expect(seen).toHaveLength(1);
   });
 });
 

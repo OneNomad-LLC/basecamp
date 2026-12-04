@@ -28,7 +28,7 @@ What was run, in this file: the tools, the scopes and the failure the story in s
 
 ## 1. What the server offers
 
-The tools are the same for every client. Each is one or two calls of the same API that `camp` and the dashboard use, so the same rules apply to them: the token's scopes, its project list, and the person's role. A tool that the token's scopes do not allow answers with an error, not silence: `isError` with the code `missing_scope`, the scope's name, and a hint. `whoami` shows the scopes of the token you are using: call it first.
+There are 110 tools, and `deploy_folder` as the 111th in local mode; they are the same for every client. Each is one or two calls of the same API that `camp` and the dashboard use, so the same rules apply to them: the token's scopes, its project list, and the person's role. A tool that the token's scopes do not allow answers with an error, not silence: `isError` with the code `missing_scope`, the scope's name, and a hint. `whoami` shows the scopes of the token you are using: call it first.
 
 | Tool | Scope | What it does |
 |---|---|---|
@@ -36,7 +36,9 @@ The tools are the same for every client. Each is one or two calls of the same AP
 | `list_projects` | none | the projects the token can reach |
 | `list_apps` | none | the apps in a project |
 | `get_app` | none | one app: its settings and address |
+| `get_project` | none | one project: its id, name, slug and when it was made |
 | `get_app_usage` | none | an app's CPU, memory against its limit, network, block IO and disk, sampled every minute: the series for the last hour, day or 7 days, its latest and its peak (production, or `environment` all or one preview) |
+| `get_project_usage` | none | the newest production usage of every app in a project, one row each |
 | `get_app_metrics` | none | an app's requests as the proxy saw them: count, status 2xx to 5xx, bytes, and median, 95th and 99th percentile time to answer, over the last hour to 30 days, with the busiest routes (`:id` for ids). For seeing that a deploy broke or slowed a route. Nothing about visitors is kept |
 | `get_app_insights` | none | an app's Speed Insights from real visitors' browsers: the 75th percentile of LCP, INP, CLS, FCP and TTFB and the Real Experience Score (0 to 100), by day, route, device and deployment, over 1 to 90 days. For seeing that a deploy made a page slower. `enabled: false` means the switch is off. Nothing about visitors is kept |
 | `get_account_insights` | none | the same for every project the token can see: the score and vitals for all of them, and for each project and its apps, busiest first |
@@ -49,9 +51,15 @@ The tools are the same for every client. Each is one or two calls of the same AP
 | `list_all_domains` | none | the custom domains of every project the caller can see, or of one project: project, app, DNS status, certificate |
 | `list_cron_jobs` | none | an app's cron jobs with their next run and latest run |
 | `list_cron_runs` | none | one cron job's runs, newest first, with outcome, status and duration |
+| `list_members` | none | the people in a project with their role (`admin`, `developer`, `viewer`) |
+| `github_status` | none | whether the server's GitHub App is connected and the accounts it is installed on |
+| `list_github_repositories` | none | the repositories the GitHub connection can see, newest push first. Owner or a project admin |
+| `list_github_branches` | none | a repository's branches, the default first. Owner or a project admin |
+| `inspect_github_repository` | none | what a repository is without cloning it: framework, monorepo folders, Dockerfile, package manager, install, build and start commands, port. Owner or a project admin |
 | `list_databases` | none | the account's databases (Postgres, Redis) with status, memory and the projects and apps they are connected to; `project` narrows it |
 | `get_database` | none | one database. Its `connection` (host, port, user, password, connection string) is null unless the token may read secrets (`secrets:read`, or the owner or a project admin behind it) |
 | `list_buckets` | none | the account's buckets (S3-compatible storage), public or private, with the projects and apps they are connected to; `project` narrows it |
+| `get_bucket` | none | one bucket: status, limit, endpoint, public address, what it holds and the apps connected. The apps' access keys are in `credentials` (structured result only, never the text) when the token may read secrets |
 | `list_objects` | none | one folder of a bucket: its folders and objects, a page at a time |
 | `redeploy` | `deploy` | build and deploy again from an earlier deployment's source, with the app's current settings and variables |
 | `sync_from_git` | `deploy` | deploy the latest commit of a GitHub app |
@@ -66,6 +74,7 @@ The tools are the same for every client. Each is one or two calls of the same AP
 | `create_app` | `deploy` | create an app that takes uploaded folders |
 | `update_app` | `deploy` | change an app's name, port, health check, limits or build settings. It reaches the running app on the next deploy |
 | `set_app_insights` | `deploy` | turn Speed Insights on or off for an app: on routes `/_basecamp/insights/*` on every address of the app to the server and gives the script tag to add to its pages; off removes the route. Idempotent |
+| `update_project` | `deploy` | rename a project; its slug never changes. Needs a project admin |
 | `set_env_vars` | `deploy` | set variables, secrets included. Changing a secret that already exists needs `secrets:read` (or an owner or project admin behind the token) |
 | `delete_env_var` | `deploy` | delete a variable (a secret needs the same as above) |
 | `list_shared_env_vars` | none | the account's shared variables by name, with where they apply and the projects they are linked to. A secret's value is always `null` |
@@ -84,18 +93,50 @@ The tools are the same for every client. Each is one or two calls of the same AP
 | `list_backups` | `deploy` | the backups of the server's database and of each Postgres database, newest first. Owner only |
 | `run_backup` | `deploy` | take a backup now. Owner only |
 | `restore_database` | `delete` | replace a Postgres database's data with one of its backups |
+| `update_database` | `deploy` | change a database's memory limit; it restarts on the same volume. Owner only |
+| `get_backup` | `deploy` | one backup: target, status, size, and whether the copy off the server worked. Owner only |
+| `get_backup_settings` | `deploy` | the backup time, how many are kept and the off-server target (never its secret key). Owner only |
+| `update_backup_settings` | `deploy` | change the backup time, retention or the off-server S3 target; the target's secret key is write-only. Owner only |
+| `test_backup_target` | `deploy` | write a small object to the off-server bucket and delete it again. Owner only |
+| `delete_backup` | `delete` | delete a backup's local file and record; the off-server copy is left. Owner only |
 | `create_bucket` | `deploy` | create a bucket, private unless asked |
 | `attach_bucket` | `deploy` | give an app its own access key and the `S3_*` variables for a bucket from its next deploy |
 | `detach_bucket` | `deploy` | delete the app's access key and its variables; the objects stay |
 | `delete_bucket` | `delete` | delete a bucket and every object in it |
+| `update_bucket` | `deploy` | make a bucket public or private, or change its size limit. Owner only |
 | `add_domain` | `domains` | add a custom domain to an app |
 | `verify_domain` | `domains` | check a custom domain's DNS record |
 | `remove_domain` | `domains` | remove a custom domain |
 | `list_audit_events` | `audit:read` | who did what, to what, when |
+| `set_member_role` | `members:manage` | change a member's role on a project. An admin may set developer or viewer; anything involving admin is the owner's |
+| `remove_member` | `members:manage` | take a person out of a project; their login and other projects are untouched |
+| `create_invite` | `members:manage` | invite someone by email with a role on each of some projects. The link (shown once) is in the structured result only |
+| `list_invites` | `members:manage` | the invites still waiting; the links are not shown again |
+| `revoke_invite` | `members:manage` | revoke an invite that has not been used |
+| `list_users` | `members:manage` | everyone with a login and their projects and roles. Owner only, token with no project list |
+| `remove_user` | `members:manage` | remove a person's login; their sessions and tokens stop at once. Owner only, token with no project list |
 | `list_notification_channels` | `deploy` | a project's notification channels (webhooks and email) and the events each hears about; a webhook's address is masked. Needs a project admin |
 | `add_notification_channel` | `deploy` | send a project's deploy failures, app down and recovered, cron failures and backup failures to a Slack, Discord or JSON webhook, or by email when the owner has set up SMTP |
 | `test_notification_channel` | `deploy` | send a test message to a channel and say whether it arrived |
 | `remove_notification_channel` | `deploy` | delete a notification channel and its delivery history |
+| `update_notification_channel` | `deploy` | change a project channel's name, address, format, recipients or events. Needs a project admin |
+| `list_notification_deliveries` | `deploy` | a project's recent notification deliveries: which event, which channel, whether it arrived and why not. Needs a project admin |
+| `list_server_notification_channels` | `deploy` | the server's own channels, for events that belong to no project (a platform backup failure). Owner only |
+| `add_server_notification_channel` | `deploy` | add a server webhook or email channel. Owner only |
+| `update_server_notification_channel` | `deploy` | change a server channel. Owner only |
+| `remove_server_notification_channel` | `deploy` | delete a server channel and its delivery history. Owner only |
+| `test_server_notification_channel` | `deploy` | send a test message to a server channel and say whether it arrived. Owner only |
+| `list_server_notification_deliveries` | `deploy` | the server channels' recent deliveries. Owner only |
+| `get_smtp_settings` | `deploy` | the SMTP settings email channels send through; the password is never shown. Owner only |
+| `update_smtp_settings` | `deploy` | set the SMTP host, port, TLS mode, user, password (write-only) and sender. Owner only |
+| `remove_smtp_settings` | `deploy` | remove the SMTP settings; email channels stop sending. Owner only |
+| `test_smtp_settings` | `deploy` | send a test email through the saved SMTP settings. Owner only |
+| `get_notification_settings` | `deploy` | whether webhooks may go to private network addresses. Owner only |
+| `update_notification_settings` | `deploy` | allow or refuse webhooks to private network addresses. Owner only |
+| `server_doctor` | `deploy` | check the server: disk, memory, Docker, certificates, the latest backup and its copy, version, migrations, services, storage. Read `ok`. Owner only |
+| `get_host_usage` | none | the server's own CPU, memory and free disk over the last hour, day or 7 days. Owner only |
+| `import_github_app` | `deploy` | create an app in a project from a GitHub repository, with build settings and variables set before its first deploy |
+| `import_github_project` | `deploy` | import a GitHub repository as a new project in one call: the project, its app, its variables, then the first deploy |
 | `create_flag` | `flags:write` | create a feature flag, off in production and preview |
 | `update_flag` | `flags:write` | change a flag's description or replace its variants |
 | `configure_flag` | `flags:write` | turn a flag on or off in an environment and change its off variant, fallthrough, rules or percentage rollout; apps see it within seconds |
@@ -103,9 +144,9 @@ The tools are the same for every client. Each is one or two calls of the same AP
 | `unarchive_flag` | `flags:write` | bring an archived flag back |
 | `deploy_folder` | `deploy` | pack a folder and deploy it. **Local mode only** (section 4) |
 
-The scope column is the scope the API route needs; `none` means any valid token (the project list and the person's role still limit what it sees). A token made by `camp-admin` has `deploy`, `logs:read` and `rollback` only. `domains`, `secrets:read`, `audit:read`, `delete` and `tokens:manage` are elevated scopes that only the owner can give (section 2). There is no tool that deletes a project or an app, none that turns a database's public access on (the owner does that in the dashboard), none that uploads or deletes an object, and none that manages tokens or reads the owner's account.
+The scope column is the scope the API route needs; `none` means any valid token (the project list and the person's role still limit what it sees). A token made by `camp-admin` has `deploy`, `logs:read` and `rollback` only. `domains`, `secrets:read`, `audit:read`, `delete`, `members:manage` and `tokens:manage` are elevated scopes that only the owner can give (section 2). There is no tool that deletes a project or an app, none that turns a database's public access on (the owner does that in the dashboard), none that uploads or deletes an object, and none that manages tokens or reads the owner's account. Nor is there one for signing in, sessions or two-factor, for a cron or flags secret, for the GitHub browser steps, or for the invite link's own page. Every route of the API is either a tool or listed in `packages/mcp/src/coverage.ts` with the reason it is not, and a test fails when one is neither.
 
-**Dry runs.** Every tool that changes something takes `dry_run: true`. The answer is `{ dryRun: true, plan, result: null }`: a plan saying what would happen, and nothing is changed. Without it the answer is `{ dryRun: false, plan: null, result }`. Tools that remove or replace something (`rollback`, `cancel_deployment`, `delete_env_var`, `delete_shared_env_var`, `remove_domain`, `remove_preview`, `delete_cron_job`, `delete_database`, `restore_database`, `delete_bucket`, `archive_flag`, `remove_notification_channel`) are marked destructive to the client, and their descriptions tell the agent to dry-run first. Do it: a dry run of `rollback` names the version that would come back and the one that would stop serving, and a dry run of `delete_bucket` says how many objects would be lost. An agent that changes things should dry-run every step the person has not asked for by name.
+**Dry runs.** Every tool that changes something takes `dry_run: true`. The answer is `{ dryRun: true, plan, result: null }`: a plan saying what would happen, and nothing is changed. Without it the answer is `{ dryRun: false, plan: null, result }`. Tools that remove or replace something (`rollback`, `cancel_deployment`, `delete_env_var`, `delete_shared_env_var`, `remove_domain`, `remove_preview`, `delete_cron_job`, `delete_database`, `restore_database`, `delete_bucket`, `archive_flag`, `remove_notification_channel`, `remove_server_notification_channel`, `remove_smtp_settings`, `remove_member`, `revoke_invite`, `remove_user`, `delete_backup`) are marked destructive to the client, and their descriptions tell the agent to dry-run first. Do it: a dry run of `rollback` names the version that would come back and the one that would stop serving, and a dry run of `delete_bucket` says how many objects would be lost. An agent that changes things should dry-run every step the person has not asked for by name.
 
 **Errors.** A failed call is a result with `isError` true and `{ code, message, hint }`, not a broken connection. The codes are the API's (`missing_scope`, `not_found`, `conflict`, `validation_failed`, and so on). Secret values never appear in any tool's text. Deploys are asynchronous: `redeploy` and `deploy_folder` answer at once with the status `queued`; poll `get_deployment` until it says `live` or `failed`, and read `failure` before you change anything.
 
@@ -123,7 +164,7 @@ case "$CAMP_TOKEN" in camp_*) echo "token stored" ;; *) echo "no token" ;; esac
 
 That token has the three default scopes, for every project the owner can reach, and never expires. It is enough to deploy, diagnose, fix settings, set plain variables and roll back, which is the whole story in section 7.
 
-For an elevated scope (`domains`, `secrets:read`, `audit:read`, `delete`), the owner makes the token in the dashboard, under Account Settings → Access Tokens (click your email at the foot of the sidebar, or open `/account/tokens`), signed in with a browser, and ticks the scopes. Say which ones and why when you ask the person. Give a token no more than the agent needs, and limit it to one project when you can. An agent whose token has `tokens:manage` can make narrower tokens for itself:
+For an elevated scope (`domains`, `secrets:read`, `audit:read`, `delete`, `members:manage`), the owner makes the token in the dashboard, under Account Settings → Access Tokens (click your email at the foot of the sidebar, or open `/account/tokens`), signed in with a browser, and ticks the scopes. Say which ones and why when you ask the person. Give a token no more than the agent needs, and limit it to one project when you can. An agent whose token has `tokens:manage` can make narrower tokens for itself:
 
 ```sh
 # on the CLI machine
