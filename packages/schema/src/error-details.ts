@@ -51,6 +51,10 @@ export const conflictReasons = [
   "too_many_previews", // the app already has the most previews allowed (`limit`): remove one first
   "too_many_cron_jobs", // the app already has the most cron jobs allowed (`limit`): delete one first
   "not_a_preview", // the environment is production, which goes when the app is deleted
+  "too_many_services", // the project already has the most data services allowed (`limit`): delete one first
+  "service_attached", // the service is already attached to this app
+  "variable_taken", // the app already gets a variable of that name from another service (`variable`)
+  "service_busy", // the service is still being set up or changed (`status`): wait for it, then try again
 ] as const;
 export type ConflictReason = (typeof conflictReasons)[number];
 
@@ -142,7 +146,8 @@ export const errorDetailSchemas = {
     deploymentId: id.optional(),
     liveDeploymentId: id.nullable().optional(),
     targetDeploymentId: id.optional(),
-    limit: z.number().int().optional().describe("For `too_many_previews` and `too_many_cron_jobs`: how many an app may have."),
+    limit: z.number().int().optional().describe("For `too_many_previews`, `too_many_cron_jobs` and `too_many_services`: how many an app (or project) may have."),
+    variable: str.optional().describe("For `variable_taken`: the variable name."),
   }),
   rate_limited: z.object({ retryAfterSeconds: z.number().int().positive() }),
   upload_unsafe: z.object({

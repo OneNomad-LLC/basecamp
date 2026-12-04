@@ -423,3 +423,42 @@ export const appEvent = pgTable("app_event", {
   index("app_event_unhandled_idx").on(t.createdAt).where(sql`${t.handledAt} is null`),
   index("app_event_org_idx").on(t.organisationId),
 ]);
+
+// A data service of a project (task 6.2): a Postgres container with its own volume. `kind` is an open list (redis joins in 6.3).
+// `credentials` is encrypted with the install key: JSON of what the provisioner for the kind needs (database, user, password, and for Postgres the TLS certificate and key).
+// `public_port` is the host port while public access is on, null otherwise. `status_reason` says why it is `failed`.
+export const service = pgTable("service", {
+  id: text("id").primaryKey(),
+  organisationId: orgId(),
+  projectId: text("project_id").notNull().references(() => project.id, { onDelete: "cascade" }),
+  kind: text("kind").notNull(),
+  name: text("name").notNull(),
+  slug: text("slug").notNull(),
+  version: text("version").notNull(),
+  status: text("status").notNull().default("creating"),
+  statusReason: text("status_reason"),
+  memoryMb: integer("memory_mb").notNull(),
+  publicAccess: boolean("public_access").notNull().default(false),
+  publicPort: integer("public_port"),
+  credentials: text("credentials").notNull(),
+  createdAt: createdAt(),
+  updatedAt: timestamp("updated_at", { withTimezone: true, precision: 3 }).notNull().defaultNow(),
+  actorType: text("actor_type").$type<"user" | "token">().notNull(),
+  actorUserId: text("actor_user_id").references(() => user.id, { onDelete: "set null" }),
+  actorTokenId: text("actor_token_id").references(() => token.id, { onDelete: "set null" }),
+}, (t) => [
+  uniqueIndex("service_project_slug_uq").on(t.projectId, t.slug),
+  index("service_org_idx").on(t.organisationId),
+]);
+
+// Which apps get which service's connection string, as which variable. An app has one variable name once; a service may be attached to many apps.
+export const serviceAttachment = pgTable("service_attachment", {
+  serviceId: text("service_id").notNull().references(() => service.id, { onDelete: "cascade" }),
+  appId: text("app_id").notNull().references(() => app.id, { onDelete: "cascade" }),
+  organisationId: orgId(),
+  variable: text("variable").notNull(),
+  createdAt: createdAt(),
+}, (t) => [
+  primaryKey({ columns: [t.serviceId, t.appId] }),
+  uniqueIndex("service_attachment_app_variable_uq").on(t.appId, t.variable),
+]);

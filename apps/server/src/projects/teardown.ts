@@ -31,8 +31,7 @@ import { listRoutes, removeDomainRoute, removeRoute } from "../proxy/caddy.ts";
 //   6. deployment logs  the files on disk, needing the deployment ids that the rows still hold
 //   7. job rows        the build and deploy jobs of those deployments
 // What fails the delete: Caddy or Docker unreachable (the error says so and the app is untouched).
-// Phase 1 has no databases or buckets attached to a project. When they arrive, remove them in the project
-// delete, after every app (an app may use them), and before the rows, with the same idempotent shape.
+// Data services (task 6.2) are removed by the project delete, after every app (api/projects.ts, services/view.ts); buckets will be, the same way.
 
 export interface TeardownOps {
   listRoutes: typeof listRoutes;

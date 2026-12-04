@@ -5,12 +5,15 @@ import type { DbOrTx } from "../db/client.ts";
 import { CRON_SECRET_ENV } from "@onenomad/schema/entities/cron";
 import { cronSecret, envVar } from "../db/schema.ts";
 import { decrypt, encrypt } from "../crypto.ts";
+import { serviceEnvFor } from "../services/env.ts";
 
 export interface EnvEntry {
   key: string;
   /** Plaintext, decrypted. For the deploy job only: never log it, never return it from the API. */
   value: string;
   secret: boolean;
+  /** Set on what an attached data service gives the app: the app's containers get it, its builds do not. */
+  runtimeOnly?: true;
 }
 
 /**
@@ -27,6 +30,8 @@ export async function envVarsFor(db: DbOrTx, encryptionKey: Buffer, appId: strin
     const [cron] = await db.select({ secret: cronSecret.secret }).from(cronSecret).where(eq(cronSecret.appId, appId));
     if (cron) entries.push({ key: CRON_SECRET_ENV, value: decrypt(cron.secret, encryptionKey), secret: true });
   }
+  // Attached data services (task 6.2), for production and previews alike. The user's own variable of that name wins.
+  for (const s of await serviceEnvFor(db, encryptionKey, appId)) if (!entries.some((e) => e.key === s.key)) entries.push(s);
   const vars = entries
     .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
   const hash = createHmac("sha256", encryptionKey).update(JSON.stringify(vars.map((v) => [v.key, v.value, v.secret]))).digest("hex");

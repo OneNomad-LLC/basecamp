@@ -62,6 +62,15 @@ const requests: Partial<Record<keyof typeof routes, (x: Seeded) => Req>> = {
   domainsVerify: (x) => ({ params: { ...appParams(x), domain: "shop.example.com" } }),
   domainsRemove: (x) => ({ params: { ...appParams(x), domain: "shop.example.com" } }),
   environmentsList: (x) => ({ params: appParams(x) }),
+  servicesList: (x) => ({ params: { project: x.s.project.slug } }),
+  servicesCreate: (x) => ({ params: { project: x.s.project.slug }, body: { kind: "postgres", name: "main" } }),
+  servicesGet: (x) => ({ params: { project: x.s.project.slug, service: "main" } }),
+  servicesUpdate: (x) => ({ params: { project: x.s.project.slug, service: "main" }, body: { memoryMb: 512 } }),
+  servicesDelete: (x) => ({ params: { project: x.s.project.slug, service: "main" } }),
+  servicesAttach: (x) => ({ params: { project: x.s.project.slug, service: "main" }, body: { app: x.s.app.slug } }),
+  servicesDetach: (x) => ({ params: { project: x.s.project.slug, service: "main", app: x.s.app.slug } }),
+  servicesRestart: (x) => ({ params: { project: x.s.project.slug, service: "main" } }),
+  servicesPublicAccess: (x) => ({ params: { project: x.s.project.slug, service: "main" }, body: { enabled: true } }),
   environmentsRemove: (x) => ({ params: { ...appParams(x), environment: x.s.env.id } }),
   cronList: (x) => ({ params: appParams(x) }),
   cronCreate: (x) => ({ params: appParams(x), body: { schedule: "*/5 * * * *", path: "/api/cron" } }),
@@ -94,7 +103,7 @@ const call = (route: Route, as: SignedIn, req: Req, dryRun: boolean) => t.call(r
   query: { ...req.query, ...(dryRun && route.method !== "GET" ? { dryRun: true } : {}) } as never,
 });
 
-const watched = ["project", "app", "environment", "deployment", "token", "audit_event", "job", "source_upload", "project_member", "env_var", "domain", "cron_job", "cron_run", "cron_secret"];
+const watched = ["project", "app", "environment", "deployment", "token", "audit_event", "job", "source_upload", "project_member", "env_var", "domain", "cron_job", "cron_run", "cron_secret", "service", "service_attachment"];
 async function snapshot(): Promise<string> {
   const out: Record<string, unknown> = {};
   for (const table of watched) out[table] = (await t.db.execute(sql.raw(`select * from "${table}" t order by to_jsonb(t)::text`))).rows;

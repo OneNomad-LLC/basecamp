@@ -4,13 +4,14 @@ import { routes } from "@onenomad/schema/routes/registry";
 import { routeAuditAction, recordAudit } from "../audit.ts";
 import { filterVisibleProjectIds, loadMemberProjectIds } from "../auth/authorize.ts";
 import type { Db } from "../db/client.ts";
-import { app, deployment, environment, project, projectMember } from "../db/schema.ts";
+import { app, deployment, environment, project, projectMember, service } from "../db/schema.ts";
 import type { Registrar } from "../http/handle.ts";
 import { afterCursor, pageOfRows } from "../db/paging.ts";
 import { appUrls } from "../projects/address.ts";
 import { findProject, toProject } from "../projects/lookup.ts";
 import { freeSlug, isUniqueViolation, slugConflict, slugify } from "../projects/slug.ts";
 import { removeAppOutsideDatabase } from "../projects/teardown.ts";
+import { removeServiceOutsideDatabase } from "../services/view.ts";
 
 const takenProjectSlugs = async (db: Db, organisationId: string, base: string): Promise<Set<string>> =>
   new Set((await db.select({ slug: project.slug }).from(project)
@@ -110,6 +111,7 @@ export default (handle: Registrar) => {
     const row = await findProject(db, ctx.principal!.organisationId, ctx.params.project);
     const principal = await ctx.authorize({ organisationId: row.organisationId, projectId: row.id });
     const apps = await db.select().from(app).where(eq(app.projectId, row.id)).orderBy(app.createdAt, app.slug);
+    const services = await db.select().from(service).where(eq(service.projectId, row.id)).orderBy(service.slug);
 
     if (ctx.dryRun) {
       const wouldDo = [];
@@ -120,16 +122,19 @@ export default (handle: Registrar) => {
           detail: { deployments: n, removes: ["containers", "images", "proxy routes", "build cache", "uploaded sources", "deployment logs"] },
         });
       }
+      for (const s of services) wouldDo.push({ action: "delete service", target: `${row.slug}/${s.slug}`, detail: { kind: s.kind, loses: "its container, its volume and all the data in it" } });
       wouldDo.push({ action: "delete project", target: row.slug, detail: { apps: apps.length, members: "all project memberships" } });
       return ctx.plan({
-        summary: `Would delete the project "${row.name}" with ${apps.length} app(s).`,
+        summary: `Would delete the project "${row.name}" with ${apps.length} app(s) and ${services.length} data service(s).`,
         wouldDo,
-        warnings: ["This cannot be undone: every deployment, image, log and uploaded source of these apps is lost.", "The audit history is kept."],
+        warnings: ["This cannot be undone: every deployment, image, log and uploaded source of these apps is lost, and so is all the data in the project's data services.", "The audit history is kept."],
       });
     }
 
     // Each app is removed the same way as `appsDelete`, outside the database first, then the rows in one transaction.
     for (const a of apps) await removeAppOutsideDatabase(db, config, a.id);
+    // Data services last: an app may still have been using one. Each is removed (container, network, volume) before the rows go.
+    for (const s of services) await removeServiceOutsideDatabase(db, s);
     await db.transaction(async (tx) => {
       await tx.delete(project).where(eq(project.id, row.id)); // apps, environments, deployments, uploads and members cascade
       // The audit row cannot point at the project any more (and the foreign key would null it): the id is in `target`.

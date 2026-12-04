@@ -21,6 +21,7 @@ import { routeHostname } from "../proxy/address.ts";
 import { getRoute, removeRoute, setRoute, type Route } from "../proxy/caddy.ts";
 import { waitForCertificate } from "../proxy/certs.ts";
 import { envRecord, secretValues, varsOfSnapshot } from "../projects/env-vars.ts";
+import { serviceNetworksFor } from "../services/env.ts";
 import { sleep } from "../sleep.ts";
 import { containerName } from "./names.ts";
 import { ACTIVE, IN_PROGRESS, RETIRED } from "./statuses.ts";
@@ -638,6 +639,7 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
       const nextCache = frameworkOf(dep) === "nextjs" ? await nextCacheMount(image, theApp.id) : undefined;
       await runContainer({
         image, name, owner: { appId: theApp.id, deploymentId }, network: ctx.appsNetwork, port: settings.port,
+        extraNetworks: await serviceNetworksFor(db, theApp.id), // the private networks of its attached data services
         ...(nextCache ? { volumes: [nextCache] } : {}),
         publishPort: reach === "published", cpus: settings.cpuLimit, memoryBytes: settings.memoryLimitMb * 1024 * 1024,
         // No restarts while it is being checked: a crash must stay visible with its real exit code. It gets the

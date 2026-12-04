@@ -12,6 +12,7 @@ export const idPrefixes = {
   domain: "dom",
   gitConnection: "gcn",
   database: "dbs",
+  service: "svc",
   bucket: "bkt",
   cronJob: "crn",
   cronRun: "crr",
