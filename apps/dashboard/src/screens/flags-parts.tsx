@@ -1,9 +1,9 @@
 import { useState } from "react";
-import { flagLimits, type Flag } from "@onenomad/schema/entities/flag";
+import { flagLimits, type Flag, type FlagEnvironment } from "@onenomad/schema/entities/flag";
 import { environmentKinds, type EnvironmentKind } from "@onenomad/schema/entities/environment";
-import { flagTypes, type FlagType } from "@onenomad/schema/flags/evaluate";
+import { flagOperators, flagTypes, type FlagOperator, type FlagType } from "@onenomad/schema/flags/evaluate";
 import { api, problemOf, useLoad, validationProblem, type Problem } from "../api.ts";
-import { parseVariantValue, showVariantValue, typeLabels } from "../flag-form.ts";
+import { evenSplit, moved, operatorLabels, parseVariantValue, showVariantValue, splitTotal, typeLabels } from "../flag-form.ts";
 import { ago } from "../format.ts";
 import { Link, navigate } from "../router.tsx";
 import { CopyButton, Dialog, Icon, ProblemNote, Skeleton, toast } from "../ui.tsx";
@@ -215,5 +215,100 @@ export function FlagsTokens({ project }: { project: FlagProject }) {
         {problem && <ProblemNote problem={problem} />}
       </div>
     </section>
+  );
+}
+
+// ---- The editors of one flag in one environment (FlagPage.tsx)
+
+export interface RuleDraft { id?: string; attribute: string; operator: FlagOperator; values: string; variant: string }
+export interface Draft { offVariant: string; fallthrough: string; rules: RuleDraft[]; rollout: { by: string; split: { variant: string; percent: number }[] } | null }
+
+export const draftOf = (e: FlagEnvironment): Draft => ({
+  offVariant: e.offVariant, fallthrough: e.fallthrough,
+  rules: e.rules.map((r) => ({ id: r.id, attribute: r.attribute, operator: r.operator as FlagOperator, values: r.values.map(String).join(", "), variant: r.variant })),
+  rollout: e.rollout ? { by: e.rollout.by, split: e.rollout.split.map((s) => ({ ...s })) } : null,
+});
+
+export function VariantSelect({ id, label, flag, value, onChange, disabled }: { id: string; label: string; flag: Flag; value: string; onChange: (v: string) => void; disabled?: boolean }) {
+  return (
+    <div className="select"><select id={id} aria-label={label} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)}>
+      {flag.variants.map((v) => <option key={v.name} value={v.name}>{v.name} ({showVariantValue(v.value)})</option>)}
+    </select></div>
+  );
+}
+
+function RuleRow({ flag, rule, i, count, onChange, onMove, onRemove }: { flag: Flag; rule: RuleDraft; i: number; count: number; onChange: (r: RuleDraft) => void; onMove: (by: -1 | 1) => void; onRemove: () => void }) {
+  const n = i + 1;
+  return (
+    <div className="row gap-2" role="group" aria-label={`Rule ${n}`} style={{ flexWrap: "wrap" }}>
+      <span className="fg-2">{i === 0 ? "If" : "Else if"}</span>
+      <input className="input mono" aria-label={`Rule ${n} attribute`} placeholder="plan" autoComplete="off" spellCheck={false} value={rule.attribute} onChange={(e) => onChange({ ...rule, attribute: e.target.value })} style={{ width: 130 }} />
+      <div className="select"><select aria-label={`Rule ${n} operator`} value={rule.operator} onChange={(e) => onChange({ ...rule, operator: e.target.value as FlagOperator })}>
+        {flagOperators.map((o) => <option key={o} value={o}>{operatorLabels[o]}</option>)}
+      </select></div>
+      <input className="input mono grow" aria-label={`Rule ${n} values`} placeholder={rule.operator === "one_of" ? "pro, team" : "value"} autoComplete="off" spellCheck={false} value={rule.values} onChange={(e) => onChange({ ...rule, values: e.target.value })} style={{ minWidth: 140 }} />
+      <span className="fg-2">serve</span>
+      <VariantSelect id={`rule-${n}-variant`} label={`Rule ${n} variant`} flag={flag} value={rule.variant} onChange={(variant) => onChange({ ...rule, variant })} />
+      <button className="more" type="button" aria-label={`Move rule ${n} up`} disabled={i === 0} onClick={() => onMove(-1)}>↑</button>
+      <button className="more" type="button" aria-label={`Move rule ${n} down`} disabled={i === count - 1} onClick={() => onMove(1)}>↓</button>
+      <button className="more" type="button" aria-label={`Remove rule ${n}`} onClick={onRemove}><Icon name="trash-2" /></button>
+    </div>
+  );
+}
+
+/** The ordered rules of one environment: tried in turn, the first match decides. */
+export function RulesEditor({ flag, kind, locked, rules, onChange }: { flag: Flag; kind: EnvironmentKind; locked: boolean; rules: RuleDraft[]; onChange: (rules: RuleDraft[]) => void }) {
+  return (
+      <section className="card" aria-label={`${envLabel(kind)} rules`}>
+        <div className="card-head">
+          <h2 className="card-title">Rules</h2>
+          <div className="card-actions"><button className="btn" type="button" disabled={locked || rules.length >= flagLimits.rules} onClick={() => onChange([...rules, { attribute: "", operator: "is", values: "", variant: flag.variants[0]?.name ?? "" }])}><Icon name="plus" />Add Rule</button></div>
+        </div>
+        <div className="card-body stack-4">
+          {rules.length === 0 && <div className="fg-2">No rules. Rules are tried in order and the first match decides; add one to serve a variant to a plan, a version or a list of users.</div>}
+          {rules.map((r, i) => (
+            <RuleRow key={r.id ?? `new-${i}`} flag={flag} rule={r} i={i} count={rules.length} onChange={(x) => onChange(rules.map((y, j) => (j === i ? x : y)))}
+              onMove={(by) => onChange(moved(rules, i, by))} onRemove={() => onChange(rules.filter((_, j) => j !== i))} />
+          ))}
+        </div>
+      </section>
+  );
+}
+
+/** The percentage split of one environment: after the rules, each caller lands in one share, always the same one. `names` are the flag's variants. */
+export function RolloutEditor({ kind, names, locked, rollout, onChange }: { kind: EnvironmentKind; names: string[]; locked: boolean; rollout: Draft["rollout"]; onChange: (rollout: Draft["rollout"]) => void }) {
+  const total = rollout ? splitTotal(rollout.split) : 100;
+  return (
+      <section className="card" aria-label={`${envLabel(kind)} rollout`}>
+        <div className="card-head"><h2 className="card-title">Rollout</h2></div>
+        <div className="card-body stack-4">
+          <label className="choice-row" htmlFor={`roll-${kind}`}>
+            <span className="choice-text"><span className="choice-title">Split callers by percentage</span><span className="help">After the rules, each caller lands in one share, always the same one: it is chosen by a hash of the flag and the key below.</span></span>
+            <input className="switch" id={`roll-${kind}`} type="checkbox" role="switch" checked={rollout !== null} disabled={locked}
+              onChange={(e) => onChange(e.target.checked ? { by: "userId", split: evenSplit(names) } : null)} />
+          </label>
+          {rollout && (
+            <>
+              <div className="field">
+                <label className="label" htmlFor={`by-${kind}`}>Key</label>
+                <input className="input mono" id={`by-${kind}`} autoComplete="off" spellCheck={false} value={rollout.by} disabled={locked} onChange={(e) => onChange({ ...rollout, by: e.target.value })} style={{ maxWidth: 240 }} />
+                <span className="help">The context attribute that identifies the caller, such as <span className="mono">userId</span>. A caller without it gets the “otherwise” value.</span>
+              </div>
+              {rollout.split.map((s, i) => (
+                <div className="row gap-2" key={s.variant}>
+                  <label className="mono" htmlFor={`pct-${kind}-${i}`} style={{ width: 140 }}>{s.variant}</label>
+                  <input className="input mono input-num" style={{ width: 90 }} id={`pct-${kind}-${i}`} inputMode="decimal" value={String(s.percent)} disabled={locked}
+                    onChange={(e) => { const n = Number(e.target.value); onChange({ ...rollout, split: rollout.split.map((x, j) => (j === i ? { ...x, percent: Number.isFinite(n) ? n : 0 } : x)) }); }} />
+                  <span className="fg-2">%</span>
+                </div>
+              ))}
+              <div className="row gap-2">
+                <span className={total === 100 ? "fg-2" : "field-error"} aria-live="polite">Total {total}%{total === 100 ? "" : ": the shares must add up to 100"}</span>
+                <button className="btn" type="button" disabled={locked} onClick={() => onChange({ ...rollout, split: evenSplit(rollout.split.map((s) => s.variant)) })}>Split Evenly</button>
+              </div>
+            </>
+          )}
+        </div>
+      </section>
   );
 }

@@ -1,35 +1,18 @@
 import { useEffect, useState } from "react";
 import type { Evaluation } from "@onenomad/schema/flags/evaluate";
-import { flagOperators, type FlagOperator, type FlagType } from "@onenomad/schema/flags/evaluate";
+import type { FlagType } from "@onenomad/schema/flags/evaluate";
 import { flagLimits, type Flag, type FlagEnvironment } from "@onenomad/schema/entities/flag";
 import { environmentKinds, type EnvironmentKind } from "@onenomad/schema/entities/environment";
 import { api, useLoad, validationProblem, type Problem } from "../api.ts";
-import { evenSplit, moved, operatorLabels, parseContext, showVariantValue, splitTotal, splitValues, typeLabels } from "../flag-form.ts";
+import { parseContext, showVariantValue, splitTotal, splitValues, typeLabels } from "../flag-form.ts";
 import { ago } from "../format.ts";
 import { projectPath, Shell } from "../shell.tsx";
 import { Dialog, Icon, ProblemNote, Skeleton, toast } from "../ui.tsx";
-import { draftsOf, envLabel, variantsOf, VariantRows } from "./flags-parts.tsx";
+import { draftOf, draftsOf, envLabel, RolloutEditor, RulesEditor, variantsOf, VariantRows, VariantSelect } from "./flags-parts.tsx";
 import { PlanDialog } from "./parts.tsx";
 
 // One flag: its variants, and for each environment the on/off switch, the value served while off, the ordered rules, the rollout split, and a tester
 // that asks the server what a context would get. Changes apply to apps within seconds: there is no deploy.
-
-interface RuleDraft { id?: string; attribute: string; operator: FlagOperator; values: string; variant: string }
-interface Draft { offVariant: string; fallthrough: string; rules: RuleDraft[]; rollout: { by: string; split: { variant: string; percent: number }[] } | null }
-
-const draftOf = (e: FlagEnvironment): Draft => ({
-  offVariant: e.offVariant, fallthrough: e.fallthrough,
-  rules: e.rules.map((r) => ({ id: r.id, attribute: r.attribute, operator: r.operator as FlagOperator, values: r.values.map(String).join(", "), variant: r.variant })),
-  rollout: e.rollout ? { by: e.rollout.by, split: e.rollout.split.map((s) => ({ ...s })) } : null,
-});
-
-function VariantSelect({ id, label, flag, value, onChange, disabled }: { id: string; label: string; flag: Flag; value: string; onChange: (v: string) => void; disabled?: boolean }) {
-  return (
-    <div className="select"><select id={id} aria-label={label} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)}>
-      {flag.variants.map((v) => <option key={v.name} value={v.name}>{v.name} ({showVariantValue(v.value)})</option>)}
-    </select></div>
-  );
-}
 
 function Tester({ project, flag, kind }: { project: string; flag: Flag; kind: EnvironmentKind }) {
   const [text, setText] = useState('{\n  "userId": "user-1"\n}');
@@ -68,25 +51,6 @@ function Tester({ project, flag, kind }: { project: string; flag: Flag; kind: En
   );
 }
 
-function RuleRow({ flag, rule, i, count, onChange, onMove, onRemove }: { flag: Flag; rule: RuleDraft; i: number; count: number; onChange: (r: RuleDraft) => void; onMove: (by: -1 | 1) => void; onRemove: () => void }) {
-  const n = i + 1;
-  return (
-    <div className="row gap-2" role="group" aria-label={`Rule ${n}`} style={{ flexWrap: "wrap" }}>
-      <span className="fg-2">{i === 0 ? "If" : "Else if"}</span>
-      <input className="input mono" aria-label={`Rule ${n} attribute`} placeholder="plan" autoComplete="off" spellCheck={false} value={rule.attribute} onChange={(e) => onChange({ ...rule, attribute: e.target.value })} style={{ width: 130 }} />
-      <div className="select"><select aria-label={`Rule ${n} operator`} value={rule.operator} onChange={(e) => onChange({ ...rule, operator: e.target.value as FlagOperator })}>
-        {flagOperators.map((o) => <option key={o} value={o}>{operatorLabels[o]}</option>)}
-      </select></div>
-      <input className="input mono grow" aria-label={`Rule ${n} values`} placeholder={rule.operator === "one_of" ? "pro, team" : "value"} autoComplete="off" spellCheck={false} value={rule.values} onChange={(e) => onChange({ ...rule, values: e.target.value })} style={{ minWidth: 140 }} />
-      <span className="fg-2">serve</span>
-      <VariantSelect id={`rule-${n}-variant`} label={`Rule ${n} variant`} flag={flag} value={rule.variant} onChange={(variant) => onChange({ ...rule, variant })} />
-      <button className="more" type="button" aria-label={`Move rule ${n} up`} disabled={i === 0} onClick={() => onMove(-1)}>↑</button>
-      <button className="more" type="button" aria-label={`Move rule ${n} down`} disabled={i === count - 1} onClick={() => onMove(1)}>↓</button>
-      <button className="more" type="button" aria-label={`Remove rule ${n}`} onClick={onRemove}><Icon name="trash-2" /></button>
-    </div>
-  );
-}
-
 function EnvironmentPanel({ project, flag, env, onFlag }: { project: string; flag: Flag; env: FlagEnvironment; onFlag: (f: Flag) => void }) {
   const kind = env.environment;
   const locked = flag.archivedAt !== null;
@@ -116,7 +80,6 @@ function EnvironmentPanel({ project, flag, env, onFlag }: { project: string; fla
     rollout: draft.rollout ? { by: draft.rollout.by.trim() || "userId", split: draft.rollout.split } : null,
   }, `${flag.slug} saved in ${envLabel(kind)}. Apps see it within a few seconds.`, true);
 
-  const setRule = (i: number, r: RuleDraft) => setDraft((d) => ({ ...d, rules: d.rules.map((x, j) => (j === i ? r : x)) }));
   const names = flag.variants.map((v) => v.name);
   const tag = kind;
 
@@ -149,51 +112,9 @@ function EnvironmentPanel({ project, flag, env, onFlag }: { project: string; fla
         </div>
       </section>
 
-      <section className="card" aria-label={`${envLabel(kind)} rules`}>
-        <div className="card-head">
-          <h2 className="card-title">Rules</h2>
-          <div className="card-actions"><button className="btn" type="button" disabled={locked || draft.rules.length >= flagLimits.rules} onClick={() => setDraft((d) => ({ ...d, rules: [...d.rules, { attribute: "", operator: "is", values: "", variant: names[0] ?? "" }] }))}><Icon name="plus" />Add Rule</button></div>
-        </div>
-        <div className="card-body stack-4">
-          {draft.rules.length === 0 && <div className="fg-2">No rules. Rules are tried in order and the first match decides; add one to serve a variant to a plan, a version or a list of users.</div>}
-          {draft.rules.map((r, i) => (
-            <RuleRow key={r.id ?? `new-${i}`} flag={flag} rule={r} i={i} count={draft.rules.length} onChange={(x) => setRule(i, x)}
-              onMove={(by) => setDraft((d) => ({ ...d, rules: moved(d.rules, i, by) }))} onRemove={() => setDraft((d) => ({ ...d, rules: d.rules.filter((_, j) => j !== i) }))} />
-          ))}
-        </div>
-      </section>
+      <RulesEditor flag={flag} kind={kind} locked={locked} rules={draft.rules} onChange={(rules) => setDraft((d) => ({ ...d, rules }))} />
 
-      <section className="card" aria-label={`${envLabel(kind)} rollout`}>
-        <div className="card-head"><h2 className="card-title">Rollout</h2></div>
-        <div className="card-body stack-4">
-          <label className="choice-row" htmlFor={`roll-${tag}`}>
-            <span className="choice-text"><span className="choice-title">Split callers by percentage</span><span className="help">After the rules, each caller lands in one share, always the same one: it is chosen by a hash of the flag and the key below.</span></span>
-            <input className="switch" id={`roll-${tag}`} type="checkbox" role="switch" checked={draft.rollout !== null} disabled={locked}
-              onChange={(e) => setDraft((d) => ({ ...d, rollout: e.target.checked ? { by: "userId", split: evenSplit(names) } : null }))} />
-          </label>
-          {draft.rollout && (
-            <>
-              <div className="field">
-                <label className="label" htmlFor={`by-${tag}`}>Key</label>
-                <input className="input mono" id={`by-${tag}`} autoComplete="off" spellCheck={false} value={draft.rollout.by} disabled={locked} onChange={(e) => setDraft((d) => ({ ...d, rollout: d.rollout && { ...d.rollout, by: e.target.value } }))} style={{ maxWidth: 240 }} />
-                <span className="help">The context attribute that identifies the caller, such as <span className="mono">userId</span>. A caller without it gets the “otherwise” value.</span>
-              </div>
-              {draft.rollout.split.map((s, i) => (
-                <div className="row gap-2" key={s.variant}>
-                  <label className="mono" htmlFor={`pct-${tag}-${i}`} style={{ width: 140 }}>{s.variant}</label>
-                  <input className="input mono input-num" style={{ width: 90 }} id={`pct-${tag}-${i}`} inputMode="decimal" value={String(s.percent)} disabled={locked}
-                    onChange={(e) => { const n = Number(e.target.value); setDraft((d) => d.rollout ? { ...d, rollout: { ...d.rollout, split: d.rollout.split.map((x, j) => (j === i ? { ...x, percent: Number.isFinite(n) ? n : 0 } : x)) } } : d); }} />
-                  <span className="fg-2">%</span>
-                </div>
-              ))}
-              <div className="row gap-2">
-                <span className={total === 100 ? "fg-2" : "field-error"} aria-live="polite">Total {total}%{total === 100 ? "" : ": the shares must add up to 100"}</span>
-                <button className="btn" type="button" disabled={locked} onClick={() => setDraft((d) => d.rollout ? { ...d, rollout: { ...d.rollout, split: evenSplit(d.rollout.split.map((s) => s.variant)) } } : d)}>Split Evenly</button>
-              </div>
-            </>
-          )}
-        </div>
-      </section>
+      <RolloutEditor kind={kind} names={names} locked={locked} rollout={draft.rollout} onChange={(rollout) => setDraft((d) => ({ ...d, rollout }))} />
 
       {problem && <ProblemNote problem={problem} />}
       <div className="row gap-2">
