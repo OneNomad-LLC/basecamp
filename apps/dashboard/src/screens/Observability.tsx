@@ -35,7 +35,7 @@ export function Pickers<R extends string>({ env, onEnv, range, ranges, onRange, 
   );
 }
 
-function Stat({ label, value }: { label: string; value: string }) {
+export function Stat({ label, value }: { label: string; value: string }) {
   return <div><div className="fg-2">{label}</div><div className="h2 num">{value}</div></div>;
 }
 
