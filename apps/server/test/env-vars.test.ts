@@ -87,16 +87,27 @@ describe("environment variables", () => {
   });
 
   describe("who sees secret values", () => {
-    it("sessions: owner and admin yes; developer and viewer see the variable with value null and secret true", async () => {
+    it("sessions: owner and admin yes; a developer sees the variable with value null and secret true; a viewer may not list", async () => {
       const { owner, member } = await seed();
       await setMany(owner, [{ key: "PUB", value: PLAIN }, { key: "SEC", value: SECRET, secret: true }]);
       for (const role of ["admin"] as const) expect((await list(await member(role))).find((i) => i.key === "SEC")!.value).toBe(SECRET);
       expect((await list(owner)).find((i) => i.key === "SEC")!.value).toBe(SECRET);
-      for (const role of ["developer", "viewer"] as const) {
+      for (const role of ["developer"] as const) {
         const items = await list(await member(role));
         expect(items.find((i) => i.key === "SEC")).toMatchObject({ value: null, secret: true });
         expect(items.find((i) => i.key === "PUB")!.value).toBe(PLAIN);
       }
+    });
+
+    it("a viewer may not list variables, and neither may a token of a viewer", async () => {
+      const { owner, member } = await seed();
+      const viewer = await member("viewer");
+      for (const as of [viewer, await t.tokenFor(viewer)]) {
+        const res = await t.call(routes.envList, { as, params: params() });
+        expect(res.statusCode).toBe(403);
+        expect(res.json()).toMatchObject({ code: "forbidden", detail: { reason: "role_too_low", needs: "developer" } });
+      }
+      expect((await list(owner))).toEqual([]);
     });
 
     it("tokens: only one holding secrets:read (for a person who may), on the project", async () => {

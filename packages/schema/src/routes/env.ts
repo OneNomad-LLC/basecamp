@@ -13,7 +13,7 @@ export const list = defineRoute({
   operationId: "envList",
   method: "GET",
   path: base,
-  summary: "List an app's variables for one environment kind, by name. A plain value is shown to anyone who can read the app. A secret's `value` is null unless the caller is an owner, a project admin, or holds `secrets:read`.",
+  summary: "List an app's variables for one environment kind, by name. Needs at least the developer role. A plain value is shown to anyone who may list. A secret's `value` is null unless the caller is an owner, a project admin, or holds `secrets:read`.",
   access: access.authenticated,
   params: envParams,
   response: envVarListSchema,

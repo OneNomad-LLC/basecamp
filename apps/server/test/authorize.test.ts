@@ -32,7 +32,7 @@ const sow: Record<string, ProjectRole | "owner" | "none"> = {
   uploadsCreate: "developer", deploymentsCreate: "developer", deploymentsList: "viewer", deploymentsGet: "viewer",
   deploymentsCancel: "developer", deploymentsLogs: "viewer", deploymentsLogsStream: "viewer",
   appsLogs: "viewer", appsLogsStream: "viewer", appsRollback: "developer",
-  envList: "viewer", envSet: "developer", envSetMany: "developer", envDelete: "developer",
+  envList: "developer", envSet: "developer", envSetMany: "developer", envDelete: "developer",
 };
 const rank = { viewer: 1, developer: 2, admin: 3 } as const;
 
