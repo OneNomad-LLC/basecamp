@@ -116,3 +116,43 @@ describe.skipIf(!enabled)("the packed packages", () => {
     expect(nd("login", "--help")).toContain(`Usage: ${brand.cliCommand} login`);
   });
 });
+
+// The flags SDK goes into other people's apps, so it is packed and installed on its own: no dependencies, the evaluator inlined.
+describe.skipIf(!enabled)("the packed flags SDK", () => {
+  const root = enabled ? mkdtempSync(join(tmpdir(), "nd-packaging-flags-")) : "";
+  let tarball = "";
+  const tarOut = (file: string, flags: string, ...members: string[]) =>
+    execFileSync("tar", [`-${flags}f`, basename(file), ...members], { cwd: dirname(file), encoding: "utf8" });
+
+  beforeAll(() => {
+    execSync("pnpm --filter @onenomad/schema --filter @onenomad/flags build", { cwd: repo, stdio: "pipe" });
+    execSync(`pnpm pack --pack-destination ${quote(root)}`, { cwd: join(repo, "packages", "flags"), stdio: "pipe" });
+    tarball = join(root, readdirSync(root).find((f) => f.endsWith(".tgz"))!);
+    writeFileSync(join(root, "package.json"), JSON.stringify({ name: "app", private: true, type: "module" }));
+    execSync(`npm install --no-audit --no-fund --loglevel=error ${quote(tarball)}`, { cwd: root, stdio: "pipe" });
+  }, 600_000);
+
+  afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+  it("has no dependencies, only compiled files, and does not reach for the schema package", () => {
+    const m = JSON.parse(tarOut(tarball, "xzO", "package/package.json")) as Record<string, unknown>;
+    expect(m["dependencies"] ?? {}).toEqual({});
+    expect(m["exports"]).toEqual({ ".": { types: "./dist/index.d.ts", default: "./dist/index.js" } });
+    const files = tarOut(tarball, "tz").split(/\r?\n/).filter(Boolean);
+    for (const entry of files) expect(entry).toMatch(/^package\/(package\.json|LICENSE|README\.md|dist\/.+\.(js|d\.ts))$/);
+    expect(tarOut(tarball, "xzO", "package/dist/index.js")).not.toContain("@onenomad/schema");
+  });
+
+  it("imports from a plain install and evaluates a flag from definitions it fetched", () => {
+    const script = `
+      import { createFlags } from "@onenomad/flags";
+      const defs = { version: "1", flags: [{ slug: "beta", type: "boolean", variants: [{ name: "on", value: true }, { name: "off", value: false }],
+        enabled: true, offVariant: "off", fallthrough: "on", rules: [], rollout: null }] };
+      const flags = createFlags({ url: "http://flags.test/", token: "cfl_x", fetch: async () => new Response(JSON.stringify(defs), { headers: { etag: "1" } }) });
+      console.log(JSON.stringify(await flags.get("beta", {}, false)));
+      flags.close?.();`;
+    writeFileSync(join(root, "check.mjs"), script);
+    expect(execFileSync(process.execPath, ["check.mjs"], { cwd: root, encoding: "utf8" }).trim()).toBe("true");
+  });
+});
+

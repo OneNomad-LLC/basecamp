@@ -6,7 +6,7 @@
   "repository": { "type": "git", "url": "git+https://github.com/onenomad/basecamp.git", "directory": "packages/flags" },
   "homepage": "https://github.com/onenomad/basecamp#readme",
   "type": "module",
-  "engines": { "node": ">=24" },
+  "engines": { "node": ">=20" },
   "exports": {
     ".": "./src/index.ts"
   },
