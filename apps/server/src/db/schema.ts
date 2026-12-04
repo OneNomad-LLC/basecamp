@@ -462,3 +462,43 @@ export const serviceAttachment = pgTable("service_attachment", {
   primaryKey({ columns: [t.serviceId, t.appId] }),
   uniqueIndex("service_attachment_app_variable_uq").on(t.appId, t.variable),
 ]);
+
+// A bucket of a project (task 6.5): S3-compatible storage in the server's one Garage container.
+// `alias` is the bucket's global name in Garage (`nd-<random part of the id>`), the one apps and the public address use. `garage_id` is Garage's own id, set once it exists there.
+// `max_size_mb` is the quota, null for none. `public` turns on Garage's website mode for the whole bucket.
+export const bucket = pgTable("bucket", {
+  id: text("id").primaryKey(),
+  organisationId: orgId(),
+  projectId: text("project_id").notNull().references(() => project.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  alias: text("alias").notNull(),
+  garageId: text("garage_id"),
+  public: boolean("public").notNull().default(false),
+  maxSizeMb: integer("max_size_mb"),
+  status: text("status").notNull().default("creating"),
+  statusReason: text("status_reason"),
+  createdAt: createdAt(),
+  updatedAt: timestamp("updated_at", { withTimezone: true, precision: 3 }).notNull().defaultNow(),
+  actorType: text("actor_type").$type<"user" | "token">().notNull(),
+  actorUserId: text("actor_user_id").references(() => user.id, { onDelete: "set null" }),
+  actorTokenId: text("actor_token_id").references(() => token.id, { onDelete: "set null" }),
+}, (t) => [
+  uniqueIndex("bucket_project_name_uq").on(t.projectId, t.name),
+  uniqueIndex("bucket_alias_uq").on(t.alias),
+  index("bucket_org_idx").on(t.organisationId),
+]);
+
+// One Garage access key per bucket and app, with read and write on that bucket only. `secret` is encrypted with the install key.
+// `prefix` is what the injected variables start with (S3_ENDPOINT, ...): an app has each prefix once.
+export const bucketAttachment = pgTable("bucket_attachment", {
+  bucketId: text("bucket_id").notNull().references(() => bucket.id, { onDelete: "cascade" }),
+  appId: text("app_id").notNull().references(() => app.id, { onDelete: "cascade" }),
+  organisationId: orgId(),
+  prefix: text("prefix").notNull(),
+  accessKeyId: text("access_key_id").notNull(),
+  secret: text("secret").notNull(),
+  createdAt: createdAt(),
+}, (t) => [
+  primaryKey({ columns: [t.bucketId, t.appId] }),
+  uniqueIndex("bucket_attachment_app_prefix_uq").on(t.appId, t.prefix),
+]);

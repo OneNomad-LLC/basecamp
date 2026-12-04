@@ -12,6 +12,8 @@ import { afterCursor, findApp, findProject, pageOfRows, toApp, type AppRow } fro
 import { freeSlug, isUniqueViolation, slugConflict, slugify } from "../projects/slug.ts";
 import { removeAppOutsideDatabase } from "../projects/teardown.ts";
 import { appUrls } from "../projects/address.ts";
+import { peekGarage } from "../buckets/garage.ts";
+import { bucketsOfApp, releaseDeletedApp } from "../buckets/view.ts";
 
 const NEXT_DEPLOY = "A change to the settings takes effect on the next deploy. The running version is not touched.";
 
@@ -163,10 +165,12 @@ export default (handle: Registrar) => {
     }
 
     await removeAppOutsideDatabase(db, config, row.id);
+    const buckets = await bucketsOfApp(db, row.id);
     await db.transaction(async (tx) => {
-      await tx.delete(app).where(eq(app.id, row.id)); // environments, deployments and uploads cascade
+      await tx.delete(app).where(eq(app.id, row.id)); // environments, deployments, uploads and bucket attachments cascade
       await recordAudit(tx, { by: principal, action: routeAuditAction.appsDelete!, target: { type: "app", id: row.id }, organisationId: row.organisationId, projectId: proj.id, detail: { name: row.name, slug: row.slug, project: proj.slug }, ip: ctx.ip });
     });
+    if (buckets.length) await releaseDeletedApp(db, config, await peekGarage(ctx.deps).catch(() => undefined), buckets);
     return { id: row.id as Id<typeof idPrefixes.app>, deleted: true as const };
   });
 };

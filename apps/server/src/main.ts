@@ -9,6 +9,7 @@ import { loadOrCreateKey } from "./crypto.ts";
 import { pruneDanglingLayers } from "./docker/images.ts";
 import { throttledNextCacheUpkeep } from "./deploy/next-cache.ts";
 import { startScheduler } from "./cron/scheduler.ts";
+import { reconcileBuckets } from "./buckets/provision.job.ts";
 import { runWorker } from "./jobs/queue.ts";
 import { logError, reasonOf, serverLoggerOptions, type Logger } from "./logger.ts";
 import { createProxyReadiness } from "./proxy/readiness.ts";
@@ -79,6 +80,9 @@ async function main() {
     db, workerId: `${hostname()}-${process.pid}`, pollIntervalMs: JOB_POLL_INTERVAL_MS, concurrency: MAX_JOBS_AT_ONCE, groupLimits: { [BUILD_GROUP]: MAX_BUILDS_AT_ONCE }, signal: stopWorker.signal, log: app.log,
     housekeeping: async () => { await pruneAuthRows(db, deps.clock()); await nextCacheUpkeep(); },
   });
+
+  // Object storage (F16): if the server has buckets, Garage must be running and its name in Caddy. In the background: a server that cannot reach Docker still serves its API.
+  void reconcileBuckets(deps).catch((e: unknown) => app.log.warn({ reason: reasonOf(e) }, "Could not check that the object storage is running; it is tried again when a bucket is next used."));
 
   // Cron jobs (F15): one timer in this process, with a database lease so a second server process would wait.
   const stopCalls = new AbortController();

@@ -24,6 +24,7 @@ export const auditActions = [
   "environment.remove",
   "cron.create", "cron.update", "cron.delete", "cron.run", "cron.secret_reveal", "cron.secret_rotate",
   "service.create", "service.update", "service.delete", "service.attach", "service.detach", "service.restart", "service.public_access",
+  "bucket.create", "bucket.update", "bucket.delete", "bucket.attach", "bucket.detach",
 ] as const;
 export type AuditAction = (typeof auditActions)[number];
 
@@ -105,6 +106,13 @@ export const routeAuditAction = {
   servicesDetach: "service.detach",
   servicesRestart: "service.restart",
   servicesPublicAccess: "service.public_access",
+  bucketsList: null,
+  bucketsGet: null, // a read; the credentials in it are for secrets readers, as a service's connection is
+  bucketsCreate: "bucket.create",
+  bucketsUpdate: "bucket.update",
+  bucketsDelete: "bucket.delete",
+  bucketsAttach: "bucket.attach",
+  bucketsDetach: "bucket.detach",
 } as const satisfies Record<OperationId, AuditAction | null>;
 
 /** The server-only admin command: no session or token, so it names the organisation's owner. Recorded with origin "server". */

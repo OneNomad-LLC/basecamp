@@ -87,6 +87,14 @@ export function autoAddress(input: {
   return `${hostLabel(parts)}.${ipLabel(bareHost(input.serverIp))}.sslip.io`;
 }
 
+/**
+ * The hostname of the object storage (task 6.5): `s3.<domain>` on a server with a domain, else `s3.<ip with dashes>.sslip.io`. One level below the domain like an app,
+ * and no app can have it: an app's label always holds a dash (see hostLabel). One name per server, path style, so no wildcard certificate.
+ */
+export function s3Hostname(input: { serverIp: string; domain?: string | null }): string {
+  return input.domain ? `s3.${input.domain.toLowerCase()}` : `s3.${ipLabel(bareHost(input.serverIp))}.sslip.io`;
+}
+
 /** The app, its project, its server or its environment is gone, so there is no address to make. */
 export class AddressNotFoundError extends Error {
   constructor() { super("The app, its project or its server no longer exists."); }

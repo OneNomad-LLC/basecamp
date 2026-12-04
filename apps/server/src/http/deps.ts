@@ -1,6 +1,7 @@
 import type { Db } from "../db/client.ts";
 import type { DeployTuning } from "../deploy/deploy.job.ts";
 import type { Resolver } from "../domains/dns.ts";
+import type { GarageOps } from "../buckets/garage-ops.ts";
 import type { Logger } from "../logger.ts";
 
 // Everything a handler needs, in one plain object. Nothing in the HTTP shell reads module-level state,
@@ -36,6 +37,8 @@ export interface Config {
   /** GitHub's web address (CAMP_GITHUB_WEB_URL) and API address (CAMP_GITHUB_API_URL). Unset: github.com and api.github.com. Tests point both at the fake GitHub. */
   githubWebUrl?: string;
   githubApiUrl?: string;
+  /** Tests only: names the object storage container and volumes (`nd-garage-<suffix>`), so a test runs its own Garage and never touches another. */
+  garageSuffix?: string;
   /** The built dashboard's folder (CAMP_DASHBOARD_DIR). Unset, or a folder without index.html: the plain pages answer at / and /login. */
   dashboardDir?: string;
 }
@@ -54,6 +57,8 @@ export interface Deps {
   deployTuning?: DeployTuning;
   /** Where a custom domain's DNS is read from. Unset: the machine's own resolver. Tests give their own answers. */
   resolver?: Resolver;
+  /** Tests only: what the bucket routes and the bucket job talk to instead of a real Garage. Leave unset on a server. */
+  garage?: () => Promise<GarageOps>;
   /** Extra health checks (for example the proxy). The database check is built in. Must not throw. */
   healthChecks?: Record<string, () => Promise<CheckResult>>;
 }

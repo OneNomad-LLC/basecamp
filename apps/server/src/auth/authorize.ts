@@ -123,6 +123,13 @@ export const routeRoles: Record<OperationId, NeededRole | null> = {
   servicesDetach: "developer",
   servicesRestart: "admin",
   servicesPublicAccess: "owner", // F17: the owner turns it on
+  bucketsList: "viewer",
+  bucketsGet: "viewer", // the access keys are for secrets:read: decided in the handler
+  bucketsCreate: "admin", // SOW: a project admin creates and deletes storage, as databases
+  bucketsUpdate: "admin", // public on is a decision about who can read everything in it
+  bucketsDelete: "admin",
+  bucketsAttach: "developer", // as databases and env vars: it puts variables into an app the developer deploys
+  bucketsDetach: "developer",
 };
 
 // Elevated scopes also raise the role floor, so a policy line cannot accidentally let a developer

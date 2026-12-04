@@ -23,7 +23,7 @@ const ID_PREFIX = "nd-route-";
 const DOMAIN_ID_PREFIX = "nd-domain-";
 const routeId = (hostname: string, prefix = ID_PREFIX): string => `${prefix}${hostname}`;
 
-type Proxy = { handler: "reverse_proxy"; upstreams: [{ dial: string }]; handle_response?: unknown[] };
+type Proxy = { handler: "reverse_proxy"; upstreams: [{ dial: string }]; handle_response?: unknown[]; headers?: unknown };
 type CaddyRoute = {
   "@id": string;
   match: [{ host: [string] }];
@@ -254,3 +254,46 @@ export const setDomainRoute = (route: Route, opts: CaddyOptions = {}): Promise<v
 export const removeDomainRoute = (hostname: string, opts: CaddyOptions = {}): Promise<void> => del(DOMAIN_ID_PREFIX, hostname, opts);
 export const getDomainRoute = (hostname: string, opts: CaddyOptions = {}): Promise<Route | null> => read(DOMAIN_ID_PREFIX, hostname, opts);
 export const listDomainRoutes = (opts: CaddyOptions = {}): Promise<Route[]> => all(DOMAIN_ID_PREFIX, opts);
+
+// The object storage (task 6.5): one route for the whole server, at `s3.<domain>` (domain mode) or `s3.<ip with dashes>.sslip.io` (IP mode), and so with a
+// certificate of its own like any app name. Two things sit behind it:
+//   /public/<bucket alias>/<key>   a public bucket's objects: rewritten to /<key> for Garage's web port, with the Host Garage serves that bucket's website
+//                                  under (<alias>.web.garage.test). Garage answers 404 for a bucket that is not public.
+//   everything else                the S3 API (Garage's S3 port) with the client's Host untouched: a signed URL's signature covers it, and Caddy's
+//                                  reverse_proxy keeps it unless told otherwise (spike 6.1). Never add header_up Host here.
+export type S3Route = { hostname: string; s3Upstream: string; webUpstream: string };
+const S3_ID = "nd-s3";
+const PUBLIC_PATH = "^/public/([a-z0-9][a-z0-9-]*)/(.+)$";
+
+const s3ToCaddy = (r: S3Route) => ({
+  "@id": S3_ID, match: [{ host: [r.hostname] }], terminal: true,
+  handle: [{
+    handler: "subroute",
+    routes: [
+      {
+        match: [{ path_regexp: { name: "pub", pattern: PUBLIC_PATH } }], terminal: true,
+        handle: [
+          { handler: "rewrite", uri: "/{http.regexp.pub.2}" },
+          proxy(r.webUpstream, { headers: { request: { set: { Host: ["{http.regexp.pub.1}.web.garage.test"] } } } } as Partial<Proxy>),
+        ],
+      },
+      { handle: [proxy(r.s3Upstream)], terminal: true },
+    ],
+  }],
+});
+
+/** Adds the storage route, or replaces it in place when it differs (a changed address). */
+export async function setS3Route(route: S3Route, opts: CaddyOptions = {}): Promise<void> {
+  const existing = await call("look up the storage route", "GET", `/id/${S3_ID}`, opts, undefined, [404]);
+  const want = s3ToCaddy(route);
+  if (existing.status === 404) await call("add the storage route", "POST", `${SERVER_PATH}/routes`, opts, want);
+  else if (JSON.stringify(existing.json) !== JSON.stringify(want)) await call("update the storage route", "PATCH", `/id/${S3_ID}`, opts, want);
+}
+
+/** The hostname the storage route answers on, or null while there is none. */
+export async function getS3Hostname(opts: CaddyOptions = {}): Promise<string | null> {
+  const { status, json } = await call("read the storage route", "GET", `/id/${S3_ID}`, opts, undefined, [404]);
+  return status === 404 ? null : (json as { match: [{ host: [string] }] }).match[0].host[0];
+}
+
+export const removeS3Route = (opts: CaddyOptions = {}): Promise<void> => call("remove the storage route", "DELETE", `/id/${S3_ID}`, opts, undefined, [404]).then(() => undefined);
