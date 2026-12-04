@@ -16,15 +16,18 @@ type Key = Parameters<typeof encrypt>[1];
 
 const iso = (d: Date) => d.toISOString();
 
-export const toFlag = (row: FlagRow, envs: FlagEnvironmentRow[]): Flag => ({
-  id: row.id as Flag["id"], organisationId: row.organisationId as Flag["organisationId"], projectId: row.projectId as Flag["projectId"],
+export const toFlag = (row: FlagRow, envs: FlagEnvironmentRow[]): Flag => {
+  const { id, organisationId, projectId } = row as Pick<Flag, "id" | "organisationId" | "projectId">;
+  return {
+  id, organisationId, projectId,
   slug: row.slug, description: row.description, type: row.type, variants: row.variants,
   environments: environmentKinds.flatMap((kind) => {
     const e = envs.find((x) => x.flagId === row.id && x.environment === kind);
     return e ? [{ environment: kind, enabled: e.enabled, offVariant: e.offVariant, fallthrough: e.fallthrough, rules: e.rules, rollout: e.rollout, updatedAt: iso(e.updatedAt) }] : [];
   }),
   archivedAt: row.archivedAt ? iso(row.archivedAt) : null, createdAt: iso(row.createdAt), updatedAt: iso(row.updatedAt),
-});
+  };
+};
 
 /** The flag in one environment, as the shared evaluator takes it. */
 export const toDefinition = (row: FlagRow, e: FlagEnvironmentRow): FlagDefinition => ({
@@ -64,7 +67,10 @@ export async function ensureFlagsToken(db: DbOrTx, key: Key, app: Owner, environ
   if (found) return found;
   const token = newFlagsToken();
   await db.insert(flagToken).values({ appId: app.id, environment, organisationId: app.organisationId, projectId: app.projectId, tokenHash: hashFlagsToken(token), secret: encrypt(token, key), createdAt: now }).onConflictDoNothing();
-  return (await existing())!;
+  // Two first callers race on the primary key: the loser inserted nothing and reads the winner's row.
+  const made = await existing();
+  if (!made) throw new Error(`The flags token for app ${app.id} (${environment}) was not there after it was made.`);
+  return made;
 }
 
 /** Replaces the token; the old one stops working at once. */

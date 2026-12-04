@@ -73,9 +73,24 @@ describe("creating a flag", () => {
     expect(dryRunPlanSchema.parse(plan.json()).summary).toContain("other");
     expect(await t.db.select().from(flag)).toHaveLength(1);
   });
+
+  it("answers slug_taken, not a server error, when two creates of one slug race", async () => {
+    const { owner } = await seed();
+    const codes = (await Promise.all([create(owner), create(owner), create(owner)])).map((r) => r.statusCode).sort();
+    expect(codes).toEqual([201, 409, 409]);
+    expect(await t.db.select().from(flag)).toHaveLength(1);
+  });
 });
 
 describe("a flag's settings in an environment", () => {
+  it("keeps both changes when two editors change different settings at once", async () => {
+    const { owner } = await seed();
+    await create(owner);
+    const rs = await Promise.all([setEnv(owner, { enabled: true }), setEnv(owner, { fallthrough: "off" })]);
+    expect(rs.map((r) => r.statusCode)).toEqual([200, 200]);
+    expect(flagSchema.parse((await get(owner)).json()).environments[0]).toMatchObject({ environment: "production", enabled: true, fallthrough: "off" });
+  });
+
   it("turns it on, sets ordered rules and a rollout, gives rules ids, and leaves the other environment alone", async () => {
     const { owner } = await seed();
     await create(owner);

@@ -13,13 +13,15 @@ import {
   ensureFlagsToken, environmentsOf, findFlagsToken, flagsTokenNote, loadDefinitions, rotateFlagsToken, toDefinition, toFlag, type FlagEnvironmentRow, type FlagRow,
 } from "../flags/store.ts";
 import { validationFailed, type Issue } from "../http/errors.ts";
+import { isUniqueViolation } from "../projects/slug.ts";
 import { bearerToken } from "../http/principal.ts";
 import type { Ctx, Registrar } from "../http/handle.ts";
 import { findProject, findProjectAndApp, type ProjectRow } from "../projects/lookup.ts";
 
-type FlagRoute = typeof routes.flagsList | typeof routes.flagsCreate | typeof routes.flagsGet | typeof routes.flagsUpdate | typeof routes.flagsArchive | typeof routes.flagsUnarchive | typeof routes.flagsEnvironmentUpdate;
+type FlagRoute = (typeof routes)["flagsList" | "flagsCreate" | "flagsGet" | "flagsUpdate" | "flagsArchive" | "flagsUnarchive" | "flagsEnvironmentUpdate"];
 
 const notFound = () => new ApiException(apiError("not_found"));
+const slugTaken = (slug: string) => new ApiException(apiError("conflict", { reason: "slug_taken", slug }, { message: `This project already has a flag called "${slug}".`, hint: "Pick another slug. An archived flag keeps its slug." }));
 const archivedConflict = (slug: string) => new ApiException(apiError("conflict", { reason: "flag_archived" }, { message: `The flag "${slug}" is archived, so it cannot be changed.`, hint: "Unarchive it first." }));
 const newRuleId = () => `r_${randomBytes(4).toString("hex")}`;
 
@@ -64,7 +66,8 @@ export default (handle: Registrar) => {
     const settings = { enabled: false, offVariant, fallthrough, rules: [], rollout: null };
     throwIssues([{ slug: b.slug, type: b.type, variants, ...settings }], (p) => p);
     const [taken] = await db.select({ id: flag.id }).from(flag).where(and(eq(flag.projectId, proj.id), eq(flag.slug, b.slug)));
-    if (taken) throw new ApiException(apiError("conflict", { reason: "slug_taken", slug: b.slug }, { message: `This project already has a flag called "${b.slug}".`, hint: "Pick another slug. An archived flag keeps its slug." }));
+    if (taken) throw slugTaken(b.slug);
+    // shortcut: two requests creating flags at once can pass this check together and end a few over the limit; upgrade if that ever matters.
     const [{ n } = { n: 0 }] = await db.select({ n: count() }).from(flag).where(eq(flag.projectId, proj.id));
     if (n >= flagLimits.flagsPerProject) {
       throw new ApiException(apiError("conflict", { reason: "too_many_flags", limit: flagLimits.flagsPerProject }, { message: `This project already has ${n} flags, the most it can have.`, hint: "Archive one you no longer use." }));
@@ -87,6 +90,9 @@ export default (handle: Registrar) => {
         detail: { project: proj.slug, slug: b.slug, type: b.type },
       });
       return viewOf(tx, row!);
+    }).catch((e: unknown) => {
+      // A concurrent create took the slug between the check above and the insert (flag_project_slug_uq).
+      throw isUniqueViolation(e) ? slugTaken(b.slug) : e;
     });
   });
 
@@ -149,17 +155,23 @@ export default (handle: Registrar) => {
     const row = await findFlag(db, proj, ctx.params.flag);
     if (row.archivedAt) throw archivedConflict(row.slug);
     const envName = ctx.params.environment;
-    const [current] = await db.select().from(flagEnvironment).where(and(eq(flagEnvironment.flagId, row.id), eq(flagEnvironment.environment, envName)));
-    if (!current) throw notFound();
     const b = ctx.body;
-    const next: Omit<FlagEnvironmentRow, "flagId" | "environment" | "organisationId" | "updatedAt"> = {
-      enabled: b.enabled ?? current.enabled, offVariant: b.offVariant ?? current.offVariant, fallthrough: b.fallthrough ?? current.fallthrough,
-      rules: b.rules ? b.rules.map((r) => ({ ...r, id: r.id ?? newRuleId() })) : current.rules,
-      rollout: b.rollout === undefined ? current.rollout : b.rollout,
+    // What the request changes, from the row as it is now. `lock`: held until the transaction ends, so two editors of one flag take turns and the second builds on the first's result.
+    const change = async (d: DbOrTx, lock: boolean) => {
+      const q = d.select().from(flagEnvironment).where(and(eq(flagEnvironment.flagId, row.id), eq(flagEnvironment.environment, envName)));
+      const [current] = await (lock ? q.for("update") : q);
+      if (!current) throw notFound();
+      const next: Omit<FlagEnvironmentRow, "flagId" | "environment" | "organisationId" | "updatedAt"> = {
+        enabled: b.enabled ?? current.enabled, offVariant: b.offVariant ?? current.offVariant, fallthrough: b.fallthrough ?? current.fallthrough,
+        rules: b.rules ? b.rules.map((r) => ({ ...r, id: r.id ?? newRuleId() })) : current.rules,
+        rollout: b.rollout === undefined ? current.rollout : b.rollout,
+      };
+      throwIssues([toDefinition(row, { ...current, ...next })], (p) => p);
+      const changed = (Object.keys(next) as (keyof typeof next)[]).filter((k) => JSON.stringify(next[k]) !== JSON.stringify(current[k]));
+      return { next, changed };
     };
-    throwIssues([toDefinition(row, { ...current, ...next })], (p) => p);
-    const changed = (Object.keys(next) as (keyof typeof next)[]).filter((k) => JSON.stringify(next[k]) !== JSON.stringify(current[k]));
     if (ctx.dryRun) {
+      const { next, changed } = await change(db, false);
       return ctx.plan({
         summary: `Would change the flag "${row.slug}" in ${envName}${changed.length ? `: ${changed.join(", ")}` : " (nothing differs)"}.`,
         wouldDo: [{ action: "update flag settings", target: `${proj.slug}/${row.slug} ${envName}`, detail: { changed, enabled: next.enabled } }],
@@ -168,6 +180,7 @@ export default (handle: Registrar) => {
     }
     const principal = ctx.principal!;
     return db.transaction(async (tx) => {
+      const { next, changed } = await change(tx, true);
       const now = clock();
       await tx.update(flagEnvironment).set({ ...next, updatedAt: now }).where(and(eq(flagEnvironment.flagId, row.id), eq(flagEnvironment.environment, envName)));
       const [saved] = await tx.update(flag).set({ updatedAt: now }).where(eq(flag.id, row.id)).returning();

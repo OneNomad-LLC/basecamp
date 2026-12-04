@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { createFlags } from "@onenomad/flags";
 import { flagSchema } from "@onenomad/schema/entities/flag";
 import { routes } from "@onenomad/schema/routes/registry";
-import { flagsBaseUrlFor } from "../src/flags/store.ts";
+import { ensureFlagsToken, flagsBaseUrlFor } from "../src/flags/store.ts";
 import { envRecord, envVarsFor, secretValues, snapshotEnv, varsOfSnapshot } from "../src/projects/env-vars.ts";
 import { seedDeployable } from "./deploy-seed.ts";
 import { withTestApp } from "./app.ts";
@@ -24,17 +24,25 @@ const setEnv = (owner: Awaited<ReturnType<typeof seed>>["owner"], body: Record<s
 describe("the variables a deploy gives an app", () => {
   it("gives CAMP_FLAGS_URL and a secret, runtime-only CAMP_FLAGS_TOKEN, one token per environment, the same each time", async () => {
     const { s } = await seed();
-    const one = await envVarsFor(t.db, t.deps.key, s.app.id, "production", urls);
+    const one = await snapshotEnv(t.db, t.deps.key, s.app.id, "production", urls);
     const url = one.vars.find((v) => v.key === "CAMP_FLAGS_URL")!;
     const token = one.vars.find((v) => v.key === "CAMP_FLAGS_TOKEN")!;
     expect(url).toMatchObject({ value: "https://camp.example.com/v1/flags/definitions?environment=production", secret: false, runtimeOnly: true });
     expect(token).toMatchObject({ secret: true, runtimeOnly: true });
     expect(token.value).toMatch(/^cfl_/);
     expect(secretValues(one.vars)).toContain(token.value); // masked in build logs and diagnosis like any secret
-    expect((await envVarsFor(t.db, t.deps.key, s.app.id, "production", urls)).hash).toBe(one.hash);
-    const preview = await envVarsFor(t.db, t.deps.key, s.app.id, "preview", urls);
+    expect((await snapshotEnv(t.db, t.deps.key, s.app.id, "production", urls)).hash).toBe(one.hash);
+    const preview = await snapshotEnv(t.db, t.deps.key, s.app.id, "preview", urls);
     expect(preview.vars.find((v) => v.key === "CAMP_FLAGS_URL")!.value).toContain("environment=preview");
     expect(preview.vars.find((v) => v.key === "CAMP_FLAGS_TOKEN")!.value).not.toBe(token.value);
+  });
+
+  it("makes one token when two first deploys ask at once", async () => {
+    const { s } = await seed();
+    const owner = { id: s.app.id, organisationId: s.app.organisationId, projectId: s.app.projectId };
+    const [a, b] = await Promise.all([ensureFlagsToken(t.db, t.deps.key, owner, "production", new Date()), ensureFlagsToken(t.db, t.deps.key, owner, "production", new Date())]);
+    expect(a.token).toMatch(/^cfl_/);
+    expect(b.token).toBe(a.token);
   });
 
   it("gives nothing without an address, and the app's own variable of that name wins", async () => {
@@ -42,7 +50,7 @@ describe("the variables a deploy gives an app", () => {
     expect((await envVarsFor(t.db, t.deps.key, s.app.id, "production")).vars).toEqual([]);
     const set = await t.call(routes.envSet, { as: owner, params: { project: "shop", app: "web", kind: "production" }, body: { key: "CAMP_FLAGS_URL", value: "http://mine" } as never });
     expect(set.statusCode, set.body).toBeLessThan(300);
-    const vars = envRecord((await envVarsFor(t.db, t.deps.key, s.app.id, "production", urls)).vars);
+    const vars = envRecord((await snapshotEnv(t.db, t.deps.key, s.app.id, "production", urls)).vars);
     expect(vars.CAMP_FLAGS_URL).toBe("http://mine");
     expect(vars.CAMP_FLAGS_TOKEN).toMatch(/^cfl_/);
   });
@@ -69,7 +77,7 @@ describe("an app reading a flag with what a deploy gave it", () => {
     expect(flagSchema.parse(on.json()).environments[0]!.enabled).toBe(true);
 
     // The deploy's variables, as the container would have them, and a fetch that goes to the real route.
-    const env = envRecord((await envVarsFor(t.db, t.deps.key, s.app.id, "production", urls)).vars);
+    const env = envRecord((await snapshotEnv(t.db, t.deps.key, s.app.id, "production", urls)).vars);
     let serverUp = true;
     const requests: { status: number; ifNoneMatch: string | undefined }[] = [];
     const viaRoutes = (async (input: string | URL | Request, init?: RequestInit) => {

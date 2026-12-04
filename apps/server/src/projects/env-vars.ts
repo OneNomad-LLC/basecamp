@@ -11,8 +11,11 @@ import { serviceEnvFor } from "../services/env.ts";
 import { FLAGS_TOKEN_ENV, FLAGS_URL_ENV } from "@onenomad/schema/entities/flag";
 import { ensureFlagsToken } from "../flags/store.ts";
 
-/** What a deploy needs to know about the server's addresses: the object storage's mode, and where an app's containers reach this server (task 8.6; none: no flag variables). */
-export type EnvUrls = UrlConfig & { flagsBaseUrl?: string };
+/**
+ * What a deploy needs to know about the server's addresses: the object storage's mode, and where an app's containers reach this server (task 8.6; none: no flag variables).
+ * `flagsToken` is the app's flags token for the environment, made by `snapshotEnv` before the read so that `envVarsFor` writes nothing.
+ */
+export type EnvUrls = UrlConfig & { flagsBaseUrl?: string; flagsToken?: string };
 
 export interface EnvEntry {
   key: string;
@@ -43,13 +46,9 @@ export async function envVarsFor(db: DbOrTx, encryptionKey: Buffer, appId: strin
   // Attached buckets (task 6.5) the same way: the storage endpoint is the public one, so it depends on `urls` (the server's mode).
   for (const s of [...await serviceEnvFor(db, encryptionKey, appId, kind), ...await bucketEnvFor(db, encryptionKey, appId, urls, kind)]) if (!entries.some((e) => e.key === s.key)) entries.push(s);
   // Flags (task 8.6): where to read them and the app's read-only token for this kind of environment. Runtime only (a build needs neither), the token masked like a secret.
-  if (urls.flagsBaseUrl) {
-    const [owner] = await db.select({ id: app.id, organisationId: app.organisationId, projectId: app.projectId }).from(app).where(eq(app.id, appId));
-    if (owner) {
-      const { token } = await ensureFlagsToken(db, encryptionKey, owner, kind, new Date());
-      const url = `${urls.flagsBaseUrl}/v1/flags/definitions?environment=${kind}`;
-      for (const f of [{ key: FLAGS_URL_ENV, value: url, secret: false }, { key: FLAGS_TOKEN_ENV, value: token, secret: true }]) if (!entries.some((e) => e.key === f.key)) entries.push({ ...f, runtimeOnly: true });
-    }
+  if (urls.flagsBaseUrl && urls.flagsToken) {
+    const url = `${urls.flagsBaseUrl}/v1/flags/definitions?environment=${kind}`;
+    for (const f of [{ key: FLAGS_URL_ENV, value: url, secret: false }, { key: FLAGS_TOKEN_ENV, value: urls.flagsToken, secret: true }]) if (!entries.some((e) => e.key === f.key)) entries.push({ ...f, runtimeOnly: true });
   }
   // Shared variables (task 8.2) linked to the app's project and to this kind of environment, last: anything set for this app wins, its own variables
   // and what is attached to it (the cron secret, a database's or bucket's variables), so an account-wide name cannot point an app away from its own data.
@@ -70,7 +69,10 @@ export async function envVarsFor(db: DbOrTx, encryptionKey: Buffer, appId: strin
  * the variables it had. A variable changed after this read applies to the next deploy.
  */
 export async function snapshotEnv(db: DbOrTx, encryptionKey: Buffer, appId: string, kind: EnvironmentKind, urls: EnvUrls = {}): Promise<{ vars: EnvEntry[]; hash: string; stored: string }> {
-  const { vars, hash } = await envVarsFor(db, encryptionKey, appId, kind, urls);
+  // The flags token is made here, before the read, so the read itself changes nothing.
+  const [owner] = urls.flagsBaseUrl ? await db.select({ id: app.id, organisationId: app.organisationId, projectId: app.projectId }).from(app).where(eq(app.id, appId)) : [];
+  const flagsToken = owner ? (await ensureFlagsToken(db, encryptionKey, owner, kind, new Date())).token : undefined;
+  const { vars, hash } = await envVarsFor(db, encryptionKey, appId, kind, { ...urls, flagsToken });
   return { vars, hash, stored: encrypt(JSON.stringify(vars), encryptionKey) };
 }
 
