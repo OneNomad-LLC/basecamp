@@ -21,6 +21,7 @@ const fromApp = (a: App): Draft => ({
   healthCheckPath: a.healthCheckPath,
   memoryLimitMb: String(a.memoryLimitMb),
   cpuLimit: String(a.cpuLimit),
+  skewProtectionMinutes: String(a.skewProtectionMinutes),
   builder: a.buildSettings.builder,
   rootDirectory: a.buildSettings.rootDirectory,
   installCommand: a.buildSettings.installCommand ?? "",
@@ -30,12 +31,6 @@ const fromApp = (a: App): Draft => ({
   buildTimeoutMinutes: a.buildSettings.buildTimeoutMinutes == null ? "" : String(a.buildSettings.buildTimeoutMinutes),
 });
 
-/** `previewsFromForks` is added to the app by the GitHub webhooks task; until the API sends it the setting is not shown. */
-const forksOf = (a: App): boolean | undefined => {
-  const v = (a as { previewsFromForks?: unknown }).previewsFromForks;
-  return typeof v === "boolean" ? v : undefined;
-};
-
 const num = (s: string) => (s.trim() === "" ? Number.NaN : Number(s));
 const orNull = (s: string) => (s.trim() === "" ? null : s);
 const numOrNull = (s: string) => (s.trim() === "" ? null : Number(s));
@@ -44,8 +39,8 @@ const groups: { key: string; title: string; lede: string; fields: string[]; body
   { key: "general", title: "Name", lede: "Shown in the dashboard and the CLI. The slug in commands and addresses stays the same.", fields: ["name"], body: (d) => ({ name: d.name!.trim() }) },
   {
     key: "runtime", title: "Runtime", lede: "How the running app is started and checked. The health check must answer 2xx or 3xx before traffic switches to a new version.",
-    fields: ["port", "healthCheckPath", "memoryLimitMb", "cpuLimit"],
-    body: (d) => ({ port: num(d.port!), healthCheckPath: d.healthCheckPath!, memoryLimitMb: num(d.memoryLimitMb!), cpuLimit: num(d.cpuLimit!) }),
+    fields: ["port", "healthCheckPath", "memoryLimitMb", "cpuLimit", "skewProtectionMinutes"],
+    body: (d) => ({ port: num(d.port!), healthCheckPath: d.healthCheckPath!, memoryLimitMb: num(d.memoryLimitMb!), cpuLimit: num(d.cpuLimit!), skewProtectionMinutes: num(d.skewProtectionMinutes!) }),
   },
   {
     key: "build", title: "Build", lede: "How a deployed folder becomes an image. Leave a command empty to let the automatic builder choose.",
@@ -114,7 +109,7 @@ export function AppSettings({ projectRef, appRef }: { projectRef: string; appRef
     setSaving("forks");
     setProblem(null);
     try {
-      const res = await api.appsUpdate({ params: { project: project.id, app: app.id }, body: { previewsFromForks: next } as unknown as UpdateAppInput });
+      const res = await api.appsUpdate({ params: { project: project.id, app: app.id }, body: { previewsFromForks: next } });
       setApp(res);
       toast(res.note ?? `Previews from forks are ${next ? "on" : "off"}.`);
     } catch (e) { setProblem({ group: "forks", problem: problemOf(e) }); }
@@ -127,6 +122,7 @@ export function AppSettings({ projectRef, appRef }: { projectRef: string; appRef
     healthCheckPath: <Field id="healthCheckPath" label="Health check path" help="Asked for once a second for up to 60 seconds after the container starts." error={errors.healthCheckPath}>{input("healthCheckPath", { mono: true, placeholder: "/" })}</Field>,
     memoryLimitMb: <Field id="memoryLimitMb" label="Memory (MB)" help="The running app is stopped if it goes over this." error={errors.memoryLimitMb}>{input("memoryLimitMb", { mono: true, numeric: true })}</Field>,
     cpuLimit: <Field id="cpuLimit" label="CPU (cores)" error={errors.cpuLimit}>{input("cpuLimit", { mono: true, numeric: true })}</Field>,
+    skewProtectionMinutes: <Field id="skewProtectionMinutes" label="Keep the previous version (minutes)" help="Next.js apps: after a deploy the version before it keeps running this long, so tabs opened on it keep working. 0 turns it off." error={errors.skewProtectionMinutes}>{input("skewProtectionMinutes", { mono: true, numeric: true })}</Field>,
     builder: (
       <Field id="builder" label="Builder" error={errors.builder}>
         <div className="select select-block"><select id="builder" value={draft.builder} onChange={set("builder")}><option value="auto">Automatic: detect the framework</option><option value="dockerfile">Dockerfile in the root directory</option></select></div>
@@ -166,14 +162,14 @@ export function AppSettings({ projectRef, appRef }: { projectRef: string; appRef
               </form>
             );
           })}
-          {forksOf(app) !== undefined && app.source.type === "github" && (
+          {app.source.type === "github" && (
             <section className="card" aria-labelledby="forks-title">
               <label className="choice-row" htmlFor="forks">
                 <span className="choice-text">
                   <span className="settings-title" id="forks-title">Previews from forks</span>
                   <span className="help">Build a preview for a pull request from a fork of the repository. A fork's code then runs with this app's preview variables, so leave this off unless you trust who can open pull requests. Only a project admin can change it.</span>
                 </span>
-                <input className="switch" id="forks" type="checkbox" role="switch" checked={forksOf(app)} disabled={saving === "forks"} onChange={(e) => void saveForks(e.target.checked)} />
+                <input className="switch" id="forks" type="checkbox" role="switch" checked={app.previewsFromForks} disabled={saving === "forks"} onChange={(e) => void saveForks(e.target.checked)} />
               </label>
               {problem?.group === "forks" && <div className="card-body"><ProblemNote problem={problem.problem} /></div>}
             </section>
