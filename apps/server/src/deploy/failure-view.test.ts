@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { StoredFailure } from "@onenomad/schema/entities/deployment";
 import { diagnose, LOG_HIDDEN, matchers } from "./diagnose.ts";
-import { failureView } from "./failure-view.ts";
+import { failureView, publicReason } from "./failure-view.ts";
 
 const base = { step: "start_container", deploymentId: "dep_x", appSlug: "web", port: 3000, memoryLimitMb: 512, liveDeploymentId: null } as const;
 
@@ -60,5 +60,22 @@ describe("every matcher that quotes a log line has a log-free form", () => {
 
   it("has a table to check against", () => {
     expect(matchers.length).toBeGreaterThan(20);
+  });
+});
+
+describe("publicReason: the reason GitHub and chat notifications are given", () => {
+  it("has no log line and no talk of scopes, but says where the line is", () => {
+    const d = diagnose({ ...base, step: "build", lastLines: ["#9 ERROR: process \"/bin/sh -c pnpm build\" did not complete successfully: exit code: 1"], buildStep: "[builder 5/7] RUN pnpm build" });
+    const told = publicReason({ ...d, servingDeploymentId: null } as StoredFailure);
+    expect(told).not.toContain("pnpm build");
+    expect(told).not.toMatch(/scope|logs:read/);
+    expect(told).toContain("deployment's log in Nomad Basecamp");
+  });
+
+  it("gives a failure stored without the log-free form a plain sentence, not its log-quoting reason", () => {
+    const old: StoredFailure = { step: "build", kind: "compile_error", reason: "It failed: secret-line.", lastLines: ["secret-line"], nextAction: "x", command: null, servingDeploymentId: null };
+    const told = publicReason(old);
+    expect(told).not.toContain("secret-line");
+    expect(told).not.toMatch(/scope/);
   });
 });

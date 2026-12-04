@@ -2,7 +2,7 @@ import { eq } from "drizzle-orm";
 import { brand } from "@onenomad/schema/brand";
 import type { StoredFailure } from "@onenomad/schema/entities/deployment";
 import { app, deployment, environment, gitInstallation } from "../db/schema.ts";
-import { failureView } from "../deploy/failure-view.ts";
+import { publicReason } from "../deploy/failure-view.ts";
 import type { Deps } from "../http/deps.ts";
 import { registerHandler, type JobInfo } from "../jobs/queue.ts";
 import { reasonOf } from "../logger.ts";
@@ -39,7 +39,7 @@ export function standingOf(dep: { status: string; failure: StoredFailure | null;
     case "live": return { state: "success", description: "Live", text: "Live" };
     case "failed": {
       // For GitHub, which can be public: the reason without any line of the build's output.
-      const reason = dep.failure ? firstSentence(failureView(dep.failure, false).reason) : "The deployment failed.";
+      const reason = dep.failure ? firstSentence(publicReason(dep.failure)) : "The deployment failed.";
       const kind = dep.failure?.kind ? `${dep.failure.kind}: ` : "";
       return { state: "failure", description: cut(`${kind}${reason}`, DESCRIPTION_MAX), text: `Failed. ${reason}` };
     }
