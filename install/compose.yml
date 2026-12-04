@@ -83,6 +83,9 @@ services:
       CAMP_SERVER_IP: ${CAMP_SERVER_IP:-}
       CAMP_TLS_ISSUER: ${CAMP_TLS_ISSUER:-acme}
       CAMP_ACME_EMAIL: ${CAMP_ACME_EMAIL:-}
+      # Caddy's access log (request metrics, 9.1): the file Caddy writes in its own /config, which the server reads through the mount below.
+      # The server tells Caddy to write it at every start, and only when this folder is there, so an upgrade that brings this line turns it on.
+      CAMP_ACCESS_LOG_FILE: /caddy-config/access.log
     volumes:
       # The only container with the Docker socket: it builds and starts the app containers.
       - /var/run/docker.sock:/var/run/docker.sock
@@ -90,6 +93,8 @@ services:
       - ${CAMP_DATA_DIR:?}/data:/var/lib/nomad
       # The encryption key, on its own so it is never inside the database volume.
       - ${CAMP_DATA_DIR:?}/secrets:/secrets
+      # Caddy's config volume, read only: the access log is in it (Caddy rotates it: 50 MB, three old files). It holds no certificates or keys: those are in caddy_data.
+      - caddy_config:/caddy-config:ro
     networks:
       db: {}
       admin:

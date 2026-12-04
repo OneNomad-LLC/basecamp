@@ -1,5 +1,6 @@
+import { existsSync } from "node:fs";
 import { isIP } from "node:net";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { brand } from "@onenomad/schema/brand";
 
@@ -57,6 +58,11 @@ export interface Settings {
   githubWebUrl: string;
   /** GitHub's API address (CAMP_GITHUB_API_URL, default https://api.github.com). */
   githubApiUrl: string;
+  /**
+   * Caddy's access log as the server sees it (CAMP_ACCESS_LOG_FILE): a file on a volume the server shares with Caddy, read for the request metrics (task 9.1).
+   * Null when it is unset or the folder it should be in is not there (a compose file from before the metrics): then Caddy is not told to write it.
+   */
+  accessLogFile: string | null;
   /** The built dashboard (CAMP_DASHBOARD_DIR), served at /. Default: apps/dashboard/dist beside this package. When it has no index.html, the plain pages answer instead. */
   dashboardDir: string;
 }
@@ -159,6 +165,10 @@ export function readSettings(env: Record<string, string | undefined>): Settings 
     }
     return explicit;
   };
+  const accessLogFile = (): string | null => {
+    const file = optional("ACCESS_LOG_FILE");
+    return file && existsSync(dirname(file)) ? file : null;
+  };
   const githubUrl = (suffix: string, fallback: string): string => {
     const raw = optional(suffix) ?? fallback;
     let u: URL | undefined;
@@ -190,6 +200,7 @@ export function readSettings(env: Record<string, string | undefined>): Settings 
     pruneImageLayers: pruneImageLayers(),
     githubWebUrl: githubUrl("GITHUB_WEB_URL", "https://github.com"),
     githubApiUrl: githubUrl("GITHUB_API_URL", "https://api.github.com"),
+    accessLogFile: accessLogFile(),
     dashboardDir: optional("DASHBOARD_DIR") ?? fileURLToPath(new URL("../../../dashboard/dist/", import.meta.url)),
   };
 }

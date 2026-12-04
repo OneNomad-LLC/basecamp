@@ -263,3 +263,25 @@ The `next` app (the small `e2e/fixtures/nextjs` fixture) deployed twice after th
 ### Still to measure on the droplet
 
 Behaviour across `docker restart nomad-caddy`; the CLI approval page in a real browser; platform container log sizes after some hours.
+
+## What request metrics cost (task 9.1)
+
+Measured 2026-12-04 on commit `6166cb7` plus the task's code. Question: what do the access log and the follower cost per million requests, in CPU and in disk, so that the owner of a small server can judge it? Method and numbers below; the throwaway driver (a Vitest file that started a real Caddy 2.11.2 and a busybox upstream, and read the container's `cpu.stat`) is not committed.
+
+### Result in short
+
+- **Disk, the log: 234 bytes a request, never more than about 200 MB.** Caddy rotates the file itself at 50 MB and keeps three old ones, so a million requests do not mean 234 MB of disk: the oldest file goes. The server follows the file, so it is read once, and a restart reads on from where it stopped.
+- **CPU in Caddy: about 35 to 80 microseconds more a request with the log on** (680 to 706 against 714 to 787 microseconds of CPU for a request to a static upstream, 5 to 11 percent). Per million requests that is 35 to 80 CPU-seconds.
+- **CPU in the server: about 8 microseconds a request** to read, parse, route and count a line (7.2 s of user and 0.7 s of system time for a million lines, in one process that also ran the database client). Per million requests, 8 CPU-seconds, once; it is spread over the minute the requests were made in, and runs every 2 seconds.
+- **Disk, the database: 415 bytes a row, and rows follow routes, not requests.** A row is one app, environment, minute, route and status class. A million requests spread over 1,000 minutes and about 40 routes made 156,000 minute rows (65 MB with indexes) and 6,100 hourly rows (4.3 MB). The same million over 40 routes in one minute would be 160 rows. A busy app with 20 routes and two status classes answering every minute of the day makes about 58,000 rows a day, 24 MB, 170 MB for the 7 days kept by the minute; the hourly rows for 30 days are about 2 MB more. At most 100 distinct routes count per app and minute (the rest count as `other`), so a scanner cannot grow it without limit.
+
+### Method
+
+- **Caddy.** One container of Caddy 2.11.2-alpine and one busybox `httpd`, on the developer machine (Windows 11, Docker Desktop, 16 CPUs, shared with other workers' builds and tests). 30,000 requests per run from Node over 16 keep-alive connections, one request in ten for a missing path (404), after 2,000 to warm up; CPU is the difference of `usage_usec` in the Caddy container's `cpu.stat` before and after, divided by 30,000. The log is switched on and off by `ensureAccessLog` between runs, the way the server does it. Runs alternate on and off.
+- **What was discarded.** The first measurement put the log in a bind-mounted Windows folder and read twice the CPU and a third of the throughput with the log on: that is Docker Desktop's file sharing and not what a Linux server does, so the numbers above use a Docker volume. Of the three on/off pairs of the last run, the first (on 714, off 680) and the pair before it in the run with the same set-up (off 706, on 787) were made on a quiet machine; the later pairs were made while other workers built images and every figure tripled (2,600 to 3,150 microseconds, on or off), so they say nothing about the log. These figures are one machine on one day, not a benchmark.
+- **The follower.** One million synthetic lines in the format Caddy writes (258 bytes each here, with longer paths than the real fixture), over 150 routes with ids in them, status codes 90 percent 200 and the rest 404, 500 and 301, spread over 1,000 minutes. They were read through the real follower and aggregator into a real Postgres 17 in the test harness, in six rounds of the scheduler (each reads up to 100 MB). Wall time for all of it was 16.6 s, of which the process's own CPU was 7.9 s; Postgres' share was not measured separately.
+- **What a line holds.** Caddy's own log encoder removes the visitor's address, port, headers, user agent, cookies and TLS details, and the query string, before the line is written (the real-Caddy test sends a token in the query, a cookie, a bearer header and a user agent and checks that none of it is in the file). The path stays, with ids replaced by `:id` before it reaches the database. A path can still carry something personal that no rule can see (a name in a slug), so apps should not put personal data in paths; an `@` in a path segment is replaced.
+
+### Not measured
+
+A real server. Memory of the server's follower (it holds the minutes that are still open: a few hundred rows). CPU of Postgres for the inserts and the roll-up. Very high traffic: a round reads at most 100 MB (about 400,000 lines) every 2 seconds, so reading is not the limit; rotation is. Caddy keeps three old files of 50 MB (about 210,000 lines each), so a server that is down for longer than those take to fill loses the lines in between.

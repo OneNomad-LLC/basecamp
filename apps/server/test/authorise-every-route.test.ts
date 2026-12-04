@@ -142,6 +142,7 @@ const requests: Partial<Record<keyof typeof routes, (x: Seeded) => Req>> = {
   invitesRevoke: (x) => ({ params: { invite: x.inviteId } }),
   usersRemove: (x) => ({ params: { user: x.memberId } }),
   usageApp: (x) => ({ params: appParams(x) }),
+  metricsApp: (x) => ({ params: appParams(x) }),
   usageProject: (x) => ({ params: { project: x.s.project.slug } }),
   usersTwoFactorReset: (x) => ({ params: { user: x.memberId } }),
 };

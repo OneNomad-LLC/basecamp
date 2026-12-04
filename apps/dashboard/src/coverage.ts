@@ -9,6 +9,9 @@ const on = (...screens: string[]): Coverage => ({ screens });
 // A route the dashboard reaches through its account twin (databases and buckets belong to the account since 8.3): the twin is the one named in `screens`.
 const see = (supersededBy: OperationId): Coverage => ({ supersededBy });
 
+/** Task 9.1 built the request metrics API; the Observability pages are task 9.2. */
+const later9_2: Coverage = { leftOut: "The Observability pages come with task 9.2." };
+
 export const coverage: Record<OperationId, Coverage> = {
   accountPasswordChange: on("screens/Account.tsx"),
   accountSessionsList: on("screens/Account.tsx"),
@@ -152,6 +155,8 @@ export const coverage: Record<OperationId, Coverage> = {
   uploadsCreate: { leftOut: "Sends a folder from a computer, which is what the CLI does; the dashboard deploys from GitHub." },
   usageApp: on("screens/UsageCharts.tsx"),
   usageHost: on("screens/UsageCharts.tsx"),
+  metricsApp: later9_2,
+  metricsOverview: later9_2,
   usageProject: on("screens/ProjectApps.tsx"),
   storageList: on("screens/AccountStorage.tsx", "screens/Storage.tsx"),
   storageServicesAttach: on("screens/storage-parts.tsx"),

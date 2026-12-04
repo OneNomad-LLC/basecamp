@@ -138,10 +138,13 @@ async function dropKey(what: string, path: string, opts: CaddyOptions): Promise<
   if ((await call(what, "GET", path, opts, undefined, [400, 404])).json !== null) await call(what, "DELETE", path, opts);
 }
 
+// Caddy hands its config back with the keys in its own order, so two values are the same when they are the same with their keys sorted.
+const canonical = (v: unknown): string => JSON.stringify(v, (_, x: unknown) => (x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1))) : x));
+
 // Writes a value only when it differs: every write is a config reload.
 async function setKey(what: string, path: string, value: unknown, opts: CaddyOptions): Promise<void> {
   const { json } = await call(what, "GET", path, opts, undefined, [400, 404]);
-  if (json !== null && JSON.stringify(json) === JSON.stringify(value)) return;
+  if (json !== null && canonical(json) === canonical(value)) return;
   // PUT adds the key if it is missing, PATCH replaces it if it is there.
   const set = await call(what, "PUT", path, opts, value, [409]);
   if (set.status === 409) await call(what, "PATCH", path, opts, value);
@@ -198,6 +201,38 @@ export async function ensureBaseConfig(opts: CaddyOptions = {}, tls: TlsMode | n
     await dropKey(what, "/config/apps/tls", opts);
   }
   if (!tls?.ip) await call(what, "DELETE", `/id/${REDIRECT_ID}`, opts, undefined, [404]);
+}
+
+/**
+ * The access log (task 9.1): one JSON line per finished request of an app (the server's own address is skipped), in `file` on Caddy's side, which Caddy rotates itself
+ * (50 MB, three old files kept). What identifies a visitor never reaches the file: the address, the headers and the query string are taken out by Caddy's own log
+ * encoder before the line is written. `null` turns it off. Writes only what differs, like the rest of the base configuration.
+ */
+export const ACCESS_LOG_IN_CADDY = "/config/access.log";
+export async function ensureAccessLog(opts: CaddyOptions, log: { file: string; skipHosts: string[] } | null): Promise<void> {
+  const what = "set up the access log";
+  const path = `${SERVER_PATH}/logs`;
+  if (!log) {
+    await dropKey(what, path, opts);
+    return dropKey(what, "/config/logging/logs/access", opts);
+  }
+  const drop = { filter: "delete" };
+  await setKey(what, "/config/logging", {
+    logs: {
+      access: {
+        include: ["http.log.access.access"],
+        writer: { output: "file", filename: log.file, mode: "0644", roll: true, roll_size_mb: 50, roll_keep: 3, roll_keep_days: 2 },
+        encoder: {
+          format: "filter", wrap: { format: "json" },
+          fields: {
+            "request>remote_ip": drop, "request>remote_port": drop, "request>client_ip": drop, "request>headers": drop, "request>tls": drop, "resp_headers": drop, user_id: drop,
+            "request>uri": { filter: "regexp", regexp: String.raw`[?#].*$`, value: "" },
+          },
+        },
+      },
+    },
+  }, opts);
+  await setKey(what, path, { default_logger_name: "access", skip_hosts: log.skipHosts }, opts);
 }
 
 /** IP mode with HTTPS: whether plain http on the server's own address goes to https (once the address has its certificate, and not before). */

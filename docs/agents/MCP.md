@@ -37,6 +37,8 @@ The tools are the same for every client. Each is one or two calls of the same AP
 | `list_apps` | none | the apps in a project |
 | `get_app` | none | one app: its settings and address |
 | `get_app_usage` | none | an app's CPU, memory against its limit, network, block IO and disk, sampled every minute: the series for the last hour, day or 7 days, its latest and its peak (production, or `environment` all or one preview) |
+| `get_app_metrics` | none | an app's requests as the proxy saw them: count, status 2xx to 5xx, bytes, and median, 95th and 99th percentile time to answer, over the last hour to 30 days, with the busiest routes (`:id` for ids). For seeing that a deploy broke or slowed a route. Nothing about visitors is kept |
+| `get_account_metrics` | none | the same for every project the token can see: totals over time, and each project's requests, 5xx and 95th percentile, busiest first |
 | `list_deployments` | none | an app's deployments, newest first |
 | `get_deployment` | none | one deployment: status, the four steps, and when it failed `failure` with the step, a stable `kind` (for example `wrong_port`), the reason, `nextAction` and one fixing command. Without the `logs:read` scope the last log lines are hidden |
 | `list_environments` | none | production and the previews of an app, with their addresses |

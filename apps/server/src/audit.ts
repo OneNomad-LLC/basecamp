@@ -203,6 +203,8 @@ export const routeAuditAction = {
   usageApp: null,
   usageProject: null,
   usageHost: null,
+  metricsApp: null,
+  metricsOverview: null,
   accountTwoFactorStart: "account.two_factor_start", // nothing is on until the code is confirmed (see accountTwoFactorConfirm)
   accountTwoFactorConfirm: "account.two_factor_enable",
   accountTwoFactorDisable: "account.two_factor_disable",
