@@ -26,6 +26,7 @@ import { containerName } from "./names.ts";
 import { ACTIVE, IN_PROGRESS, RETIRED } from "./statuses.ts";
 import { appOfRoute, reapRoutes, repointLiveRoutes, routeBackToLive, type RouteOps } from "./routes.ts";
 import { syncDomainRoutes } from "../domains/routes.ts";
+import { tryReport } from "../github/report.ts";
 import { diagnose, type ContainerFacts, type Diagnosis, type DiagnoseFacts, type HealthCheckFacts } from "./diagnose.ts";
 import { loadBaseFacts, settingsOf, type BaseFacts } from "./facts.ts";
 import { waitUntilHealthy, type HealthOptions } from "./health.ts";
@@ -443,6 +444,7 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
       after = after.map((s) => (s.status === "pending" ? { ...s, status: "skipped" as const } : s));
       await db.update(deployment).set({ status: "failed", failure: diagnosis, steps: after, finishedAt: sql`now()` })
         .where(and(eq(deployment.id, deploymentId), inArray(deployment.status, ACTIVE)));
+      await tryReport(db, dep);
       await log(step, "system", diagnosis.reason);
     } finally {
       await closeLog(target).catch(() => undefined);
@@ -489,6 +491,7 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
       // If an endpoint already marked it cancelled this changes nothing, which is fine.
       await db.update(deployment).set({ status: "cancelled", failure: diagnosis, steps: after, finishedAt: sql`now()` })
         .where(and(eq(deployment.id, deploymentId), inArray(deployment.status, ACTIVE)));
+      await tryReport(db, dep);
       await log(step, "system", "Deployment cancelled. The version that was serving, if any, still is.");
     } finally {
       await closeLog(target).catch(() => undefined);
@@ -508,6 +511,7 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
       const after = steps.map((s) => (s.name === "switch_traffic" ? patchStep([s], s.name, "skipped")[0]! : s));
       await db.update(deployment).set({ status: "superseded", steps: after, finishedAt: sql`now()` })
         .where(and(eq(deployment.id, deploymentId), inArray(deployment.status, ACTIVE)));
+      await tryReport(db, dep);
       await log("switch_traffic", "system", `A newer deployment (${liveId}) was already live, so this one was not switched in and received no traffic. The version that was serving, still is.`);
     } finally {
       await closeLog(target).catch(() => undefined);
@@ -586,6 +590,7 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
   }
 
   // Live. Nothing below can fail the deployment.
+  await tryReport(db, dep);
   // An app whose address changed has its old address's route left behind; a route for a deleted app can be too.
   await reapRoutes(db, routeOps).catch((e) => ctx.log?.warn({ deploymentId, reason: reasonOf(e) }, "Stale routes could not be removed; they are removed after the next deploy or server start."));
   // The app's custom domains follow its live version, before the old container stops (a rollback goes through here too).
@@ -649,6 +654,7 @@ export async function recoverInterruptedWork(ctx: Pick<DeployContext, "db" | "da
     const rows = await db.update(deployment).set({ status: "failed", failure, steps, finishedAt: sql`now()` })
       .where(and(eq(deployment.id, d.id), eq(deployment.status, d.status))).returning({ id: deployment.id });
     if (rows.length === 0) continue;
+    await tryReport(db, d);
     const target: LogTarget = { dataDir: ctx.dataDir, deploymentId: d.id };
     await appendLog(target, { stream: "system", step, text: failure.reason }).catch(() => undefined);
     await closeLog(target).catch(() => undefined);

@@ -13,6 +13,7 @@ import { appendLog, closeLog, type LogTarget } from "../logs/store.ts";
 import { brand } from "@onenomad/schema/brand";
 import { GithubError, forgetInstallationTokens, githubClient } from "./client.ts";
 import { FETCH_JOB_TYPE, githubSourceOf, repoPath } from "./source.ts";
+import { tryReport } from "./report.ts";
 
 // Step two of a deployment from git (the first is source.ts): downloads the commit's archive with the installation's token, stores it as an
 // upload (build/upload.ts: the same checks and size limit as an uploaded folder), points the deployment at it and queues the build. The build job then
@@ -125,6 +126,7 @@ export async function runFetch(deps: Deps, job: Pick<JobInfo, "payload">, signal
       status: "failed", failure, finishedAt: sql`now()`,
       steps: deploymentStepNames.map((name): StoredStep => ({ name, status: name === "build" ? "failed" : "skipped", startedAt: null, finishedAt: name === "build" ? at : null })),
     }).where(and(eq(deployment.id, deploymentId), eq(deployment.status, "queued")));
+    await tryReport(db, dep);
     await closeLog(target).catch(() => undefined);
     deps.log?.warn({ deploymentId, problem: problem.problem }, "Fetching the source from GitHub failed");
   }

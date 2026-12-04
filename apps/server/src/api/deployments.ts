@@ -25,6 +25,7 @@ import { appendLog, closeLog } from "../logs/store.ts";
 import { afterCursor, pageOfRows } from "../db/paging.ts";
 import { findProjectAndApp, type AppRow } from "../projects/lookup.ts";
 import { ensurePreviewEnvironment, previewUrl } from "../projects/previews.ts";
+import { tryReport } from "../github/report.ts";
 
 export type DeploymentRow = typeof deployment.$inferSelect;
 
@@ -247,6 +248,7 @@ export default (handle: Registrar) => {
     // A job that saw the abort first already recorded the cancel: that is the answer we wanted. Anything else ended in between.
     if (!moved && now?.status !== "cancelled") throw notCancellable(now?.status ?? "gone");
     if (moved) {
+      await tryReport(db, dep);
       // Nothing else is certain to close the log of a deployment that never reached the deploy job.
       const target = { dataDir: ctx.deps.config.dataDir, deploymentId: dep.id };
       await appendLog(target, { stream: "system", step, text: "Deployment cancelled. The version that was serving, if any, still is." });

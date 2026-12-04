@@ -28,7 +28,7 @@ const listed = (p: Record<string, unknown>) => ({ ...p, apps: [] });
 const appOf = (projectId: string, over: Record<string, unknown> = {}) => ({
   id: newId(idPrefixes.app), organisationId: org, projectId, serverId: newId(idPrefixes.server), name: "Web", slug: "web",
   source: { type: "upload" }, buildSettings: { builder: "auto", rootDirectory: ".", installCommand: null, buildCommand: null, startCommand: null, buildMemoryLimitMb: null, buildTimeoutMinutes: null },
-  port: 3000, healthCheckPath: "/", cpuLimit: 1, memoryLimitMb: 512, url: null, rollbackVersionsKept: 10, createdAt: stamp, ...over,
+  port: 3000, healthCheckPath: "/", cpuLimit: 1, memoryLimitMb: 512, url: null, rollbackVersionsKept: 10, previewsFromForks: false, createdAt: stamp, ...over,
 });
 const tokenOf = (over: Record<string, unknown> = {}) => ({
   id: newId(idPrefixes.token), organisationId: org, userId: newId(idPrefixes.user), name: "ci", scopes: ["deploy", "logs:read", "rollback"],
@@ -305,6 +305,18 @@ describe("apps and which project", () => {
       const created = await s.cli(["apps", "create", "API", "--project", "my-site", "--build-memory", "1536"]);
       expect(created.code).toBe(0);
       expect(s.calls[2]!.body).toEqual({ name: "API", buildSettings: { buildMemoryLimitMb: 1536 } });
+    });
+
+    it("--fork-previews turns previews from forks on or off, and refuses anything else", async () => {
+      const s = await fake(base());
+      expect((await s.cli(["apps", "set", "web", "--project", "my-site", "--fork-previews", "on"])).code).toBe(0);
+      expect(s.calls[0]!.body).toEqual({ previewsFromForks: true });
+      await s.cli(["apps", "set", "web", "--project", "my-site", "--fork-previews", "off"]);
+      expect(s.calls[1]!.body).toEqual({ previewsFromForks: false });
+      const bad = await s.cli(["apps", "set", "web", "--project", "my-site", "--fork-previews", "yes"]);
+      expect(bad.code).not.toBe(0);
+      expect(bad.stderr).toContain("--fork-previews must be on or off");
+      expect(s.calls).toHaveLength(2);
     });
 
     it("an empty command goes back to the detected one, and --name renames", async () => {

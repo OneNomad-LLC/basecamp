@@ -19,7 +19,7 @@ export const auditActions = [
   "upload.create",
   "deployment.create", "deployment.cancel", "deployment.rollback",
   "env.set", "env.delete",
-  "github.connect_start", "github.connect", "github.install", "github.disconnect",
+  "github.connect_start", "github.connect", "github.install", "github.uninstall", "github.disconnect",
   "domain.add", "domain.verify", "domain.remove",
   "environment.remove",
 ] as const;

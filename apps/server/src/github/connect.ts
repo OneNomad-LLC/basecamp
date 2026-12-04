@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { and, asc, eq, lt } from "drizzle-orm";
+import { and, asc, eq, isNull, lt } from "drizzle-orm";
 import { z } from "zod";
 import { brand } from "@onenomad/schema/brand";
 import type { GitConnectionStatus, GithubManifestStart, GithubRepository } from "@onenomad/schema/entities/git-connection";
@@ -18,7 +18,7 @@ import { forgetInstallationTokens, githubClient, githubFetch, githubUrls } from 
 //      app's credentials, which are stored encrypted, and the browser goes on to GitHub's install page.
 //   3. After the install GitHub redirects to the setup address (recordInstallation): GitHub is asked, as the app, whether
 //      the installation is real; it is recorded and the browser returns to the dashboard.
-// Webhooks (task 2.10) arrive at POST {publicUrl}/v1/github/webhook, the address the manifest names. That route does not exist yet.
+// Webhooks (task 2.10) arrive at POST {publicUrl}/v1/github/webhook, the address the manifest names (webhooks.ts).
 
 export const STATE_TTL_MS = 10 * 60_000;
 export const webhookPath = "/v1/github/webhook";
@@ -177,7 +177,7 @@ export async function recordInstallation(deps: Deps, principal: Principal, insta
   await deps.db.transaction(async (tx) => {
     const [row] = await tx.insert(gitInstallation).values({
       id: newId(idPrefixes.gitInstallation), organisationId: principal.organisationId, connectionId: gh.connectionId, installationId, ...values,
-    }).onConflictDoUpdate({ target: [gitInstallation.connectionId, gitInstallation.installationId], set: values }).returning();
+    }).onConflictDoUpdate({ target: [gitInstallation.connectionId, gitInstallation.installationId], set: { ...values, removedAt: null } }).returning();
     await recordAudit(tx, {
       by: principal, action: "github.install", target: { type: "git_installation", id: row!.id }, organisationId: principal.organisationId,
       detail: { installationId, account: values.accountLogin, repositorySelection: values.repositorySelection }, ip: info.ip,
@@ -195,7 +195,7 @@ export async function connectionStatus(deps: Pick<Deps, "db" | "config">, organi
     id: gitConnection.id, githubAppId: gitConnection.githubAppId, slug: gitConnection.slug, name: gitConnection.name, htmlUrl: gitConnection.htmlUrl,
     ownerLogin: gitConnection.ownerLogin, ownerType: gitConnection.ownerType, createdAt: gitConnection.createdAt,
   }).from(gitConnection).where(eq(gitConnection.organisationId, organisationId));
-  const installs = c ? await deps.db.select().from(gitInstallation).where(eq(gitInstallation.connectionId, c.id)).orderBy(asc(gitInstallation.createdAt), asc(gitInstallation.id)) : [];
+  const installs = c ? await deps.db.select().from(gitInstallation).where(and(eq(gitInstallation.connectionId, c.id), isNull(gitInstallation.removedAt))).orderBy(asc(gitInstallation.createdAt), asc(gitInstallation.id)) : [];
   return {
     connected: !!c,
     needsHttps: needsHttps(deps),
@@ -218,7 +218,7 @@ const repositoryPage = z.object({
 /** Every repository the connection's installations can see (see the shortcut above for the limit). */
 export async function listRepositories(deps: Deps, organisationId: string): Promise<GithubRepository[]> {
   const gh = await githubClient(deps, organisationId);
-  const installs = await deps.db.select().from(gitInstallation).where(eq(gitInstallation.connectionId, gh.connectionId)).orderBy(asc(gitInstallation.createdAt), asc(gitInstallation.id));
+  const installs = await deps.db.select().from(gitInstallation).where(and(eq(gitInstallation.connectionId, gh.connectionId), isNull(gitInstallation.removedAt))).orderBy(asc(gitInstallation.createdAt), asc(gitInstallation.id));
   const out: GithubRepository[] = [];
   for (const inst of installs) {
     for (let page = 1; page <= MAX_PAGES; page++) {

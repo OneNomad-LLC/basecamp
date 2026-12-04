@@ -47,6 +47,7 @@ export const conflictReasons = [
   "github_connected", // GitHub is already connected: remove the connection before connecting again
   "not_github_source", // a sync of an app whose source is an upload, not a GitHub repository
   "github_access_lost", // GitHub no longer lets this server read the repository (the app was uninstalled or its access removed)
+  "github_access_removed", // the GitHub App was uninstalled from the account that owns the repository
   "too_many_previews", // the app already has the most previews allowed (`limit`): remove one first
   "not_a_preview", // the environment is production, which goes when the app is deleted
 ] as const;

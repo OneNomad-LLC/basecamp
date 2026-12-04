@@ -4,6 +4,7 @@ import { idPrefixes, newId, type Id } from "@onenomad/schema/ids";
 import { buildSettingsSchema, type UpdateAppInput } from "@onenomad/schema/entities/app";
 import { routes } from "@onenomad/schema/routes/registry";
 import { routeAuditAction, recordAudit } from "../audit.ts";
+import { loadMemberRole } from "../auth/authorize.ts";
 import type { Db } from "../db/client.ts";
 import { app, deployment, environment, server } from "../db/schema.ts";
 import type { Registrar } from "../http/handle.ts";
@@ -31,6 +32,7 @@ function changesOf(row: AppRow, input: UpdateAppInput): { set: Partial<typeof ap
   if (input.healthCheckPath !== undefined) note("healthCheckPath", row.healthCheckPath, input.healthCheckPath);
   if (input.cpuLimit !== undefined) note("cpuLimit", row.cpuLimit, input.cpuLimit);
   if (input.memoryLimitMb !== undefined) note("memoryLimitMb", row.memoryLimitMb, input.memoryLimitMb);
+  if (input.previewsFromForks !== undefined) note("previewsFromForks", row.previewsFromForks, input.previewsFromForks);
   if (input.buildSettings !== undefined) {
     // The contract's build settings input has no defaults: only the fields sent are here.
     const sent = Object.fromEntries(Object.entries(input.buildSettings).filter(([, v]) => v !== undefined));
@@ -115,8 +117,12 @@ export default (handle: Registrar) => {
     const principal = await ctx.authorize({ organisationId: row.organisationId, projectId: proj.id });
     const { set, changes } = changesOf(row, ctx.body);
     const changed = Object.keys(changes);
-    // Only a new deployment picks up settings; a rename is immediate.
-    const later = changed.some((k) => k !== "name");
+    // A fork's build can read the preview variables: only an admin (or the owner) lets forks have previews.
+    if (changes.previewsFromForks?.to === true && !principal.isOwner && (await loadMemberRole(db, principal, proj.id)) !== "admin") {
+      throw new ApiException(apiError("forbidden", { reason: "role_too_low", needs: "admin" }, { message: "Only a project admin can allow previews from forks.", hint: "A fork's code is built with the app's preview variables, which can hold secrets. Ask an admin of the project to turn it on." }));
+    }
+    // Only a new deployment picks up settings; a rename and the fork switch are immediate.
+    const later = changed.some((k) => k !== "name" && k !== "previewsFromForks");
     const answer = (r: AppRow, url: string | null) => ({ ...toApp(r, url), appliesOnNextDeploy: later, note: later ? NEXT_DEPLOY : null });
 
     if (ctx.dryRun) {

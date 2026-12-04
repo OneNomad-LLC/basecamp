@@ -89,6 +89,8 @@ export const app = pgTable("app", {
   healthCheckPath: text("health_check_path").notNull().default("/"),
   cpuLimit: doublePrecision("cpu_limit").notNull().default(1), // cores
   memoryLimitMb: integer("memory_limit_mb").notNull().default(512),
+  // Whether a pull request from a fork gets a preview (task 2.10). Off: a fork's build could read the preview variables.
+  previewsFromForks: boolean("previews_from_forks").notNull().default(false),
   createdAt: createdAt(),
 }, (t) => [
   uniqueIndex("app_project_slug_uq").on(t.projectId, t.slug),
@@ -102,6 +104,8 @@ export const environment = pgTable("environment", {
   appId: text("app_id").notNull().references(() => app.id, { onDelete: "cascade" }),
   kind: text("kind").$type<EnvironmentKind>().notNull(),
   branch: text("branch"), // null for production of an upload-only app
+  // The pull request a preview was made for (task 2.10): where its comment goes. Null for production and for a branch with no pull request.
+  pullRequestNumber: integer("pull_request_number"),
   createdAt: createdAt(),
 }, (t) => [
   uniqueIndex("environment_app_kind_branch_uq").on(t.appId, t.kind, sql`coalesce(${t.branch}, '')`),
@@ -314,6 +318,8 @@ export const gitInstallation = pgTable("git_installation", {
   accountLogin: text("account_login").notNull(),
   accountType: text("account_type").notNull(),
   repositorySelection: text("repository_selection").$type<"all" | "selected">().notNull(),
+  // Set when GitHub says the installation was deleted (task 2.10). The row stays so an app can say why it cannot be synced.
+  removedAt: tstz("removed_at"),
   createdAt: createdAt(),
 }, (t) => [uniqueIndex("git_installation_conn_uq").on(t.connectionId, t.installationId), index("git_installation_org_idx").on(t.organisationId)]);
 
@@ -325,3 +331,10 @@ export const githubManifestState = pgTable("github_manifest_state", {
   expiresAt: tstz("expires_at").notNull(),
   createdAt: createdAt(),
 });
+
+// The webhook deliveries already received (task 2.10), by GitHub's delivery id: a redelivery is answered and ignored. Pruned after a week.
+export const githubDelivery = pgTable("github_delivery", {
+  id: text("id").primaryKey(),
+  event: text("event").notNull(),
+  createdAt: createdAt(), // when it arrived
+}, (t) => [index("github_delivery_created_idx").on(t.createdAt)]);

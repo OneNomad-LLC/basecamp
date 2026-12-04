@@ -1021,6 +1021,15 @@ export async function startFakeGitHub(): Promise<FakeGitHub> {
     r.comments.push(cm);
     send(c.res, 201, commentJson(r, cm, a.app));
   });
+  route("GET", "/repos/{owner}/{repo}/issues/{number}/comments", (c) => {
+    const a = authInstallation(c.req);
+    const r = repoFor(a, c.m[1]!, c.m[2]!);
+    const n = Number(c.m[3]);
+    if (!r.prs.has(n)) throw new HttpError(404, "Not Found");
+    const perPage = Math.min(100, Number(c.url.searchParams.get("per_page")) || 30);
+    const page = Math.max(1, Number(c.url.searchParams.get("page")) || 1);
+    send(c.res, 200, r.comments.filter((x) => x.issue === n).slice((page - 1) * perPage, page * perPage).map((x) => commentJson(r, x, a.app)));
+  });
   route("PATCH", "/repos/{owner}/{repo}/issues/comments/{id}", (c) => {
     const a = authInstallation(c.req);
     const r = repoFor(a, c.m[1]!, c.m[2]!);

@@ -127,6 +127,7 @@ export const appSchema = z.object({
   ...appConfigShape,
   // Where the app answers now: a full URL, null when no deployment is live. Fetch it as it is.
   url: z.url().nullable(),
+  previewsFromForks: z.boolean().default(false).describe("Whether a pull request from a fork gets a preview. Off by default: a fork's code is built with the preview variables, which can hold secrets. Only a project admin turns it on."),
   rollbackVersionsKept: z.number().int().positive().describe("How many earlier versions that went live are kept so a rollback can reach them, besides the one serving now. Older ones lose their image, log and source."),
   createdAt: timestamp,
 }).meta({ id: "App" });
@@ -153,6 +154,7 @@ export const updateAppInputSchema = z.object({
   healthCheckPath: healthCheckPath.optional(),
   cpuLimit: cpuLimit.optional(),
   memoryLimitMb: memoryLimitMb.optional(),
+  previewsFromForks: z.boolean().optional().describe("Turning it on needs the project admin role (a fork's build can read the preview variables)."),
 }).meta({ id: "UpdateAppInput" });
 export type UpdateAppInput = z.infer<typeof updateAppInputSchema>;
 
