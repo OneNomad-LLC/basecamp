@@ -256,6 +256,10 @@ All six builder rules deleted by hand, then `systemctl restart nomad-builder-fir
 
 `systemctl reboot` at 00:02:52 UTC. The kernel was up at 00:02:58, SSH answered at 00:03:16, and the first outside check at 00:03:24 found the dashboard, the sample app and the Next.js app all answering 200: at most 32 seconds down. Every container came back by its restart policy (platform and both apps); Docker's API was up at 00:03:15 and `nomad-builder-firewall.service` ran the same second, restoring all six rules in order; the AppArmor profile `nomad-builder` was loaded; the Let's Encrypt certificate was served as before. An automatic build right after the boot succeeded (33 s, live, 200) with no AppArmor denials.
 
+### What a kept version costs (skew protection, 2026-12-04, phase 5 on basecamp)
+
+The `next` app (the small `e2e/fixtures/nextjs` fixture) deployed twice after the phase 5 upgrade, default window 60 minutes. Afterwards two containers of the app were running: the new version at 61.7 MiB and the kept previous one at 56.3 MiB (`docker stats`), each with the default 512 MiB limit. Host memory in use (`free -m`) was 920 MiB before the two builds and 1,091 MiB after. So a kept version costs about its own idle footprint for up to the window: ~60 MiB here, typically 150 to 400 MiB for a real Next.js server. Worst case on a 4 GB server: every Next.js app deployed within the same hour holds one extra container. Decision: keep the 60-minute default; `camp apps set --skew-window 0` turns it off per app.
+
 ### Still to measure on the droplet
 
 Behaviour across `docker restart nomad-caddy`; the CLI approval page in a real browser; platform container log sizes after some hours.
