@@ -155,7 +155,7 @@ export function Tokens() {
   const close = () => navigate("/tokens", { replace: true });
 
   return (
-    <Shell nav="Tokens" title="Tokens" narrow>
+    <Shell nav="Access Tokens" title="Access Tokens" narrow>
       {creating && <CreateTokenDialog projects={projects.data ?? []} onClose={close} onCreated={(t) => { setCreated(t); close(); setTick((n) => n + 1); }} />}
       {revoking && (
         <Dialog title="Revoke Token" lede={<>Anything using <span className="mono">{revoking.name}</span> stops working at once. This cannot be undone.</>} onClose={() => setRevoking(null)} onSubmit={revoke}
@@ -165,8 +165,9 @@ export function Tokens() {
       )}
       <div className="page-head">
         <div>
-          <h1 className="h1">Tokens</h1>
-          <p className="lede">A token lets an agent or a script act as you, within the scopes and projects you choose.</p>
+          <h1 className="h1">Access Tokens</h1>
+          <p className="lede">An access token lets something other than this browser use {brand.productName} as you, without your password: an AI agent over MCP, the <span className="mono">{brand.cliCommand}</span> command on a CI server, or your own scripts. Each token is limited to the scopes and projects you choose, and you can revoke it at any time.</p>
+          <p className="fg-2">Signing in with <span className="mono">{brand.cliCommand} login</span> on your own computer does not need one.</p>
         </div>
         <button className="btn btn-primary" type="button" onClick={() => navigate("/tokens?new=1")}>Create Token</button>
       </div>
@@ -190,7 +191,7 @@ export function Tokens() {
       )}
       {problem && <ProblemNote problem={problem} className="mb-4" />}
       {!items ? <Skeleton rows={4} /> : items.length === 0 ? (
-        <div className="empty">No tokens yet. Create one for each agent or machine, so each one's actions are recorded under its own name.</div>
+        <div className="empty">No access tokens yet. Create one for each agent, CI pipeline or script, so each one's actions are recorded under its own name.</div>
       ) : (
         <>
           <div className="list">
