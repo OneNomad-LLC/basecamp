@@ -91,6 +91,8 @@ export interface Output {
   streamOutcome(): string | undefined;
   /** Replace every known secret in `text` with `[redacted]`. */
   redact(text: string): string;
+  /** Add values a command handled (an environment variable's value) to what `redact` replaces from now on. Values under 6 characters are ignored: replacing "1" would garble every message. */
+  hide(...values: readonly string[]): void;
 }
 
 const ansi = (open: number, close: number) => (s: string) => `\u001b[${open}m${s}\u001b[${close}m`;
@@ -132,10 +134,11 @@ export function createOutput(io: Io, getSettings: () => OutputSettings, secrets:
   let streaming = false;
   let ended: string | undefined;
 
+  const hidden = new Set<string>();
   const redact = (text: string): string => {
     let out = text;
     // Also the JSON-escaped form: an error detail is redacted after it was turned into JSON, where a line break reads `\n`.
-    for (const s of secrets()) if (s) for (const form of new Set([s, JSON.stringify(s).slice(1, -1)])) out = out.split(form).join("[redacted]");
+    for (const s of [...secrets(), ...hidden]) if (s) for (const form of new Set([s, JSON.stringify(s).slice(1, -1)])) out = out.split(form).join("[redacted]");
     return out;
   };
   const stdout = (text: string) => void io.stdout.write(text.endsWith("\n") ? text : `${text}\n`);
@@ -233,6 +236,9 @@ export function createOutput(io: Io, getSettings: () => OutputSettings, secrets:
     },
     streamOutcome: () => ended,
     redact,
+    hide(...values) {
+      for (const v of values) if (v.length >= 6) hidden.add(v);
+    },
   };
   return output;
 }
