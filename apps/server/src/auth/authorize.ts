@@ -94,6 +94,10 @@ export const routeRoles: Record<OperationId, NeededRole | null> = {
   githubStatus: null, // no secret in it; any signed-in caller
   githubRepositories: "admin", // owner or a project admin: decided in the handler, since the route is not about one project
   githubDisconnect: "owner",
+  domainsList: "viewer", // SOW: members see a domain, a change needs admin
+  domainsAdd: "admin",
+  domainsVerify: "admin",
+  domainsRemove: "admin",
 };
 
 // Elevated scopes also raise the role floor, so a policy line cannot accidentally let a developer

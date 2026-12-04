@@ -1,0 +1,153 @@
+import { and, asc, eq, or } from "drizzle-orm";
+import { ApiException, apiError } from "@onenomad/schema/errors";
+import { idPrefixes, newId } from "@onenomad/schema/ids";
+import { routes } from "@onenomad/schema/routes/registry";
+import { recordAudit, routeAuditAction } from "../audit.ts";
+import { domain } from "../db/schema.ts";
+import { checkDomain, systemResolver } from "../domains/dns.ts";
+import { syncDomainRoutes } from "../domains/routes.ts";
+import { dnsTargets, toDomain } from "../domains/view.ts";
+import { removeDomainRoute } from "../proxy/caddy.ts";
+import { validationFailed } from "../http/errors.ts";
+import type { Ctx, Registrar } from "../http/handle.ts";
+import { findProjectAndApp } from "../projects/lookup.ts";
+
+type DomainRoute = typeof routes.domainsList | typeof routes.domainsAdd | typeof routes.domainsVerify | typeof routes.domainsRemove;
+
+/** The app and the caller. Authorises before anything is read or written. */
+async function open(ctx: Ctx<DomainRoute>) {
+  const { project: proj, app } = await findProjectAndApp(ctx.deps.db, ctx.principal!.organisationId, ctx.params.project, ctx.params.app);
+  const principal = await ctx.authorize({ organisationId: app.organisationId, projectId: proj.id });
+  return { proj, app, principal };
+}
+
+const notFound = () => new ApiException(apiError("not_found"));
+
+/** A domain of this app by its name or id. Another app's domain is not found: its existence is not told. */
+async function findDomain(ctx: Ctx<typeof routes.domainsVerify | typeof routes.domainsRemove>, appId: string) {
+  const ref = ctx.params.domain.toLowerCase().replace(/\.$/, "");
+  const [row] = await ctx.deps.db.select().from(domain).where(and(eq(domain.appId, appId), or(eq(domain.hostname, ref), eq(domain.id, ctx.params.domain))));
+  if (!row) throw notFound();
+  return row;
+}
+
+/** A name the platform itself answers on: the server's own host, and (domain mode) the domain and everything under it. */
+function platformName(hostname: string, config: { publicBaseUrl: string; appsDomain?: string | null }): boolean {
+  const own = new URL(config.publicBaseUrl).hostname.toLowerCase();
+  const d = config.appsDomain?.toLowerCase();
+  return hostname === own || (!!d && (hostname === d || hostname.endsWith(`.${d}`)));
+}
+
+const taken = () => new ApiException(apiError("conflict", { reason: "domain_taken" }, {
+  message: "That name is already in use by an app on this server.",
+  hint: "A name serves one app. Remove it from the other app first, or use a different name.",
+}));
+
+
+export default (handle: Registrar) => {
+  handle(routes.domainsList, async (ctx) => {
+    const { db, config } = ctx.deps;
+    const { app } = await open(ctx);
+    const rows = await db.select().from(domain).where(eq(domain.appId, app.id)).orderBy(asc(domain.hostname));
+    if (rows.length === 0) return { items: [] };
+    const targets = await dnsTargets(db, config, app);
+    return { items: rows.map((r) => toDomain(r, targets, config)) };
+  });
+
+  handle(routes.domainsAdd, async (ctx) => {
+    const { db, config, clock } = ctx.deps;
+    const { proj, app, principal } = await open(ctx);
+    const hostname = ctx.body.hostname;
+    if (platformName(hostname, config)) {
+      throw validationFailed([{ in: "body", path: "hostname", message: "That name is one the platform itself answers on (the server's own address or the domain apps get their addresses under). Use a name of your own." }]);
+    }
+    const [existing] = await db.select().from(domain).where(eq(domain.hostname, hostname));
+    if (existing) {
+      if (existing.appId === app.id) {
+        throw new ApiException(apiError("conflict", { reason: "domain_exists" }, { message: `${hostname} is already added to this app.`, hint: "Verify it with the domains verify command, or list the app's domains to see its record." }));
+      }
+      throw taken();
+    }
+    const targets = await dnsTargets(db, config, app);
+    const where = `${proj.slug}/${app.slug}`;
+    const preview = toDomain({ id: "", organisationId: app.organisationId, appId: app.id, hostname, status: "pending", verifiedAt: null, createdAt: clock() }, targets, config);
+
+    if (ctx.dryRun) {
+      return ctx.plan({
+        summary: `Would add ${hostname} to ${where}.`,
+        wouldDo: [{ action: "add domain", target: `${where} ${hostname}`, detail: { record: `${preview.record.type} ${preview.record.name} ${preview.record.value}`, ...(preview.alternative ? { alternative: `${preview.alternative.type} ${preview.alternative.name} ${preview.alternative.value}` } : {}) } }],
+        warnings: ["It stays pending until its DNS record exists and the domain is verified."],
+      });
+    }
+
+    const row = await db.transaction(async (tx) => {
+      const inserted = await tx.insert(domain).values({ id: newId(idPrefixes.domain), organisationId: app.organisationId, appId: app.id, hostname, createdAt: clock() })
+        .onConflictDoNothing({ target: domain.hostname }).returning();
+      const created = inserted[0];
+      if (!created) throw taken(); // another request added the same name between the check above and here
+      await recordAudit(tx, {
+        by: principal, action: routeAuditAction.domainsAdd!, target: { type: "domain", id: created.id }, organisationId: app.organisationId, projectId: proj.id, ip: ctx.ip,
+        detail: { hostname, app: app.slug, project: proj.slug },
+      });
+      return created;
+    });
+    return toDomain(row, targets, config);
+  });
+
+  handle(routes.domainsVerify, async (ctx) => {
+    const { db, config, clock, resolver } = ctx.deps;
+    const { proj, app, principal } = await open(ctx);
+    const row = await findDomain(ctx, app.id);
+    const where = `${proj.slug}/${app.slug}`;
+    if (ctx.dryRun) {
+      return ctx.plan({
+        summary: `Would check DNS for ${row.hostname} and, if it points at this server, verify it and route it to ${where}.`,
+        wouldDo: [
+          { action: "check dns", target: row.hostname },
+          ...(row.status === "pending" ? [{ action: "verify domain", target: `${where} ${row.hostname}` }] : []),
+          { action: "route domain", target: `${where} ${row.hostname}`, detail: { certificate: config.appsDomain ? "requested from Let's Encrypt" : "none: plain http" } },
+        ],
+        warnings: [],
+      });
+    }
+
+    const targets = await dnsTargets(db, config, app);
+    const check = await checkDomain(resolver ?? systemResolver, row.hostname, targets);
+    if (!check.passed) return { domain: toDomain(row, targets, config), check };
+
+    const verified = await db.transaction(async (tx) => {
+      const [updated] = await tx.update(domain).set({ status: "verified", verifiedAt: row.verifiedAt ?? clock() }).where(eq(domain.id, row.id)).returning();
+      await recordAudit(tx, {
+        by: principal, action: routeAuditAction.domainsVerify!, target: { type: "domain", id: row.id }, organisationId: app.organisationId, projectId: proj.id, ip: ctx.ip,
+        detail: { hostname: row.hostname, app: app.slug, project: proj.slug, found: check.found },
+      });
+      return updated!;
+    });
+    // After the row: if Caddy cannot be reached the call fails, the domain stays verified, and verifying again (or the next start) adds the route.
+    await syncDomainRoutes(db, { adminUrl: config.caddyAdminUrl }, { appId: app.id });
+    const note = config.appsDomain
+      ? "A certificate is requested from Let's Encrypt for this name; the first visits may wait a moment for it."
+      : "This server has no domain, so the name is served over plain http.";
+    return { domain: toDomain(verified, targets, config), check: { ...check, message: `${check.message} ${note}` } };
+  });
+
+  handle(routes.domainsRemove, async (ctx) => {
+    const { db, config } = ctx.deps;
+    const { proj, app, principal } = await open(ctx);
+    const row = await findDomain(ctx, app.id);
+    const where = `${proj.slug}/${app.slug} ${row.hostname}`;
+    if (ctx.dryRun) {
+      return ctx.plan({ summary: `Would remove the domain ${row.hostname} from ${proj.slug}/${app.slug}.`, wouldDo: [{ action: "remove domain", target: where }], warnings: ["It stops answering at once. Its certificate stays in the proxy's storage."] });
+    }
+    // The route first: it is repeatable, so a proxy that cannot be reached leaves the domain exactly as it was.
+    if (row.status === "verified") await removeDomainRoute(row.hostname, { adminUrl: config.caddyAdminUrl });
+    await db.transaction(async (tx) => {
+      await tx.delete(domain).where(eq(domain.id, row.id));
+      await recordAudit(tx, {
+        by: principal, action: routeAuditAction.domainsRemove!, target: { type: "domain", id: row.id }, organisationId: app.organisationId, projectId: proj.id, ip: ctx.ip,
+        detail: { hostname: row.hostname, app: app.slug, project: proj.slug },
+      });
+    });
+    return { id: row.id as `dom_${string}`, deleted: true as const };
+  });
+};

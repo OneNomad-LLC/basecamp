@@ -1,5 +1,6 @@
 import type { Db } from "../db/client.ts";
 import type { DeployTuning } from "../deploy/deploy.job.ts";
+import type { Resolver } from "../domains/dns.ts";
 import type { Logger } from "../logger.ts";
 
 // Everything a handler needs, in one plain object. Nothing in the HTTP shell reads module-level state,
@@ -49,6 +50,8 @@ export interface Deps {
   log?: Logger;
   /** Tests only: timings for deploys and rollbacks (a short grace period, quick health checks). Leave unset on a server. */
   deployTuning?: DeployTuning;
+  /** Where a custom domain's DNS is read from. Unset: the machine's own resolver. Tests give their own answers. */
+  resolver?: Resolver;
   /** Extra health checks (for example the proxy). The database check is built in. Must not throw. */
   healthChecks?: Record<string, () => Promise<CheckResult>>;
 }

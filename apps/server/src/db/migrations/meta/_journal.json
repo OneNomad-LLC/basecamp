@@ -57,6 +57,13 @@
       "when": 1796345820176,
       "tag": "0007_github_connection",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1796346614949,
+      "tag": "0008_domain",
+      "breakpoints": true
     }
   ]
 }

@@ -2,7 +2,7 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import { ApiException, apiError } from "@onenomad/schema/errors";
 import { deleteAppUploads } from "../build/upload.ts";
 import type { Db } from "../db/client.ts";
-import { deployment, environment, job } from "../db/schema.ts";
+import { deployment, domain, environment, job } from "../db/schema.ts";
 import { listContainers, removeContainer } from "../docker/containers.ts";
 import { DockerError } from "../docker/errors.ts";
 import { listImages, removeImage } from "../docker/images.ts";
@@ -11,7 +11,7 @@ import { IN_PROGRESS } from "../deploy/statuses.ts";
 import { cancelJob } from "../jobs/queue.ts";
 import { sleep } from "../sleep.ts";
 import { deleteLogs } from "../logs/store.ts";
-import { listRoutes, removeRoute } from "../proxy/caddy.ts";
+import { listRoutes, removeDomainRoute, removeRoute } from "../proxy/caddy.ts";
 
 // Removes everything an app has outside the database. The caller deletes the rows afterwards, in a transaction.
 //
@@ -93,6 +93,10 @@ export async function removeAppOutsideDatabase(db: Db, env: TeardownEnv, appId: 
       for (const r of await ops.listRoutes({ adminUrl: env.caddyAdminUrl })) {
         if (ids.has(r.deploymentId)) await ops.removeRoute(r.hostname, { adminUrl: env.caddyAdminUrl });
       }
+    }
+    // The app's custom domains: their rows go with the app, their routes must go here (only asked when there are any).
+    for (const d of await db.select({ hostname: domain.hostname }).from(domain).where(and(eq(domain.appId, appId), eq(domain.status, "verified")))) {
+      await removeDomainRoute(d.hostname, { adminUrl: env.caddyAdminUrl });
     }
     for (const c of await ops.listContainers({ appId })) await ops.removeContainer(c.id, { force: true });
     for (const i of await ops.listImages({ appId })) await ops.removeImage(i.id, { force: true });

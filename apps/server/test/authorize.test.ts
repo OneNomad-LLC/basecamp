@@ -34,6 +34,7 @@ const sow: Record<string, ProjectRole | "owner" | "none"> = {
   appsLogs: "viewer", appsLogsStream: "viewer", appsRollback: "developer",
   envList: "developer", envSet: "developer", envSetMany: "developer", envDelete: "developer",
   githubManifestStart: "owner", githubStatus: "none", githubRepositories: "admin", githubDisconnect: "owner",
+  domainsList: "viewer", domainsAdd: "admin", domainsVerify: "admin", domainsRemove: "admin",
 };
 const rank = { viewer: 1, developer: 2, admin: 3 } as const;
 

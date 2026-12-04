@@ -20,6 +20,7 @@ export const auditActions = [
   "deployment.create", "deployment.cancel", "deployment.rollback",
   "env.set", "env.delete",
   "github.connect_start", "github.connect", "github.install", "github.disconnect",
+  "domain.add", "domain.verify", "domain.remove",
 ] as const;
 export type AuditAction = (typeof auditActions)[number];
 
@@ -72,6 +73,10 @@ export const routeAuditAction = {
   githubStatus: null,
   githubRepositories: null,
   githubDisconnect: "github.disconnect",
+  domainsList: null,
+  domainsAdd: "domain.add",
+  domainsVerify: "domain.verify",
+  domainsRemove: "domain.remove",
 } as const satisfies Record<OperationId, AuditAction | null>;
 
 /** The server-only admin command: no session or token, so it names the organisation's owner. Recorded with origin "server". */

@@ -1,6 +1,7 @@
 import * as auth from "./auth.ts";
 import * as apps from "./apps.ts";
 import * as deployments from "./deployments.ts";
+import * as domains from "./domains.ts";
 import * as env from "./env.ts";
 import * as github from "./github.ts";
 import { health } from "./health.ts";
@@ -54,6 +55,10 @@ export const routeList = [
   github.status,
   github.repositories,
   github.disconnect,
+  domains.list,
+  domains.add,
+  domains.verify,
+  domains.remove,
 ] as const;
 
 export type AnyRoute = (typeof routeList)[number];
