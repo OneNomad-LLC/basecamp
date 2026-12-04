@@ -419,6 +419,41 @@ ${r.startedAt} ${r.outcome}${r.statusCode ? ` ${r.statusCode}` : ""}${r.duration
       },
     }),
 
+    // ---- Notifications
+    tool({
+      name: "list_notification_channels", title: "List notification channels", ops: ["notificationsList"], input: z.object({ project }),
+      description: "List a project's notification channels (webhooks and email): what each is, where it goes (a webhook's address is masked, never shown) and which of `deploy.failed`, `app.down` (also sends the recovery), `cron.failed` and `backup.failed` it hears about. Needs the `deploy` scope and a project admin (or the owner) behind the token. Returns `{ items }`.",
+      run: async (a, { client, signal }) => {
+        const l = await client.notificationsList({ params: { project: a.project }, signal });
+        return read(l, `${plural(l.items.length, "channel")}${l.items.map((c) => `\n${c.name} ${c.kind}${c.format ? ` (${c.format})` : ""} -> ${c.kind === "email" ? c.to.join(", ") : c.url}: ${c.events.join(", ") || "silenced"}`).join("")}`);
+      },
+    }),
+    tool({
+      name: "add_notification_channel", title: "Add a notification channel", ops: ["notificationsCreate"],
+      input: z.object({
+        project,
+        name: z.string().min(1).max(60).describe("A name for the channel, unique in the project."),
+        kind: z.enum(["webhook", "email"]),
+        url: z.string().optional().describe("A webhook's address (it carries a token and is never shown again). Required for `webhook`."),
+        format: z.enum(["slack", "discord", "json"]).optional().describe("A webhook's message format. Default `json`."),
+        to: z.array(z.string()).optional().describe("An email channel's recipients. Required for `email`; the owner must have saved SMTP settings."),
+        events: z.array(z.enum(["deploy.failed", "app.down", "cron.failed", "backup.failed"])).optional().describe("The events it hears about. Default: all four."),
+      }),
+      description: "Add a channel that hears about the project's deploy failures, apps going down and recovering, cron failures and backup failures. A webhook posts a Slack, Discord or plain JSON message; email needs the owner's SMTP settings (otherwise `conflict`, reason `smtp_not_configured`). Run test_notification_channel afterwards. At most 20 per project. Needs the `deploy` scope and a project admin. Use `dry_run: true` to check the input first.",
+      run: async (a, { client, signal }) => written(await client.notificationsCreate({ params: { project: a.project }, body: dropUndefined({ name: a.name, kind: a.kind, url: a.url, format: a.format, to: a.to, events: a.events }), dryRun: dry(a), signal }),
+        (c) => `Added ${c.name} (${c.kind}${c.format ? `, ${c.format}` : ""}), for ${c.events.join(", ") || "no events"}. Test it with test_notification_channel.`),
+    }),
+    tool({
+      name: "test_notification_channel", title: "Send a test notification", ops: ["notificationsTest"], input: z.object({ project, channel: z.string().min(1).describe("The channel's name or id (`ntf_...`), from list_notification_channels.") }),
+      description: "Send a test message to a channel now. Returns `{ ok, error }`: `error` says why it did not arrive (never the address). Needs the `deploy` scope and a project admin.",
+      run: async (a, { client, signal }) => written(await client.notificationsTest({ params: { project: a.project, channel: a.channel }, dryRun: dry(a), signal }), (r) => (r.ok ? `The test message to ${a.channel} was sent.` : `The test message to ${a.channel} did not arrive: ${r.error}`)),
+    }),
+    tool({
+      name: "remove_notification_channel", title: "Remove a notification channel", ops: ["notificationsDelete"], destructive: true, idempotent: true, input: z.object({ project, channel: z.string().min(1).describe("The channel's name or id (`ntf_...`).") }),
+      description: "Delete a notification channel and its delivery history. Whatever it was sent to stops hearing about the project. Needs the `deploy` scope and a project admin. Call with `dry_run: true` first.",
+      run: async (a, { client, signal }) => written(await client.notificationsDelete({ params: { project: a.project, channel: a.channel }, dryRun: dry(a), signal }), () => `Deleted the channel ${a.channel}.`),
+    }),
+
     // ---- Databases (Postgres, Redis) and backups
     tool({
       name: "list_databases", title: "List databases", ops: ["servicesList"], input: z.object({ project }),

@@ -576,3 +576,68 @@ export const bucketAttachment = pgTable("bucket_attachment", {
   primaryKey({ columns: [t.bucketId, t.appId] }),
   uniqueIndex("bucket_attachment_app_prefix_uq").on(t.appId, t.prefix),
 ]);
+
+// A place that hears about events (task 7.3, F24). `project_id` null: a server channel, for events that belong to no project. `config` is encrypted with the
+// install key: JSON `{ "url": ... }` for a webhook (the address carries a token) or `{ "to": [...] }` for email. `events` are the ones it is switched on for.
+export const notificationChannel = pgTable("notification_channel", {
+  id: text("id").primaryKey(),
+  organisationId: orgId(),
+  projectId: text("project_id").references(() => project.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  kind: text("kind").notNull(),
+  format: text("format"),
+  config: text("config").notNull(),
+  events: text("events").array().notNull(),
+  createdAt: createdAt(),
+  updatedAt: timestamp("updated_at", { withTimezone: true, precision: 3 }).notNull().defaultNow(),
+}, (t) => [
+  uniqueIndex("notification_channel_name_uq").on(t.organisationId, sql`coalesce(${t.projectId}, '')`, t.name),
+  index("notification_channel_project_idx").on(t.projectId),
+]);
+
+// One row per event and channel it went to: how many tries, and why the last failed (never the address). `pending` rows are retried at `next_attempt_at`.
+export const notificationDelivery = pgTable("notification_delivery", {
+  id: text("id").primaryKey(),
+  organisationId: orgId(),
+  channelId: text("channel_id").notNull().references(() => notificationChannel.id, { onDelete: "cascade" }),
+  eventId: text("event_id").notNull().references(() => appEvent.id, { onDelete: "cascade" }),
+  status: text("status").notNull().default("pending"),
+  attempts: integer("attempts").notNull().default(0),
+  nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true, precision: 3 }).notNull().defaultNow(),
+  lastError: text("last_error"),
+  createdAt: createdAt(),
+  sentAt: tstz("sent_at"),
+}, (t) => [
+  uniqueIndex("notification_delivery_channel_event_uq").on(t.channelId, t.eventId),
+  index("notification_delivery_pending_idx").on(t.nextAttemptAt).where(sql`${t.status} = 'pending'`),
+  index("notification_delivery_event_idx").on(t.eventId),
+]);
+
+// The owner's switches for notifications: one row per organisation. `allow_private_webhook_targets` lets webhooks go to private and loopback addresses (a receiver on the LAN).
+export const notificationSetting = pgTable("notification_setting", {
+  organisationId: text("organisation_id").primaryKey().references(() => organisation.id),
+  allowPrivateWebhookTargets: boolean("allow_private_webhook_targets").notNull().default(false),
+  updatedAt: timestamp("updated_at", { withTimezone: true, precision: 3 }).notNull().defaultNow(),
+});
+
+// What the email channels send through: one row per organisation, set by the owner. `password` is encrypted with the install key.
+export const smtpSetting = pgTable("smtp_setting", {
+  organisationId: text("organisation_id").primaryKey().references(() => organisation.id),
+  host: text("host").notNull(),
+  port: integer("port").notNull(),
+  tls: text("tls").notNull(),
+  username: text("username"),
+  password: text("password"),
+  fromAddress: text("from_address").notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true, precision: 3 }).notNull().defaultNow(),
+});
+
+// The app-down monitor's memory (task 7.3): consecutive failed probes of the live production version, and since when an announced outage has lasted
+// (null: no open outage). It is in the database so a restart neither forgets an outage nor announces it twice.
+export const appHealth = pgTable("app_health", {
+  appId: text("app_id").primaryKey().references(() => app.id, { onDelete: "cascade" }),
+  organisationId: orgId(),
+  failures: integer("failures").notNull().default(0),
+  downSince: tstz("down_since"),
+  checkedAt: tstz("checked_at"),
+});

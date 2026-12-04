@@ -20,6 +20,7 @@ import { appendLog, closeLog, lastLines, redact, type LogTarget } from "../logs/
 import { envRecord, secretValues, snapshotEnv } from "../projects/env-vars.ts";
 import { sleep } from "../sleep.ts";
 import { tryReport } from "../github/report.ts";
+import { tryRecordDeployFailed } from "../notify/events.ts";
 import { BuildPlanError, BuildStepError, executePlan, planBuild } from "./plan.ts";
 import { extractUpload } from "./upload.ts";
 
@@ -274,10 +275,11 @@ export async function runBuild(ctx: BuildContext, job: Pick<JobInfo, "payload">,
         ...(timedOut ? { buildTimeout: { ranSeconds: (Date.now() - startedAt.getTime()) / 1000, limitSeconds: timeoutMs / 1000 } } : {}),
       });
       log("system", failure.reason);
-      await db.update(deployment).set({
+      const failedNow = await db.update(deployment).set({
         status: "failed", failure, finishedAt: sql`now()`,
         steps: stepsWith({ status: "failed", startedAt: iso(startedAt), finishedAt: iso() }, "skipped"),
-      }).where(and(eq(deployment.id, deploymentId), eq(deployment.status, "building")));
+      }).where(and(eq(deployment.id, deploymentId), eq(deployment.status, "building"))).returning({ id: deployment.id });
+      if (failedNow.length > 0) await tryRecordDeployFailed(db, dep, failure);
       await tryReport(db, dep);
       await finishLog();
       // The queue stores the error's message as the job's last error: a secret must not be in it (a Dockerfile build's failing line can hold one).

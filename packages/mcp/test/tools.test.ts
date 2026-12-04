@@ -60,7 +60,7 @@ describe("tool list", () => {
     expect(by.rollback!.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: true, idempotentHint: false });
     expect(by.set_env_vars!.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: false, idempotentHint: true });
     expect(by.redeploy!.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: false, idempotentHint: false });
-    for (const name of ["rollback", "cancel_deployment", "remove_domain", "remove_preview", "delete_env_var", "delete_cron_job", "delete_database", "restore_database", "delete_bucket"]) {
+    for (const name of ["rollback", "cancel_deployment", "remove_domain", "remove_preview", "delete_env_var", "delete_cron_job", "delete_database", "restore_database", "delete_bucket", "remove_notification_channel"]) {
       expect(by[name]!.annotations?.destructiveHint, name).toBe(true);
       expect(by[name]!.description, name).toContain("dry_run: true");
     }
@@ -246,6 +246,41 @@ describe("calls", () => {
     const { client } = stub(() => [200, { lines: [line("build", "compiling"), line("health_check", "waiting")] }]);
     const r = await (await connect(client)).callTool({ name: "get_build_logs", arguments: { deployment_id: depId, step: "build" } });
     expect(r.structuredContent).toEqual({ lines: [line("build", "compiling")] });
+  });
+});
+
+describe("notification channels", () => {
+  const ntf = newId(idPrefixes.notificationTarget);
+  const channel = { id: ntf, projectId: newId(idPrefixes.project), name: "ops", kind: "webhook", format: "slack", url: "https://hooks.slack.com/…YYYY", to: [], events: ["deploy.failed", "app.down"], createdAt: T, updatedAt: T };
+
+  it("lists the channels with the address masked", async () => {
+    const { client, seen } = stub(() => [200, { items: [channel] }]);
+    const r = await (await connect(client)).callTool({ name: "list_notification_channels", arguments: { project: "shop" } });
+    expect(r.isError).toBeFalsy();
+    expect(seen[0]).toMatchObject({ method: "GET", path: "/v1/projects/shop/notifications/channels" });
+    expect(text(r)).toContain("ops webhook (slack) -> https://hooks.slack.com/…YYYY: deploy.failed, app.down");
+  });
+
+  it("adds a channel with the body the contract wants, and a dry run changes nothing", async () => {
+    const { client, seen } = stub((s) => (s.query.get("dryRun") ? [200, { dryRun: true, summary: "Would add the webhook channel ops.", wouldDo: [], warnings: [] }] : [201, channel]));
+    const mcp = await connect(client);
+    const dry = await mcp.callTool({ name: "add_notification_channel", arguments: { project: "shop", name: "ops", kind: "webhook", url: "https://hooks.slack.com/services/T/B/XXXX", format: "slack", dry_run: true } });
+    expect(dry.structuredContent).toMatchObject({ dryRun: true, result: null });
+    const r = await mcp.callTool({ name: "add_notification_channel", arguments: { project: "shop", name: "ops", kind: "webhook", url: "https://hooks.slack.com/services/T/B/XXXX", format: "slack", events: ["deploy.failed"] } });
+    expect(r.isError).toBeFalsy();
+    expect(seen[1]).toMatchObject({ method: "POST", path: "/v1/projects/shop/notifications/channels", body: { name: "ops", kind: "webhook", url: "https://hooks.slack.com/services/T/B/XXXX", format: "slack", events: ["deploy.failed"] } });
+    expect(text(r)).not.toContain("XXXX");
+  });
+
+  it("tests a channel and removes one, with a dry run first", async () => {
+    const { client, seen } = stub((s) => (s.method === "DELETE" ? [200, s.query.get("dryRun") ? { dryRun: true, summary: "Would delete the channel ops.", wouldDo: [], warnings: [] } : { id: ntf, deleted: true }] : [200, { ok: false, error: "The receiver answered 404." }]));
+    const mcp = await connect(client);
+    expect(text(await mcp.callTool({ name: "test_notification_channel", arguments: { project: "shop", channel: "ops" } }))).toContain("did not arrive: The receiver answered 404.");
+    expect(seen[0]).toMatchObject({ method: "POST", path: "/v1/projects/shop/notifications/channels/ops/test" });
+    const dry = await mcp.callTool({ name: "remove_notification_channel", arguments: { project: "shop", channel: "ops", dry_run: true } });
+    expect(dry.structuredContent).toMatchObject({ dryRun: true });
+    const done = await mcp.callTool({ name: "remove_notification_channel", arguments: { project: "shop", channel: "ops" } });
+    expect(done.structuredContent).toMatchObject({ dryRun: false, result: { id: ntf, deleted: true } });
   });
 });
 
