@@ -54,7 +54,7 @@ export const previewBranchOf = (pr: Pick<PullRequestPayload, "head">): string =>
 /** Never throws: a delivery that cannot be acted on is logged, and GitHub has long since been answered. */
 export async function runWebhook(deps: Deps, job: Pick<JobInfo, "payload">): Promise<void> {
   const parsed = webhookJobPayloadSchema.safeParse(job.payload);
-  if (!parsed.success) return void deps.log?.warn({ reason: "payload" }, "A queued webhook delivery was not understood and is dropped");
+  if (!parsed.success) return void deps.log?.warn({ problem: "payload" }, "A queued webhook delivery was not understood and is dropped");
   const p = parsed.data;
   try {
     const [owner] = await deps.db.select({ id: user.id }).from(user).where(and(eq(user.organisationId, p.organisationId), eq(user.isOwner, true))).limit(1);
