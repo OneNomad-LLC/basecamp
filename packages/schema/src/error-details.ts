@@ -47,6 +47,8 @@ export const conflictReasons = [
   "github_connected", // GitHub is already connected: remove the connection before connecting again
   "not_github_source", // a sync of an app whose source is an upload, not a GitHub repository
   "github_access_lost", // GitHub no longer lets this server read the repository (the app was uninstalled or its access removed)
+  "too_many_previews", // the app already has the most previews allowed (`limit`): remove one first
+  "not_a_preview", // the environment is production, which goes when the app is deleted
 ] as const;
 export type ConflictReason = (typeof conflictReasons)[number];
 
@@ -79,6 +81,7 @@ export const rollbackReasons = [
   "image_removed", // retention removed its image (`deploymentId`)
   "image_missing", // its image is no longer on the server (`deploymentId`)
   "no_previous", // there is no earlier deployment with a kept image
+  "preview", // the deployment is a preview's: a preview is deployed again, not rolled back
   "did_not_start", // the old version started and failed its check; carries the diagnosis
 ] as const;
 export type RollbackReason = (typeof rollbackReasons)[number];
@@ -136,6 +139,7 @@ export const errorDetailSchemas = {
     deploymentId: id.optional(),
     liveDeploymentId: id.nullable().optional(),
     targetDeploymentId: id.optional(),
+    limit: z.number().int().optional().describe("For `too_many_previews`: how many previews an app may have."),
   }),
   rate_limited: z.object({ retryAfterSeconds: z.number().int().positive() }),
   upload_unsafe: z.object({

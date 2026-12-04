@@ -15,3 +15,19 @@ export const environmentSchema = z.object({
   createdAt: timestamp,
 });
 export type Environment = z.infer<typeof environmentSchema>;
+
+/** The most previews an app may have at once: each is a running container, so the number is bounded. */
+export const MAX_PREVIEWS_PER_APP = 20;
+
+/** A branch name as given (free text: slashes, dots, unicode), without control characters. */
+export const branchNameSchema = z.string().min(1).max(255).regex(/^[^\u0000-\u001f\u007f]+$/, "A branch name has no control characters.");
+
+/** An environment as the API lists it: production, or one preview per branch. */
+export const environmentViewSchema = environmentSchema.extend({
+  url: z.string().nullable().describe("Where it answers now; null while it has no live deployment."),
+  liveDeploymentId: idSchema(idPrefixes.deployment).nullable(),
+  updatedAt: timestamp.describe("When its newest deployment was created, else when the environment was."),
+}).meta({ id: "EnvironmentView" });
+export type EnvironmentView = z.infer<typeof environmentViewSchema>;
+
+export const environmentListSchema = z.object({ items: z.array(environmentViewSchema) }).meta({ id: "EnvironmentList" });

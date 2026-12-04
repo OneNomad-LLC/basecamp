@@ -3,6 +3,7 @@ import * as apps from "./apps.ts";
 import * as deployments from "./deployments.ts";
 import * as domains from "./domains.ts";
 import * as env from "./env.ts";
+import * as environments from "./environments.ts";
 import * as github from "./github.ts";
 import { health } from "./health.ts";
 import * as logs from "./logs.ts";
@@ -61,6 +62,8 @@ export const routeList = [
   domains.add,
   domains.verify,
   domains.remove,
+  environments.list,
+  environments.remove,
 ] as const;
 
 export type AnyRoute = (typeof routeList)[number];
