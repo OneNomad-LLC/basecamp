@@ -10,7 +10,7 @@ import { ServerAddressError, hostnameColumns, hostnameOf, s3Hostname } from "../
 import { GarageError, type GarageOps } from "./garage-ops.ts";
 
 export type BucketRow = typeof bucket.$inferSelect;
-export type UrlConfig = Pick<Deps["config"], "appsDomain" | "ipTls">;
+export type UrlConfig = Pick<Deps["config"], "appsDomain" | "ipTls"> & Partial<Pick<Deps["config"], "publicBaseUrl">>;
 
 /** The buckets as the API shows them, with their attachments: three queries however many rows. */
 export async function toBuckets(db: DbOrTx, rows: BucketRow[]): Promise<Bucket[]> {
@@ -52,8 +52,10 @@ export async function s3EndpointFor(db: DbOrTx, urls: UrlConfig, organisationId:
  * In IP mode a name answers on both http and https while its certificate is pending, so both are allowed; with a domain, https only.
  */
 export async function corsOrigins(db: DbOrTx, urls: UrlConfig, bucketId: string): Promise<string[]> {
+  // The dashboard's own address is always allowed: its file browser uploads with a signed address from the browser.
+  const dashboard = urls.publicBaseUrl ? [new URL(urls.publicBaseUrl).origin] : [];
   const apps = (await db.select({ appId: bucketAttachment.appId }).from(bucketAttachment).where(eq(bucketAttachment.bucketId, bucketId))).map((a) => a.appId);
-  if (apps.length === 0) return [];
+  if (apps.length === 0) return dashboard;
   const hosts = new Set<string>();
   const envs = await db.select({ appId: app.id, ...hostnameColumns }).from(app)
     .innerJoin(project, eq(project.id, app.projectId)).innerJoin(server, eq(server.id, app.serverId)).innerJoin(environment, eq(environment.appId, app.id))
@@ -62,7 +64,7 @@ export async function corsOrigins(db: DbOrTx, urls: UrlConfig, bucketId: string)
     try { hosts.add(hostnameOf(e)); } catch (err) { if (!(err instanceof ServerAddressError)) throw err; }
   }
   for (const d of await db.select({ hostname: domain.hostname }).from(domain).where(and(inArray(domain.appId, apps), eq(domain.status, "verified")))) hosts.add(d.hostname);
-  return [...hosts].sort().flatMap((h) => (urls.appsDomain ? [`https://${h}`] : [`https://${h}`, `http://${h}`]));
+  return [...dashboard, ...[...hosts].sort().flatMap((h) => (urls.appsDomain ? [`https://${h}`] : [`https://${h}`, `http://${h}`]))];
 }
 
 /** Makes the bucket's CORS rule match the apps attached to it now. Called after every attach and detach. */

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { attachBucketInputSchema, bucketAttachedSchema, bucketDetachedSchema, bucketDetailSchema, bucketListSchema, bucketSchema, createBucketInputSchema, updateBucketInputSchema } from "../entities/bucket.ts";
+import { attachBucketInputSchema, bucketObjectDeletedSchema, bucketObjectKeyQuery, bucketObjectLimits, bucketObjectListSchema, bucketObjectUrlSchema, uploadObjectInputSchema, bucketAttachedSchema, bucketDetachedSchema, bucketDetailSchema, bucketListSchema, bucketSchema, createBucketInputSchema, updateBucketInputSchema } from "../entities/bucket.ts";
 import { idPrefixes } from "../ids.ts";
 import { access, defineRoute, deleted, queryBoolean } from "./define.ts";
 import { projectParams } from "./projects.ts";
@@ -87,4 +87,58 @@ export const detach = defineRoute({
   access: access.scope("deploy"),
   params: bucketAttachmentParams,
   response: bucketDetachedSchema,
+});
+
+// The file browser. Members list and download, developers upload and delete; the server signs addresses with its own key for the bucket.
+
+export const objectsList = defineRoute({
+  operationId: "bucketsObjectsList",
+  method: "GET",
+  path: `${base}/{bucket}/objects`,
+  summary: "List what a bucket holds one folder at a time: the `folders` and the `items` directly under `prefix`, in key order, a page at a time (`cursor`). Needs the bucket running. A viewer may read.",
+  access: access.authenticated,
+  params: bucketParams,
+  query: z.object({
+    prefix: z.string().max(bucketObjectLimits.keyMax).default("").describe("The folder to list: empty for the top, else ending in `/`."),
+    cursor: z.string().min(1).max(2000).optional().describe("Opaque. Pass the previous page's `nextCursor`."),
+    limit: z.coerce.number().int().min(1).max(bucketObjectLimits.listMax).default(bucketObjectLimits.listDefault).describe(`How many entries to return, 1 to ${bucketObjectLimits.listMax}.`),
+  }),
+  response: bucketObjectListSchema,
+  errors: ["conflict"],
+});
+
+export const objectsDownload = defineRoute({
+  operationId: "bucketsObjectsDownload",
+  method: "GET",
+  path: `${base}/{bucket}/objects/download`,
+  summary: "A signed address that downloads one object, valid for 15 minutes. It reads the file straight from the storage, not through the server. A viewer may read.",
+  access: access.authenticated,
+  params: bucketParams,
+  query: z.object(bucketObjectKeyQuery),
+  response: bucketObjectUrlSchema,
+  errors: ["conflict"],
+});
+
+export const objectsUpload = defineRoute({
+  operationId: "bucketsObjectsUpload",
+  method: "POST",
+  path: `${base}/{bucket}/objects/upload`,
+  summary: "A signed address that uploads one object (a `PUT` of the file), valid for 15 minutes. The bucket's size limit still applies, and a key that exists is replaced. Needs the developer role.",
+  access: access.scope("deploy"),
+  params: bucketParams,
+  body: uploadObjectInputSchema,
+  response: bucketObjectUrlSchema,
+  errors: ["conflict"],
+});
+
+export const objectsDelete = defineRoute({
+  operationId: "bucketsObjectsDelete",
+  method: "POST",
+  path: `${base}/{bucket}/objects/delete`,
+  summary: "Delete one object. Cannot be undone; a dry run says how large it is. Needs a project admin and the `delete` scope.",
+  access: access.scope("delete"),
+  params: bucketParams,
+  body: z.object(bucketObjectKeyQuery).meta({ id: "DeleteObjectInput" }),
+  response: bucketObjectDeletedSchema,
+  errors: ["conflict"],
 });

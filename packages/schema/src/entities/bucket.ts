@@ -103,3 +103,41 @@ export const bucketDetachedSchema = z.object({
   appliesOnNextDeploy: z.literal(true),
   note: z.string(),
 }).meta({ id: "BucketDetached" });
+
+// The file browser (task 6.7): what a bucket holds, one folder level at a time, and signed addresses a browser or an agent uses to move one object.
+// The server signs with its own key for the bucket; it never streams an object itself.
+
+export const bucketObjectLimits = { keyMax: 1024, listMax: 1000, listDefault: 100 } as const;
+/** How long an upload or download address works. */
+export const objectUrlSeconds = 900;
+
+export const bucketObjectSchema = z.object({
+  key: z.string().describe("The whole key, folders included: `photos/2026/cat.png`."),
+  size: z.number().int().describe("Bytes."),
+  lastModified: timestamp.nullable(),
+}).meta({ id: "BucketObject" });
+export type BucketObject = z.infer<typeof bucketObjectSchema>;
+
+export const bucketObjectListSchema = z.object({
+  prefix: z.string().describe("The folder listed: empty for the top, else ending in `/`."),
+  folders: z.array(z.string()).describe("The folders directly under the prefix, each as a whole prefix ending in `/`."),
+  items: z.array(bucketObjectSchema).describe("The objects directly under the prefix."),
+  nextCursor: z.string().nullable().describe("Pass it as `cursor` to get the next page of this folder; null means the end."),
+}).meta({ id: "BucketObjectList" });
+export type BucketObjectList = z.infer<typeof bucketObjectListSchema>;
+
+const objectKey = z.string().min(1).max(bucketObjectLimits.keyMax).describe("The object's key, for example `photos/cat.png`. A `/` makes a folder.");
+
+export const bucketObjectKeyQuery = { key: objectKey };
+
+export const uploadObjectInputSchema = z.object({ key: objectKey }).meta({ id: "UploadObjectInput" });
+
+export const bucketObjectUrlSchema = z.object({
+  key: z.string(),
+  method: z.enum(["GET", "PUT"]),
+  url: z.string().describe("Send the request to this address: an upload is a `PUT` of the file as the body (its `Content-Type` becomes the object's type), a download a `GET`. No other header is needed."),
+  expiresAt: timestamp,
+}).meta({ id: "BucketObjectUrl" });
+export type BucketObjectUrl = z.infer<typeof bucketObjectUrlSchema>;
+
+export const bucketObjectDeletedSchema = z.object({ key: z.string(), deleted: z.literal(true) }).meta({ id: "DeletedBucketObject" });

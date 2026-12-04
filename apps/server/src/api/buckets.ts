@@ -1,6 +1,6 @@
 import { and, asc, eq, or } from "drizzle-orm";
 import { ApiException, apiError } from "@onenomad/schema/errors";
-import { bucketAttachNote, bucketLimits, bucketPublicWarning, defaultBucketPrefix, type Bucket, type BucketAttachment, type BucketDetail } from "@onenomad/schema/entities/bucket";
+import { bucketAttachNote, bucketLimits, objectUrlSeconds, bucketPublicWarning, defaultBucketPrefix, type Bucket, type BucketAttachment, type BucketDetail } from "@onenomad/schema/entities/bucket";
 import { idPrefixes, newId } from "@onenomad/schema/ids";
 import { access } from "@onenomad/schema/routes/define";
 import { routes } from "@onenomad/schema/routes/registry";
@@ -10,6 +10,7 @@ import { PROVISION_BUCKET_JOB_TYPE } from "../buckets/provision.job.ts";
 import { garageFor, peekGarage } from "../buckets/garage.ts";
 import { GARAGE_REGION } from "../buckets/garage-ops.ts";
 import { bucketVariables } from "../buckets/env.ts";
+import { presignUrl } from "../buckets/sigv4.ts";
 import { removeBucketOutsideDatabase, s3EndpointFor, storageFailure, syncCors, toBuckets, type BucketRow } from "../buckets/view.ts";
 import { decrypt, encrypt } from "../crypto.ts";
 import { app, bucket, bucketAttachment } from "../db/schema.ts";
@@ -182,6 +183,82 @@ export default (handle: Registrar) => {
       await recordAudit(tx, { by: principal, action: routeAuditAction.bucketsDelete!, target: { type: "bucket", id: row.id }, organisationId: proj.organisationId, projectId: proj.id, ip: ctx.ip, detail: { name: row.name, public: row.public, objects: usage?.objects ?? null, bytes: usage?.bytes ?? null, apps, project: proj.slug } });
     });
     return { id: row.id as Bucket["id"], deleted: true as const };
+  });
+
+  // The file browser: the bucket must be running; the server's own key for it lists, deletes and signs.
+  const liveBucket = async (ctx: Ctx<BucketRoute>, projectId: string) => {
+    const row = await findBucket(ctx, projectId);
+    if (row.status !== "running" || !row.garageId) throw notRunning(row);
+    return { row, garageId: row.garageId };
+  };
+  const storage = (ctx: Ctx<BucketRoute>) => garageFor(ctx.deps).catch((e: unknown) => { throw storageFailure(e); });
+  const viaStorage = <T>(p: Promise<T>) => p.catch((e: unknown) => { throw storageFailure(e); });
+  const noObject = (key: string) => new ApiException(apiError("not_found", undefined, { message: `There is no object ${key} in this bucket.`, hint: "List the folder to see what is there." }));
+  const objectKey = (key: string, where: "body" | "query") => {
+    if (key.startsWith("/") || key.endsWith("/")) throw validationFailed([{ in: where, path: "key", message: "A key is a file's name and path: it does not start or end with a slash." }]);
+    return key;
+  };
+
+  handle(routes.bucketsObjectsList, async (ctx) => {
+    const { proj } = await open(ctx);
+    const { row, garageId } = await liveBucket(ctx, proj.id);
+    const { prefix, cursor, limit } = ctx.query;
+    if (prefix && !prefix.endsWith("/")) throw validationFailed([{ in: "query", path: "prefix", message: "A folder ends in a slash." }]);
+    const page = await viaStorage((await storage(ctx)).listObjects(garageId, row.alias, { prefix, limit, ...(cursor ? { cursor } : {}) }));
+    return { prefix, folders: page.folders, items: page.objects, nextCursor: page.nextCursor };
+  });
+
+  /** An address signed with the server's key for this bucket, on the endpoint a browser reaches. */
+  const signed = async (ctx: Ctx<BucketRoute>, row: BucketRow, garageId: string, method: "GET" | "PUT", key: string) => {
+    const { db, config, clock } = ctx.deps;
+    const endpoint = await s3EndpointFor(db, config, row.organisationId);
+    if (!endpoint) throw new ApiException(apiError("conflict", { reason: "no_storage_address" }, { message: "The server's address is not one a storage name can be made from.", hint: "Set the server's public IPv4 address or its domain." }));
+    const ops = await storage(ctx);
+    const creds = await viaStorage(ops.platformCredentials(garageId));
+    const now = clock();
+    return { ops, url: { key, method, url: presignUrl(endpoint, creds, { method, path: `/${row.alias}/${key}`, expiresSeconds: objectUrlSeconds }, now), expiresAt: new Date(now.getTime() + objectUrlSeconds * 1000).toISOString() } };
+  };
+
+  handle(routes.bucketsObjectsDownload, async (ctx) => {
+    const { proj } = await open(ctx);
+    const { row, garageId } = await liveBucket(ctx, proj.id);
+    const key = objectKey(ctx.query.key, "query");
+    const { ops, url } = await signed(ctx, row, garageId, "GET", key);
+    if (!(await viaStorage(ops.statObject(garageId, row.alias, key)))) throw noObject(key);
+    return url;
+  });
+
+  handle(routes.bucketsObjectsUpload, async (ctx) => {
+    const { db, config } = ctx.deps;
+    const { proj, principal } = await open(ctx);
+    const { row, garageId } = await liveBucket(ctx, proj.id);
+    const key = objectKey(ctx.body.key, "body");
+    const where = `${proj.slug}/${row.name}/${key}`;
+    if (ctx.dryRun) {
+      return ctx.plan({ summary: `Would make an address that uploads ${where}.`, wouldDo: [{ action: "sign upload address", target: where, detail: { validForSeconds: objectUrlSeconds } }], warnings: ["An object that already has this key is replaced.", ...(row.maxSizeMb ? [`The bucket's size limit (${row.maxSizeMb} MiB) still applies.`] : [])] });
+    }
+    const { ops, url } = await signed(ctx, row, garageId, "PUT", key);
+    // The browser sends the file itself: the bucket's CORS rule must let the dashboard's address do so. Repeating it is cheap, and it covers buckets made before the rule held it.
+    await syncCors(db, config, ops, row).catch(() => undefined);
+    await recordAudit(db, { by: principal, action: routeAuditAction.bucketsObjectsUpload!, target: { type: "bucket", id: row.id }, organisationId: proj.organisationId, projectId: proj.id, ip: ctx.ip, detail: { name: row.name, key, project: proj.slug } });
+    return url;
+  });
+
+  handle(routes.bucketsObjectsDelete, async (ctx) => {
+    const { db } = ctx.deps;
+    const { proj, principal } = await open(ctx);
+    const { row, garageId } = await liveBucket(ctx, proj.id);
+    const key = objectKey(ctx.body.key, "body");
+    const ops = await storage(ctx);
+    const found = await viaStorage(ops.statObject(garageId, row.alias, key));
+    if (!found) throw noObject(key);
+    const where = `${proj.slug}/${row.name}/${key}`;
+    if (ctx.dryRun) {
+      return ctx.plan({ summary: `Would delete the object ${where} (${mib(found.size)} MiB).`, wouldDo: [{ action: "delete object", target: where, detail: { bytes: found.size } }], warnings: ["This cannot be undone: there is no copy of the object unless a backup of the bucket was made."] });
+    }
+    await viaStorage(ops.deleteObject(garageId, row.alias, key));
+    await recordAudit(db, { by: principal, action: routeAuditAction.bucketsObjectsDelete!, target: { type: "bucket", id: row.id }, organisationId: proj.organisationId, projectId: proj.id, ip: ctx.ip, detail: { name: row.name, key, bytes: found.size, project: proj.slug } });
+    return { key, deleted: true as const };
   });
 
   handle(routes.bucketsAttach, async (ctx) => {

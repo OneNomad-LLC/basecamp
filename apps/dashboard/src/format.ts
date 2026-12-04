@@ -57,6 +57,13 @@ const auditPhrases: Record<string, string> = {
   "environment.remove": "Removed a preview",
   "cron.create": "Added a cron job", "cron.update": "Changed a cron job", "cron.delete": "Deleted a cron job", "cron.run": "Ran a cron job now",
   "cron.secret_reveal": "Showed the cron secret", "cron.secret_rotate": "Made a new cron secret",
+  "service.create": "Created a database", "service.update": "Changed a database's memory", "service.delete": "Deleted a database",
+  "service.attach": "Attached a database to an app", "service.detach": "Detached a database from an app", "service.restart": "Restarted a database",
+  "service.public_access": "Changed a database's public access", "service.restore": "Restored a database from a backup",
+  "backup.run": "Started a backup", "backup.delete": "Deleted a backup", "backup.settings": "Changed the backup settings",
+  "bucket.create": "Created a bucket", "bucket.update": "Changed a bucket", "bucket.delete": "Deleted a bucket",
+  "bucket.attach": "Attached a bucket to an app", "bucket.detach": "Detached a bucket from an app",
+  "bucket.object_upload": "Uploaded a file to a bucket", "bucket.object_delete": "Deleted a file from a bucket",
 };
 export const auditPhrase = (action: string): string => auditPhrases[action] ?? action;
 
@@ -64,6 +71,7 @@ export const auditPhrase = (action: string): string => auditPhrases[action] ?? a
 export const auditGroups: { label: string; prefix: string }[] = [
   { label: "Deployments", prefix: "deployment." }, { label: "Apps", prefix: "app." }, { label: "Projects", prefix: "project." },
   { label: "Variables", prefix: "env." }, { label: "Domains", prefix: "domain." }, { label: "Previews", prefix: "environment." }, { label: "Cron", prefix: "cron." },
+  { label: "Databases", prefix: "service." }, { label: "Storage", prefix: "bucket." }, { label: "Backups", prefix: "backup." },
   { label: "Tokens", prefix: "token." }, { label: "GitHub", prefix: "github." }, { label: "Sign-in", prefix: "auth." },
 ];
 

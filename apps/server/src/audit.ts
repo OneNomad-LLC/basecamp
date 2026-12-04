@@ -25,7 +25,7 @@ export const auditActions = [
   "cron.create", "cron.update", "cron.delete", "cron.run", "cron.secret_reveal", "cron.secret_rotate",
   "service.create", "service.update", "service.delete", "service.attach", "service.detach", "service.restart", "service.public_access", "service.restore",
   "backup.run", "backup.delete", "backup.settings",
-  "bucket.create", "bucket.update", "bucket.delete", "bucket.attach", "bucket.detach",
+  "bucket.create", "bucket.update", "bucket.delete", "bucket.attach", "bucket.detach", "bucket.object_upload", "bucket.object_delete",
 ] as const;
 export type AuditAction = (typeof auditActions)[number];
 
@@ -114,6 +114,10 @@ export const routeAuditAction = {
   bucketsDelete: "bucket.delete",
   bucketsAttach: "bucket.attach",
   bucketsDetach: "bucket.detach",
+  bucketsObjectsList: null,
+  bucketsObjectsDownload: null, // a read; the address it makes lasts 15 minutes
+  bucketsObjectsUpload: "bucket.object_upload",
+  bucketsObjectsDelete: "bucket.object_delete",
   servicesRestore: "service.restore",
   backupsList: null,
   backupsRun: "backup.run",

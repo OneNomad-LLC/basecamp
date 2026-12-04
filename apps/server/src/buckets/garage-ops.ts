@@ -25,7 +25,16 @@ export interface GarageOps {
   usage(bucketId: string): Promise<{ objects: number; bytes: number }>;
   /** Empties the bucket (every object and unfinished upload), then deletes it. Repeatable. */
   deleteBucket(bucketId: string, alias: string): Promise<void>;
+  /** The server's own S3 key, allowed on this bucket (made on first use, the same key every time): what lists, deletes and signs addresses for the file browser. */
+  platformCredentials(bucketId: string): Promise<S3Credentials>;
+  /** One folder level of the bucket: `prefix` is empty or ends in `/`. */
+  listObjects(bucketId: string, alias: string, o: { prefix: string; cursor?: string; limit: number }): Promise<ObjectPage>;
+  /** One object's size, or null when there is none under this key. */
+  statObject(bucketId: string, alias: string, key: string): Promise<{ size: number; lastModified: string | null } | null>;
+  deleteObject(bucketId: string, alias: string, key: string): Promise<void>;
 }
+
+export interface ObjectPage { folders: string[]; objects: { key: string; size: number; lastModified: string | null }[]; nextCursor: string | null }
 
 export class GarageError extends Error {
   readonly status: number | undefined;
@@ -37,8 +46,8 @@ const xmlText = (s: string) => s.replace(/&(amp|lt|gt|quot|apos|#\d+|#x[0-9a-f]+
 const xmlEscape = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 export class HttpGarageOps implements GarageOps {
-  private readonly o: { adminUrl: string; s3Url: string; token: string };
-  constructor(o: { adminUrl: string; s3Url: string; token: string }) { this.o = o; }
+  private readonly o: { adminUrl: string; s3Url: string; token: string; platform?: { accessKeyId: string; secret: string } };
+  constructor(o: { adminUrl: string; s3Url: string; token: string; platform?: { accessKeyId: string; secret: string } }) { this.o = o; }
 
   async admin<T = unknown>(method: "GET" | "POST", path: string, body?: unknown, ok: number[] = []): Promise<{ status: number; json: T }> {
     let res: Response;
@@ -113,6 +122,42 @@ export class HttpGarageOps implements GarageOps {
   async usage(bucketId: string): Promise<{ objects: number; bytes: number }> {
     const b = (await this.admin<{ objects: number; bytes: number }>("GET", `GetBucketInfo?id=${bucketId}`)).json;
     return { objects: b.objects, bytes: b.bytes };
+  }
+
+  async platformCredentials(bucketId: string): Promise<S3Credentials> {
+    const p = this.o.platform;
+    if (!p) throw new GarageError("The server has no key of its own for the storage.");
+    // Garage keeps an imported key like any other: made once, then only allowed on each bucket.
+    if ((await this.admin("GET", `GetKeyInfo?id=${encodeURIComponent(p.accessKeyId)}`, undefined, [404])).status === 404) {
+      await this.admin("POST", "ImportKey", { accessKeyId: p.accessKeyId, secretAccessKey: p.secret, name: "nd-platform" }, [409]);
+    }
+    await this.allowKey(bucketId, p.accessKeyId);
+    return { accessKeyId: p.accessKeyId, secret: p.secret, region: GARAGE_REGION };
+  }
+
+  async listObjects(bucketId: string, alias: string, o: { prefix: string; cursor?: string; limit: number }): Promise<ObjectPage> {
+    const c = await this.platformCredentials(bucketId);
+    const xml = await this.s3(c, { method: "GET", path: `/${alias}`, query: { "list-type": "2", delimiter: "/", prefix: o.prefix, "max-keys": String(o.limit), ...(o.cursor ? { "continuation-token": o.cursor } : {}) } });
+    const tag = (block: string, name: string) => { const m = new RegExp(`<${name}>([\\s\\S]*?)</${name}>`).exec(block); return m ? xmlText(m[1]!) : null; };
+    return {
+      folders: [...xml.matchAll(/<CommonPrefixes>([\s\S]*?)<\/CommonPrefixes>/g)].map((m) => tag(m[1]!, "Prefix")!),
+      objects: [...xml.matchAll(/<Contents>([\s\S]*?)<\/Contents>/g)].map((m) => ({ key: tag(m[1]!, "Key")!, size: Number(tag(m[1]!, "Size")), lastModified: tag(m[1]!, "LastModified") })),
+      nextCursor: tag(xml, "IsTruncated") === "true" ? tag(xml, "NextContinuationToken") : null,
+    };
+  }
+
+  async statObject(bucketId: string, alias: string, key: string): Promise<{ size: number; lastModified: string | null } | null> {
+    const c = await this.platformCredentials(bucketId);
+    let res: Response;
+    try { res = await s3Fetch(this.o.s3Url, c, { method: "HEAD", path: `/${alias}/${key}` }); } catch (e) { throw new GarageError(`The storage server could not be reached: ${e instanceof Error ? e.message : String(e)}`); }
+    if (res.status === 404) return null;
+    if (!res.ok) throw new GarageError(`The storage server answered ${res.status} to HEAD ${alias}/${key}.`, res.status);
+    const modified = res.headers.get("last-modified");
+    return { size: Number(res.headers.get("content-length") ?? 0), lastModified: modified ? new Date(modified).toISOString() : null };
+  }
+
+  async deleteObject(bucketId: string, alias: string, key: string): Promise<void> {
+    await this.s3(await this.platformCredentials(bucketId), { method: "DELETE", path: `/${alias}/${key}` }, [404]);
   }
 
   async deleteBucket(bucketId: string, alias: string): Promise<void> {

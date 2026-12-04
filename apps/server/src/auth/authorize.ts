@@ -130,6 +130,10 @@ export const routeRoles: Record<OperationId, NeededRole | null> = {
   bucketsDelete: "admin",
   bucketsAttach: "developer", // as databases and env vars: it puts variables into an app the developer deploys
   bucketsDetach: "developer",
+  bucketsObjectsList: "viewer", // members see what the project stores, as they see its logs
+  bucketsObjectsDownload: "viewer",
+  bucketsObjectsUpload: "developer",
+  bucketsObjectsDelete: "admin", // the `delete` scope floors at admin (F3), as for deleting a bucket
   servicesRestore: "admin", // F17: replaces a database's data, as deleting it would
   backupsList: "owner", // F19: backups hold every project's data, so they are the owner's alone
   backupsRun: "owner",

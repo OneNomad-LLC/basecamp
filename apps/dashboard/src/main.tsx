@@ -21,6 +21,10 @@ const AppVariables = lazy(() => import("./screens/AppVariables.tsx").then((m) =>
 const AppDomains = lazy(() => import("./screens/AppDomains.tsx").then((m) => ({ default: m.AppDomains })));
 const AppCron = lazy(() => import("./screens/AppCron.tsx").then((m) => ({ default: m.AppCron })));
 const AppPreviews = lazy(() => import("./screens/AppPreviews.tsx").then((m) => ({ default: m.AppPreviews })));
+const Databases = lazy(() => import("./screens/Databases.tsx").then((m) => ({ default: m.Databases })));
+const Database = lazy(() => import("./screens/Database.tsx").then((m) => ({ default: m.Database })));
+const Storage = lazy(() => import("./screens/Storage.tsx").then((m) => ({ default: m.Storage })));
+const BucketPage = lazy(() => import("./screens/Bucket.tsx").then((m) => ({ default: m.BucketPage })));
 const Settings = lazy(() => import("./screens/Settings.tsx").then((m) => ({ default: m.Settings })));
 const Activity = lazy(() => import("./screens/Activity.tsx").then((m) => ({ default: m.Activity })));
 const Tokens = lazy(() => import("./screens/Tokens.tsx").then((m) => ({ default: m.Tokens })));
@@ -40,6 +44,10 @@ function Screen({ path }: { path: string }) {
   if (path === "/new/import") return <ImportProject />;
   if ((m = match("/projects/:project/activity", path))) return <Activity key={m.project} projectRef={m.project!} />;
   if ((m = match("/projects/:project", path))) return <ProjectApps projectRef={m.project!} />;
+  if ((m = match("/projects/:project/databases", path))) return <Databases projectRef={m.project!} />;
+  if ((m = match("/projects/:project/databases/:service", path))) return <Database key={m.service} projectRef={m.project!} serviceRef={m.service!} />;
+  if ((m = match("/projects/:project/storage", path))) return <Storage projectRef={m.project!} />;
+  if ((m = match("/projects/:project/storage/:bucket", path))) return <BucketPage key={m.bucket} projectRef={m.project!} bucketRef={m.bucket!} />;
   if ((m = match("/projects/:project/settings", path))) return <ProjectSettings projectRef={m.project!} />;
   if ((m = match(APP, path))) return <AppOverview projectRef={m.project!} appRef={m.app!} />;
   if ((m = match(`${APP}/deployments`, path))) return <Deployments projectRef={m.project!} appRef={m.app!} />;

@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
-import { bucketAttachedSchema, bucketDetachedSchema, bucketDetailSchema, bucketListSchema, bucketSchema } from "@onenomad/schema/entities/bucket";
+import { bucketObjectListSchema, bucketObjectUrlSchema, bucketAttachedSchema, bucketDetachedSchema, bucketDetailSchema, bucketListSchema, bucketSchema } from "@onenomad/schema/entities/bucket";
 import type { ProjectRole } from "@onenomad/schema/entities/project-role";
 import { dryRunPlanSchema } from "@onenomad/schema/routes/define";
 import { routes } from "@onenomad/schema/routes/registry";
@@ -29,6 +29,19 @@ class FakeGarage implements GarageOps {
   async setCors(bucketId: string, _alias: string, origins: string[]) { this.up(); this.cors.set(bucketId, origins); }
   async usage(id: string) { this.up(); const b = this.buckets.get(id)!; return { objects: b.objects, bytes: b.bytes }; }
   async deleteBucket(id: string) { this.up(); this.buckets.delete(id); }
+  /** What the file browser sees: key -> size. */
+  files = new Map<string, number>();
+  async platformCredentials() { this.up(); return { accessKeyId: "GKplatform", secret: "platform-secret-0000000000000000", region: "garage" }; }
+  async listObjects(_id: string, _alias: string, o: { prefix: string; cursor?: string; limit: number }) {
+    this.up();
+    const keys = [...this.files.keys()].filter((k) => k.startsWith(o.prefix)).sort();
+    const folders = [...new Set(keys.filter((k) => k.slice(o.prefix.length).includes("/")).map((k) => o.prefix + k.slice(o.prefix.length).split("/")[0] + "/"))];
+    const direct = keys.filter((k) => !k.slice(o.prefix.length).includes("/") && (!o.cursor || k > o.cursor));
+    const page = direct.slice(0, o.limit);
+    return { folders: o.cursor ? [] : folders, objects: page.map((key) => ({ key, size: this.files.get(key)!, lastModified: "2026-01-02T03:04:05.000Z" })), nextCursor: direct.length > o.limit ? page.at(-1)! : null };
+  }
+  async statObject(_id: string, _alias: string, key: string) { this.up(); return this.files.has(key) ? { size: this.files.get(key)!, lastModified: null } : null; }
+  async deleteObject(_id: string, _alias: string, key: string) { this.up(); this.files.delete(key); }
 }
 
 const t = withTestApp();
@@ -296,10 +309,11 @@ describe("attaching", () => {
     await t.db.insert(domain).values({ id: "dom_bbbbbbbbbbbbbbbbbbbbbbbbbb", organisationId: owner.organisationId, appId: s.app.id, hostname: "unverified.example.com", status: "pending" });
     await attach(owner);
     const gid = [...garage.buckets.keys()][0]!;
-    expect(garage.cors.get(gid)).toEqual(["https://shop.example.com", "http://shop.example.com", "https://web-shop.203-0-113-10.sslip.io", "http://web-shop.203-0-113-10.sslip.io"]);
+    // The dashboard's own address comes first: its file browser uploads from the browser.
+    expect(garage.cors.get(gid)).toEqual(["http://nomad.test", "https://shop.example.com", "http://shop.example.com", "https://web-shop.203-0-113-10.sslip.io", "http://web-shop.203-0-113-10.sslip.io"]);
     expect(await corsOrigins(t.db as never, { appsDomain: "apps.example.com", ipTls: false }, (await t.db.select().from(bucket))[0]!.id)).toEqual(["https://shop.example.com", "https://web-shop.203-0-113-10.sslip.io"]);
     await detach(owner);
-    expect(garage.cors.get(gid)).toEqual([]);
+    expect(garage.cors.get(gid)).toEqual(["http://nomad.test"]);
   });
 
   it("says what it would do on a dry run, and changes nothing", async () => {
@@ -479,5 +493,85 @@ describe("the audit log", () => {
     const text = JSON.stringify(await t.db.select().from(auditEvent));
     for (const s of [secret, att!.accessKeyId, att!.secret]) expect(text).not.toContain(s);
     expect(await actions()).toEqual(["bucket.create", "bucket.attach", "bucket.update", "bucket.delete"]);
+  });
+});
+
+describe("the file browser", () => {
+  const list = (as: Credentials, query: Record<string, unknown> = {}) => t.call(routes.bucketsObjectsList, { as, params: { ...params, bucket: "uploads" }, query: query as never });
+  const down = (as: Credentials, key: string) => t.call(routes.bucketsObjectsDownload, { as, params: { ...params, bucket: "uploads" }, query: { key } });
+  const up = (as: Credentials, key: string, query: { dryRun?: boolean } = {}) => t.call(routes.bucketsObjectsUpload, { as, params: { ...params, bucket: "uploads" }, body: { key }, query });
+  const del = (as: Credentials, key: string, query: { dryRun?: boolean } = {}) => t.call(routes.bucketsObjectsDelete, { as, params: { ...params, bucket: "uploads" }, body: { key }, query });
+
+  it("lists a folder level at a time, with a page cursor", async () => {
+    const { owner } = await seed();
+    await made(owner);
+    for (const k of ["a.txt", "b.txt", "c.txt", "photos/1.png", "photos/2.png", "docs/readme.md"]) garage.files.set(k, k.length);
+    const top = bucketObjectListSchema.parse((await list(owner, { limit: 2 })).json());
+    expect(top).toMatchObject({ prefix: "", folders: ["docs/", "photos/"], nextCursor: "b.txt" });
+    expect(top.items.map((i) => i.key)).toEqual(["a.txt", "b.txt"]);
+    const more = bucketObjectListSchema.parse((await list(owner, { limit: 2, cursor: "b.txt" })).json());
+    expect(more.items.map((i) => i.key)).toEqual(["c.txt"]);
+    expect(more.nextCursor).toBeNull();
+    expect(bucketObjectListSchema.parse((await list(owner, { prefix: "photos/" })).json()).items.map((i) => i.key)).toEqual(["photos/1.png", "photos/2.png"]);
+    expect((await list(owner, { prefix: "photos" })).statusCode).toBe(400); // a folder ends in a slash
+  });
+
+  it("gives a viewer the list and a download address, a developer an upload address, and only an admin delete", async () => {
+    const { owner, member } = await seed();
+    await made(owner);
+    garage.files.set("a.txt", 5);
+    const [viewer, developer, admin] = [await member("viewer"), await member("developer"), await member("admin")];
+    expect((await list(viewer)).statusCode).toBe(200);
+    expect((await down(viewer, "a.txt")).statusCode).toBe(200);
+    expect((await up(viewer, "a.txt")).statusCode).toBe(403);
+    expect((await up(developer, "a.txt")).statusCode).toBe(200);
+    expect((await del(developer, "a.txt")).statusCode).toBe(403);
+    expect((await del(admin, "a.txt")).statusCode).toBe(200);
+  });
+
+  it("signs addresses on the storage's name that last 15 minutes, and refuses a key that is not a file", async () => {
+    const { owner } = await seed();
+    await made(owner);
+    garage.files.set("photos/cat 1.png", 9);
+    const d = bucketObjectUrlSchema.parse((await down(owner, "photos/cat 1.png")).json());
+    const u = new URL(d.url);
+    expect(d.method).toBe("GET");
+    expect(u.host).toMatch(/^s3\./);
+    expect(u.pathname).toMatch(/^\/nd-[0-9a-z]+\/photos\/cat%201\.png$/);
+    expect(u.searchParams.get("X-Amz-Expires")).toBe("900");
+    expect(u.searchParams.get("X-Amz-Credential")).toMatch(/^GKplatform\//);
+    expect(u.searchParams.get("X-Amz-Signature")).toMatch(/^[0-9a-f]{64}$/);
+    const p = bucketObjectUrlSchema.parse((await up(owner, "new/file.bin")).json());
+    expect(p.method).toBe("PUT");
+    expect(Date.parse(p.expiresAt) - Date.now()).toBeGreaterThan(14 * 60_000);
+    expect((await down(owner, "missing.txt")).statusCode).toBe(404);
+    for (const bad of ["/lead", "folder/"]) expect((await up(owner, bad)).statusCode, bad).toBe(400);
+    // The dashboard's own address is in the bucket's CORS rule, so its browser upload is let through.
+    expect(garage.cors.get([...garage.buckets.keys()][0]!)).toEqual(["http://nomad.test"]);
+  });
+
+  it("deletes one object after a dry run that says how big it is, and records who", async () => {
+    const { owner } = await seed();
+    await made(owner);
+    garage.files.set("a.txt", 3 * 1024 * 1024);
+    const dry = dryRunPlanSchema.parse((await del(owner, "a.txt", { dryRun: true })).json());
+    expect(dry.summary).toContain("a.txt");
+    expect(dry.wouldDo).toMatchObject([{ action: "delete object", detail: { bytes: 3 * 1024 * 1024 } }]);
+    expect(garage.files.has("a.txt")).toBe(true);
+    expect((await del(owner, "a.txt")).json()).toEqual({ key: "a.txt", deleted: true });
+    expect(garage.files.has("a.txt")).toBe(false);
+    expect((await del(owner, "a.txt")).statusCode).toBe(404);
+    expect(await actions()).toEqual(["bucket.create", "bucket.object_delete"]);
+  });
+
+  it("says so while the bucket is not running, and names the storage when it is down", async () => {
+    const { owner } = await seed();
+    await create(owner);
+    expect((await list(owner)).json().detail).toMatchObject({ reason: "bucket_busy" });
+    await t.db.update(bucket).set({ status: "running", garageId: "g1" });
+    garage.down = true;
+    const res = await list(owner);
+    expect(res.statusCode).toBe(500);
+    expect(res.json().detail).toMatchObject({ cause: "storage" });
   });
 });
