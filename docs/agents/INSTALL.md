@@ -73,7 +73,7 @@ Nothing is published. There is no server image to pull and no package on npm. So
 
 The path that will work once publishing is decided is in the section "Published install (not available yet)". It is one `curl | sh` line and one `npm install -g`.
 
-What the platform does today, beyond the sample app: variables and secrets (7.1), previews of a folder (7.2), custom domains (7.3), and apps made from a GitHub repository, with previews for pull requests (7.4). Two of those need something a person does: the owner connects GitHub in a browser (it needs an HTTPS address), and the person creates the DNS record of a custom domain. Everything else you can do from the command line. Of 7.1 to 7.4, what ran is in the last section: GitHub was not run against GitHub, and a domain that verifies was not run.
+What the platform does today, beyond the sample app: variables and secrets (7.1), previews of a folder (7.2), custom domains (7.3), and apps made from a GitHub repository, with previews for pull requests (7.4), what a Next.js app keeps across a deploy (7.5), and cron jobs (7.6). Two of those need something a person does: the owner connects GitHub in a browser (it needs an HTTPS address), and the person creates the DNS record of a custom domain. Everything else you can do from the command line. Of 7.1 to 7.4, what ran is in the last section: GitHub was not run against GitHub, and a domain that verifies was not run.
 
 The public address comes in three forms: `https://` plus the server's IPv4 address (IP mode with HTTPS, the default), `http://` plus the server's IPv4 address (IP mode, plain HTTP on purpose), or `https://` plus a domain the person owns, with automatic certificates (domain mode). No port, no IPv6. Section 3 says what each needs and what happens otherwise. If the person gave you a domain, read section 3.2 before you start.
 
@@ -1007,6 +1007,70 @@ camp apps set web --project sample --fork-previews off
 
 UNVERIFIED: none of 7.4 was run against GitHub itself, only against the repository's fake of it (`apps/server/test/github-deploy.e2e.test.ts`: the manifest flow, installation, import, pushes, pull requests, statuses, the comment, fork refusal) and as dry runs of these commands. The first real connection is the check in task 2.12's last step. What is described here is read from the code. The end-to-end test of the installed server does not cover GitHub: it has no HTTPS address, and the fake cannot be pointed at by the installed server without changing its configuration.
 
+### 7.5 Next.js apps: caches and open tabs across a deploy
+
+A Next.js app needs nothing from you for either of these: the build notices the `next` dependency in `package.json` (a Dockerfile app too) and the platform does the rest. What a redeploy keeps and drops:
+
+| | Across a redeploy |
+|---|---|
+| the data (`fetch`) cache | **kept**: the next version serves what the last one fetched until the entry's own `revalidate` is over |
+| the image optimisation cache (`/_next/image`) | **kept**: the first image request of the new version can already be a hit (`X-Nextjs-Cache: HIT`) |
+| rendered ISR pages | **not kept**: each version starts from its own prerendered pages. Pages stored by an old version link to scripts the new one no longer has, so they must not be shared. Vercel starts them fresh per deployment too |
+| a browser tab opened on the previous version | **keeps working** for the skew window (below) |
+
+- **How the caches are kept.** The app gets one named volume, mounted at `<the image's working directory>/.next/cache` in every version's container (the old and the new one share it during a switch). It is removed with the app. Only that folder, never the rendered pages.
+- **The 1 GiB cap.** The volume may hold at most 1 GiB. After each deploy goes live, and every 6 hours, the oldest image entries are cleared first, then the oldest fetched entries, until it fits. There is no setting for the cap.
+- **The standalone limit.** The folder above is the one `next start` uses, which is what the automatic builder runs, even with `output: "standalone"` in `next.config`. An app whose own Dockerfile starts `node .next/standalone/server.js` keeps its caches under `.next/standalone/.next/cache`, which is not mounted, so they are lost at each deploy. A Dockerfile with no `WORKDIR` gets no volume either. Run `next start` if the caches matter.
+- **The skew window.** A Next.js build gets `NEXT_DEPLOYMENT_ID` (the deployment's id), so its pages carry `?dpl=<id>` on their assets and an `x-deployment-id` header on their data requests. After a deploy the **previous version stays running for the window**, 60 minutes by default, and the proxy sends it the requests that name its id (and retries an unlabelled `/_next/static` request that 404s on it). Everything else goes to the new version. When the window ends the old container stops, and a request that names its id gets the new version (an old tab then loads the new page on its next navigation). Only the one previous version is kept, and while it runs the app costs one more container.
+
+```sh
+# on the CLI machine
+camp apps set web --skew-window 30 --project sample
+camp apps set web --skew-window 0 --project sample --dry-run
+camp apps get web --project sample --json
+```
+
+- `--skew-window <minutes>` takes 0 to 1440; 0 turns it off. It applies on the next deploy, like the other settings of `camp apps set`.
+- Tell the person the cost: on a small server a second Next.js container is real memory for the window (a Next.js build needs about 1 GB). A shorter window is the way to spend less.
+- A Next.js app's `NEXT_DEPLOYMENT_ID` is set by the platform: a variable of that name you set yourself is replaced.
+
+UNVERIFIED: not run on a real server. The end-to-end test `e2e/phase-5.test.ts` ran it on a stack the real installer made in a container, with a Next.js 16 fixture: version 2 served version 1's fetched data and an image cache hit; version 1's assets (`?dpl=`) and an RSC request with `x-deployment-id` were answered by version 1 while the window was open, and by version 2 after a one-minute window. It did not run Next.js 15 or an app whose Dockerfile runs the standalone server, and the 1 GiB cap is covered by the server's own tests, not by this guide's run.
+
+### 7.6 Cron jobs
+
+A cron job makes the server call a path of the app's live production version on a schedule, with `GET`. The app does the work and answers; a 2xx answer is a success. It works for any app, not only Next.js.
+
+```sh
+# on the CLI machine
+camp cron add "*/15 * * * *" /api/cron/cleanup --project sample --app sample-app --dry-run
+camp cron add "0 9 * * 1-5" /api/report --tz Europe/London --timeout 120 --project sample --app sample-app
+camp cron list --project sample --app sample-app
+camp cron run crn_EXAMPLE --project sample --app sample-app
+camp cron runs crn_EXAMPLE --project sample --app sample-app
+camp cron update crn_EXAMPLE --disable --project sample --app sample-app
+camp cron rm crn_EXAMPLE --yes --project sample --app sample-app
+camp cron secret --project sample --app sample-app
+```
+
+- **Schedules.** Five fields (`minute hour day-of-month month day-of-week`) with numbers, ranges, steps, lists and month and day names, or `@hourly`, `@daily`, `@weekly`, `@monthly`, `@yearly`. The smallest step is one minute. **The schedule is read in UTC** unless the job has a time zone (`--tz Europe/London`, any IANA name); daylight saving follows the zone. Never assume the person means their local time: ask, or give `--tz`.
+- **Limits.** At most 20 jobs per app (the 21st is exit 11). `--timeout` is 1 to 300 seconds, 60 by default. A schedule or zone that cannot run is exit 6. The path starts with a single `/`, has no host, and may have a query string. A job calls the app's **production** version only, never a preview. Changing jobs needs the developer role and a token with the `deploy` scope.
+- **`CRON_SECRET`.** Each app has a secret, made when its first job is added. The server sends it on every call as `Authorization: Bearer <secret>`, and the app gets the same value in its environment variable `CRON_SECRET`. **The app must check it**, otherwise anyone who knows the path can start the job:
+
+```js
+// a Next.js route handler, app/api/cron/cleanup/route.js
+export function GET(request) {
+  if (request.headers.get("authorization") !== `Bearer ${process.env.CRON_SECRET}`) return new Response("unauthorized", { status: 401 });
+  // ...the work...
+  return Response.json({ ok: true });
+}
+```
+
+- **The first deploy.** The secret reaches the app with a deploy. An app that got its first job after its last deploy does not have `CRON_SECRET` yet: **deploy again** (`camp deploy`). Until then the call is sent with a secret the app does not know. The same goes for `camp cron secret --rotate`: the new value reaches the app with its next deploy, and the platform keeps sending the old one until then. A variable of your own named `CRON_SECRET` is kept instead of the platform's. `camp cron secret --reveal` prints the value, needs the owner, a project admin or the `secrets:read` scope, and is recorded in the audit log: do not print it into a log you hand to the person.
+- **Run history.** `camp cron runs <id>` lists runs, newest first, with the outcome: `succeeded` (a 2xx answer), `failed` (another answer, or no answer), `timed_out`, `skipped` (the previous run was still going, or the app has no live version) and `missed` (the server was not running when it was due; nothing is made up afterwards). Runs are kept 30 days. `camp cron list` shows each job's next run and latest outcome. One run of a job at a time. A failed or timed-out run is recorded in the history.
+- **`vercel.json` crons.** A `vercel.json` at the app's root directory with `{"crons": [{"path": "/api/x", "schedule": "0 5 * * *"}]}` makes jobs with the source `vercel.json` when a production deploy goes live, and the next production deploy puts them back in step with the file (a removed entry is removed, a changed one is changed). An entry that cannot run (bad path or schedule, a duplicate) is skipped with a line in the build log; a file that is not valid JSON changes nothing. Vercel runs these in UTC, so they do too. Jobs added with `camp cron add` (source `api`) are not touched.
+
+UNVERIFIED: not run on a real server. `e2e/phase-5.test.ts` ran, on the stack of 7.5: `cron add` before the app's first deploy (the container had `CRON_SECRET`), a scheduled run and a run by hand recorded as `succeeded`, and a job with the source `vercel.json` from a deploy. The examples above with `crn_EXAMPLE` stand for the id `cron add` prints; `camp cron secret --reveal` and `--rotate`, a time zone, the outcomes other than `succeeded`, and `missed` were not run by that test (the server's own tests cover them).
+
 ## 8. When a deploy fails
 
 Break the sample on purpose: make it ignore the `PORT` variable and listen on port 4000, and call it v3. The app still starts, but the platform looks for it on the port it assigned (3000), so the health check fails.
@@ -1362,5 +1426,7 @@ Run for this guide, on Windows with Docker Desktop, in Linux containers:
 - The installer's waits and locks, in `ubuntu:24.04` containers: Docker's apt packages installed by the installer while another apt process held both of apt's locks (it waited, then installed them; the daemon could not start there, no systemd); the background start and the polling in section 2 (the run survived the shell that started it, a second start was refused with exit 26, the lock was released); a clashing admin range followed by a retry (exit 22, then a good install); the update path with a different server image (database saved, five dumps kept) and the unhealthy server container with its database stopped; the backup command in section 11, with its dump restored into a scratch database.
 
 Run for sections 7.1 to 7.3 (task 2.12), by the end-to-end test `e2e/phase-2.test.ts` on a stack the real installer made in `ubuntu:24.04` on Docker Desktop, with the real `camp` as a child process: `env set` of a plain and a secret variable from standard input (and the refusal of a value on the command line, exit 2), `env list` with the guide's token (secret hidden) and with a token that held `secrets:read` (secret shown), a deploy of a fixture that answers both values (it saw both, and neither the deploy's output, the stored build log nor the app's log held the secret); a preview from a folder with its own variable (own address, production unchanged, `previews list`, `previews rm` refused without `--yes` and done with it, the address no longer served); `domains add` (refused for the guide's token, exit 4), `domains list`, a `domains verify` that did not pass (exit 0, `check.passed` false), and `domains rm`. Not part of that run: a domain that verifies, and the GitHub flow (7.4), for the reasons in 7.3 and 7.4. The guide's test checks that every `camp` command in 7.1 to 7.4 is accepted by the real CLI, and that the error codes, reasons and exit codes in section 9 are the CLI's and the schema's.
+
+Run for sections 7.5 and 7.6 (task 5.6), by `e2e/phase-5.test.ts` on the same kind of stack: a Next.js 16 fixture deployed twice with a cron job added before the first deploy (the container had `CRON_SECRET`), version 2 serving version 1's fetched data and an image cache hit, its own ISR page, version 1's assets and an RSC request answered by version 1 inside a one-minute skew window and by version 2 after it, a scheduled run and a run by hand recorded as `succeeded`, and a `vercel.json` cron becoming a job with that source. The guide's test checks every `camp` command in 7.5 and 7.6 against the CLI, and the claims about limits, outcomes and sources against the schema.
 
 Not run, marked UNVERIFIED above: a real server with systemd (so the Docker daemon starting after its apt install, and the first-boot lock of cloud-init and unattended upgrades); `ufw` and iptables; a snap Docker (only a stand-in program was used); a cloud firewall; `scp` and `ssh` steps; Node's download on a real droplet's network; an install on a 2 GB server; the `camp login` browser path with elevated scopes; swap; fetching an app from a machine that cannot resolve `sslip.io`; and any install time on a real network. The first real server will be the 8 GB droplet in task 1.44.

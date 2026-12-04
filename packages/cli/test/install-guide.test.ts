@@ -391,3 +391,78 @@ describe("the sample app", () => {
     expect(src).toContain("const port = 4000;");
   });
 });
+
+describe("the install guide: Next.js apps and cron jobs (task 5.6)", () => {
+  // `section` stops at the first `# on the CLI machine` comment line of a code block, so these two read up to the next heading.
+  const between = (from: string, to: string) => guide.slice(guide.indexOf(from), guide.indexOf(to));
+  const next = () => between("### 7.5 Next.js apps", "### 7.6 Cron jobs");
+  const cron = () => between("### 7.6 Cron jobs", "## 8. When a deploy fails");
+
+  it("states the skew window's limits and default as the schema has them, and that the CLI flag exists", async () => {
+    const { appLimits, defaultSkewProtectionMinutes } = await import("@onenomad/schema/entities/app");
+    expect(next()).toContain(`${defaultSkewProtectionMinutes} minutes by default`);
+    expect(next()).toContain(`${appLimits.skewProtectionMinutes.min} to ${appLimits.skewProtectionMinutes.max}`);
+    const r = await runCli(["apps", "set", "--help"], {});
+    expect(r.stdout).toContain("--skew-window <minutes>");
+  });
+
+  it("states the cache cap and how often it is checked as the server has them", async () => {
+    const { NEXT_CACHE_CAP_BYTES, NEXT_CACHE_UPKEEP_MS } = await import("../../../apps/server/src/deploy/next-cache.ts");
+    expect(NEXT_CACHE_CAP_BYTES).toBe(1024 ** 3);
+    expect(next()).toContain("1 GiB");
+    expect(next()).toContain(`every ${NEXT_CACHE_UPKEEP_MS / 3_600_000} hours`);
+  });
+
+  it("states the cron limits, the run outcomes, the sources and the secret's name as the schema has them", async () => {
+    const { cronLimits, cronOutcomes, cronSources, CRON_SECRET_ENV } = await import("@onenomad/schema/entities/cron");
+    const s = cron();
+    expect(s).toContain(`At most ${cronLimits.jobsPerApp} jobs per app`);
+    expect(s).toContain(`1 to ${cronLimits.timeoutMaxSeconds} seconds, ${cronLimits.timeoutDefaultSeconds} by default`);
+    expect(s).toContain(`Runs are kept ${cronLimits.keepRunsDays} days`);
+    for (const outcome of cronOutcomes.filter((o) => o !== "running")) expect(s, outcome).toContain(`\`${outcome}\``);
+    for (const source of cronSources) expect(s, source).toContain(`\`${source}\``);
+    expect(s).toContain(`\`${CRON_SECRET_ENV}\``);
+    expect(s).toContain("Bearer");
+  });
+
+  it("names schedule forms the server accepts, reads them in UTC by default, and every cron subcommand it shows exists", async () => {
+    const { parseSchedule, nextRun } = await import("@onenomad/schema/entities/cron-schedule");
+    for (const form of ["@hourly", "@daily", "@weekly", "@monthly", "@yearly", "*/15 * * * *", "0 9 * * 1-5"]) expect(() => parseSchedule(form), form).not.toThrow();
+    for (const form of ["@hourly", "@daily", "@weekly", "@monthly", "@yearly"]) expect(cron(), form).toContain(form);
+    expect(nextRun("0 5 * * *", "UTC", new Date("2026-01-01T00:00:00Z"))?.toISOString()).toBe("2026-01-01T05:00:00.000Z");
+    expect(cron()).toMatch(/read in UTC/);
+    const help = await runCli(["cron", "--help"], {});
+    for (const sub of new Set([...cron().matchAll(/^camp cron (\w+)/gm)].map((m) => m[1]!))) expect(help.stdout, sub).toContain(sub);
+  });
+
+  it("keeps the Vercel guide's camp commands and numbers true: every command is accepted by the CLI", async () => {
+    const vercel = readFileSync(join(root, "docs/guides/vercel.md"), "utf8");
+    const { appLimits } = await import("@onenomad/schema/entities/app");
+    const { NEXT_CACHE_CAP_BYTES } = await import("../../../apps/server/src/deploy/next-cache.ts");
+    expect(vercel).toContain(`${NEXT_CACHE_CAP_BYTES / 1024 ** 3} GiB`);
+    expect(vercel).toContain("0 turns it off");
+    expect(appLimits.skewProtectionMinutes.min).toBe(0);
+    const inline = [...vercel.matchAll(/`(camp [^`.]+)`/g)].map((m) => m[1]!);
+    const fenced = [...vercel.matchAll(/^ *```sh\n([\s\S]*?)^ *```/gm)].flatMap((m) => m[1]!.split("\n")).map((l) => l.trim()).filter((l) => l.startsWith("camp "));
+    const fake = await startFakeServer((_req, res) => sendJson(res, 404, apiError("not_found")));
+    try {
+      for (const command of [...inline, ...fenced]) {
+        const argv = words(command.replace(/ \.\.\.$/, "").replace(/<[^>]*>/g, "x").replace(/"?\$[A-Z_]+"?/g, "x").replace(/\s\|.*$/, "")).slice(1);
+        if (argv[0] === "env" && argv[1] === "set") argv.push("--dry-run");
+        const r = await runCli(argv, { env: { CAMP_SERVER: fake.url, CAMP_TOKEN: `${brand.tokenPrefix}x`.padEnd(24, "x") }, stdinText: "x" });
+        const usage = r.code === 2 && /unknown (option|command)|missing required argument|too many arguments|argument missing|required option|invalid argument|excess arguments/i.test(r.stderr);
+        expect(usage, `${command}\n${r.stderr}`).toBe(false);
+      }
+    } finally {
+      await fake.close();
+    }
+    expect(inline.length + fenced.length).toBeGreaterThan(5);
+  });
+
+  it("describes the vercel.json shape the server reads", async () => {
+    const { parseVercelCrons } = await import("../../../apps/server/src/cron/vercel-json.ts");
+    const example = /\{"crons": \[\{[^`]*\}\]\}/.exec(cron())?.[0];
+    expect(example, "the vercel.json example").toBeDefined();
+    expect(parseVercelCrons(example!, new Date("2026-01-01T00:00:00Z"))).toEqual({ crons: [{ path: "/api/x", schedule: "0 5 * * *" }], warnings: [] });
+  });
+});
