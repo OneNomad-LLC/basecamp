@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import process from "node:process";
+import { URL } from "node:url";
 
 // For e2e/phase-9.test.ts. "/" and "/items/<n>" answer 200, "/boom" answers 500 and anything else 404. index.html (the page with the Speed Insights script tag and what
 // makes the browser measure LCP, CLS and INP) is written next to this file by the test, from apps/server/test/cdp.ts.
