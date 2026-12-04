@@ -162,6 +162,72 @@ describe("the install guide: IP mode with HTTPS (task 2.13)", () => {
   });
 });
 
+describe("the install guide: variables, previews, domains and GitHub (task 2.12)", () => {
+  /** A section of the guide up to the next `##` or `###` heading (`section` stops at the `# on the ...` comments inside code blocks). */
+  const part = (h: string) => guide.slice(guide.indexOf(h) + h.length).split(/\n#{2,3} /)[0]!;
+  const used = (prefix: string) => shLines.filter((l) => new RegExp(`\\bcamp ${prefix}\\b`).test(l));
+
+  it("shows every command of the four sections, each with the flag the text names", () => {
+    for (const p of ["env list", "env set", "env import", "env rm", "deploy --preview", "previews list", "previews rm", "domains add", "domains verify", "domains list", "domains rm", "github status", "github repos", "apps import", "apps sync"]) {
+      expect(used(p).length, p).toBeGreaterThan(0);
+    }
+    expect(used("env set").some((l) => l.includes("--secret") && l.startsWith("printf %s"))).toBe(true); // a value reaches it on standard input only
+    expect(used("env set").some((l) => l.includes("--from-file"))).toBe(true);
+    expect(shLines.some((l) => l.includes("--preview") && l.includes("env set"))).toBe(true);
+    expect(shLines.some((l) => l.includes("--fork-previews"))).toBe(true);
+    for (const l of used("env set")) expect(l, "a value on the command line").not.toMatch(/env set \S+=/);
+  });
+
+  it("says the claims about limits and names that the code holds", async () => {
+    const { MAX_PREVIEWS_PER_APP } = await import("@onenomad/schema/entities/environment");
+    const { envVarLimits, reservedEnvVarKeys } = await import("@onenomad/schema/entities/env-var");
+    expect(guide).toContain(`At most ${MAX_PREVIEWS_PER_APP} previews per app`);
+    expect(guide).toContain(`at most ${envVarLimits.perAppAndKind}`);
+    expect(guide).toContain(`at most ${envVarLimits.valueMaxBytes / 1024} KiB`);
+    expect(reservedEnvVarKeys).toEqual(["PORT"]);
+    expect(guide).toContain("`PORT` is set by the platform");
+    for (const kind of ["production", "preview"]) expect(guide).toContain(`\`${brand.productName}/${kind}\``);
+    expect(guide).toContain("/github/connect");
+  });
+
+  it("lists error codes and reasons that exist, with the exit code the CLI gives each", async () => {
+    const { errorCodes, errorStatus } = await import("@onenomad/schema/errors");
+    const details = await import("@onenomad/schema/error-details");
+    const { exitCodeForApiError } = await import("../src/errors.ts");
+    const reasons = new Set<string>([...details.conflictReasons, ...details.notFoundReasons, ...details.validationReasons, ...details.forbiddenReasons, ...details.rollbackReasons]);
+    const rows = section("### Error reasons from variables").split("\n").filter((l) => /^\| `/.test(l));
+    expect(rows.length).toBeGreaterThan(10);
+    const named = new Set<string>();
+    for (const r of rows) {
+      const [first, exit] = r.split("|").slice(1, 3).map((c) => c.trim());
+      const [code, ...rest] = (first!.split(/ on | for /)[0]!.match(/`[a-z_]+`/g) ?? []).map((t) => t.slice(1, -1));
+      expect(errorCodes as readonly string[], r).toContain(code);
+      expect(exitCodeForApiError(code!, errorStatus(code as (typeof errorCodes)[number])), r).toBe(Number(exit));
+      for (const reason of rest) { expect(reasons, r).toContain(reason); named.add(reason); }
+      if (!rest.length) named.add(code!);
+    }
+    for (const n of ["github_needs_https", "github_error", "github_access_removed", "too_many_previews", "domain_taken"]) expect(named, n).toContain(n);
+  });
+
+  it("names the two failure kinds a deploy from GitHub can end with, each in a row of the failure table", async () => {
+    const { diagnosisKinds } = await import("@onenomad/schema/entities/deployment");
+    for (const k of ["source_unavailable", "source_too_large"]) {
+      expect(diagnosisKinds as readonly string[]).toContain(k);
+      expect(guide).toContain(`\`failure.kind\` is \`${k}\``);
+    }
+  });
+
+  it("keeps the secret rules: no value on a command line, fork previews off by default, and what needs a person", () => {
+    expect(part("### 7.1 ")).toMatch(/never goes on the command line/);
+    expect(part("### 7.1 ")).toMatch(/does not have that scope/);
+    expect(part("### 7.4 ")).toMatch(/Fork previews are off by default/);
+    expect(part("### 7.4 ")).toMatch(/needs a person once/);
+    expect(part("### 7.4 ")).toMatch(/HTTPS/);
+    expect(part("### 7.3 ")).toMatch(/exits \*\*0 either way\*\*/);
+    expect(part("### 7.3 ")).toContain("`check.passed`");
+  });
+});
+
 describe("the install guide: camp-admin and the CLI's exit codes", () => {
   it("uses only subcommands and flags the admin command has", async () => {
     let help = "";
