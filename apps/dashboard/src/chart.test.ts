@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { HostUsage, UsagePoint, UsageSeries } from "@onenomad/schema/entities/usage";
-import { appCharts, formatPercent, geometry, hostCharts, niceBytes, niceMax, plot, summarise, tableOf, thin, type ChartSpec } from "./chart.ts";
+import type { MetricsPoint } from "@onenomad/schema/entities/metrics";
+import { appCharts, fillSteps, formatCount, formatMs, formatRate, metricsCharts, overviewCharts, formatPercent, geometry, hostCharts, niceBytes, niceMax, plot, summarise, tableOf, thin, type ChartSpec } from "./chart.ts";
 
 const MIN = 60_000;
 const T0 = Date.UTC(2026, 5, 10, 12, 0);
@@ -130,5 +131,32 @@ describe("the table alternative", () => {
     expect(t.rows[0]![0]).toMatch(/^\d\d:\d\d$/);
     expect(tableOf(appCharts(series([point(0)])), true).rows[0]![0]).toMatch(/^[A-Z][a-z]{2}\b/);
     expect(tableOf([], false)).toEqual({ head: [], rows: [] });
+  });
+});
+
+describe("request metrics", () => {
+  const mp = (i: number, requests: number, over: Partial<MetricsPoint> = {}): MetricsPoint => ({
+    time: new Date(T0 + i * MIN).toISOString(), requests, status2xx: requests, status3xx: 0, status4xx: 0, status5xx: 0, bytesOut: requests * 100, p50Ms: 10, p95Ms: 40, p99Ms: 90, ...over,
+  });
+  const m = { from: new Date(T0).toISOString(), to: new Date(T0 + 4 * MIN).toISOString(), stepSeconds: 60, points: [mp(1, 5), mp(3, 7, { status5xx: 7 })] };
+
+  it("fills the steps the server leaves out with zero requests and no latency", () => {
+    const p = fillSteps(m);
+    expect(p.map((x) => x.requests)).toEqual([0, 5, 0, 7, 0]);
+    expect(p.map((x) => x.p95Ms)).toEqual([null, 40, null, 40, null]);
+  });
+
+  it("plots an app's four charts and the account's requests and 5xx rate", () => {
+    const app = metricsCharts({ ...m, range: "1h", environment: "production", totals: {} as never, routes: [] });
+    expect(app.map((c) => c.id)).toEqual(["requests", "status", "latency", "bandwidth"]);
+    expect(app[1]!.lines.map((l) => l.name)).toEqual(["2xx", "3xx", "4xx", "5xx"]);
+    const all = overviewCharts({ ...m, range: "1h", environment: "production", totals: {} as never, projects: [] });
+    expect(all[1]!.lines[0]!.values).toEqual([null, 0, null, 100, null]);
+  });
+
+  it("words counts, times and rates", () => {
+    expect([0, 999, 12_345, 2_500_000].map(formatCount)).toEqual(["0", "999", "12.3k", "2.5M"]);
+    expect([12.4, 1500].map(formatMs)).toEqual(["12 ms", "1.5 s"]);
+    expect([0, 0.004, 1.234].map(formatRate)).toEqual(["0%", "<0.01%", "1.23%"]);
   });
 });

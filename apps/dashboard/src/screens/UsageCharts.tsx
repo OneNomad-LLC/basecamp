@@ -11,10 +11,10 @@ import { useWhile } from "./data-parts.tsx";
 const rangeLabel: Record<UsageRange, string> = { "1h": "last hour", "24h": "last 24 hours", "7d": "last 7 days" };
 const rangeShort: Record<UsageRange, string> = { "1h": "1 hour", "24h": "24 hours", "7d": "7 days" };
 
-function Chart({ spec, range }: { spec: ChartSpec; range: UsageRange }) {
+function Chart({ spec, rangeText }: { spec: ChartSpec; rangeText: string }) {
   const p = plot(spec);
   const main = spec.lines[0]!.values.filter((v): v is number => v !== null);
-  const label = summarise(spec, rangeLabel[range]);
+  const label = summarise(spec, rangeText);
   return (
     <figure className="usage-chart">
       <figcaption className="usage-head">
@@ -35,17 +35,18 @@ function Chart({ spec, range }: { spec: ChartSpec; range: UsageRange }) {
   );
 }
 
-function Charts({ specs, range, resolution }: { specs: ChartSpec[]; range: UsageRange; resolution: "minute" | "hour" }) {
-  const table = tableOf(specs, range === "7d");
+/** The charts of a range with the table behind them. `rangeText` is "last hour"; `withDay` puts the weekday in the table's times. */
+export function Charts({ specs, rangeText, withDay, resolution }: { specs: ChartSpec[]; rangeText: string; withDay: boolean; resolution: string }) {
+  const table = tableOf(specs, withDay);
   return (
     <>
-      <div className="usage-grid-wrap">{specs.map((s) => <Chart key={s.id} spec={s} range={range} />)}</div>
+      <div className="usage-grid-wrap">{specs.map((s) => <Chart key={s.id} spec={s} rangeText={rangeText} />)}</div>
       {table.rows.length > 0 && (
         <details className="usage-table">
           <summary>Show as a table</summary>
           <div className="usage-table-scroll">
             <table>
-              <caption className="sr-only">Usage over the {rangeLabel[range]}, one row per {resolution}, at most 24 rows</caption>
+              <caption className="sr-only">Over the {rangeText}, one row per {resolution}, at most 24 rows</caption>
               <thead><tr>{table.head.map((h) => <th key={h} scope="col">{h}</th>)}</tr></thead>
               <tbody>{table.rows.map((r) => <tr key={r[0]}>{r.map((c, i) => (i === 0 ? <th key={i} scope="row">{c}</th> : <td key={i} className="mono">{c}</td>))}</tr>)}</tbody>
             </table>
@@ -85,7 +86,7 @@ export function UsageSection({ project, app }: { project: string; app: string })
         <div className="card"><div className="card-body">
           {u.points.length === 0
             ? <div className="fg-2">No usage yet. It is measured once a minute while the app is running{all ? "" : " in production"}.</div>
-            : <Charts specs={appCharts(u)} range={range} resolution={u.resolution} />}
+            : <Charts specs={appCharts(u)} rangeText={rangeLabel[range]} withDay={range === "7d"} resolution={u.resolution} />}
         </div></div>
       )}
     </section>
@@ -108,7 +109,7 @@ export function HostUsageCard() {
         {usage.error && <ProblemNote problem={usage.error} className="mb-4" />}
         {!u ? usage.loading && <Skeleton rows={2} /> : u.points.length === 0
           ? <div className="fg-2">No measurements yet. The server is measured once a minute.</div>
-          : <Charts specs={hostCharts(u)} range={range} resolution={u.resolution} />}
+          : <Charts specs={hostCharts(u)} rangeText={rangeLabel[range]} withDay={range === "7d"} resolution={u.resolution} />}
       </div>
     </section>
   );
