@@ -26,6 +26,8 @@ export interface RunContainerOptions {
   command?: string[];
   /** Cap the container's log file (json-file, 10 MB, 3 files) so an app's output cannot fill the disk. Default true. */
   logRotation?: boolean;
+  /** Our own named volumes to mount (never host paths): `name` is a volume made by ensureVolume, `path` the folder inside the container. */
+  volumes?: { name: string; path: string }[];
 }
 
 /** Generous for a Java or Node app with its worker threads; far below what exhausts a host's process table. */
@@ -36,12 +38,18 @@ export const LOG_ROTATION = { Type: "json-file", Config: { "max-size": "10m", "m
 
 /**
  * Create and start a container. App containers never get the Docker socket, privileged mode,
- * host networking, host binds or extra capabilities: those options simply do not exist here.
+ * host networking, host binds or extra capabilities: those options simply do not exist here (a named volume of ours is not a host bind).
  * Returns the container id.
  */
 export async function runContainer(options: RunContainerOptions): Promise<string> {
   const { image, name, owner, network, port } = options;
   if (!name) throw new DockerError("invalid_input", "A container name is required.");
+  // Binds also take host paths ("/etc:/x"): only a plain volume name and an absolute container path get through.
+  for (const v of options.volumes ?? []) {
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(v.name) || !v.path.startsWith("/") || v.path.includes(":")) {
+      throw new DockerError("invalid_input", `Volume "${v.name}" at "${v.path}" is not allowed for app containers.`);
+    }
+  }
   if (!network || ["host", "none", "bridge"].includes(network)) {
     throw new DockerError("invalid_input", `Network "${network}" is not allowed for app containers; use a named private network.`);
   }
@@ -62,6 +70,7 @@ export async function runContainer(options: RunContainerOptions): Promise<string
         ReadonlyRootfs: false,
         SecurityOpt: ["no-new-privileges"],
         PidsLimit: options.pidsLimit ?? DEFAULT_PIDS_LIMIT,
+        ...(options.volumes?.length ? { Binds: options.volumes.map((v) => `${v.name}:${v.path}`) } : {}),
         ...(options.logRotation === false ? {} : { LogConfig: { Type: LOG_ROTATION.Type, Config: { ...LOG_ROTATION.Config } } }),
         RestartPolicy: {
           Name: options.restart ?? "no",

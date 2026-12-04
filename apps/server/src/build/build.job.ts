@@ -25,6 +25,12 @@ export const DEPLOY_JOB_TYPE = "deploy";
 /** At most two builds run at once across the server (set by the worker's group limits in main.ts). */
 export const BUILD_GROUP = "build";
 
+/** The detected framework goes into the deployment's config snapshot (so a rollback to it keeps it); the deploy job reads it with `frameworkOf`. */
+async function recordFramework(db: Db, deploymentId: string, framework: string): Promise<void> {
+  await db.update(deployment).set({ configSnapshot: sql`coalesce(${deployment.configSnapshot}, '{}'::jsonb) || ${JSON.stringify({ framework })}::jsonb` })
+    .where(eq(deployment.id, deploymentId));
+}
+
 const LAST_LINES = 20;
 const LOCK_POLL_MS = 250;
 
@@ -212,6 +218,7 @@ export async function runBuild(ctx: BuildContext, job: Pick<JobInfo, "payload">,
       await extractUpload({ dataDir, uploadId: dep.sourceUploadId, destDir: workDir });
       const plan = await planBuild(workDir, theApp.buildSettings);
       log("system", plan.summary);
+      if (plan.framework) await recordFramework(db, deploymentId, plan.framework);
       for (const w of plan.warnings) log("system", `Warning: ${w}`);
       // The variables are read here, once: this set builds the image and (from the row) starts its container, so a change made
       // meanwhile applies to the next deploy. Encrypted on the row because plain values are in it too.
@@ -222,7 +229,7 @@ export async function runBuild(ctx: BuildContext, job: Pick<JobInfo, "payload">,
         const found = await readVercelCrons(join(workDir, plan.rootDirectory), new Date());
         for (const w of found.warnings) log("system", `Warning: ${w}`);
         if (found.crons) {
-          await db.update(deployment).set({ configSnapshot: { ...snapshot, vercelCrons: found.crons } }).where(eq(deployment.id, deploymentId));
+          await db.update(deployment).set({ configSnapshot: { ...snapshot, ...(plan.framework ? { framework: plan.framework } : {}), vercelCrons: found.crons } }).where(eq(deployment.id, deploymentId));
           if (found.crons.length > 0) {
             await ensureCronSecret(db, ctx.encryptionKey, theApp, new Date());
             log("system", `Found ${found.crons.length} cron ${found.crons.length === 1 ? "job" : "jobs"} in vercel.json: they are set up when this deployment goes live.`);

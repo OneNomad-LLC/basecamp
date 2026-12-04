@@ -17,6 +17,7 @@ import { docker } from "../docker/client.ts";
 import { inspectContainer, listContainers, removeContainer, runContainer } from "../docker/containers.ts";
 import { buildImage, ensureImagePulled, removeImage } from "../docker/images.ts";
 import { ensureNetwork, removeNetwork } from "../docker/networks.ts";
+import { nextCacheVolume, removeVolume } from "../docker/volumes.ts";
 import { enqueue, registerHandler, resetHandlers, runWorker } from "../jobs/queue.ts";
 import { encrypt } from "../crypto.ts";
 import { removeAppOutsideDatabase } from "../projects/teardown.ts";
@@ -128,6 +129,8 @@ const dockerfiles = {
   exits: `FROM ${BASE}\nCMD ["sh","-c","echo 'fatal: cannot read config file'; exit 3"]\n`,
   // `tail` on an endless line holds it all in memory: PID 1 is killed by the memory limit.
   oom: `FROM ${BASE}\nCMD ["sh","-c","echo allocating; exec tail /dev/zero"]\n`,
+  // Like a Next.js image: a working directory, and the app runs as a user that is not root (task 5.2).
+  nextUser: `${serve("N")}WORKDIR /app\nUSER 1000:1000\nCMD ["sh","-c","exec httpd -f -p $PORT -h /www"]\n`,
   // Starts fine and never listens.
   silent: `FROM ${BASE}\nCMD ["sh","-c","echo booting; exec sleep 600"]\n`,
 } as const;
@@ -158,7 +161,7 @@ async function seedApp(names: { appSlug?: string; projectSlug?: string } = {}): 
 }
 
 /** A deployment as the build job leaves it: `starting`, image set, build succeeded, the rest pending. */
-async function seedDeployment(s: Seeded, image: string, over: { status?: "starting" | "checking"; memoryLimitMb?: number; healthCheckPath?: string } = {}) {
+async function seedDeployment(s: Seeded, image: string, over: { status?: "starting" | "checking"; memoryLimitMb?: number; healthCheckPath?: string; framework?: "nextjs" } = {}) {
   const id = newId(idPrefixes.deployment);
   const at = new Date().toISOString();
   await t.db.insert(deployment).values({
@@ -167,7 +170,7 @@ async function seedDeployment(s: Seeded, image: string, over: { status?: "starti
       { name: "build", status: "succeeded", startedAt: at, finishedAt: at },
       ...(["start_container", "health_check", "switch_traffic"] as const).map((name) => ({ name, status: "pending" as const, startedAt: null, finishedAt: null })),
     ],
-    configSnapshot: { port: 3000, healthCheckPath: over.healthCheckPath ?? "/", cpuLimit: 0.5, memoryLimitMb: over.memoryLimitMb ?? 64, buildSettings: {} },
+    configSnapshot: { port: 3000, healthCheckPath: over.healthCheckPath ?? "/", cpuLimit: 0.5, memoryLimitMb: over.memoryLimitMb ?? 64, buildSettings: {}, ...(over.framework ? { framework: over.framework } : {}) },
     actorType: "user", actorUserId: s.userId, startedAt: new Date(),
   });
   return id;
@@ -267,6 +270,7 @@ async function cleanup() {
   for (const appId of appIds) for (const c of await listContainers({ appId }).catch(() => [])) await removeContainer(c.id, { force: true }).catch(() => undefined);
   await Promise.allSettled(extraContainers.map((id) => docker().getContainer(id).remove({ force: true })));
   for (const tag of imageTags) await removeImage(tag, { force: true }).catch(() => undefined);
+  for (const appId of appIds) await removeVolume(nextCacheVolume(appId)).catch(() => undefined);
   await removeNetwork(net).catch(() => undefined);
   await removeNetwork(`${net}-b`).catch(() => undefined);
   for (const d of dataDirs) await rm(d, { recursive: true, force: true });
@@ -1325,5 +1329,73 @@ describe("custom domains follow the app's live version (task 2.5)", () => {
     expect(await getDomainRoute(custom, { adminUrl })).not.toBeNull();
     await removeAppOutsideDatabase(t.db, { dataDir: s.dataDir, caddyAdminUrl: adminUrl }, s.appId);
     expect(await getDomainRoute(custom, { adminUrl })).toBeNull();
+  }, 120_000);
+});
+
+describe("Next.js caches survive a redeploy (task 5.2)", () => {
+  /** Exit code of a shell command run in a container as the container's own user. */
+  async function exec(containerId: string, cmd: string): Promise<number> {
+    const x = await docker().getContainer(containerId).exec({ Cmd: ["sh", "-c", cmd], AttachStdout: true, AttachStderr: true });
+    const stream = await x.start({});
+    await new Promise<void>((resolve) => { stream.on("end", () => resolve()); stream.resume(); });
+    return (await x.inspect()).ExitCode ?? -1;
+  }
+  const mountsOf = async (id: string, appId: string) => {
+    const [c] = await containersOf(id, appId);
+    return { id: c!.id, mounts: (await docker().getContainer(c!.id).inspect()).Mounts };
+  };
+
+  it("mounts one volume per app at the image's working directory, writable for its user, the same one in every version", async () => {
+    const s = await seedApp();
+    const first = await seedDeployment(s, images.nextUser, { framework: "nextjs" });
+    await run(s, first);
+    expect((await row(first)).status).toBe("live");
+    const v1 = await mountsOf(first, s.appId);
+    expect(v1.mounts).toHaveLength(1);
+    expect(v1.mounts[0]).toMatchObject({ Type: "volume", Name: nextCacheVolume(s.appId), Destination: "/app/.next/cache", RW: true });
+    expect((await docker().getVolume(nextCacheVolume(s.appId)).inspect()).Labels).toMatchObject({ "dev.nomad-deploy.app": s.appId, "dev.nomad-deploy.volume": "next-cache" });
+    // The app's user (1000) can write there: the volume was made writable before the first start.
+    expect(await exec(v1.id, "mkdir -p /app/.next/cache/fetch-cache && echo fetched-by-v1 > /app/.next/cache/fetch-cache/k")).toBe(0);
+    expect((await logsOf(s, first)).map((l) => l.text).join("\n")).toMatch(/made writable for the app's user \(1000:1000\)/);
+
+    const second = await seedDeployment(s, images.nextUser, { framework: "nextjs" });
+    await run(s, second);
+    expect((await row(second)).status).toBe("live");
+    const v2 = await mountsOf(second, s.appId);
+    expect(v2.mounts[0]).toMatchObject({ Name: nextCacheVolume(s.appId), Destination: "/app/.next/cache" });
+    expect(await exec(v2.id, "grep -q fetched-by-v1 /app/.next/cache/fetch-cache/k")).toBe(0);
+    expect((await logsOf(s, second)).map((l) => l.text).join("\n")).not.toMatch(/made writable/); // done once
+  }, 180_000);
+
+  it("gives nothing to an app that is not Next.js", async () => {
+    const s = await seedApp();
+    const id = await seedDeployment(s, images.a);
+    await run(s, id);
+    expect((await row(id)).status).toBe("live");
+    expect((await mountsOf(id, s.appId)).mounts).toEqual([]);
+    await expect(docker().getVolume(nextCacheVolume(s.appId)).inspect()).rejects.toMatchObject({ statusCode: 404 });
+  }, 90_000);
+
+  it("clears the oldest entries when the volume is over its cap, says so in the deployment's log, and the deploy still goes live", async () => {
+    const s = await seedApp();
+    const first = await seedDeployment(s, images.nextUser, { framework: "nextjs" });
+    await run(s, first);
+    const v1 = await mountsOf(first, s.appId);
+    expect(await exec(v1.id, "mkdir -p /app/.next/cache/images/h1 && dd if=/dev/zero of=/app/.next/cache/images/h1/e bs=1k count=64 2>/dev/null")).toBe(0);
+    const second = await seedDeployment(s, images.nextUser, { framework: "nextjs" });
+    await run(s, second, { nextCacheCapBytes: 1024 });
+    expect((await row(second)).status).toBe("live");
+    expect((await logsOf(s, second)).map((l) => l.text).join("\n")).toMatch(/over its .* cap\. Cleared the oldest 1 image-cache entry/);
+    const v2 = await mountsOf(second, s.appId);
+    expect(await exec(v2.id, "test ! -e /app/.next/cache/images/h1")).toBe(0);
+  }, 180_000);
+
+  it("is removed with the app", async () => {
+    const s = await seedApp();
+    const id = await seedDeployment(s, images.nextUser, { framework: "nextjs" });
+    await run(s, id);
+    await expect(docker().getVolume(nextCacheVolume(s.appId)).inspect()).resolves.toBeDefined();
+    await removeAppOutsideDatabase(t.db, { dataDir: s.dataDir, caddyAdminUrl: adminUrl }, s.appId);
+    await expect(docker().getVolume(nextCacheVolume(s.appId)).inspect()).rejects.toMatchObject({ statusCode: 404 });
   }, 120_000);
 });
