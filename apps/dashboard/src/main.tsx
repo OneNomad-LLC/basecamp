@@ -11,7 +11,8 @@ import "./styles.css";
 const SignIn = lazy(() => import("./screens/SignIn.tsx").then((m) => ({ default: m.SignIn })));
 const Projects = lazy(() => import("./screens/Projects.tsx").then((m) => ({ default: m.Projects })));
 const ProjectApps = lazy(() => import("./screens/ProjectApps.tsx").then((m) => ({ default: m.ProjectApps })));
-const ProjectSettings = lazy(() => import("./screens/ProjectSettings.tsx").then((m) => ({ default: m.ProjectSettings })));
+const ProjectOverview = lazy(() => import("./screens/ProjectOverview.tsx").then((m) => ({ default: m.ProjectOverview })));
+const ProjectSettings =lazy(() => import("./screens/ProjectSettings.tsx").then((m) => ({ default: m.ProjectSettings })));
 const AppOverview = lazy(() => import("./screens/AppOverview.tsx").then((m) => ({ default: m.AppOverview })));
 const AppLogs = lazy(() => import("./screens/AppLogs.tsx").then((m) => ({ default: m.AppLogs })));
 const Observability = lazy(() => import("./screens/Observability.tsx").then((m) => ({ default: m.Observability })));
@@ -63,7 +64,8 @@ function Screen({ path }: { path: string }) {
   if (path === "/new") return <NewProject />;
   if (path === "/new/import") return <ImportProject />;
   if ((m = match("/projects/:project/activity", path))) return <Activity key={m.project} projectRef={m.project!} />;
-  if ((m = match("/projects/:project", path))) return <ProjectApps projectRef={m.project!} />;
+  if ((m = match("/projects/:project", path))) return <ProjectOverview key={m.project} projectRef={m.project!} />;
+  if ((m = match("/projects/:project/apps", path))) return <ProjectApps projectRef={m.project!} />;
   if ((m = match("/projects/:project/storage", path))) return <Storage projectRef={m.project!} />;
   // A project no longer has its own databases and buckets (they belong to the account): its old addresses go to the store's page.
   if ((m = match("/projects/:project/databases", path))) return <Redirect to={`/projects/${encodeURIComponent(m.project!)}/storage`} />;

@@ -13,6 +13,20 @@ import { Avatar, CampfireMark, Icon } from "./ui.tsx";
 export const appPath = (p: { slug: string }, a: { slug: string }) => `/projects/${encodeURIComponent(p.slug)}/apps/${encodeURIComponent(a.slug)}`;
 export const projectPath = (p: { slug: string }) => `/projects/${encodeURIComponent(p.slug)}`;
 
+// The apps of a project, up to two: one means the project shows that app's tabs directly (no Apps layer). Kept for the session so the sidebar does not flicker between screens.
+const appsOfProject = new Map<string, App[]>();
+function useProjectApps(project?: Project): App[] | undefined {
+  const [apps, setApps] = useState(project && appsOfProject.get(project.id));
+  useEffect(() => {
+    if (!project) return;
+    setApps(appsOfProject.get(project.id));
+    const ac = new AbortController();
+    api.appsList({ params: { project: project.id }, query: { limit: 2 }, signal: ac.signal }).then((r) => { appsOfProject.set(project.id, r.items); setApps(r.items); }, () => {});
+    return () => ac.abort();
+  }, [project?.id]);
+  return apps;
+}
+
 export interface Crumb { label: string; to?: string; mono?: boolean }
 
 export interface ShellProps {
@@ -78,12 +92,21 @@ export function Shell({ nav, project, app, title, crumbs, subtabs, action, narro
     document.title = `${[...new Set([name, app?.slug, project?.name])].filter(Boolean).join(" · ")} · ${brand.productName}`;
   }, [crumbs, title, nav, app, project]);
 
-  const items: ([string, string, string] | 0)[] = app && project
-    ? [["Overview", "house", appPath(project, app)], ["Deployments", "box", `${appPath(project, app)}/deployments`], ["Previews", "git-branch", `${appPath(project, app)}/previews`], ["Variables", "braces", `${appPath(project, app)}/variables`], ["Domains", "globe", `${appPath(project, app)}/domains`], ["Cron", "timer", `${appPath(project, app)}/cron`], ["Observability", "activity", `${appPath(project, app)}/observability`], ["Speed Insights", "chart-no-axes-column", `${appPath(project, app)}/speed-insights`], ["Logs", "scroll-text", `${appPath(project, app)}/logs`], 0, ["Settings", "settings", `${appPath(project, app)}/settings`]]
-    : project
-      ? [["Apps", "layout-grid", projectPath(project)], ["Storage", "hard-drive", `${projectPath(project)}/storage`], ["Flags", "flag", `${projectPath(project)}/flags`],["Activity", "scroll-text", `${projectPath(project)}/activity`], ["Members", "users", `${projectPath(project)}/members`], 0, ["Settings", "settings", `${projectPath(project)}/settings`]]
-      : [["Projects", "layout-grid", "/"], ["Environment Variables", "braces", "/variables"], ["Domains", "globe", "/domains"], ["Storage", "hard-drive", "/storage"], ["Flags", "flag", "/flags"], ["Observability", "activity", "/observability"], ["Speed Insights", "chart-no-axes-column", "/speed-insights"], 0, ["Activity", "scroll-text", "/activity"], ["Settings", "settings", "/settings"]];
-  const back = app && project ? { to: projectPath(project), label: project.name } : project ? { to: "/", label: "All Projects" } : null;
+  const apps = useProjectApps(project);
+  const only = project && apps?.length === 1 ? apps[0] : undefined;
+  const scoped = only ?? app;
+  const base = project && scoped ? appPath(project, scoped) : "";
+  const appTabs: [string, string, string][] = [["Deployments", "box", `${base}/deployments`], ["Previews", "git-branch", `${base}/previews`], ["Variables", "braces", `${base}/variables`], ["Domains", "globe", `${base}/domains`], ["Cron", "timer", `${base}/cron`], ["Observability", "activity", `${base}/observability`], ["Speed Insights", "chart-no-axes-column", `${base}/speed-insights`], ["Logs", "scroll-text", `${base}/logs`]];
+  const items: ([string, string, string] | 0)[] = project && only
+    // One app: the project's tabs and the app's in one list, so there is no Apps layer. The app's own settings are "App Settings" here (see `current`).
+    ? [["Overview", "house", projectPath(project)], ...appTabs, 0, ["Storage", "hard-drive", `${projectPath(project)}/storage`], ["Flags", "flag", `${projectPath(project)}/flags`], ["Activity", "scroll-text", `${projectPath(project)}/activity`], ["Members", "users", `${projectPath(project)}/members`], 0, ["App Settings", "settings", `${base}/settings`], ["Settings", "settings", `${projectPath(project)}/settings`]]
+    : app && project
+      ? [["Overview", "house", appPath(project, app)], ...appTabs, 0, ["Settings", "settings", `${appPath(project, app)}/settings`]]
+      : project
+        ? [["Overview", "house", projectPath(project)], ["Apps", "layout-grid", `${projectPath(project)}/apps`], ["Storage", "hard-drive", `${projectPath(project)}/storage`], ["Flags", "flag", `${projectPath(project)}/flags`], ["Activity", "scroll-text", `${projectPath(project)}/activity`], ["Members", "users", `${projectPath(project)}/members`], 0, ["Settings", "settings", `${projectPath(project)}/settings`]]
+        : [["Projects", "layout-grid", "/"], ["Environment Variables", "braces", "/variables"], ["Domains", "globe", "/domains"], ["Storage", "hard-drive", "/storage"], ["Flags", "flag", "/flags"], ["Observability", "activity", "/observability"], ["Speed Insights", "chart-no-axes-column", "/speed-insights"], 0, ["Activity", "scroll-text", "/activity"], ["Settings", "settings", "/settings"]];
+  const current = only && app && nav === "Settings" ? "App Settings" : nav;
+  const back = app && project && !only ? { to: projectPath(project), label: project.name } : project ? { to: "/", label: "All Projects" } : null;
 
   const signOut = async () => {
     try { await api.authSignOut(); } finally { navigate("/login", { replace: true }); }
@@ -98,7 +121,7 @@ export function Shell({ nav, project, app, title, crumbs, subtabs, action, narro
         <nav className="nav" aria-label="Sections">
           {back && <><Link to={back.to}><Icon name="arrow-left" /><span className="truncate">{back.label}</span></Link><hr /></>}
           {items.map((n, i) => n === 0 ? <hr key={i} /> : (
-            <Link key={n[0]} to={n[2]} aria-current={n[0] === nav ? "page" : undefined}><Icon name={n[1]} /><span>{n[0]}</span></Link>
+            <Link key={n[0]} to={n[2]} aria-current={n[0] === current ? "page" : undefined}><Icon name={n[1]} /><span>{n[0]}</span></Link>
           ))}
         </nav>
         <div className="side-foot">
