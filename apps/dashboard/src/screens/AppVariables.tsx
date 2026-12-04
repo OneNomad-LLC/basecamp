@@ -2,8 +2,7 @@ import { useMemo, useState } from "react";
 import { redeployCommand } from "@onenomad/schema/brand";
 import { envVarChangeNote, envVarLimits, type EnvVar } from "@onenomad/schema/entities/env-var";
 import type { EnvironmentKind } from "@onenomad/schema/entities/environment";
-import { isNomadApiError } from "@onenomad/sdk/errors";
-import { api, problemOf, useLoad, type Problem } from "../api.ts";
+import { api, useLoad, validationProblem, type Problem } from "../api.ts";
 import { parseDotenv } from "../dotenv.ts";
 import { ago } from "../format.ts";
 import { navigate, useLocation } from "../router.tsx";
@@ -18,12 +17,6 @@ import { PlanDialog, useAppScope } from "./parts.tsx";
 // as the API words it), and a secret whose value came back null is one this person may not change.
 
 type Params = { project: string; app: string; kind: EnvironmentKind };
-
-/** The API's validation issues in one line (they never repeat the value), else the error as it is. */
-function describe(e: unknown): Problem {
-  const issues = isNomadApiError(e) ? e.detailFor("validation_failed")?.issues ?? [] : [];
-  return issues.length ? { message: issues.map((i) => i.message).join(" ") } : problemOf(e);
-}
 
 const kindLabel = (k: EnvironmentKind) => (k === "production" ? "Production" : "Preview");
 
@@ -40,7 +33,7 @@ function VariableDialog({ params, existing, onClose, onSaved }: { params: Params
       const res = await api.envSet({ params, body: { key: key.trim(), value, secret } });
       toast(`${key.trim()} saved. ${res.note}`);
       onSaved();
-    } catch (e) { setProblem(describe(e)); setBusy(false); }
+    } catch (e) { setProblem(validationProblem(e)); setBusy(false); }
   };
   return (
     <Dialog title={existing ? "Edit Variable" : "Add Variable"} onClose={onClose} onSubmit={() => { if (!busy && key.trim()) void save(); }}
@@ -79,7 +72,7 @@ function ImportDialog({ params, onClose, onSaved }: { params: Params; onClose: (
       const res = await api.envSetMany({ params, body: { variables: parsed.variables.map((v) => ({ key: v.key, value: v.value, ...(secrets ? { secret: true } : {}) })) } });
       toast(`${n} ${n === 1 ? "variable" : "variables"} saved. ${res.note}`);
       onSaved();
-    } catch (e) { setProblem(describe(e)); setBusy(false); }
+    } catch (e) { setProblem(validationProblem(e)); setBusy(false); }
   };
   const ready = n > 0 && !tooMany && parsed.problems.length === 0 && !busy;
   return (

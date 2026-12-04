@@ -30,6 +30,12 @@ export function problemOf(e: unknown): Problem {
   return { message: String(e) };
 }
 
+/** The API's validation issues in one line (they never repeat a value), else the error as it is. */
+export function validationProblem(e: unknown): Problem {
+  const issues = isNomadApiError(e) ? e.detailFor("validation_failed")?.issues ?? [] : [];
+  return issues.length ? { message: issues.map((i) => i.message).join(" ") } : problemOf(e);
+}
+
 export interface Loaded<T> { data: T | undefined; error: Problem | undefined; loading: boolean; reload: () => void }
 
 /** Runs `load` on mount and whenever `deps` change. A later answer replaces an earlier one; a stale one is dropped. */

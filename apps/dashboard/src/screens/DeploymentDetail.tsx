@@ -1,23 +1,16 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import type { Deployment } from "@onenomad/schema/entities/deployment";
-import { api, problemOf, useLoad, type Problem } from "../api.ts";
-import { ago, duration, failureTitle, inProgress } from "../format.ts";
+import { api, problemOf, type Problem } from "../api.ts";
+import { ago, duration } from "../format.ts";
 import { Link } from "../router.tsx";
 import { useSession } from "../session.tsx";
 import { appPath, Shell } from "../shell.tsx";
-import { Actor, actorName, Avatar, Cmd, Icon, ProblemNote, Prose, Skeleton, Status, toast } from "../ui.tsx";
-import { branchOf, canRedeploy, deploymentPath, LogView, RedeployDialog, RollbackDialog, Source, Steps, useAppScope, useDeploymentStream, useEnvironments } from "./parts.tsx";
+import { Actor, actorName, Avatar, Icon, ProblemNote, Prose, Skeleton, Status, toast } from "../ui.tsx";
+import { branchOf, canRedeploy, deploymentPath, FailureDiagnosis, LogView, RedeployDialog, RollbackDialog, Source, Steps, useAppScope, useEnvironments, useLiveDeployment } from "./parts.tsx";
 
 // S7, the defining screen: status, steps, the live log and, for a failure, the diagnosis first: why, whether production is
 // safe, and the command that fixes it. The deployment comes from deploymentsGet once; after that the log stream's `step` and
 // `status` events keep it current, and it is read again only when the stream ends (for the failure, the address).
-
-/** A failure stored before task 1.53 repeats the command at the end of nextAction; drop it there, since it sits beside it. */
-function fixLabel(nextAction: string, command: string | null): string {
-  if (!command) return nextAction;
-  const tail = `: \`${command}\`.`;
-  return nextAction.endsWith(tail) ? nextAction.slice(0, -tail.length) : nextAction;
-}
 
 function TriggeredBy({ d }: { d: Deployment }) {
   const { user } = useSession();
@@ -32,35 +25,10 @@ function TriggeredBy({ d }: { d: Deployment }) {
 
 export function DeploymentDetail({ projectRef, appRef, deploymentId, tab }: { projectRef: string; appRef: string; deploymentId: string; tab: "deployment" | "logs" }) {
   const scope = useAppScope(projectRef, appRef);
-  const dep = useLoad((signal) => api.deploymentsGet({ params: { deployment: deploymentId as `dep_${string}` }, signal }), [deploymentId]);
+  const { dep, d, running, log } = useLiveDeployment(deploymentId);
   const envs = useEnvironments(projectRef, appRef);
-  const stream = useDeploymentStream(deploymentId, dep.reload);
   const [dialog, setDialog] = useState<{ kind: "rollback"; target?: Deployment } | { kind: "redeploy" } | null>(null);
   const [problem, setProblem] = useState<Problem>();
-
-  // The deployment as last read, with what the stream has said since.
-  const d: Deployment | undefined = dep.data && {
-    ...dep.data,
-    status: stream.status?.status ?? dep.data.status,
-    finishedAt: stream.status ? stream.status.finishedAt : dep.data.finishedAt,
-    steps: [...dep.data.steps.map((s) => stream.steps[s.name] ?? s), ...Object.values(stream.steps).filter((s) => !dep.data!.steps.some((k) => k.name === s.name))],
-  };
-  const running = !!d && inProgress.has(d.status);
-
-  // Without the stream (a token that may not read logs) an unfinished deployment is re-read instead.
-  useEffect(() => {
-    if (!running || stream.log.state !== "unavailable") return;
-    const t = setInterval(dep.reload, 3000);
-    return () => clearInterval(t);
-  }, [running, stream.log.state, dep.reload]);
-  const log = stream.log;
-  // "so far" durations move on their own, also while the stream is quiet (a health check that waits).
-  const [, tick] = useState(0);
-  useEffect(() => {
-    if (!running) return;
-    const t = setInterval(() => tick((n) => n + 1), 1000);
-    return () => clearInterval(t);
-  }, [running]);
 
   const { project, app } = scope.data ?? {};
   const base = project && app ? deploymentPath(project, app, deploymentId) : "";
@@ -122,25 +90,7 @@ export function DeploymentDetail({ projectRef, appRef, deploymentId, tab }: { pr
             </div>
           </section>
 
-          {f && d.status === "failed" && (
-            <section className="diag" aria-labelledby="diag-title">
-              <div className="diag-main">
-                <Icon name="circle-x" />
-                <div>
-                  <h2 className="diag-title" id="diag-title">{failureTitle(f.kind, f.step)}</h2>
-                  <p><Prose text={f.reason} link={(id) => deploymentPath(project, app, id)} /></p>
-                  {f.servingDeploymentId && !f.reason.includes(f.servingDeploymentId) && (
-                    <p>Production is unaffected. <Link className="mono ulink" to={deploymentPath(project, app, f.servingDeploymentId)}>{f.servingDeploymentId}</Link> is still serving traffic.</p>
-                  )}
-                  {!f.servingDeploymentId && <p>No earlier version is live, so the app is not serving traffic.</p>}
-                </div>
-              </div>
-              <div className="diag-fix">
-                <span className="fix-label"><Prose text={fixLabel(f.nextAction, f.command)} /></span>
-                {f.command && <Cmd prompt text={f.command} />}
-              </div>
-            </section>
-          )}
+          <FailureDiagnosis d={d} project={project} app={app} />
 
           {f && d.status === "cancelled" && (
             <div className="alert-card"><Icon name="circle-x" /><div><span className="medium">Cancelled.</span> <span className="fg-2"><Prose text={f.reason} /></span></div></div>
