@@ -594,3 +594,13 @@ button { cursor: pointer; }
   .audit-row { grid-template-columns: minmax(0, 1fr) 16px; padding: var(--space-3); row-gap: var(--space-1); }
   .audit-row > [data-c="when"], .audit-row > [data-c="project"] { display: none; }
 }
+
+/* ---------- cron ---------- */
+.run-row { grid-template-columns: minmax(0, 1.2fr) 120px 64px 88px minmax(0, 1.4fr); }
+.cron-facts { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.cron-next { margin: 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); font-size: var(--text-sm); }
+@media (max-width: 760px) {
+  .run-row { grid-template-columns: minmax(0, 1fr) 110px; }
+  .run-row > :nth-child(3), .run-row > :nth-child(4), .run-row > :nth-child(5) { display: none; }
+  .cron-facts { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+}

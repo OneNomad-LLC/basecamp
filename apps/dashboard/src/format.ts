@@ -1,3 +1,5 @@
+import { isValidTimeZone, nextRun, parseSchedule, ScheduleError } from "@onenomad/schema/entities/cron-schedule";
+
 // Words and numbers for what the API returns. Every enumerated value is open (packages/schema/README.md, "Unknown values"):
 // a value this version does not know is shown as it is, never dropped.
 
@@ -53,13 +55,15 @@ const auditPhrases: Record<string, string> = {
   "github.uninstall": "Uninstalled the GitHub app", "github.disconnect": "Disconnected GitHub",
   "domain.add": "Added a domain", "domain.verify": "Verified a domain", "domain.remove": "Removed a domain",
   "environment.remove": "Removed a preview",
+  "cron.create": "Added a cron job", "cron.update": "Changed a cron job", "cron.delete": "Deleted a cron job", "cron.run": "Ran a cron job now",
+  "cron.secret_reveal": "Showed the cron secret", "cron.secret_rotate": "Made a new cron secret",
 };
 export const auditPhrase = (action: string): string => auditPhrases[action] ?? action;
 
 /** The action groups to filter by: a prefix ending in a dot, as the API's `action` filter takes it. */
 export const auditGroups: { label: string; prefix: string }[] = [
   { label: "Deployments", prefix: "deployment." }, { label: "Apps", prefix: "app." }, { label: "Projects", prefix: "project." },
-  { label: "Variables", prefix: "env." }, { label: "Domains", prefix: "domain." }, { label: "Previews", prefix: "environment." },
+  { label: "Variables", prefix: "env." }, { label: "Domains", prefix: "domain." }, { label: "Previews", prefix: "environment." }, { label: "Cron", prefix: "cron." },
   { label: "Tokens", prefix: "token." }, { label: "GitHub", prefix: "github." }, { label: "Sign-in", prefix: "auth." },
 ];
 
@@ -67,7 +71,10 @@ export const inProgress = new Set(["queued", "building", "starting", "checking"]
 
 /** Which dot a status gets: the prototype styles live, failed, building, queued and superseded; anything else is grey. */
 export function statusTone(status: string): string {
-  if (status === "building" || status === "starting" || status === "checking") return "building";
+  if (status === "building" || status === "starting" || status === "checking" || status === "running") return "building";
+  // A cron run's outcomes borrow the deployment dots; `skipped` and `missed` stay grey.
+  if (status === "succeeded") return "live";
+  if (status === "timed_out") return "failed";
   return status;
 }
 
@@ -148,4 +155,24 @@ export function safeNext(value: string | null, origin: string): string | null {
   } catch {
     return null;
   }
+}
+
+/** The next `count` times a cron schedule runs after `from`, or what is wrong with it in words. The same maths the server uses. */
+export function cronPreview(schedule: string, timeZone: string, from: Date, count = 5): { runs: Date[] } | { error: string } {
+  if (!schedule.trim()) return { error: "" };
+  if (!isValidTimeZone(timeZone)) return { error: `"${timeZone}" is not a time zone. Use a name such as Europe/London, or UTC.` };
+  try {
+    const parsed = parseSchedule(schedule.trim());
+    const runs: Date[] = [];
+    for (let at: Date | null = from; runs.length < count && (at = nextRun(parsed, timeZone, at)); ) runs.push(at);
+    return runs.length ? { runs } : { error: "That schedule never runs: no day in the next eight years matches it." };
+  } catch (e) {
+    if (e instanceof ScheduleError) return { error: e.message };
+    throw e;
+  }
+}
+
+/** "Thu 4 Dec, 05:00" on the clock of `timeZone` (24 hours), so a schedule in London reads as London's clock whoever looks. */
+export function inZone(at: Date | string, timeZone: string): string {
+  return new Intl.DateTimeFormat("en-GB", { timeZone, weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(at)).replace(",", "");
 }

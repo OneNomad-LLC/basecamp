@@ -8,6 +8,8 @@ import type { Db, DbOrTx } from "../db/client.ts";
 import { app, deployment, environment } from "../db/schema.ts";
 import { removeImage } from "../docker/images.ts";
 import type { Deps } from "../http/deps.ts";
+import { ensureCronSecret } from "../cron/secret.ts";
+import { readVercelCrons } from "../cron/vercel-json.ts";
 import { diagnose } from "../deploy/diagnose.ts";
 import { buildLimitsFor, loadBaseFacts } from "../deploy/facts.ts";
 import { enqueue, registerHandler, type JobInfo } from "../jobs/queue.ts";
@@ -193,16 +195,17 @@ export async function runBuild(ctx: BuildContext, job: Pick<JobInfo, "payload">,
     // Claim: only a queued deployment starts building, so a cancel that landed while we waited wins.
     // The clock starts here: the wait for the app's lock above (another build of this app) is not this build's time.
     startedAt = new Date();
+    const snapshot = {
+      ...(dep.configSnapshot ?? {
+        port: theApp.port, healthCheckPath: theApp.healthCheckPath, cpuLimit: theApp.cpuLimit,
+        memoryLimitMb: theApp.memoryLimitMb, buildSettings: theApp.buildSettings,
+      }),
+      buildLimits,
+    };
     const claimed = await db.update(deployment).set({
       status: "building", startedAt: sql`now()`,
       steps: stepsWith({ status: "running", startedAt: iso(startedAt) }, "pending"),
-      configSnapshot: {
-        ...(dep.configSnapshot ?? {
-          port: theApp.port, healthCheckPath: theApp.healthCheckPath, cpuLimit: theApp.cpuLimit,
-          memoryLimitMb: theApp.memoryLimitMb, buildSettings: theApp.buildSettings,
-        }),
-        buildLimits,
-      },
+      configSnapshot: snapshot,
     }).where(and(eq(deployment.id, deploymentId), eq(deployment.status, "queued"))).returning({ id: deployment.id });
     if (claimed.length === 0) return;
     log("system", "Build started.");
@@ -210,12 +213,6 @@ export async function runBuild(ctx: BuildContext, job: Pick<JobInfo, "payload">,
 
     try {
       if (!dep.sourceUploadId) throw new Error("This deployment has no uploaded source to build.");
-      // The variables are read here, once: this set builds the image and (from the row) starts its container, so a change made
-      // meanwhile applies to the next deploy. Encrypted on the row because plain values are in it too.
-      const [env] = await db.select({ kind: environment.kind }).from(environment).where(eq(environment.id, dep.environmentId));
-      const vars = await snapshotEnv(db, ctx.encryptionKey, theApp.id, env?.kind ?? "production");
-      secrets.push(...secretValues(vars.vars));
-      await db.update(deployment).set({ envHash: vars.hash, envSnapshot: vars.stored }).where(eq(deployment.id, deploymentId));
       await mkdir(workDir, { recursive: true });
       log("system", "Unpacking the upload.");
       await extractUpload({ dataDir, uploadId: dep.sourceUploadId, destDir: workDir });
@@ -223,6 +220,25 @@ export async function runBuild(ctx: BuildContext, job: Pick<JobInfo, "payload">,
       log("system", plan.summary);
       if (plan.framework) await recordFramework(db, deploymentId, plan.framework);
       for (const w of plan.warnings) log("system", `Warning: ${w}`);
+      // The variables are read here, once: this set builds the image and (from the row) starts its container, so a change made
+      // meanwhile applies to the next deploy. Encrypted on the row because plain values are in it too.
+      const [env] = await db.select({ kind: environment.kind }).from(environment).where(eq(environment.id, dep.environmentId));
+      // vercel.json crons (5.5): kept on the deployment for the deploy job. The app's cron secret is made first when there are some, so this
+      // very deploy carries it. Production only: previews have no cron jobs.
+      if (env?.kind === "production") {
+        const found = await readVercelCrons(join(workDir, plan.rootDirectory), new Date());
+        for (const w of found.warnings) log("system", `Warning: ${w}`);
+        if (found.crons) {
+          await db.update(deployment).set({ configSnapshot: { ...snapshot, ...(plan.framework ? { framework: plan.framework } : {}), vercelCrons: found.crons } }).where(eq(deployment.id, deploymentId));
+          if (found.crons.length > 0) {
+            await ensureCronSecret(db, ctx.encryptionKey, theApp, new Date());
+            log("system", `Found ${found.crons.length} cron ${found.crons.length === 1 ? "job" : "jobs"} in vercel.json: they are set up when this deployment goes live.`);
+          }
+        }
+      }
+      const vars = await snapshotEnv(db, ctx.encryptionKey, theApp.id, env?.kind ?? "production");
+      secrets.push(...secretValues(vars.vars));
+      await db.update(deployment).set({ envHash: vars.hash, envSnapshot: vars.stored }).where(eq(deployment.id, deploymentId));
       await executePlan(plan, {
         contextDir: workDir, tag,
         owner: { appId: theApp.id, deploymentId },
