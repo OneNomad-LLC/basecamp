@@ -1,0 +1,45 @@
+# Moving a Next.js app from Vercel
+
+This is for a person with a Next.js app on Vercel who wants it on their own server running Nomad Basecamp. It says what carries over, what does not, and the steps. It is a start: the parts marked UNVERIFIED were read from the code, not run.
+
+Commands are written as `camp ...`. Installing the server is in [the install guide](../agents/INSTALL.md); a person can follow it too, or hand it to an AI agent.
+
+## What works the same
+
+- **Git push deploys.** Connect GitHub once; each push to the production branch of a repository deploys it.
+- **A preview per pull request, with its URL on the PR.** Opening or pushing to a pull request builds a preview at its own address and posts one comment on the pull request with the address, edited in place on each push. Closing the pull request removes the preview. GitHub also shows a commit status for each deployment.
+- **Environment variables per environment.** Production and preview each have their own set (`camp env set KEY --preview`). Secret variables are stored encrypted and hidden from most people. A change applies on the next deploy, as on Vercel.
+- **`vercel.json` crons.** The `crons` list (`path` and `schedule`) in `vercel.json` becomes cron jobs when a production deploy goes live, and the server calls the path on the schedule. Like Vercel, the schedule is in UTC and the call is sent with `Authorization: Bearer <CRON_SECRET>`, and the app reads `CRON_SECRET` from its environment. Other `vercel.json` settings are ignored.
+- **ISR data and image caches.** The data (`fetch`) cache and the image optimisation cache survive a deploy, so a new version does not start cold. Rendered ISR pages start fresh with each version, as they do on Vercel. The caches are capped at 1 GiB per app.
+- **Skew protection.** A browser tab opened on the previous version keeps working after a deploy: the previous version stays running for a window (60 minutes by default, `camp apps set <app> --skew-window <minutes>`, 0 turns it off). While it runs, the app uses one more container.
+- **Rollbacks, logs, and domains with automatic certificates.**
+
+## What differs
+
+- **Each server registers its own GitHub App, once.** There is no shared "Nomad Basecamp" app on GitHub that you install. The owner of the server connects GitHub in the dashboard (from New Project) and confirms on GitHub's own page, which creates a GitHub App for that server. The server needs an HTTPS address for this, because GitHub sends its events only to HTTPS.
+- **Edge runtime and middleware run in the Node server.** There is no separate edge network: code you mark `runtime = "edge"` and your middleware run inside your app's own Node.js process, next to everything else. UNVERIFIED: read from how `next start` works, not tried with an edge route.
+- **No Vercel KV, Blob or Postgres yet.** Storage and databases are planned for a later phase (phase 6 of the build plan: blob storage, Postgres and Redis). Until then, keep using a database or storage from elsewhere and put its address in an environment variable.
+- **Image optimisation runs in your app's container.** `next/image` is served by your app, not by a network of image servers, so the first request for each size costs your server some CPU and memory. The result is cached (above).
+- **Not included:** Vercel Analytics, Speed Insights, and the edge network (a CDN in front of your app, with servers around the world). Your app is served from one server. Put a CDN in front of the server yourself if you need one.
+- **Builds run on your server.** A Next.js build needs about 1 GB of memory, on the same machine as the apps. A server with 4 GB of memory can build and run a small app; two builds at once will be slow.
+- **No "output: standalone" caches.** If your own Dockerfile starts the standalone server (`node .next/standalone/server.js`), the data and image caches are not kept across deploys. `next start` is what keeps them.
+
+## The steps
+
+1. **Install Basecamp on a server.** Follow [the install guide](../agents/INSTALL.md). You end with a server address and a sign-in as the owner. Install the `camp` command line and sign in (`camp login`).
+2. **Connect GitHub.** In the dashboard choose New Project and Continue with GitHub, and confirm on GitHub. Then install the GitHub App on your account or organisation, on all repositories or the ones you choose.
+3. **Import the repository.** In New Project, pick the repository and the production branch, and import it. The first build runs and its address appears when it is live. From the command line: `camp apps import <owner>/<repo> --project <project>`.
+4. **Copy the environment variables.** In Vercel, download your production variables to a file (the Vercel command line has `vercel env pull`; the dashboard shows the variables too). Do not paste values into a chat or a command line. Then:
+
+   ```sh
+   camp env import .env.production --project <project> --app <app>
+   camp env import .env.preview --preview --project <project> --app <app>
+   ```
+
+   Add `--secret` to make every variable in a file secret, or set the secret ones one by one from standard input (`printf %s "$VALUE" | camp env set DATABASE_URL --secret ...`). Variables apply on the next deploy, so deploy once more (`camp apps sync --app <app> --project <project> --force`, or push a commit).
+5. **Check crons.** If `vercel.json` has `crons`, `camp cron list --project <project> --app <app>` shows them with the source `vercel.json` after a production deploy. Make the route check `Authorization: Bearer $CRON_SECRET`, and deploy once more if you add the first cron job after the app's last deploy, so the app has the secret.
+6. **Point DNS.** Add the domain to the app (`camp domains add shop.example.com --project <project> --app <app>`, which needs the owner or a token with the `domains` scope). It answers with a record: an A record from the name to the server's public IPv4 address, set to "DNS only" if your DNS provider can proxy. Create it at your DNS provider, then `camp domains verify shop.example.com ...` until it passes. Lower the record's TTL before you switch if you want the move to be quick, and leave Vercel running until the new address answers.
+7. **Add the domain in the dashboard** if you prefer it to the command line: the app's Domains page shows the same record and the same check. Once it is verified, the server asks for a certificate on its own.
+8. **Switch off Vercel** when you are happy: remove the domain there, and the project when you no longer need it.
+
+UNVERIFIED: this guide was written from the code and the platform's own tests, not by moving a real Vercel project. The pieces it relies on were run separately: previews and the pull request comment against a stand-in for GitHub; the caches, skew protection and cron jobs by the phase 5 end-to-end test (`e2e/phase-5.test.ts`) on a Next.js 16 fixture; variables and domains by the phase 2 end-to-end test, which adds a domain and checks a failing verify but does not run a passing one. Import from a real GitHub account was not run.
