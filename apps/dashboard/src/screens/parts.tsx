@@ -8,10 +8,10 @@ import type { DryRunPlan } from "@onenomad/schema/routes/define";
 import type { LogLine } from "@onenomad/schema/routes/logs";
 import { isNomadApiError } from "@onenomad/sdk/errors";
 import { api, problemOf, useLoad, type Problem } from "../api.ts";
-import { ago, clock, duration, inProgress, stepLabel } from "../format.ts";
+import { ago, clock, duration, failureTitle, inProgress, stepLabel } from "../format.ts";
 import { Link, navigate } from "../router.tsx";
 import { appPath } from "../shell.tsx";
-import { ActorMark, Dialog, EnvPill, Icon, Menu, ProblemNote, Status, toast, type MenuItem } from "../ui.tsx";
+import { ActorMark, Cmd, Dialog, EnvPill, Icon, Menu, ProblemNote, Prose, Status, toast, type MenuItem } from "../ui.tsx";
 
 /** The project and app named in the path, for every screen inside an app. */
 export function useAppScope(projectRef: string, appRef: string) {
@@ -188,6 +188,67 @@ export function useDeploymentStream(deploymentId: string, onEnd: () => void) {
     },
     onEnd);
   return { log, steps, status };
+}
+
+/**
+ * A deployment as the screens that follow one show it: read once, then kept current by the log stream's `step` and `status`
+ * events (read again when the stream ends, for the failure and the address). Without the stream (a token that may not read
+ * logs) an unfinished deployment is re-read instead, and "so far" durations tick on their own.
+ */
+export function useLiveDeployment(deploymentId: string) {
+  const dep = useLoad((signal) => api.deploymentsGet({ params: { deployment: deploymentId as `dep_${string}` }, signal }), [deploymentId]);
+  const stream = useDeploymentStream(deploymentId, dep.reload);
+  const d: Deployment | undefined = dep.data && {
+    ...dep.data,
+    status: stream.status?.status ?? dep.data.status,
+    finishedAt: stream.status ? stream.status.finishedAt : dep.data.finishedAt,
+    steps: [...dep.data.steps.map((s) => stream.steps[s.name] ?? s), ...Object.values(stream.steps).filter((s) => !dep.data!.steps.some((k) => k.name === s.name))],
+  };
+  const running = !!d && inProgress.has(d.status);
+  useEffect(() => {
+    if (!running || stream.log.state !== "unavailable") return;
+    const t = setInterval(dep.reload, 3000);
+    return () => clearInterval(t);
+  }, [running, stream.log.state, dep.reload]);
+  const [, tick] = useState(0);
+  useEffect(() => {
+    if (!running) return;
+    const t = setInterval(() => tick((n) => n + 1), 1000);
+    return () => clearInterval(t);
+  }, [running]);
+  return { dep, d, running, log: stream.log };
+}
+
+/** A failure stored before task 1.53 repeats the command at the end of nextAction; drop it there, since it sits beside it. */
+function fixLabel(nextAction: string, command: string | null): string {
+  if (!command) return nextAction;
+  const tail = `: \`${command}\`.`;
+  return nextAction.endsWith(tail) ? nextAction.slice(0, -tail.length) : nextAction;
+}
+
+/** The diagnosis of a failed deployment, first: why, whether production is safe, and the command that fixes it. */
+export function FailureDiagnosis({ d, project, app }: { d: Deployment; project: Project; app: App }) {
+  const f = d.failure;
+  if (!f || d.status !== "failed") return null;
+  return (
+    <section className="diag" aria-labelledby="diag-title">
+      <div className="diag-main">
+        <Icon name="circle-x" />
+        <div>
+          <h2 className="diag-title" id="diag-title">{failureTitle(f.kind, f.step)}</h2>
+          <p><Prose text={f.reason} link={(id) => deploymentPath(project, app, id)} /></p>
+          {f.servingDeploymentId && !f.reason.includes(f.servingDeploymentId) && (
+            <p>Production is unaffected. <Link className="mono ulink" to={deploymentPath(project, app, f.servingDeploymentId)}>{f.servingDeploymentId}</Link> is still serving traffic.</p>
+          )}
+          {!f.servingDeploymentId && <p>No earlier version is live, so the app is not serving traffic.</p>}
+        </div>
+      </div>
+      <div className="diag-fix">
+        <span className="fix-label"><Prose text={fixLabel(f.nextAction, f.command)} /></span>
+        {f.command && <Cmd prompt text={f.command} />}
+      </div>
+    </section>
+  );
 }
 
 /** The running app's own output (appsLogsStream): the last lines, then what it prints. */

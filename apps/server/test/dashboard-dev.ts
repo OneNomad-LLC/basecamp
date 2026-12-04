@@ -2,6 +2,7 @@
 // root, after `pnpm --filter @onenomad/dashboard build`. Then open http://127.0.0.1:3000 and sign in with the test owner below.
 // Or run `pnpm --filter @onenomad/dashboard dev` beside it for a reloading dashboard on http://127.0.0.1:5173.
 //
+// `--github` (or `--github=fresh`) adds the fake GitHub with repositories; see the GitHub block near the end.
 // It is the real server and API (createServer, the real handlers, a throwaway Postgres in Docker); only the deployments are
 // written straight to the database, with logs, so every state shows without building anything. One deployment of "api" keeps
 // building, going live and starting again, so the live log stream and the step changes can be watched. No job worker runs and
@@ -13,7 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PostgreSqlContainer } from "@testcontainers/postgresql";
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNotNull } from "drizzle-orm";
 import type { DeploymentStepName } from "@onenomad/schema/entities/deployment";
 import { idPrefixes, newId } from "@onenomad/schema/ids";
 import { fillPath, type Route, type RouteBody } from "@onenomad/schema/routes/define";
@@ -24,19 +25,25 @@ import { createDb, migrateDb } from "../src/db/client.ts";
 import { uploadPath } from "../src/build/upload.ts";
 import { deployment, environment, sourceUpload, token } from "../src/db/schema.ts";
 import { containerName } from "../src/deploy/names.ts";
-import { dirname } from "node:path";
+import { dirname, resolve } from "node:path";
 import { diagnose } from "../src/deploy/diagnose.ts";
 import { cookieSettings } from "../src/http/cookie.ts";
 import type { Deps } from "../src/http/deps.ts";
 import { createServer } from "../src/http/server.ts";
 import { appendLog, closeLog, type LogStep } from "../src/logs/store.ts";
 import { seedOrganisation, seedServer, seedUser } from "./db.ts";
+import { startFakeGitHub } from "./fake-github.ts";
 
 // Test values for this throwaway server only.
 const OWNER_EMAIL = process.env.CAMP_DEV_EMAIL ?? "owner@example.test";
 const OWNER_PASSWORD = "dashboard-dev-password";
 const PORT = Number(process.env.CAMP_DEV_PORT ?? 3000);
-const BASE = `http://127.0.0.1:${PORT}`;
+// CAMP_DEV_HOST=localhost keeps this server's sign-in cookie apart from another dev server on 127.0.0.1 (cookies ignore ports).
+const BASE = `http://${process.env.CAMP_DEV_HOST ?? "127.0.0.1"}:${PORT}`;
+
+// `--github` starts the fake GitHub (test/fake-github.ts) beside it, with a few repositories, and connects this server to it; `--github=fresh` leaves it unconnected.
+const githubFlag = process.argv.find((a) => a === "--github" || a.startsWith("--github="));
+const fake = githubFlag ? await startFakeGitHub() : null;
 
 const pg = await new PostgreSqlContainer("postgres:17.6-alpine").start();
 const db = createDb(pg.getConnectionUri());
@@ -48,6 +55,7 @@ const deps: Deps = {
     dataDir, publicBaseUrl: BASE, caddyAdminUrl: "http://127.0.0.1:1", cookie: cookieSettings(BASE), maxUploadBytes: 5 * 1024 * 1024,
     trustProxy: false, sseHeartbeatMs: 15_000, version: "0.0.0-dev",
     dashboardDir: fileURLToPath(new URL("../../dashboard/dist/", import.meta.url)),
+    ...(fake ? { githubWebUrl: fake.url, githubApiUrl: fake.url } : {}),
   },
 };
 const app = await createServer(deps);
@@ -215,8 +223,101 @@ async function liveCycle(): Promise<void> {
 }
 void liveCycle();
 
+// ---- GitHub (--github): repositories on the fake GitHub, a seeded connection, and a pretend build for each import.
+// The real connect start refuses a server whose address is not https (GitHub needs one), and this one is http on 127.0.0.1, so the
+// seeding runs the same flow as test/github-connect.test.ts with the public address set to https for its few calls, then back.
+// "Continue with GitHub" in the browser therefore stops at that refusal here; `--github=fresh` shows that state.
+if (fake) {
+  const fixtures = resolve(import.meta.dirname, "../../../e2e/fixtures");
+  const days = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString();
+  const pkg = (o: object) => JSON.stringify(o, null, 2);
+  const tiny = (name: string) => ({ "package.json": pkg({ name, scripts: { build: "vite build" }, devDependencies: { vite: "^6.0.0" } }), "package-lock.json": "{}", "index.html": `<h1>${name}</h1>` });
+  fake.addRepository({ fullName: "fake-user/storefront", dir: resolve(fixtures, "nextjs"), private: false, pushedAt: days(3) });
+  fake.addRepository({ fullName: "fake-user/landing", private: false, files: tiny("landing"), pushedAt: days(1) });
+  fake.addRepository({
+    fullName: "fake-user/platform", private: false, pushedAt: days(0.2),
+    files: {
+      "package.json": pkg({ name: "platform", private: true, workspaces: ["apps/*"] }), "package-lock.json": "{}",
+      "apps/web/package.json": pkg({ name: "web", scripts: { build: "next build", start: "next start" }, dependencies: { next: "^15.0.0", react: "^19.0.0" } }), "apps/web/package-lock.json": "{}",
+      "apps/api/package.json": pkg({ name: "api", scripts: { start: "node server.js" }, dependencies: { express: "^4.0.0" } }), "apps/api/server.js": "require('http').createServer((q, r) => r.end('ok')).listen(8080);\n",
+    },
+  });
+  fake.addRepository({ fullName: "fake-user/env-app", dir: resolve(fixtures, "env-app"), private: true, pushedAt: days(12) });
+  fake.addRepository({ fullName: "fake-user/site", dir: resolve(fixtures, "static-site"), private: false, pushedAt: days(400) });
+  fake.addRepository({ fullName: "acme/ledger-api", dir: resolve(fixtures, "node-api"), ownerType: "Organization", private: true, pushedAt: days(6) });
+  fake.addRepository({ fullName: "acme/broken-build", dir: resolve(fixtures, "broken"), private: false, ownerType: "Organization", pushedAt: days(2) });
+  // Enough for a second page of the list (it shows twenty at a time).
+  for (let i = 1; i <= 22; i++) fake.addRepository({ fullName: `fake-user/sandbox-${String(i).padStart(2, "0")}`, files: tiny(`sandbox-${i}`), private: false, pushedAt: days(30 + i * 9) });
+
+  if (githubFlag !== "--github=fresh") {
+    const PUBLIC = "https://nomad.test";
+    const config = deps.config as { publicBaseUrl: string };
+    const pathOf = (location: string) => { const u = new URL(location); return u.pathname + u.search; };
+    const hop = async (url: string, form?: Record<string, string>) => {
+      const res = await fetch(url, { method: form ? "POST" : "GET", redirect: "manual", ...(form ? { body: new URLSearchParams(form) } : {}) });
+      if (res.status !== 302) throw new Error(`${url}: ${res.status}`);
+      return res.headers.get("location")!;
+    };
+    const get = (url: string) => app.inject({ method: "GET", url, headers: { cookie: headers.cookie, origin: PUBLIC } });
+    config.publicBaseUrl = PUBLIC;
+    try {
+      const started = (await app.inject({ method: "POST", url: routes.githubManifestStart.path, headers: { cookie: headers.cookie, origin: PUBLIC }, payload: {} })).json();
+      const callback = await hop(started.postUrl, { [started.formField]: JSON.stringify(started.manifest) });
+      const installPage = (await get(pathOf(callback))).headers.location as string;
+      const slug = installPage.split("/apps/")[1]!.split("/")[0]!;
+      await get(pathOf(await hop(`${installPage}?account=fake-user`)));
+      const acme = fake.install(slug, { account: "acme", accountType: "Organization" });
+      await get(`/v1/github/setup?installation_id=${acme.id}`);
+    } finally { config.publicBaseUrl = BASE; }
+  }
+
+  // No job worker runs here, so an import's first deploy would stay queued: this plays the build out (a repository named broken-build fails).
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const pretendBuild = async (dep: { id: string; appId: string; environmentId: string; repository: string | null }) => {
+    const target = { dataDir, deploymentId: dep.id };
+    const steps = allSteps.map((name) => ({ name, status: "pending" as "pending" | "running" | "succeeded" | "failed", startedAt: null as string | null, finishedAt: null as string | null }));
+    const move = async (i: number, statusNow: "building" | "starting" | "checking") => {
+      const t = new Date().toISOString();
+      if (i > 0) steps[i - 1] = { ...steps[i - 1]!, status: "succeeded", finishedAt: t };
+      steps[i] = { ...steps[i]!, status: "running", startedAt: t };
+      await db.update(deployment).set({ status: statusNow, steps, ...(i === 0 ? { startedAt: new Date() } : { image: `nomad/${dep.appId}:${dep.id}` }) }).where(eq(deployment.id, dep.id));
+    };
+    await move(0, "building");
+    const broken = dep.repository?.endsWith("/broken-build") ?? false;
+    for (const [stream, text] of buildLines.slice(0, broken ? 8 : 13)) { await appendLog(target, { step: "build", stream, text }); await sleep(600); }
+    if (broken) {
+      const lastLines = ["> broken@1.0.0 build", "> node build.js", "Error: build.js exited with code 1: the bundler could not resolve ./missing-module"];
+      for (const text of lastLines) await appendLog(target, { step: "build", stream: "stderr", text });
+      steps[0] = { ...steps[0]!, status: "failed", finishedAt: new Date().toISOString() };
+      const failure = diagnose({ step: "build", deploymentId: dep.id, appSlug: "broken-build", port: 3000, memoryLimitMb: 512, buildStep: "build: npm run build", liveDeploymentId: null, lastLines });
+      await db.update(deployment).set({ status: "failed", steps, failure, finishedAt: new Date() }).where(eq(deployment.id, dep.id));
+      await closeLog(target);
+      return;
+    }
+    await move(1, "starting");
+    for (const [step, stream, text] of deployLines.slice(0, 5)) { await appendLog(target, { step, stream: stream as "stdout", text }); await sleep(500); }
+    await move(2, "checking");
+    await appendLog(target, { step: "health_check", stream: "system", text: deployLines[5]![2] }); await sleep(1000);
+    await move(3, "checking");
+    const t = new Date();
+    steps[3] = { ...steps[3]!, status: "succeeded", finishedAt: t.toISOString() };
+    await db.transaction(async (tx) => {
+      await tx.update(deployment).set({ status: "superseded" }).where(and(eq(deployment.environmentId, dep.environmentId), eq(deployment.status, "live")));
+      await tx.update(deployment).set({ status: "live", steps, finishedAt: t }).where(eq(deployment.id, dep.id));
+    });
+    await appendLog(target, { step: "switch_traffic", stream: "system", text: "Traffic switched to this version" });
+    await closeLog(target);
+  };
+  void (async () => {
+    for (;;) {
+      const [next] = await db.select().from(deployment).where(and(eq(deployment.status, "queued"), isNotNull(deployment.repository))).limit(1);
+      if (next) await pretendBuild(next); else await sleep(1000);
+    }
+  })();
+}
+
 await app.listen({ host: "127.0.0.1", port: PORT });
 console.log(`\nDashboard dev server: ${BASE}\nSign in as ${OWNER_EMAIL} / ${OWNER_PASSWORD}\n`);
-const stop = async () => { await app.close(); try { execFileSync("docker", ["rm", "-f", runtimeContainer]); execFileSync("docker", ["rmi", rollbackImage]); } catch { /* already gone */ } await pg.stop(); process.exit(0); };
+const stop = async () => { await app.close(); await fake?.close(); try { execFileSync("docker", ["rm", "-f", runtimeContainer]); execFileSync("docker", ["rmi", rollbackImage]); } catch { /* already gone */ } await pg.stop(); process.exit(0); };
 process.on("SIGINT", () => void stop());
 process.on("SIGTERM", () => void stop());

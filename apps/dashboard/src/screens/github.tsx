@@ -1,11 +1,11 @@
 import { useState } from "react";
 import type { App } from "@onenomad/schema/entities/app";
-import type { GithubRepository, GitConnectionStatus } from "@onenomad/schema/entities/git-connection";
+import type { GitConnectionStatus } from "@onenomad/schema/entities/git-connection";
 import type { Project } from "@onenomad/schema/entities/project";
 import { api, problemOf, useLoad, type Problem } from "../api.ts";
 import { navigate } from "../router.tsx";
 import { useSession } from "../session.tsx";
-import { Dialog, Icon, ProblemNote, Skeleton, toast } from "../ui.tsx";
+import { Dialog, Icon, ProblemNote, Skeleton } from "../ui.tsx";
 import { deploymentPath } from "./parts.tsx";
 
 // GitHub (F5). The server registers its own GitHub App through GitHub's manifest flow. The browser steps are the server's
@@ -17,18 +17,18 @@ export const connectPath = "/github/connect";
 const selection = (s: "all" | "selected") => (s === "all" ? "All repositories" : "Selected repositories");
 
 /** The connect button for the owner, or why it is not offered. */
-export function ConnectGitHub({ status, primary = true }: { status: GitConnectionStatus; primary?: boolean }) {
+export function ConnectGitHub({ status, primary = true, next, label = "Connect GitHub" }: { status: GitConnectionStatus; primary?: boolean; next?: string; label?: string }) {
   const { user } = useSession();
   if (!user.isOwner) return <p className="help">Only the owner can connect GitHub. Ask them to do it from Settings.</p>;
   if (status.needsHttps) {
     return (
       <div className="stack-2">
-        <button className="btn" type="button" disabled aria-describedby="gh-https"><Icon name="git-branch" />Connect GitHub</button>
+        <button className="btn" type="button" disabled aria-describedby="gh-https"><Icon name="git-branch" />{label}</button>
         <p className="help" id="gh-https">GitHub only sends events to an https address, and this server's public address is not https yet. Give the server a domain or an https address first.</p>
       </div>
     );
   }
-  return <a className={`btn${primary ? " btn-primary" : ""}`} href={connectPath}><Icon name="git-branch" />Connect GitHub</a>;
+  return <a className={`btn${primary ? " btn-primary" : ""}`} href={next ? `${connectPath}?next=${encodeURIComponent(next)}` : connectPath}><Icon name="git-branch" />{label}</a>;
 }
 
 function DisconnectDialog({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
@@ -125,89 +125,6 @@ export function GitHubStep() {
           : <><div className="item-body">Deploy a repository's branches, and each branch to its own preview address.</div><div className="mt-2"><ConnectGitHub status={s} primary={false} /></div></>}
       </div>
     </li>
-  );
-}
-
-/** Pick a repository the connection can see, a branch, a root directory and a name; the first deploy starts at once and is followed on its own page. */
-export function ImportDialog({ project, onClose }: { project: Project; onClose: () => void }) {
-  const loaded = useLoad(async (signal) => {
-    const status = await api.githubStatus({ signal });
-    return { status, repos: status.connected ? (await api.githubRepositories({ signal })).items : [] };
-  }, []);
-  const [repo, setRepo] = useState("");
-  const [branch, setBranch] = useState("");
-  const [root, setRoot] = useState("");
-  const [name, setName] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<Problem>();
-  const repos = loaded.data?.repos ?? [];
-  const picked: GithubRepository | undefined = repos.find((r) => r.fullName === repo) ?? repos[0];
-  const status = loaded.data?.status;
-
-  const go = async () => {
-    if (!picked) return;
-    setBusy(true);
-    setProblem(undefined);
-    try {
-      const r = await api.appsImport({ params: { project: project.id }, body: {
-        repository: picked.fullName,
-        ...(name.trim() ? { name: name.trim() } : {}),
-        ...(branch.trim() ? { branch: branch.trim() } : {}),
-        ...(root.trim() && root.trim() !== "." ? { rootDirectory: root.trim() } : {}),
-      } });
-      toast(`${r.app.name} is imported. Its first deploy has started.`);
-      navigate(deploymentPath(project, r.app, r.deployment.id));
-    } catch (e) { setProblem(problemOf(e)); setBusy(false); }
-  };
-
-  return (
-    <Dialog title="Import from GitHub" wide onClose={onClose} onSubmit={() => { if (picked && !busy) void go(); }}
-      lede={<>Create an app in <b>{project.name}</b> from a repository and deploy its production branch's latest commit.</>}
-      foot={<><button className="btn" type="button" onClick={onClose}>Cancel</button><button className="btn btn-primary" type="submit" disabled={!picked || busy}>{busy ? "Importing…" : "Import and Deploy"}</button></>}>
-      {loaded.error && <ProblemNote problem={loaded.error} />}
-      {loaded.loading && !loaded.data && !loaded.error && <div className="fg-2">Loading your repositories…</div>}
-      {status && !status.connected && (
-        <div className="stack-4">
-          <div className="medium">GitHub is not connected</div>
-          <ConnectGitHub status={status} />
-        </div>
-      )}
-      {status?.connected && repos.length === 0 && (
-        <div className="stack-2">
-          <div className="medium">No repositories yet</div>
-          <div className="fg-2">The GitHub App cannot see any repository. {status.connection && <a className="link" href={status.connection.installUrl} target="_blank" rel="noreferrer">Install it on an account or on some repositories</a>}, then open this again.</div>
-        </div>
-      )}
-      {status?.connected && repos.length > 0 && picked && (
-        <>
-          <div className="field">
-            <label className="label" htmlFor="gh-repo">Repository</label>
-            <div className="select select-block">
-              <select id="gh-repo" value={picked.fullName} onChange={(e) => { setRepo(e.target.value); setBranch(""); setName(""); }}>
-                {repos.map((r) => <option key={`${r.installationId}/${r.id}`} value={r.fullName}>{r.fullName}{r.private ? " (private)" : ""}</option>)}
-              </select>
-            </div>
-          </div>
-          <div className="field-grid">
-            <div className="field">
-              <label className="label" htmlFor="gh-branch">Production branch</label>
-              <input className="input mono" id="gh-branch" autoComplete="off" spellCheck={false} placeholder={picked.defaultBranch} value={branch} onChange={(e) => setBranch(e.target.value)} />
-              <span className="help">Empty means the default branch, <span className="mono">{picked.defaultBranch}</span>. Other branches get previews.</span>
-            </div>
-            <div className="field">
-              <label className="label" htmlFor="gh-root">Root directory</label>
-              <input className="input mono" id="gh-root" autoComplete="off" spellCheck={false} placeholder="." value={root} onChange={(e) => setRoot(e.target.value)} />
-              <span className="help">The folder to build. <span className="mono">.</span> is the top of the repository.</span>
-            </div>
-            <div className="field field-wide">
-              <label className="label" htmlFor="gh-name">App name</label>
-              <input className="input" id="gh-name" autoComplete="off" placeholder={picked.fullName.split("/")[1]} maxLength={100} value={name} onChange={(e) => setName(e.target.value)} />
-            </div>
-          </div>
-        </>
-      )}
-      {problem && <ProblemNote problem={problem} />}
-    </Dialog>
   );
 }
 

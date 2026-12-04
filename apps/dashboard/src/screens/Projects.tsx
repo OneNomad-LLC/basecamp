@@ -9,6 +9,7 @@ import { Link } from "../router.tsx";
 import { useSession } from "../session.tsx";
 import { appPath, projectPath, Shell } from "../shell.tsx";
 import { Cmd, Icon, ProblemNote, Skeleton } from "../ui.tsx";
+import { AddNewMenu } from "./add-new.tsx";
 import { NewProjectDialog } from "./dialogs.tsx";
 import { GitHubStep } from "./github.tsx";
 
@@ -66,7 +67,7 @@ function ProjectCard({ p }: { p: ProjectListItem }) {
   );
 }
 
-function FirstRun({ onNew }: { onNew: () => void }) {
+function FirstRun({ onEmpty }: { onEmpty: () => void }) {
   const { user } = useSession();
   const health = useLoad((signal) => api.healthGet({ signal }), []);
   const nd = brand.cliCommand;
@@ -90,7 +91,8 @@ function FirstRun({ onNew }: { onNew: () => void }) {
             <div className="paths">
               <div>
                 <div className="label mb-2">From the dashboard</div>
-                <button className="btn btn-primary btn-lg" type="button" onClick={onNew}><Icon name="plus" />New Project</button>
+                <Link className="btn btn-primary btn-lg" to="/new"><Icon name="git-branch" />Import Git Repository</Link>
+                <p className="note"><button className="link link-button" type="button" onClick={onEmpty}>Or create an empty project</button></p>
               </div>
               <div className="or">or</div>
               <div>
@@ -124,7 +126,7 @@ export function Projects() {
     return () => document.removeEventListener("keydown", onKey);
   }, []);
 
-  const action = <button className="btn btn-ghost" type="button" onClick={() => setCreating(true)}><Icon name="plus" /><span>New Project</span></button>;
+  const action = <AddNewMenu onEmpty={() => setCreating(true)} />;
   const projects = data.data?.projects ?? [];
   const shown = projects.filter((p) => p.name.toLowerCase().includes(filter.toLowerCase()) || p.slug.includes(filter.toLowerCase()));
   const failed = projects.flatMap((p) => p.apps.filter((a) => a.latestDeploymentStatus === "failed").map((a) => ({ project: p, app: a })));
@@ -133,7 +135,7 @@ export function Projects() {
     <Shell nav="Projects" title="Overview" action={action}>
       {creating && <NewProjectDialog onClose={() => setCreating(false)} />}
       {data.error && <ProblemNote problem={data.error} className="mb-4" />}
-      {data.loading && !data.data ? <Skeleton rows={4} /> : data.data && projects.length === 0 ? <FirstRun onNew={() => setCreating(true)} /> : data.data && (
+      {data.loading && !data.data ? <Skeleton rows={4} /> : data.data && projects.length === 0 ? <FirstRun onEmpty={() => setCreating(true)} /> : data.data && (
         <>
           <div className="toolbar">
             <div className="search grow">
