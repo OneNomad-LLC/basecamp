@@ -282,7 +282,7 @@ slowDescribe("phase 6: a second, fresh install restored from the first one's bac
     expect(restored.code, `${restored.stdout.slice(-3000)}\n${restored.stderr.slice(-3000)}`).toBe(0);
     // The report names what a person must do: the Redis service is running but empty.
     expect(restored.stdout).toContain("Needs a person:");
-    expect(restored.stdout).toMatch(/data\/cache \(redis\) is running but empty/);
+    expect(restored.stdout).toMatch(/- cache \(redis\) is running but empty/); // stores belong to the account (8.3): named without a project
     expect(restored.stderr).toContain("restarting the server");
 
     await until("B's server to answer after the restart", 180, async () => (await viaPort(B.httpPort, publicHost, "/v1/health")).status === 200);
