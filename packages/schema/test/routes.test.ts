@@ -9,6 +9,7 @@ import * as deployments from "@onenomad/schema/routes/deployments";
 import * as health from "@onenomad/schema/routes/health";
 import * as logs from "@onenomad/schema/routes/logs";
 import * as projects from "@onenomad/schema/routes/projects";
+import * as env from "@onenomad/schema/routes/env";
 import * as rollback from "@onenomad/schema/routes/rollback";
 import * as tokens from "@onenomad/schema/routes/tokens";
 import * as uploads from "@onenomad/schema/routes/uploads";
@@ -71,6 +72,7 @@ describe("route registry", () => {
         "healthGet",
         "projectsCreate", "projectsDelete", "projectsGet", "projectsList", "projectsUpdate",
         "appsRollback", "appsLogs", "appsLogsStream",
+        "envDelete", "envList", "envSet", "envSetMany",
         "tokensCreate", "tokensList", "tokensRevoke", "tokensRevokeCurrent",
         "uploadsCreate",
       ].sort(),
@@ -78,7 +80,7 @@ describe("route registry", () => {
   });
 
   it("registers every route defined in a routes file", () => {
-    const modules: Record<string, unknown>[] = [auth, apps, deployments, health, logs, projects, rollback, tokens, uploads];
+    const modules: Record<string, unknown>[] = [auth, apps, deployments, env, health, logs, projects, rollback, tokens, uploads];
     let found = 0;
     for (const mod of modules) {
       for (const v of Object.values(mod)) {
@@ -97,7 +99,7 @@ describe("route registry", () => {
 });
 
 describe("one naming scheme", () => {
-  const resources = ["health", "auth", "cli", "tokens", "projects", "apps", "uploads", "deployments"];
+  const resources = ["health", "auth", "cli", "tokens", "projects", "apps", "uploads", "deployments", "env"];
 
   it("names operations <resource><Action> in camelCase, from a resource the path is about", () => {
     for (const r of routeList) {
@@ -109,10 +111,10 @@ describe("one naming scheme", () => {
     }
   });
 
-  it("names path parameters after the thing they name: project, app, deployment, token (never ...Id)", () => {
+  it("names path parameters after the thing they name: project, app, deployment, token, kind, key (never ...Id)", () => {
     const seen = new Set<string>();
     for (const r of routeList) for (const name of Object.keys(r.params.shape)) seen.add(name);
-    expect([...seen].sort()).toEqual(["app", "deployment", "project", "token"]);
+    expect([...seen].sort()).toEqual(["app", "deployment", "key", "kind", "project", "token"]);
     for (const r of routeList) for (const m of r.path.matchAll(/{(w+)}/g)) expect(Object.keys(r.params.shape), r.operationId).toContain(m[1]);
   });
 

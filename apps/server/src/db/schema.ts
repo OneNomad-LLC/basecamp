@@ -168,6 +168,26 @@ export const sourceUpload = pgTable("source_upload", {
   createdAt: createdAt(),
 }, (t) => [index("source_upload_org_idx").on(t.organisationId), index("source_upload_app_idx").on(t.appId)]);
 
+// A variable of an app, for production or for every preview. `value` is the plain text, or for a secret the crypto.ts form (v1:...): never the plaintext.
+export const envVar = pgTable("env_var", {
+  id: text("id").primaryKey(),
+  organisationId: orgId(),
+  appId: text("app_id").notNull().references(() => app.id, { onDelete: "cascade" }),
+  kind: text("kind").$type<EnvironmentKind>().notNull(),
+  key: text("key").notNull(),
+  value: text("value").notNull(),
+  secret: boolean("secret").notNull().default(false),
+  createdAt: createdAt(),
+  updatedAt: timestamp("updated_at", { withTimezone: true, precision: 3 }).notNull().defaultNow(),
+  // Who changed it last, as on a deployment.
+  actorType: text("actor_type").$type<"user" | "token">().notNull(),
+  actorUserId: text("actor_user_id").references(() => user.id, { onDelete: "set null" }),
+  actorTokenId: text("actor_token_id").references(() => token.id, { onDelete: "set null" }),
+}, (t) => [
+  uniqueIndex("env_var_app_kind_key_uq").on(t.appId, t.kind, t.key),
+  index("env_var_org_idx").on(t.organisationId),
+]);
+
 export const deployment = pgTable("deployment", {
   id: text("id").primaryKey(),
   organisationId: orgId(),

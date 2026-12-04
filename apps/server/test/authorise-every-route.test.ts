@@ -51,6 +51,10 @@ const requests: Partial<Record<keyof typeof routes, (x: Seeded) => Req>> = {
   projectsUpdate: (x) => ({ params: { project: x.s.project.slug }, body: { name: "Renamed" } satisfies Partial<RouteBody<typeof routes.projectsUpdate>> }),
   projectsDelete: (x) => ({ params: { project: x.s.project.slug } }),
   appsRollback: (x) => ({ params: appParams(x), body: {} }),
+  envList: (x) => ({ params: { ...appParams(x), kind: "production" } }),
+  envSet: (x) => ({ params: { ...appParams(x), kind: "production" }, body: { key: "A", value: "1" } }),
+  envSetMany: (x) => ({ params: { ...appParams(x), kind: "production" }, body: { variables: [{ key: "A", value: "1" }] } }),
+  envDelete: (x) => ({ params: { ...appParams(x), kind: "production", key: "A" } }),
   uploadsCreate: (x) => ({ params: appParams(x) }),
   tokensRevoke: (x) => ({ params: { token: x.tokenId } }),
 };
@@ -74,7 +78,7 @@ const call = (route: Route, as: SignedIn, req: Req, dryRun: boolean) => t.call(r
   query: { ...req.query, ...(dryRun && route.method !== "GET" ? { dryRun: true } : {}) } as never,
 });
 
-const watched = ["project", "app", "environment", "deployment", "token", "audit_event", "job", "source_upload", "project_member"];
+const watched = ["project", "app", "environment", "deployment", "token", "audit_event", "job", "source_upload", "project_member", "env_var"];
 async function snapshot(): Promise<string> {
   const out: Record<string, unknown> = {};
   for (const table of watched) out[table] = (await t.db.execute(sql.raw(`select * from "${table}" t order by to_jsonb(t)::text`))).rows;
