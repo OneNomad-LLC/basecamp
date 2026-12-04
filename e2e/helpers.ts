@@ -38,6 +38,15 @@ export function startRequestLoop(names: { client: string; caddy: string }, host:
   };
 }
 
+/** One GET per path to `host` through Caddy from the client container, one after the other on a fresh connection each; the status of each, in order ("error: ..." where no answer came). */
+export function sendRequests(names: { client: string; caddy: string }, host: string, paths: string[]): string[] {
+  const script = `const http = require("node:http"); const { HOST, TARGET, PATHS } = JSON.parse(process.env.SEND);
+(async () => { const out = []; for (const p of PATHS) out.push(await new Promise((done) => { const r = http.request({ host: TARGET, port: 80, path: p, headers: { host: HOST }, agent: false, timeout: 8000 }, (x) => { x.resume(); x.on("end", () => done(String(x.statusCode))); }); r.on("error", (e) => done("error: " + (e.code || e.message))); r.on("timeout", () => r.destroy(new Error("timeout"))); r.end(); })); console.log(JSON.stringify(out)); })();`;
+  const r = docker(["exec", "-e", `SEND=${JSON.stringify({ HOST: host, TARGET: names.caddy, PATHS: paths })}`, names.client, "node", "-e", script]);
+  if (r.status !== 0) throw new Error(`could not send the requests: ${r.stderr}`);
+  return JSON.parse(r.stdout.trim().split("\n").at(-1)!) as string[];
+}
+
 /**
  * A release that is the server image `base` with another start command: it changes the database, then exits, as a failed migration would. It is built here and served by a
  * throwaway registry (`registryName`, on 127.0.0.1:`registryPort`), so an upgrade takes the path of a published image with a version that exists only here. Returns the image reference to pass to `--image`.

@@ -1,42 +1,24 @@
-import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { type ChildProcess } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
 import { createServer, request, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import { app as appTable, insightSample } from "../src/db/schema.ts";
 import { seedDeployable, seedDeployment } from "./deploy-seed.ts";
 import { withTestApp } from "./app.ts";
+import { FIXTURE_PAGE, findBrowser, launchBrowser, until, visitFixture } from "./cdp.ts";
 
 // Task 9.3 in a real browser: a page that carries the script tag loads the script from the server, measures its vitals with the browser's own APIs (LCP, FCP,
 // TTFB, CLS from a shift the page causes, INP from a click that the page keeps busy for 60 ms) and sends one report when the page is left. The browser is
 // Chrome, Edge or Chromium (CAMP_TEST_BROWSER names one; otherwise the usual places are searched), driven over the DevTools protocol with Node's own WebSocket,
 // so no library is added. With no browser on the machine the test is skipped and says so.
 
-function findBrowser(): string | null {
-  const fromEnv = process.env["CAMP_TEST_BROWSER"];
-  if (fromEnv) return existsSync(fromEnv) ? fromEnv : null;
-  const pw = join(process.env["PLAYWRIGHT_BROWSERS_PATH"] ?? join(homedir(), "AppData", "Local", "ms-playwright"), "");
-  const playwright = existsSync(pw) ? readdirSync(pw).filter((d) => d.startsWith("chromium-")).sort().reverse().flatMap((d) => [join(pw, d, "chrome-win64", "chrome.exe"), join(pw, d, "chrome-linux", "chrome")]) : [];
-  const places = [
-    "C:/Program Files/Google/Chrome/Application/chrome.exe", "C:/Program Files (x86)/Google/Chrome/Application/chrome.exe",
-    "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", "C:/Program Files/Microsoft/Edge/Application/msedge.exe",
-    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser", ...playwright,
-  ];
-  return places.find((p) => existsSync(p)) ?? null;
-}
 const browserPath = findBrowser();
 
 const t = withTestApp();
-const PAGE = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Fixture</title><script defer src="/_basecamp/insights/script.js"></script></head>
-<body style="margin:0"><div id="banner" style="height:0"></div><h1 style="font-size:64px">A heading that is the largest paint</h1><p>Some text below it.</p>
-<button id="go" style="font-size:32px;padding:20px">Click me</button>
-<script>
-  setTimeout(function () { document.getElementById("banner").style.height = "240px"; }, 200); // pushes everything down: a layout shift
-  document.getElementById("go").addEventListener("click", function () { var end = performance.now() + 60; while (performance.now() < end) {} document.title = "clicked"; }); // a busy handler: a slow interaction
-</script></body></html>`;
 
 let fixture: Server;
 let fixtureUrl = "";
@@ -48,7 +30,7 @@ const seenSetCookie: string[] = [];
 async function startFixture(serverUrl: string): Promise<void> {
   fixture = createServer((req, res) => {
     if (!req.url?.startsWith("/_basecamp/insights/")) {
-      res.writeHead(200, { "content-type": "text/html" }).end(PAGE);
+      res.writeHead(200, { "content-type": "text/html" }).end(FIXTURE_PAGE);
       return;
     }
     const to = new URL(serverUrl);
@@ -64,63 +46,7 @@ async function startFixture(serverUrl: string): Promise<void> {
   fixtureUrl = `http://127.0.0.1:${(fixture.address() as AddressInfo).port}`;
 }
 
-class Cdp {
-  private id = 0;
-  private waiting = new Map<number, (v: { result?: unknown; error?: { message: string } }) => void>();
-  private listeners: ((m: { method: string }) => void)[] = [];
-  private ws: WebSocket;
-  constructor(ws: WebSocket) {
-    this.ws = ws;
-    ws.addEventListener("message", (e) => {
-      const m = JSON.parse(String(e.data)) as { id?: number; method?: string; result?: unknown; error?: { message: string } };
-      if (m.id !== undefined) this.waiting.get(m.id)?.(m);
-      else for (const l of this.listeners) l(m as { method: string });
-    });
-  }
-  static async open(url: string): Promise<Cdp> {
-    const ws = new WebSocket(url);
-    await new Promise<void>((resolve, reject) => { ws.addEventListener("open", () => resolve()); ws.addEventListener("error", () => reject(new Error("the DevTools socket did not open"))); });
-    return new Cdp(ws);
-  }
-  send<T = unknown>(method: string, params: object = {}): Promise<T> {
-    const id = ++this.id;
-    return new Promise((resolve, reject) => {
-      this.waiting.set(id, (m) => (m.error ? reject(new Error(`${method}: ${m.error.message}`)) : resolve(m.result as T)));
-      this.ws.send(JSON.stringify({ id, method, params }));
-    });
-  }
-  once(method: string): Promise<void> {
-    return new Promise((resolve) => { const l = (m: { method: string }) => { if (m.method === method) { this.listeners = this.listeners.filter((x) => x !== l); resolve(); } }; this.listeners.push(l); });
-  }
-  async eval<T>(expression: string): Promise<T> {
-    const r = await this.send<{ result: { value: T }; exceptionDetails?: unknown }>("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
-    if (r.exceptionDetails) throw new Error(`the page threw: ${JSON.stringify(r.exceptionDetails)}`);
-    return r.result.value;
-  }
-  close(): void { this.ws.close(); }
-}
-
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-async function until<T>(fn: () => Promise<T | undefined | false>, what: string, ms = 15_000): Promise<T> {
-  const end = Date.now() + ms;
-  while (Date.now() < end) { const v = await fn(); if (v) return v; await sleep(100); }
-  throw new Error(`timed out waiting for ${what}`);
-}
-
-async function launch(): Promise<number> {
-  browser = spawn(browserPath!, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check", "--disable-gpu", "--no-sandbox", "about:blank"], { stdio: "ignore" });
-  const file = join(profile, "DevToolsActivePort");
-  const port = await until(async () => (existsSync(file) ? Number(readFileSync(file, "utf8").split("\n")[0]) : undefined), "the browser to start");
-  return port;
-}
-
-async function newPage(port: number): Promise<Cdp> {
-  const target = await until(async () => {
-    const list = (await fetch(`http://127.0.0.1:${port}/json/list`).then((r) => r.json()).catch(() => [])) as { type: string; webSocketDebuggerUrl: string }[];
-    return list.find((p) => p.type === "page");
-  }, "a page");
-  return Cdp.open(target.webSocketDebuggerUrl);
-}
 
 beforeAll(async () => {
   if (!browserPath) return;
@@ -141,29 +67,12 @@ afterAll(async () => {
 });
 
 describe.skipIf(!browserPath)("a real browser on a page with the script tag", () => {
-  async function visit(port: number, size: { width: number; height: number; mobile: boolean }, path: string) {
-    const page = await newPage(port);
-    try {
-      await page.send("Page.enable");
-      await page.send("Network.enable");
-      await page.send("Emulation.setDeviceMetricsOverride", { ...size, deviceScaleFactor: 1 });
-      const loaded = page.once("Page.loadEventFired");
-      await page.send("Page.navigate", { url: `${fixtureUrl}${path}` });
-      await loaded;
-      await sleep(900); // the layout shift at 200 ms, and the paints
-      const box = await page.eval<{ x: number; y: number }>(`(() => { const r = document.getElementById("go").getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
-      for (const type of ["mousePressed", "mouseReleased"]) await page.send("Input.dispatchMouseEvent", { type, x: box.x, y: box.y, button: "left", clickCount: 1 });
-      await until(() => page.eval<boolean>(`document.title === "clicked"`), "the click to be handled");
-      await sleep(400); // the next paint after the click, which is when the interaction ends
-      const state = await page.eval<{ cookie: string; storage: number; script: boolean }>(`({ cookie: document.cookie, storage: localStorage.length + sessionStorage.length, script: !!window.__ndInsights })`);
-      const cookies = (await page.send<{ cookies: unknown[] }>("Network.getCookies", { urls: [fixtureUrl] })).cookies;
-      await page.send("Page.navigate", { url: "about:blank" }); // leaving the page: the script sends its report
-      return { state, cookies };
-    } finally { page.close(); }
-  }
+  const visit = (port: number, size: { width: number; height: number; mobile: boolean }, path: string) => visitFixture(port, `${fixtureUrl}${path}`, size);
 
   it("sends the vitals once when the page is left: measured by the browser, bounded, with no cookie, no storage and nothing of the visitor", async () => {
-    const port = await launch();
+    const launched = await launchBrowser(browserPath!, profile);
+    browser = launched.child;
+    const port = launched.port;
     const desktop = await visit(port, { width: 1280, height: 800, mobile: false }, "/products/42?utm=secret");
     expect(desktop.state).toEqual({ cookie: "", storage: 0, script: true });
     expect(desktop.cookies).toEqual([]);
