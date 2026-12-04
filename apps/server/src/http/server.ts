@@ -5,6 +5,7 @@ import Fastify, { type FastifyInstance, type FastifyServerOptions } from "fastif
 import { apiError } from "@onenomad/schema/errors";
 import { routeList } from "@onenomad/schema/routes/registry";
 import type { Deps } from "./deps.ts";
+import { registerGithubBrowserRoutes } from "../github/browser.ts";
 import { sendError } from "./errors.ts";
 import { createRegistrar } from "./handle.ts";
 import { loadApiFiles } from "./load.ts";
@@ -59,6 +60,7 @@ export async function createServer(deps: Deps, options: ServerOptions = {}): Pro
   const files = await loadApiFiles(options.apiDir ?? defaultApiDir, createRegistrar(app, deps, handled));
   app.log.info({ files }, "loaded api files");
   registerPages(app, deps);
+  registerGithubBrowserRoutes(app, deps);
   const missing = unhandledRoutes(app);
   if (missing.length) app.log.warn({ routes: missing }, `${missing.length} routes in the contract have no handler yet`);
   return app;

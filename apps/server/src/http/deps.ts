@@ -30,6 +30,9 @@ export interface Config {
   /** Milliseconds between SSE heartbeat comments. */
   sseHeartbeatMs: number;
   version: string;
+  /** GitHub's web address (CAMP_GITHUB_WEB_URL) and API address (CAMP_GITHUB_API_URL). Unset: github.com and api.github.com. Tests point both at the fake GitHub. */
+  githubWebUrl?: string;
+  githubApiUrl?: string;
   /** The built dashboard's folder (CAMP_DASHBOARD_DIR). Unset, or a folder without index.html: the plain pages answer at / and /login. */
   dashboardDir?: string;
 }

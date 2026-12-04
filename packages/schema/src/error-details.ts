@@ -42,6 +42,7 @@ export const conflictReasons = [
   "rollback_running", // the rollback is still starting (`status`): do not retry
   "rollback_not_switched", // the rollback ended without going live, for example because a newer deployment won (`status`)
   "source_removed", // a redeploy from an earlier deployment whose source is no longer kept (`deploymentId`)
+  "github_connected", // GitHub is already connected: remove the connection before connecting again
 ] as const;
 export type ConflictReason = (typeof conflictReasons)[number];
 
@@ -50,6 +51,7 @@ export const notFoundReasons = [
   "upload_not_found", // no such upload for this app (`uploadId`)
   "no_login_waiting", // no CLI login is waiting under that code
   "projects_missing", // the server-only command was given projects that do not exist (`missing`)
+  "github_not_connected", // this server has no GitHub connection
 ] as const;
 export type NotFoundReason = (typeof notFoundReasons)[number];
 
@@ -59,6 +61,7 @@ export const validationReasons = [
   "bad_cursor", // the paging cursor is not one this server made (`field`)
   "bad_id", // an id in the path is not an id of that kind (`field`)
   "server_address", // the server's address is a name, not an IP, so no automatic address can be made (`serverIp`)
+  "bad_state", // the GitHub connect step's `state` is wrong, used already, expired or belongs to someone else
 ] as const;
 export type ValidationReason = (typeof validationReasons)[number];
 

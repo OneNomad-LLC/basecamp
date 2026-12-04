@@ -51,6 +51,10 @@ export interface Settings {
    * cache, and that build then fails with "lease does not exist", "CreateDiff: NotFound" or "unable to find image".
    */
   pruneImageLayers: boolean;
+  /** GitHub's web address (CAMP_GITHUB_WEB_URL, default https://github.com), for the app registration and install pages. */
+  githubWebUrl: string;
+  /** GitHub's API address (CAMP_GITHUB_API_URL, default https://api.github.com). */
+  githubApiUrl: string;
   /** The built dashboard (CAMP_DASHBOARD_DIR), served at /. Default: apps/dashboard/dist beside this package. When it has no index.html, the plain pages answer instead. */
   dashboardDir: string;
 }
@@ -151,6 +155,15 @@ export function readSettings(env: Record<string, string | undefined>): Settings 
     }
     return explicit;
   };
+  const githubUrl = (suffix: string, fallback: string): string => {
+    const raw = optional(suffix) ?? fallback;
+    let u: URL | undefined;
+    try { u = new URL(raw); } catch { /* said below */ }
+    if (!u || !/^https?:$/.test(u.protocol) || u.pathname !== "/" || u.search || u.hash) {
+      throw new SettingsError(`${name(suffix)} must be a full URL with no path, such as ${fallback}, but it is "${raw}".`);
+    }
+    return u.origin;
+  };
   return {
     databaseUrl: required("DATABASE_URL", "postgres://user:password@localhost:5432/nomad"),
     dataDir,
@@ -170,6 +183,8 @@ export function readSettings(env: Record<string, string | undefined>): Settings 
     maxUploadBytes: integer("MAX_UPLOAD_BYTES", 512 * 1024 * 1024),
     logLevel: optional("LOG_LEVEL") ?? "info",
     pruneImageLayers: pruneImageLayers(),
+    githubWebUrl: githubUrl("GITHUB_WEB_URL", "https://github.com"),
+    githubApiUrl: githubUrl("GITHUB_API_URL", "https://api.github.com"),
     dashboardDir: optional("DASHBOARD_DIR") ?? fileURLToPath(new URL("../../../dashboard/dist/", import.meta.url)),
   };
 }

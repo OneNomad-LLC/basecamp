@@ -33,6 +33,7 @@ const sow: Record<string, ProjectRole | "owner" | "none"> = {
   deploymentsCancel: "developer", deploymentsLogs: "viewer", deploymentsLogsStream: "viewer",
   appsLogs: "viewer", appsLogsStream: "viewer", appsRollback: "developer",
   envList: "developer", envSet: "developer", envSetMany: "developer", envDelete: "developer",
+  githubManifestStart: "owner", githubStatus: "none", githubRepositories: "admin", githubDisconnect: "owner",
 };
 const rank = { viewer: 1, developer: 2, admin: 3 } as const;
 
@@ -64,7 +65,7 @@ describe("the person (session)", () => {
 
     it(`${route.operationId}: owner always, roles by the SOW table, non-members not_found`, () => {
       expect(can(person(true), route, t, null)).toBe(true);
-      expect(can(person(false), route, t, null)).toBe(need === "none" || route.access.kind === "session");
+      expect(can(person(false), route, t, null)).toBe(need === "none" || (route.access.kind === "session" && need !== "owner"));
       for (const role of projectRoles) {
         const expected = need === "none" || (need !== "owner" && rank[role] >= rank[need]);
         expect(can(person(false), route, t, role), `${route.operationId} as ${role}`).toBe(expected);

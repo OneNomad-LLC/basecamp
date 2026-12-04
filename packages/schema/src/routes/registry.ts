@@ -2,6 +2,7 @@ import * as auth from "./auth.ts";
 import * as apps from "./apps.ts";
 import * as deployments from "./deployments.ts";
 import * as env from "./env.ts";
+import * as github from "./github.ts";
 import { health } from "./health.ts";
 import * as logs from "./logs.ts";
 import * as projects from "./projects.ts";
@@ -49,6 +50,10 @@ export const routeList = [
   env.setMany,
   env.remove,
   rollback,
+  github.manifestStart,
+  github.status,
+  github.repositories,
+  github.disconnect,
 ] as const;
 
 export type AnyRoute = (typeof routeList)[number];

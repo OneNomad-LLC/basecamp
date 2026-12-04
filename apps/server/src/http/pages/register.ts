@@ -22,8 +22,8 @@ export const pageCsp =
   "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; " +
   "frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 
-const securityHeaders = (reply: FastifyReply, cache: string) => reply
-  .header("content-security-policy", pageCsp)
+export const securityHeaders = (reply: FastifyReply, cache: string, csp: string = pageCsp) => reply
+  .header("content-security-policy", csp)
   .header("x-content-type-options", "nosniff")
   // same-origin, not no-referrer: under no-referrer Firefox sends `Origin: null` on same-origin POSTs (Fetch standard), which csrf.ts refuses. Nothing is sent to other sites either way.
   .header("referrer-policy", "same-origin")

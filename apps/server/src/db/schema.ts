@@ -265,3 +265,43 @@ export const job = pgTable("job", {
   index("job_group_status_idx").on(t.concurrencyGroup, t.status),
   index("job_org_idx").on(t.organisationId),
 ]);
+
+// This install's own GitHub App (F5), one per organisation in v1. Every credential is in the crypto.ts form (v1:...): never plaintext.
+export const gitConnection = pgTable("git_connection", {
+  id: text("id").primaryKey(),
+  organisationId: orgId(),
+  githubAppId: text("github_app_id").notNull(),
+  slug: text("slug").notNull(),
+  name: text("name").notNull(),
+  htmlUrl: text("html_url").notNull(),
+  // Who owns the app on GitHub: where its settings are (a user or an organisation).
+  ownerLogin: text("owner_login").notNull(),
+  ownerType: text("owner_type").notNull(),
+  clientId: text("client_id").notNull(),
+  clientSecret: text("client_secret").notNull(),
+  webhookSecret: text("webhook_secret").notNull(),
+  privateKey: text("private_key").notNull(),
+  createdByUserId: text("created_by_user_id").references(() => user.id, { onDelete: "set null" }),
+  createdAt: createdAt(),
+}, (t) => [uniqueIndex("git_connection_org_uq").on(t.organisationId)]);
+
+// Where the app is installed on GitHub.
+export const gitInstallation = pgTable("git_installation", {
+  id: text("id").primaryKey(),
+  organisationId: orgId(),
+  connectionId: text("connection_id").notNull().references(() => gitConnection.id, { onDelete: "cascade" }),
+  installationId: bigint("installation_id", { mode: "number" }).notNull(),
+  accountLogin: text("account_login").notNull(),
+  accountType: text("account_type").notNull(),
+  repositorySelection: text("repository_selection").$type<"all" | "selected">().notNull(),
+  createdAt: createdAt(),
+}, (t) => [uniqueIndex("git_installation_conn_uq").on(t.connectionId, t.installationId), index("git_installation_org_idx").on(t.organisationId)]);
+
+// A started manifest flow: the hash of the `state` handed to the browser, the owner it was handed to, and when it stops working. Deleted when used.
+export const githubManifestState = pgTable("github_manifest_state", {
+  stateHash: text("state_hash").primaryKey(),
+  organisationId: orgId(),
+  userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+  expiresAt: tstz("expires_at").notNull(),
+  createdAt: createdAt(),
+});
