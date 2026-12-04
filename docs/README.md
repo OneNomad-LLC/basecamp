@@ -1,0 +1,35 @@
+# Documentation
+
+An index of everything under `docs/`. The project overview is in the [repository README](../README.md).
+
+## Guides
+
+For people and for AI agents who install, use or connect to Nomad Basecamp.
+
+- [agents/INSTALL.md](agents/INSTALL.md): install the server and the command line on a fresh Linux server, step by step. Written for an AI agent; a person can follow it too.
+- [agents/MCP.md](agents/MCP.md): connect an agent client (Claude Code, Claude Desktop, Cursor, VS Code, Codex) over MCP, remotely or with `camp mcp`.
+- [guides/vercel.md](guides/vercel.md): move a Next.js app from Vercel.
+- [../packages/cli/agent-guide.md](../packages/cli/agent-guide.md): the short guide for an AI agent that `camp agent-guide` prints.
+
+## Reference
+
+- [cli/reference.md](cli/reference.md): every `camp` command, argument and option, generated from the commands. Regenerate it with `pnpm --filter @onenomad/cli reference`; a test fails when it is out of date.
+- [../packages/schema/README.md](../packages/schema/README.md): the API contract and the rules for clients.
+- [api-changes-phase-1-review.md](api-changes-phase-1-review.md): API changes made in the phase 1 closing review.
+- [builder-confinement.md](builder-confinement.md): how the automatic builder is confined.
+- [measurements.md](measurements.md): measured numbers about the platform, with their methods.
+
+## Design notes (spikes)
+
+Research and experiments done before building a part. They record what was tried and decided, not how the product behaves today.
+
+- [spikes/data.md](spikes/data.md): Postgres, Redis and S3-compatible storage on one server.
+- [spikes/https-without-domain.md](spikes/https-without-domain.md): HTTPS for an install that has an IP address and no domain.
+- [spikes/mcp-clients.md](spikes/mcp-clients.md): MCP clients, transports and authentication.
+- [spikes/nextjs.md](spikes/nextjs.md): Next.js in a container, its caches and skew protection.
+
+## Project records
+
+How the product was specified and built.
+
+- [SOW.md](SOW.md): the statement of work: users, features with acceptance criteria, scope.
