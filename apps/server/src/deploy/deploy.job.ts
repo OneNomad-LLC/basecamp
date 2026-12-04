@@ -24,6 +24,7 @@ import { sleep } from "../sleep.ts";
 import { containerName } from "./names.ts";
 import { ACTIVE, IN_PROGRESS, RETIRED } from "./statuses.ts";
 import { appOfRoute, reapRoutes, repointLiveRoutes, routeBackToLive, type RouteOps } from "./routes.ts";
+import { syncDomainRoutes } from "../domains/routes.ts";
 import { diagnose, type ContainerFacts, type Diagnosis, type DiagnoseFacts, type HealthCheckFacts } from "./diagnose.ts";
 import { loadBaseFacts, settingsOf, type BaseFacts } from "./facts.ts";
 import { waitUntilHealthy, type HealthOptions } from "./health.ts";
@@ -573,6 +574,8 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
   // Live. Nothing below can fail the deployment.
   // An app whose address changed has its old address's route left behind; a route for a deleted app can be too.
   await reapRoutes(db, routeOps).catch((e) => ctx.log?.warn({ deploymentId, reason: reasonOf(e) }, "Stale routes could not be removed; they are removed after the next deploy or server start."));
+  // The app's custom domains follow its live version, before the old container stops (a rollback goes through here too).
+  await syncDomainRoutes(db, routeOps.caddy, { appId: theApp.id }).catch((e) => ctx.log?.warn({ deploymentId, reason: reasonOf(e) }, "The app's custom domains could not be moved to this version; they are repaired by the next deploy, a verify, or a server start."));
   await log("switch_traffic", "system", `Traffic for ${hostname} now goes to this version.${superseded.length ? " The previous version stops after a short grace period." : ""}`);
   await closeLog(target);
   if (superseded.length > 0) await sleep(ctx.graceMs ?? DEFAULT_GRACE_MS, signal);
@@ -643,6 +646,8 @@ export async function recoverInterruptedWork(ctx: Pick<DeployContext, "db" | "da
   await reapRoutes(db, routeOps).catch((e) => ctx.log?.warn({ reason: reasonOf(e) }, "Stale routes could not be repaired; the next start tries again."));
   // After a re-run of the installer with another public URL (IP to domain, or back): live apps move to their new address.
   await repointLiveRoutes(db, routeOps).catch((e) => ctx.log?.warn({ reason: reasonOf(e) }, "Live apps' routes could not be moved to their current addresses; the next start tries again."));
+  // Custom domains follow the live versions; before the containers of ended deployments are removed.
+  await syncDomainRoutes(db, routeOps.caddy).catch((e) => ctx.log?.warn({ reason: reasonOf(e) }, "Custom domains' routes could not be repaired; the next start tries again."));
   await retireContainers(db, { stopTimeoutSeconds: ctx.stopTimeoutSeconds }).catch((e) => warnCleanup(ctx, e));
   if (ctx.retention !== false) await applyRetentionEverywhere(db, { log: ctx.log, dataDir: ctx.dataDir, ...ctx.retention });
   return { failed, requeued };

@@ -12,7 +12,10 @@ export type Route = { hostname: string; upstream: string; deploymentId: string }
 
 const SERVER_PATH = "/config/apps/http/servers/nd";
 const ID_PREFIX = "nd-route-";
-const routeId = (hostname: string): string => `${ID_PREFIX}${hostname}`;
+// A customer's own domain for an app is a route of its own kind: the app-route repairs (reap, repoint) never see it, and it is
+// never mistaken for an automatic address. Both kinds sit in the same list and have the same shape.
+const DOMAIN_ID_PREFIX = "nd-domain-";
+const routeId = (hostname: string, prefix = ID_PREFIX): string => `${prefix}${hostname}`;
 
 type CaddyRoute = {
   "@id": string;
@@ -22,8 +25,8 @@ type CaddyRoute = {
   terminal: true;
 };
 
-const toCaddy = (r: Route): CaddyRoute => ({
-  "@id": routeId(r.hostname),
+const toCaddy = (r: Route, prefix: string): CaddyRoute => ({
+  "@id": routeId(r.hostname, prefix),
   match: [{ host: [r.hostname] }],
   handle: [
     { handler: "vars", nd_deployment: r.deploymentId },
@@ -118,7 +121,8 @@ async function setKey(what: string, path: string, value: unknown, opts: CaddyOpt
 //                       names and the certificate authority's challenge, nothing else. Certificates and the account are
 //                       kept in Caddy's data volume, so a restart of Caddy or of the server loses none.
 // Routes that fit the mode are left alone. In domain mode a route for a name outside the domain (one an IP-mode install
-// left) is removed first: a name that is not ours must never be handed to a certificate authority.
+// left) is removed first: a name that is not ours must never be handed to a certificate authority. A custom domain's route is kept:
+// it is outside the domain by design, and only exists once the name was checked to point at this server.
 export async function ensureBaseConfig(opts: CaddyOptions = {}, tls: TlsMode | null = null): Promise<void> {
   const what = "set up its base configuration";
   const server = tls ? { listen: [":443"], routes: [] } : { listen: [":80"], routes: [], automatic_https: { disable: true } };
@@ -139,7 +143,7 @@ export async function ensureBaseConfig(opts: CaddyOptions = {}, tls: TlsMode | n
   if (tls) {
     await setKey(what, "/config/apps/tls", tlsApp(tls), opts);
     for (const r of await rawRoutes(opts)) {
-      if (r["@id"] && !r.match?.[0]?.host?.every((h) => h === tls.domain || h.endsWith(`.${tls.domain}`))) await call(what, "DELETE", `/id/${r["@id"]}`, opts, undefined, [404]);
+      if (r["@id"] && !r["@id"].startsWith(DOMAIN_ID_PREFIX) && !r.match?.[0]?.host?.every((h) => h === tls.domain || h.endsWith(`.${tls.domain}`))) await call(what, "DELETE", `/id/${r["@id"]}`, opts, undefined, [404]);
     }
     await setKey(what, `${SERVER_PATH}/listen`, [":443"], opts);
     await setKey(what, `${SERVER_PATH}/automatic_https`, {}, opts);
@@ -159,23 +163,36 @@ async function rawRoutes(opts: CaddyOptions): Promise<{ "@id"?: string; match?: 
 // Creates the route, or swaps it in place. The swap is one PATCH of one object, which Caddy applies
 // as a single config reload: the hostname is never without a route, which is what makes a deploy
 // or rollback switch invisible to visitors.
-export async function setRoute(route: Route, opts: CaddyOptions = {}): Promise<void> {
-  const id = routeId(route.hostname);
+type Kind = typeof ID_PREFIX | typeof DOMAIN_ID_PREFIX;
+
+async function put(prefix: Kind, route: Route, opts: CaddyOptions): Promise<void> {
+  const id = routeId(route.hostname, prefix);
   const existing = await call(`look up route ${route.hostname}`, "GET", `/id/${id}`, opts, undefined, [404]);
-  if (existing.status === 404) await call(`add route ${route.hostname}`, "POST", `${SERVER_PATH}/routes`, opts, toCaddy(route));
-  else await call(`update route ${route.hostname}`, "PATCH", `/id/${id}`, opts, toCaddy(route));
+  if (existing.status === 404) await call(`add route ${route.hostname}`, "POST", `${SERVER_PATH}/routes`, opts, toCaddy(route, prefix));
+  else await call(`update route ${route.hostname}`, "PATCH", `/id/${id}`, opts, toCaddy(route, prefix));
 }
 
-export async function removeRoute(hostname: string, opts: CaddyOptions = {}): Promise<void> {
-  await call(`remove route ${hostname}`, "DELETE", `/id/${routeId(hostname)}`, opts, undefined, [404]);
+async function del(prefix: Kind, hostname: string, opts: CaddyOptions): Promise<void> {
+  await call(`remove route ${hostname}`, "DELETE", `/id/${routeId(hostname, prefix)}`, opts, undefined, [404]);
 }
 
-export async function getRoute(hostname: string, opts: CaddyOptions = {}): Promise<Route | null> {
-  const { status, json } = await call(`read route ${hostname}`, "GET", `/id/${routeId(hostname)}`, opts, undefined, [404]);
+async function read(prefix: Kind, hostname: string, opts: CaddyOptions): Promise<Route | null> {
+  const { status, json } = await call(`read route ${hostname}`, "GET", `/id/${routeId(hostname, prefix)}`, opts, undefined, [404]);
   return status === 404 ? null : fromCaddy(json as CaddyRoute);
 }
 
-export async function listRoutes(opts: CaddyOptions = {}): Promise<Route[]> {
+async function all(prefix: Kind, opts: CaddyOptions): Promise<Route[]> {
   const { json } = await call("list routes", "GET", `${SERVER_PATH}/routes`, opts);
-  return ((json ?? []) as CaddyRoute[]).filter((r) => r["@id"]?.startsWith(ID_PREFIX)).map(fromCaddy);
+  return ((json ?? []) as CaddyRoute[]).filter((r) => r["@id"]?.startsWith(prefix)).map(fromCaddy);
 }
+
+export const setRoute = (route: Route, opts: CaddyOptions = {}): Promise<void> => put(ID_PREFIX, route, opts);
+export const removeRoute = (hostname: string, opts: CaddyOptions = {}): Promise<void> => del(ID_PREFIX, hostname, opts);
+export const getRoute = (hostname: string, opts: CaddyOptions = {}): Promise<Route | null> => read(ID_PREFIX, hostname, opts);
+export const listRoutes = (opts: CaddyOptions = {}): Promise<Route[]> => all(ID_PREFIX, opts);
+
+/** The same four for a custom domain's route (see DOMAIN_ID_PREFIX). */
+export const setDomainRoute = (route: Route, opts: CaddyOptions = {}): Promise<void> => put(DOMAIN_ID_PREFIX, route, opts);
+export const removeDomainRoute = (hostname: string, opts: CaddyOptions = {}): Promise<void> => del(DOMAIN_ID_PREFIX, hostname, opts);
+export const getDomainRoute = (hostname: string, opts: CaddyOptions = {}): Promise<Route | null> => read(DOMAIN_ID_PREFIX, hostname, opts);
+export const listDomainRoutes = (opts: CaddyOptions = {}): Promise<Route[]> => all(DOMAIN_ID_PREFIX, opts);

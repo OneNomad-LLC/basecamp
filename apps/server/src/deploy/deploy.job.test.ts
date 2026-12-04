@@ -12,7 +12,7 @@ import { deploymentSchema } from "@onenomad/schema/entities/deployment";
 import { idPrefixes, newId } from "@onenomad/schema/ids";
 import { seedOrganisation, seedProject, seedServer, seedUser, withTestDb } from "../../test/db.ts";
 import { DEPLOY_JOB_TYPE } from "../build/build.job.ts";
-import { app, deployment, environment, job, project, server } from "../db/schema.ts";
+import { app, deployment, domain, environment, job, project, server } from "../db/schema.ts";
 import { docker } from "../docker/client.ts";
 import { inspectContainer, listContainers, removeContainer, runContainer } from "../docker/containers.ts";
 import { buildImage, ensureImagePulled, removeImage } from "../docker/images.ts";
@@ -22,7 +22,7 @@ import { encrypt } from "../crypto.ts";
 import { removeAppOutsideDatabase } from "../projects/teardown.ts";
 import { readLogs } from "../logs/store.ts";
 import { autoAddress } from "../proxy/address.ts";
-import { ensureBaseConfig, getRoute, setRoute } from "../proxy/caddy.ts";
+import { ensureBaseConfig, getDomainRoute, getRoute, removeDomainRoute, setDomainRoute, setRoute } from "../proxy/caddy.ts";
 import { wasLive } from "./retention.ts";
 import { DockerError } from "../docker/errors.ts";
 import { routeHostname } from "../proxy/address.ts";
@@ -1241,5 +1241,55 @@ describe("a deploy in domain mode", () => {
     const id = await seedDeployment(s, images.a);
     await expect(run(s, id, domainCtx({ caddyHttpsUrl: "https://127.0.0.1:1", probe: { intervalMs: 100, requestTimeoutMs: 500, startupMs: 600 } }))).rejects.toBeInstanceOf(DeployFailedError);
     expect((await row(id)).failure).toMatchObject({ kind: "route_not_serving" });
+  }, 120_000);
+});
+
+describe("custom domains follow the app's live version (task 2.5)", () => {
+  const addDomain = (s: Seeded, hostname: string, status: "pending" | "verified") =>
+    t.db.insert(domain).values({ id: newId(idPrefixes.domain), organisationId: s.orgId, appId: s.appId, hostname, status, verifiedAt: status === "verified" ? new Date() : null });
+
+  it("a verified domain is routed with the first deploy and switched with the next one; a pending one is never routed", async () => {
+    const s = await seedApp();
+    const custom = `shop-${sfx}.example.test`;
+    await addDomain(s, custom, "verified");
+    await addDomain(s, `later-${sfx}.example.test`, "pending");
+    const first = await seedDeployment(s, images.a);
+    await run(s, first);
+    expect(await getDomainRoute(custom, { adminUrl })).toEqual({ hostname: custom, upstream: `${containerName(first)}:3000`, deploymentId: first });
+    expect(await answer(custom, "A")).toMatchObject({ status: 200 });
+    expect(await getDomainRoute(`later-${sfx}.example.test`, { adminUrl })).toBeNull();
+
+    const second = await seedDeployment(s, images.b);
+    await run(s, second);
+    expect((await row(second)).status).toBe("live");
+    expect(await getDomainRoute(custom, { adminUrl })).toMatchObject({ upstream: `${containerName(second)}:3000`, deploymentId: second });
+    expect(await answer(custom, "B")).toMatchObject({ status: 200 });
+    // The automatic address is its own route and moved too.
+    expect(await answer(await hostOf(s, second), "B")).toMatchObject({ status: 200 });
+  }, 120_000);
+
+  it("a server start puts back a missing route, removes one with no domain behind it, and leaves the app's own route alone", async () => {
+    const s = await seedApp();
+    const custom = `back-${sfx}.example.test`;
+    await addDomain(s, custom, "verified");
+    const id = await seedDeployment(s, images.a);
+    await run(s, id);
+    await removeDomainRoute(custom, { adminUrl });
+    await setDomainRoute({ hostname: `stray-${sfx}.example.test`, upstream: `${containerName(id)}:3000`, deploymentId: id }, { adminUrl });
+    await recoverInterruptedWork({ db: t.db, dataDir: s.dataDir, caddyAdminUrl: adminUrl, stopTimeoutSeconds: 2, retention: false });
+    expect(await getDomainRoute(custom, { adminUrl })).toMatchObject({ deploymentId: id });
+    expect(await getDomainRoute(`stray-${sfx}.example.test`, { adminUrl })).toBeNull();
+    expect(await getRoute(await hostOf(s, id), { adminUrl })).toMatchObject({ deploymentId: id });
+  }, 120_000);
+
+  it("deleting the app removes its domains' routes", async () => {
+    const s = await seedApp();
+    const custom = `gone-${sfx}.example.test`;
+    await addDomain(s, custom, "verified");
+    const id = await seedDeployment(s, images.a);
+    await run(s, id);
+    expect(await getDomainRoute(custom, { adminUrl })).not.toBeNull();
+    await removeAppOutsideDatabase(t.db, { dataDir: s.dataDir, caddyAdminUrl: adminUrl }, s.appId);
+    expect(await getDomainRoute(custom, { adminUrl })).toBeNull();
   }, 120_000);
 });

@@ -188,6 +188,21 @@ export const envVar = pgTable("env_var", {
   index("env_var_org_idx").on(t.organisationId),
 ]);
 
+// A custom domain of an app's production environment. The hostname is unique across the install: one name serves one app.
+export const domain = pgTable("domain", {
+  id: text("id").primaryKey(),
+  organisationId: orgId(),
+  appId: text("app_id").notNull().references(() => app.id, { onDelete: "cascade" }),
+  hostname: text("hostname").notNull(), // lowercase ASCII, as the schema package's hostnameSchema makes it
+  status: text("status").$type<"pending" | "verified">().notNull().default("pending"),
+  verifiedAt: timestamp("verified_at", { withTimezone: true, precision: 3 }),
+  createdAt: createdAt(),
+}, (t) => [
+  uniqueIndex("domain_hostname_uq").on(t.hostname),
+  index("domain_app_idx").on(t.appId),
+  index("domain_org_idx").on(t.organisationId),
+]);
+
 export const deployment = pgTable("deployment", {
   id: text("id").primaryKey(),
   organisationId: orgId(),

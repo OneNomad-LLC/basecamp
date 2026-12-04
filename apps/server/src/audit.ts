@@ -19,6 +19,7 @@ export const auditActions = [
   "upload.create",
   "deployment.create", "deployment.cancel", "deployment.rollback",
   "env.set", "env.delete",
+  "domain.add", "domain.verify", "domain.remove",
 ] as const;
 export type AuditAction = (typeof auditActions)[number];
 
@@ -67,6 +68,10 @@ export const routeAuditAction = {
   envSet: "env.set",
   envSetMany: "env.set",
   envDelete: "env.delete",
+  domainsList: null,
+  domainsAdd: "domain.add",
+  domainsVerify: "domain.verify",
+  domainsRemove: "domain.remove",
 } as const satisfies Record<OperationId, AuditAction | null>;
 
 /** The server-only admin command: no session or token, so it names the organisation's owner. Recorded with origin "server". */

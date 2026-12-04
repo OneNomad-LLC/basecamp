@@ -90,6 +90,10 @@ export const routeRoles: Record<OperationId, NeededRole | null> = {
   envSet: "developer", // "env vars"; an existing secret needs more, decided in the handler
   envSetMany: "developer",
   envDelete: "developer",
+  domainsList: "viewer", // SOW: members see a domain, a change needs admin
+  domainsAdd: "admin",
+  domainsVerify: "admin",
+  domainsRemove: "admin",
 };
 
 // Elevated scopes also raise the role floor, so a policy line cannot accidentally let a developer
