@@ -302,4 +302,6 @@ if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
   process.exitCode = await runAdmin(process.argv.slice(2), {
     stdout: (s) => process.stdout.write(s), stderr: (s) => process.stderr.write(s), env: process.env,
   });
+  // `restore` talks to Docker, whose connections stay open: without this the finished command never ends, and `camp-admin` never restarts the server (found by e2e/phase-6.test.ts).
+  process.exit();
 }

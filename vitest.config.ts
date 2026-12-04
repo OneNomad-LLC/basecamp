@@ -38,6 +38,7 @@ const containerTests = [
   "e2e/core-loop.test.ts",
   "e2e/mcp.test.ts",
   "e2e/phase-5.test.ts",
+  "e2e/phase-6.test.ts",
 ];
 
 /** How many container test files run at once. */

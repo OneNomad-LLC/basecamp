@@ -285,6 +285,10 @@ describe("restoring a new server", () => {
     expect(report.needsPerson.join("\n")).not.toMatch(/web/);
     for (const b of await db.select().from(backup)) if (b.localPath && (b.kind === "platform" || b.kind === "service")) expect(existsSync(join(dataDir, b.localPath))).toBe(true);
 
+    // no backup is `running` on the new server (the dump held its own backup's row so): `backups run` would hand such a row back and start nothing
+    expect((await db.select().from(backup)).filter((b) => b.status === "running")).toEqual([]);
+    expect((await db.select().from(backup).where(eq(backup.id, report.platform!.backupId)))[0]).toMatchObject({ status: "succeeded" });
+
     // it is no longer a new server
     await expect(restoreServer(env, { source: from, key: t.deps.key, force: false }, log)).rejects.toBeInstanceOf(RestoreRefused);
     await closeDb(db);
