@@ -21,6 +21,7 @@ const AppVariables = lazy(() => import("./screens/AppVariables.tsx").then((m) =>
 const AppDomains = lazy(() => import("./screens/AppDomains.tsx").then((m) => ({ default: m.AppDomains })));
 const AppPreviews = lazy(() => import("./screens/AppPreviews.tsx").then((m) => ({ default: m.AppPreviews })));
 const Settings = lazy(() => import("./screens/Settings.tsx").then((m) => ({ default: m.Settings })));
+const Activity = lazy(() => import("./screens/Activity.tsx").then((m) => ({ default: m.Activity })));
 const Tokens = lazy(() => import("./screens/Tokens.tsx").then((m) => ({ default: m.Tokens })));
 
 // The server answers these paths with index.html (spaPaths in apps/server/src/http/pages/dashboard.ts): keep the two in step.
@@ -31,6 +32,8 @@ function Screen({ path }: { path: string }) {
   if (path === "/") return <Projects />;
   if (path === "/tokens") return <Tokens />;
   if (path === "/settings") return <Settings />;
+  if (path === "/activity") return <Activity />;
+  if ((m = match("/projects/:project/activity", path))) return <Activity key={m.project} projectRef={m.project!} />;
   if ((m = match("/projects/:project", path))) return <ProjectApps projectRef={m.project!} />;
   if ((m = match("/projects/:project/settings", path))) return <ProjectSettings projectRef={m.project!} />;
   if ((m = match(APP, path))) return <AppOverview projectRef={m.project!} appRef={m.app!} />;

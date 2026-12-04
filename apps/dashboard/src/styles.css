@@ -578,3 +578,19 @@ button { cursor: pointer; }
   .prev-row > [data-c="live"], .prev-row > [data-c="when"] { display: none; }
   .prev-row > [data-c="addr"] { grid-column: 1 / -1; grid-row: 2; }
 }
+
+/* ---------- activity (the audit log) ---------- */
+.audit-item + .audit-item { border-top: 1px solid var(--line); }
+.audit-row { width: 100%; grid-template-columns: 72px minmax(0, 1fr) minmax(0, 1.6fr) minmax(0, 0.8fr) 16px; min-height: 52px; background: none; border: 0; text-align: left; font: inherit; color: inherit; cursor: pointer; }
+.audit-row:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.audit-chev { color: var(--fg-3); transition: transform var(--dur-fast) var(--ease-out); }
+.audit-chev.open { transform: rotate(180deg); }
+.audit-detail { padding: var(--space-2) var(--space-4) var(--space-4); background: var(--surface-2); }
+.audit-meta { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--space-1) var(--space-4); margin-bottom: var(--space-3); font-size: var(--text-sm); }
+.audit-meta dt { color: var(--fg-2); }
+.audit-meta dd { margin: 0; overflow-wrap: anywhere; }
+.audit-json { margin: 0; padding: var(--space-3); border: 1px solid var(--line-2); border-radius: var(--radius-2); background: var(--bg); overflow: auto; max-height: 280px; }
+@media (max-width: 760px) {
+  .audit-row { grid-template-columns: minmax(0, 1fr) 16px; padding: var(--space-3); row-gap: var(--space-1); }
+  .audit-row > [data-c="when"], .audit-row > [data-c="project"] { display: none; }
+}
