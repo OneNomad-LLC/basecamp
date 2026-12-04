@@ -203,7 +203,7 @@ slowDescribe("install.sh, a real install", () => {
       if (images.length) docker(["rmi", "--no-prune", "-f", ...images]);
       docker(["volume", "rm", `nomad-buildcache-${appId}`]);
     }
-    for (const n of [apps, `${id}_db`, `${id}_edge`, `${id}_admin`, clash]) docker(["network", "rm", n]);
+    for (const n of [apps, `${id}_db`, `${id}_edge`, `${id}_admin`, `${id}-build`, clash]) docker(["network", "rm", n]);
     for (const v of [`${id}_pgdata`, `${id}_caddy_data`, `${id}_caddy_config`]) docker(["volume", "rm", v]);
     docker(["run", "--rm", "-v", "/tmp:/t", "alpine", "rm", "-rf", `/t/${id}`]);
     rmSync(tmp, { recursive: true, force: true });

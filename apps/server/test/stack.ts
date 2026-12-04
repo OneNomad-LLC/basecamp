@@ -82,7 +82,8 @@ export function newStack(root: string, onHost: boolean): Stack {
     },
     removeStack() {
       docker(["rm", "-f", names.client, names.server, names.postgres, names.caddy]);
-      for (const n of [names.apps, `${id}_db`, `${id}_edge`, `${id}_admin`]) docker(["network", "rm", n]);
+      // `<name>-build` is the automatic builder's own network (task 1.52); leaving it behind fills Docker's address pools.
+      for (const n of [names.apps, `${id}_db`, `${id}_edge`, `${id}_admin`, `${id}-build`]) docker(["network", "rm", n]);
       for (const v of [`${id}_pgdata`, `${id}_caddy_data`, `${id}_caddy_config`]) docker(["volume", "rm", v]);
       if (onHost) spawnSync("sudo", ["rm", "-rf", hostDir]);
       else docker(["run", "--rm", "-v", "/tmp:/t", "alpine", "rm", "-rf", `/t/${id}`]);
