@@ -28,7 +28,33 @@ export function ConnectGitHub({ status, primary = true, next, label = "Connect G
       </div>
     );
   }
-  return <a className={`btn${primary ? " btn-primary" : ""}`} href={next ? `${connectPath}?next=${encodeURIComponent(next)}` : connectPath}><Icon name="git-branch" />{label}</a>;
+  return <ConnectLink primary={primary} next={next} label={label} />;
+}
+
+// The app is private to the account that creates it, so an organisation's repositories need the app created under that
+// organisation (Vercel's shared public app has no such step).
+function ConnectLink({ primary, next, label }: { primary: boolean; next?: string; label: string }) {
+  const [org, setOrg] = useState("");
+  const name = org.trim();
+  const valid = name === "" || /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/.test(name);
+  const query = new URLSearchParams();
+  if (name && valid) query.set("org", name);
+  if (next) query.set("next", next);
+  const href = query.size ? `${connectPath}?${query}` : connectPath;
+  return (
+    <div className="stack-2">
+      <a className={`btn${primary ? " btn-primary" : ""}`} href={href} aria-disabled={!valid || undefined} onClick={(e) => { if (!valid) e.preventDefault(); }}>
+        <Icon name="git-branch" />{name && valid ? `${label} for ${name}` : label}
+      </a>
+      <details>
+        <summary className="help">Repositories in a GitHub organisation?</summary>
+        <label className="field stack-1">
+          <span className="help">The organisation's name on GitHub. The app is created under it, so it can be installed there.</span>
+          <input className="input" value={org} onChange={(e) => setOrg(e.target.value)} placeholder="my-org" autoComplete="off" spellCheck={false} aria-invalid={!valid || undefined} />
+        </label>
+      </details>
+    </div>
+  );
 }
 
 function DisconnectDialog({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
