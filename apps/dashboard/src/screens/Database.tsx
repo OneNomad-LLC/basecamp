@@ -94,7 +94,7 @@ export function Database({ projectRef, serviceRef }: { projectRef: string; servi
   const appPathOf = (slug: string) => (project ? `${appPath(project, { slug })}` : "#");
 
   return (
-    <Shell nav="Databases" project={project} title={s?.name ?? "Database"} crumbs={project ? [{ label: "Databases", to: `${projectPath(project)}/databases` }, { label: s?.name ?? serviceRef }] : undefined}>
+    <Shell nav="Storage" project={project} title={s?.name ?? "Database"} crumbs={project ? [{ label: "Databases", to: `${projectPath(project)}/databases` }, { label: s?.name ?? serviceRef }] : undefined}>
       {data.error && <ProblemNote problem={data.error} className="mb-4" />}
       {!s || !project || !info ? data.loading && <Skeleton rows={4} /> : (
         <div className="stack-6">

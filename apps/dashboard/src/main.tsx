@@ -25,6 +25,11 @@ const Databases = lazy(() => import("./screens/Databases.tsx").then((m) => ({ de
 const Database = lazy(() => import("./screens/Database.tsx").then((m) => ({ default: m.Database })));
 const Storage = lazy(() => import("./screens/Storage.tsx").then((m) => ({ default: m.Storage })));
 const BucketPage = lazy(() => import("./screens/Bucket.tsx").then((m) => ({ default: m.BucketPage })));
+const AccountVariables = lazy(() => import("./screens/AccountVariables.tsx").then((m) => ({ default: m.AccountVariables })));
+const AccountDomains = lazy(() => import("./screens/AccountDomains.tsx").then((m) => ({ default: m.AccountDomains })));
+const AccountStorage = lazy(() => import("./screens/AccountStorage.tsx").then((m) => ({ default: m.AccountStorage })));
+const AccountFlags = lazy(() => import("./screens/AccountFlags.tsx").then((m) => ({ default: m.AccountFlags })));
+const ProjectFlags = lazy(() => import("./screens/ProjectFlags.tsx").then((m) => ({ default: m.ProjectFlags })));
 const Settings = lazy(() => import("./screens/Settings.tsx").then((m) => ({ default: m.Settings })));
 const Activity = lazy(() => import("./screens/Activity.tsx").then((m) => ({ default: m.Activity })));
 const Account = lazy(() => import("./screens/Account.tsx").then((m) => ({ default: m.Account })));
@@ -39,6 +44,10 @@ const APP = "/projects/:project/apps/:app";
 function Screen({ path }: { path: string }) {
   let m: Record<string, string> | null;
   if (path === "/") return <Projects />;
+  if (path === "/variables") return <AccountVariables />;
+  if (path === "/domains") return <AccountDomains />;
+  if (path === "/storage") return <AccountStorage />;
+  if (path === "/flags") return <AccountFlags />;
   if (path === "/tokens") return <Tokens />;
   if (path === "/settings") return <Settings />;
   if (path === "/account") return <Account />;
@@ -51,6 +60,7 @@ function Screen({ path }: { path: string }) {
   if ((m = match("/projects/:project/databases/:service", path))) return <Database key={m.service} projectRef={m.project!} serviceRef={m.service!} />;
   if ((m = match("/projects/:project/storage", path))) return <Storage projectRef={m.project!} />;
   if ((m = match("/projects/:project/storage/:bucket", path))) return <BucketPage key={m.bucket} projectRef={m.project!} bucketRef={m.bucket!} />;
+  if ((m = match("/projects/:project/flags", path))) return <ProjectFlags projectRef={m.project!} />;
   if ((m = match("/projects/:project/settings", path))) return <ProjectSettings projectRef={m.project!} />;
   if ((m = match("/projects/:project/members", path))) return <ProjectMembers key={m.project} projectRef={m.project!} />;
   if ((m = match(APP, path))) return <AppOverview projectRef={m.project!} appRef={m.app!} />;

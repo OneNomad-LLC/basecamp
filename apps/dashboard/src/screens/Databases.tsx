@@ -79,7 +79,7 @@ export function Databases({ projectRef }: { projectRef: string }) {
   const items = data.data?.items;
   useWhile(!!items?.some((s) => s.status === "creating"), data.reload);
   return (
-    <Shell nav="Databases" project={project} title="Databases">
+    <Shell nav="Storage" project={project} title="Databases" subtabs={project ? [{ label: "Buckets", to: `${projectPath(project)}/storage` }, { label: "Databases", to: `${projectPath(project)}/databases` }] : undefined}>
       {creating && project && <CreateDatabaseDialog project={project} onClose={() => setCreating(false)} />}
       <div className="page-head">
         <div><h1 className="h1">Databases</h1><p className="lede">Postgres and Redis for this project's apps, on a private network.</p></div>

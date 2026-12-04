@@ -68,7 +68,7 @@ export function Storage({ projectRef }: { projectRef: string }) {
   const items = data.data?.items;
   useWhile(!!items?.some((b) => b.status === "creating"), data.reload);
   return (
-    <Shell nav="Storage" project={project} title="Storage">
+    <Shell nav="Storage" project={project} title="Storage" subtabs={project ? [{ label: "Buckets", to: `${projectPath(project)}/storage` }, { label: "Databases", to: `${projectPath(project)}/databases` }] : undefined}>
       {creating && project && <CreateBucketDialog project={project} onClose={() => setCreating(false)} />}
       <div className="page-head">
         <div><h1 className="h1">Storage</h1><p className="lede">S3-compatible buckets for this project's files, on this server.</p></div>
