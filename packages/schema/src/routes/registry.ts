@@ -11,6 +11,7 @@ import * as github from "./github.ts";
 import { health } from "./health.ts";
 import * as logs from "./logs.ts";
 import * as projects from "./projects.ts";
+import * as buckets from "./buckets.ts";
 import * as services from "./services.ts";
 import { rollback } from "./rollback.ts";
 import * as tokens from "./tokens.ts";
@@ -89,6 +90,13 @@ export const routeList = [
   services.detach,
   services.restart,
   services.publicAccess,
+  buckets.list,
+  buckets.create,
+  buckets.get,
+  buckets.update,
+  buckets.remove,
+  buckets.attach,
+  buckets.detach,
   backups.list,
   backups.run,
   backups.settingsGet,

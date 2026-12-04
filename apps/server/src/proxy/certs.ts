@@ -2,7 +2,7 @@ import { isIP } from "node:net";
 import { checkServerIdentity, connect } from "node:tls";
 import type { Logger } from "../logger.ts";
 import { sleep } from "../sleep.ts";
-import { listDomainRoutes, listRoutes, setIpRedirect, type CaddyOptions } from "./caddy.ts";
+import { getS3Hostname, listDomainRoutes, listRoutes, setIpRedirect, type CaddyOptions } from "./caddy.ts";
 
 // IP mode with HTTPS: an app's name gets its certificate some seconds after its route (or not at all for a while: sslip.io shares one
 // Let's Encrypt limit among all its users), and plain http keeps answering meanwhile. So the address the platform reports is https
@@ -49,11 +49,12 @@ export async function waitForCertificate(o: { httpsUrl: string; host: string; tr
 export interface SweepOptions { caddy: CaddyOptions; httpsUrl: string; ip: string; trusted: boolean }
 
 /**
- * Asks Caddy about the server's own address, every app's name and every custom domain's: which have a certificate now. The address
+ * Asks Caddy about the server's own address, every app's name, every custom domain's and the storage name: which have a certificate now. The address
  * redirects plain http to https exactly while it has one, so a lapsed certificate never locks the dashboard out.
  */
 export async function sweepCertificates(o: SweepOptions): Promise<void> {
-  const names = [...await listRoutes(o.caddy), ...await listDomainRoutes(o.caddy)].map((r) => r.hostname);
+  const s3 = await getS3Hostname(o.caddy); // the object storage's name (task 6.5) gets its certificate like an app's
+  const names = [...[...await listRoutes(o.caddy), ...await listDomainRoutes(o.caddy)].map((r) => r.hostname), ...(s3 ? [s3] : [])];
   const found = await Promise.all([o.ip, ...names].map(async (h) => ((await hasCertificate(o.httpsUrl, h, o.trusted)) ? h : null)));
   ready.clear();
   for (const h of found) if (h) ready.add(h);

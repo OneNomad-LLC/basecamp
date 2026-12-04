@@ -74,6 +74,13 @@ const requests: Partial<Record<keyof typeof routes, (x: Seeded) => Req>> = {
   backupsGet: () => ({ params: { backup: "bak_aaaaaaaaaaaaaaaaaaaaaaaaaa" } }),
   backupsDelete: () => ({ params: { backup: "bak_aaaaaaaaaaaaaaaaaaaaaaaaaa" } }),
   servicesPublicAccess: (x) => ({ params: { project: x.s.project.slug, service: "main" }, body: { enabled: true } }),
+  bucketsList: (x) => ({ params: { project: x.s.project.slug } }),
+  bucketsCreate: (x) => ({ params: { project: x.s.project.slug }, body: { name: "uploads" } }),
+  bucketsGet: (x) => ({ params: { project: x.s.project.slug, bucket: "uploads" } }),
+  bucketsUpdate: (x) => ({ params: { project: x.s.project.slug, bucket: "uploads" }, body: { public: true } }),
+  bucketsDelete: (x) => ({ params: { project: x.s.project.slug, bucket: "uploads" } }),
+  bucketsAttach: (x) => ({ params: { project: x.s.project.slug, bucket: "uploads" }, body: { app: x.s.app.slug } }),
+  bucketsDetach: (x) => ({ params: { project: x.s.project.slug, bucket: "uploads", app: x.s.app.slug } }),
   environmentsRemove: (x) => ({ params: { ...appParams(x), environment: x.s.env.id } }),
   cronList: (x) => ({ params: appParams(x) }),
   cronCreate: (x) => ({ params: appParams(x), body: { schedule: "*/5 * * * *", path: "/api/cron" } }),
@@ -106,7 +113,7 @@ const call = (route: Route, as: SignedIn, req: Req, dryRun: boolean) => t.call(r
   query: { ...req.query, ...(dryRun && route.method !== "GET" ? { dryRun: true } : {}) } as never,
 });
 
-const watched = ["project", "app", "environment", "deployment", "token", "audit_event", "job", "source_upload", "project_member", "env_var", "domain", "cron_job", "cron_run", "cron_secret", "service", "service_attachment", "backup"];
+const watched = ["project", "app", "environment", "deployment", "token", "audit_event", "job", "source_upload", "project_member", "env_var", "domain", "cron_job", "cron_run", "cron_secret", "service", "service_attachment", "bucket", "bucket_attachment", "backup"];
 async function snapshot(): Promise<string> {
   const out: Record<string, unknown> = {};
   for (const table of watched) out[table] = (await t.db.execute(sql.raw(`select * from "${table}" t order by to_jsonb(t)::text`))).rows;

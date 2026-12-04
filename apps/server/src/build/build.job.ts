@@ -8,6 +8,7 @@ import { ApiException } from "@onenomad/schema/errors";
 import type { Db, DbOrTx } from "../db/client.ts";
 import { app, deployment, environment } from "../db/schema.ts";
 import { removeImage } from "../docker/images.ts";
+import type { UrlConfig } from "../buckets/view.ts";
 import type { Deps } from "../http/deps.ts";
 import { ensureCronSecret } from "../cron/secret.ts";
 import { readVercelCrons } from "../cron/vercel-json.ts";
@@ -49,13 +50,15 @@ export interface BuildContext {
   dataDir: string;
   /** The install key: reads the app's secret variables when a build starts. */
   encryptionKey: Buffer;
+  /** The server's mode, which decides the address of the object storage an attached bucket injects (task 6.5). */
+  urls?: UrlConfig;
   /** Tests only: a time limit in milliseconds that replaces the app's (or the server's) limit in minutes. */
   timeoutMs?: number;
 }
 
 /** `*.job.ts` convention: the default export receives the server deps and registers the handler. */
-export default function registerBuildJob(deps: Pick<Deps, "db" | "key"> & { config: Pick<Deps["config"], "dataDir"> }): void {
-  const ctx = { db: deps.db, dataDir: deps.config.dataDir, encryptionKey: deps.key };
+export default function registerBuildJob(deps: Pick<Deps, "db" | "key"> & { config: Pick<Deps["config"], "dataDir"> & Partial<Pick<Deps["config"], "appsDomain" | "ipTls">> }): void {
+  const ctx = { db: deps.db, dataDir: deps.config.dataDir, encryptionKey: deps.key, urls: { appsDomain: deps.config.appsDomain ?? null, ipTls: deps.config.ipTls ?? false } };
   registerHandler(BUILD_JOB_TYPE, (job, signal) => runBuild(ctx, job, signal));
 }
 
@@ -238,7 +241,7 @@ export async function runBuild(ctx: BuildContext, job: Pick<JobInfo, "payload">,
           }
         }
       }
-      const vars = await snapshotEnv(db, ctx.encryptionKey, theApp.id, env?.kind ?? "production");
+      const vars = await snapshotEnv(db, ctx.encryptionKey, theApp.id, env?.kind ?? "production", ctx.urls);
       secrets.push(...secretValues(vars.vars));
       await db.update(deployment).set({ envHash: vars.hash, envSnapshot: vars.stored }).where(eq(deployment.id, deploymentId));
       await executePlan(plan, {
