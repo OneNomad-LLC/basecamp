@@ -26,6 +26,7 @@ export const auditActions = [
   "service.create", "service.update", "service.delete", "service.attach", "service.detach", "service.restart", "service.public_access", "service.restore",
   "backup.run", "backup.delete", "backup.settings", "server.restore", "key.export",
   "bucket.create", "bucket.update", "bucket.delete", "bucket.attach", "bucket.detach",
+  "notification.create", "notification.update", "notification.delete", "notification.test", "notification.smtp", "notification.smtp_test",
 ] as const;
 export type AuditAction = (typeof auditActions)[number];
 
@@ -122,6 +123,22 @@ export const routeAuditAction = {
   backupsTestTarget: "backup.settings",
   backupsGet: null,
   backupsDelete: "backup.delete",
+  notificationsList: null,
+  notificationsCreate: "notification.create",
+  notificationsUpdate: "notification.update",
+  notificationsDelete: "notification.delete",
+  notificationsTest: "notification.test",
+  notificationsDeliveries: null,
+  notificationsServerList: null,
+  notificationsServerCreate: "notification.create",
+  notificationsServerUpdate: "notification.update",
+  notificationsServerDelete: "notification.delete",
+  notificationsServerTest: "notification.test",
+  notificationsServerDeliveries: null,
+  notificationsSmtpGet: null,
+  notificationsSmtpUpdate: "notification.smtp",
+  notificationsSmtpDelete: "notification.smtp",
+  notificationsSmtpTest: "notification.smtp_test",
 } as const satisfies Record<OperationId, AuditAction | null>;
 
 /** The server-only admin command: no session or token, so it names the organisation's owner. Recorded with origin "server". */

@@ -127,6 +127,13 @@
       "when": 1796366014553,
       "tag": "0017_backup_key_envelope",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1796367476662,
+      "tag": "0020_notifications",
+      "breakpoints": true
     }
   ]
 }

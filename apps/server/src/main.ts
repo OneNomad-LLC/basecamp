@@ -13,6 +13,7 @@ import { reconcileBuckets } from "./buckets/provision.job.ts";
 import { BACKUP_GROUP } from "./backups/run.ts";
 import { clearRestoring, isRestoring } from "./backups/maintenance.ts";
 import { startBackupScheduler } from "./backups/scheduler.ts";
+import { startNotifyScheduler } from "./notify/scheduler.ts";
 import { runWorker } from "./jobs/queue.ts";
 import { logError, reasonOf, serverLoggerOptions, type Logger } from "./logger.ts";
 import { createProxyReadiness } from "./proxy/readiness.ts";
@@ -95,6 +96,9 @@ async function main() {
   // The daily backup (F17, F19): one timer, the same lease, one claim per day (see backups/scheduler.ts).
   const backups = startBackupScheduler({ db, clock: deps.clock, holder: `${hostname()}-${process.pid}`, log: app.log });
 
+  // Notifications (F24): sends what is waiting and asks the live apps' health paths once a minute (see notify/scheduler.ts).
+  const notify = startNotifyScheduler({ db, key, clock: deps.clock, baseUrl: s.publicBaseUrl, holder: `${hostname()}-${process.pid}`, log: app.log });
+
   let stopping = false;
   const shutdown = async (signal: string) => {
     if (stopping) return;
@@ -108,6 +112,7 @@ async function main() {
       await worker; // running jobs see the abort and finish
       await cron.stop();
       await backups.stop();
+      await notify.stop();
       await closeDb(db);
       process.exit(0);
     } catch (e) {

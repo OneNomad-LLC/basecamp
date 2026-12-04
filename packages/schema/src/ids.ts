@@ -22,6 +22,7 @@ export const idPrefixes = {
   usageSample: "use",
   backup: "bak",
   notificationTarget: "ntf",
+  notificationDelivery: "ntd",
   // Internal records with no public entity schema.
   session: "ses",
   setupLink: "stp",

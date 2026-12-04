@@ -138,6 +138,22 @@ export const routeRoles: Record<OperationId, NeededRole | null> = {
   backupsTestTarget: "owner",
   backupsGet: "owner",
   backupsDelete: "owner",
+  notificationsList: "admin", // F24: a webhook address carries a token, so even reading the channels is for project admins
+  notificationsCreate: "admin",
+  notificationsUpdate: "admin",
+  notificationsDelete: "admin",
+  notificationsTest: "admin",
+  notificationsDeliveries: "admin",
+  notificationsServerList: "owner", // the server's own channels and the SMTP settings: the owner's
+  notificationsServerCreate: "owner",
+  notificationsServerUpdate: "owner",
+  notificationsServerDelete: "owner",
+  notificationsServerTest: "owner",
+  notificationsServerDeliveries: "owner",
+  notificationsSmtpGet: "owner",
+  notificationsSmtpUpdate: "owner",
+  notificationsSmtpDelete: "owner",
+  notificationsSmtpTest: "owner",
 };
 
 // Elevated scopes also raise the role floor, so a policy line cannot accidentally let a developer
