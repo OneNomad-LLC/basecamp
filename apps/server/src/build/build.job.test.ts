@@ -133,8 +133,10 @@ describe("build job", () => {
       });
     }
   }
-  const PLAIN = "plain-build-value-91";
-  const SECRET = "s3cret-build-value-77";
+  // Unique per run: the build step that prints them would otherwise come from Docker's layer cache on a later run and print nothing.
+  const run_ = randomBytes(4).toString("hex");
+  const PLAIN = `plain-build-value-${run_}`;
+  const SECRET = `s3cret-build-value-${run_}`;
 
   it("gives a Dockerfile build the variables it declares as build args, masks secrets in the log, and records the set on the deployment", async () => {
     const s = await seedApp();

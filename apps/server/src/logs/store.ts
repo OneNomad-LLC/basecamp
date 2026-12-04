@@ -45,9 +45,13 @@ export { MAX_LINE_CHARS };
 export const MIN_SECRET_LENGTH = 4;
 export const MASK = "***";
 
-/** Mask every occurrence of each secret. Longest first, so a secret that contains another is masked whole. */
+/**
+ * Mask every occurrence of each secret. Longest first, so a secret that contains another is masked whole.
+ * A multi-line secret (a PEM key) is also masked line by line, because logs arrive one line at a time.
+ */
 export function redact(text: string, secrets: readonly string[]): string {
-  const usable = [...new Set(secrets)].filter((s) => s.length >= MIN_SECRET_LENGTH).sort((a, b) => b.length - a.length);
+  const pieces = secrets.flatMap((s) => (s.includes("\n") ? [s, ...s.split(/\r?\n/)] : [s]));
+  const usable = [...new Set(pieces)].filter((s) => s.length >= MIN_SECRET_LENGTH).sort((a, b) => b.length - a.length);
   return usable.reduce((t, s) => t.replaceAll(s, MASK), text);
 }
 

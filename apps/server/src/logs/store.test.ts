@@ -203,6 +203,12 @@ describe("redact", () => {
     expect(redact("abc a b", ["", "a", "ab", "abc"])).toBe("abc a b");
     expect(redact("nothing", [])).toBe("nothing");
   });
+  it("masks a multi-line secret line by line, since logs arrive one line at a time", () => {
+    const pem = "-----BEGIN KEY-----\r\nMIIEpAIBAAKCAQEA1x\nQwErTy9876zz\n-----END KEY-----";
+    expect(redact("MIIEpAIBAAKCAQEA1x", [pem])).toBe("***");
+    expect(redact("line QwErTy9876zz end", [pem])).toBe("line *** end");
+    expect(redact(`all: ${pem}`, [pem])).toBe("all: ***");
+  });
   it("masks a secret that contains another one whole", () => {
     expect(redact("key=abcdefgh", ["abcd", "abcdefgh"])).toBe("key=***");
     expect(redact("key=abcdefgh", ["abcdefgh", "abcd"])).toBe("key=***");
