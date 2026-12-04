@@ -43,6 +43,10 @@ The tools are the same for every client. Each is one or two calls of the same AP
 | `list_domains` | none | an app's custom domains |
 | `list_cron_jobs` | none | an app's cron jobs with their next run and latest run |
 | `list_cron_runs` | none | one cron job's runs, newest first, with outcome, status and duration |
+| `list_databases` | none | a project's databases (Postgres, Redis) with status, memory and the apps they are attached to |
+| `get_database` | none | one database. Its `connection` (host, port, user, password, connection string) is null unless the token may read secrets (`secrets:read`, or the owner or a project admin behind it) |
+| `list_buckets` | none | a project's buckets (S3-compatible storage), public or private, with the apps they are attached to |
+| `list_objects` | none | one folder of a bucket: its folders and objects, a page at a time |
 | `redeploy` | `deploy` | build and deploy again from an earlier deployment's source, with the app's current settings and variables |
 | `sync_from_git` | `deploy` | deploy the latest commit of a GitHub app |
 | `cancel_deployment` | `deploy` | stop a deployment that is queued or building |
@@ -59,15 +63,27 @@ The tools are the same for every client. Each is one or two calls of the same AP
 | `update_cron_job` | `deploy` | change a cron job's schedule, time zone, path or timeout, or turn it on or off |
 | `delete_cron_job` | `deploy` | delete a cron job and its run history |
 | `run_cron_job` | `deploy` | call a cron job's path now, once |
+| `create_database` | `deploy` | create a Postgres or a Redis (Valkey) in a project: `creating`, then `running` |
+| `attach_database` | `deploy` | give an app the database's connection string (`DATABASE_URL` or `REDIS_URL`) from its next deploy |
+| `detach_database` | `deploy` | take the connection string away from an app; the data stays |
+| `restart_database` | `deploy` | recreate a database's container on the same volume |
+| `delete_database` | `delete` | delete a database and all its data |
+| `list_backups` | `deploy` | the backups of the server's database and of each Postgres database, newest first. Owner only |
+| `run_backup` | `deploy` | take a backup now. Owner only |
+| `restore_database` | `delete` | replace a Postgres database's data with one of its backups |
+| `create_bucket` | `deploy` | create a bucket, private unless asked |
+| `attach_bucket` | `deploy` | give an app its own access key and the `S3_*` variables for a bucket from its next deploy |
+| `detach_bucket` | `deploy` | delete the app's access key and its variables; the objects stay |
+| `delete_bucket` | `delete` | delete a bucket and every object in it |
 | `add_domain` | `domains` | add a custom domain to an app |
 | `verify_domain` | `domains` | check a custom domain's DNS record |
 | `remove_domain` | `domains` | remove a custom domain |
 | `list_audit_events` | `audit:read` | who did what, to what, when |
 | `deploy_folder` | `deploy` | pack a folder and deploy it. **Local mode only** (section 4) |
 
-The scope column is the scope the API route needs; `none` means any valid token (the project list and the person's role still limit what it sees). A token made by `camp-admin` has `deploy`, `logs:read` and `rollback` only. `domains`, `secrets:read`, `audit:read`, `delete` and `tokens:manage` are elevated scopes that only the owner can give (section 2). There is no tool that deletes a project or an app, and none that manages tokens or reads the owner's account.
+The scope column is the scope the API route needs; `none` means any valid token (the project list and the person's role still limit what it sees). A token made by `camp-admin` has `deploy`, `logs:read` and `rollback` only. `domains`, `secrets:read`, `audit:read`, `delete` and `tokens:manage` are elevated scopes that only the owner can give (section 2). There is no tool that deletes a project or an app, none that turns a database's public access on (the owner does that in the dashboard), none that uploads or deletes an object, and none that manages tokens or reads the owner's account.
 
-**Dry runs.** Every tool that changes something takes `dry_run: true`. The answer is `{ dryRun: true, plan, result: null }`: a plan saying what would happen, and nothing is changed. Without it the answer is `{ dryRun: false, plan: null, result }`. Tools that remove or replace something (`rollback`, `cancel_deployment`, `delete_env_var`, `remove_domain`, `remove_preview`, `delete_cron_job`) are marked destructive to the client, and their descriptions tell the agent to dry-run first. Do it: a dry run of `rollback` names the version that would come back and the one that would stop serving. An agent that changes things should dry-run every step the person has not asked for by name.
+**Dry runs.** Every tool that changes something takes `dry_run: true`. The answer is `{ dryRun: true, plan, result: null }`: a plan saying what would happen, and nothing is changed. Without it the answer is `{ dryRun: false, plan: null, result }`. Tools that remove or replace something (`rollback`, `cancel_deployment`, `delete_env_var`, `remove_domain`, `remove_preview`, `delete_cron_job`, `delete_database`, `restore_database`, `delete_bucket`) are marked destructive to the client, and their descriptions tell the agent to dry-run first. Do it: a dry run of `rollback` names the version that would come back and the one that would stop serving, and a dry run of `delete_bucket` says how many objects would be lost. An agent that changes things should dry-run every step the person has not asked for by name.
 
 **Errors.** A failed call is a result with `isError` true and `{ code, message, hint }`, not a broken connection. The codes are the API's (`missing_scope`, `not_found`, `conflict`, `validation_failed`, and so on). Secret values never appear in any tool's text. Deploys are asynchronous: `redeploy` and `deploy_folder` answer at once with the status `queued`; poll `get_deployment` until it says `live` or `failed`, and read `failure` before you change anything.
 
