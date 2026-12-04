@@ -15,5 +15,7 @@ pnpm --filter @onenomad/dashboard dev          # a reloading dashboard on :5173,
 
 Screens: sign-in (`/login`), projects (`/`), a project's apps and settings (rename, delete), an app's overview,
 deployments, a deployment with its steps, each step's own log, the diagnosis, redeploy and rollback, the running app's
-logs, app settings (and delete), and tokens. `/setup` and `/cli-login` stay the server's plain pages. Each screen is
+logs, app settings (and delete), and tokens. Phase 2 adds an app's variables (production and preview, `.env` import), domains (DNS record, verify),
+previews (one per branch), the repository and Sync of a GitHub app, "Import from GitHub" in a project, and server Settings with the GitHub connection
+(its Connect button is a link to the server's own `/github/connect` page). `/settings` must be in the server's `spaPaths` to survive a reload. `/setup` and `/cli-login` stay the server's plain pages. Each screen is
 its own chunk, loaded when first opened.

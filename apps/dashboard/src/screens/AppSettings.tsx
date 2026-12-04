@@ -30,6 +30,12 @@ const fromApp = (a: App): Draft => ({
   buildTimeoutMinutes: a.buildSettings.buildTimeoutMinutes == null ? "" : String(a.buildSettings.buildTimeoutMinutes),
 });
 
+/** `previewsFromForks` is added to the app by the GitHub webhooks task; until the API sends it the setting is not shown. */
+const forksOf = (a: App): boolean | undefined => {
+  const v = (a as { previewsFromForks?: unknown }).previewsFromForks;
+  return typeof v === "boolean" ? v : undefined;
+};
+
 const num = (s: string) => (s.trim() === "" ? Number.NaN : Number(s));
 const orNull = (s: string) => (s.trim() === "" ? null : s);
 const numOrNull = (s: string) => (s.trim() === "" ? null : Number(s));
@@ -103,6 +109,18 @@ export function AppSettings({ projectRef, appRef }: { projectRef: string; appRef
     setSaving(null);
   };
 
+  const saveForks = async (next: boolean) => {
+    if (!project || !app) return;
+    setSaving("forks");
+    setProblem(null);
+    try {
+      const res = await api.appsUpdate({ params: { project: project.id, app: app.id }, body: { previewsFromForks: next } as unknown as UpdateAppInput });
+      setApp(res);
+      toast(res.note ?? `Previews from forks are ${next ? "on" : "off"}.`);
+    } catch (e) { setProblem({ group: "forks", problem: problemOf(e) }); }
+    setSaving(null);
+  };
+
   const fields: Record<string, ReactNode> = {
     name: <Field id="name" label="Name" error={errors.name}>{input("name")}</Field>,
     port: <Field id="port" label="Port" help={<>The server sets <span className="mono">PORT</span> to this. Your app must listen on it, on 0.0.0.0.</>} error={errors.port}>{input("port", { mono: true, numeric: true })}</Field>,
@@ -148,6 +166,18 @@ export function AppSettings({ projectRef, appRef }: { projectRef: string; appRef
               </form>
             );
           })}
+          {forksOf(app) !== undefined && app.source.type === "github" && (
+            <section className="card" aria-labelledby="forks-title">
+              <label className="choice-row" htmlFor="forks">
+                <span className="choice-text">
+                  <span className="settings-title" id="forks-title">Previews from forks</span>
+                  <span className="help">Build a preview for a pull request from a fork of the repository. A fork's code then runs with this app's preview variables, so leave this off unless you trust who can open pull requests. Only a project admin can change it.</span>
+                </span>
+                <input className="switch" id="forks" type="checkbox" role="switch" checked={forksOf(app)} disabled={saving === "forks"} onChange={(e) => void saveForks(e.target.checked)} />
+              </label>
+              {problem?.group === "forks" && <div className="card-body"><ProblemNote problem={problem.problem} /></div>}
+            </section>
+          )}
           {project && <DangerCard title="Delete App" body="Stops the app and removes it with its deployments, images, logs and build cache. Its address stops answering." action="Delete App" onClick={() => setDeleting(true)} />}
           {deleting && project && (
             <PlanDialog title="Delete App" danger confirmName={app.slug} submitLabel="Delete App" busyLabel="Deleting…" onClose={() => setDeleting(false)}

@@ -6,7 +6,7 @@ import { Link } from "../router.tsx";
 import { useSession } from "../session.tsx";
 import { appPath, Shell } from "../shell.tsx";
 import { Actor, actorName, Avatar, Cmd, Icon, ProblemNote, Prose, Skeleton, Status, toast } from "../ui.tsx";
-import { canRedeploy, deploymentPath, LogView, RedeployDialog, RollbackDialog, Source, Steps, useAppScope, useDeploymentStream } from "./parts.tsx";
+import { branchOf, canRedeploy, deploymentPath, LogView, RedeployDialog, RollbackDialog, Source, Steps, useAppScope, useDeploymentStream, useEnvironments } from "./parts.tsx";
 
 // S7, the defining screen: status, steps, the live log and, for a failure, the diagnosis first: why, whether production is
 // safe, and the command that fixes it. The deployment comes from deploymentsGet once; after that the log stream's `step` and
@@ -33,6 +33,7 @@ function TriggeredBy({ d }: { d: Deployment }) {
 export function DeploymentDetail({ projectRef, appRef, deploymentId, tab }: { projectRef: string; appRef: string; deploymentId: string; tab: "deployment" | "logs" }) {
   const scope = useAppScope(projectRef, appRef);
   const dep = useLoad((signal) => api.deploymentsGet({ params: { deployment: deploymentId as `dep_${string}` }, signal }), [deploymentId]);
+  const envs = useEnvironments(projectRef, appRef);
   const stream = useDeploymentStream(deploymentId, dep.reload);
   const [dialog, setDialog] = useState<{ kind: "rollback"; target?: Deployment } | { kind: "redeploy" } | null>(null);
   const [problem, setProblem] = useState<Problem>();
@@ -103,7 +104,7 @@ export function DeploymentDetail({ projectRef, appRef, deploymentId, tab }: { pr
                 <div><dt className="fact-label">Created</dt><dd className="fact-value"><Actor actor={d.createdBy} /><span className="fg-2">{ago(d.createdAt)}</span></dd></div>
                 <div><dt className="fact-label">Status</dt><dd className="fact-value"><Status status={d.status} /></dd></div>
                 <div><dt className="fact-label">Duration</dt><dd className="fact-value num"><Icon name="timer" className="icon-sm" />{duration(d.startedAt, d.finishedAt) ?? "Not started"}{d.startedAt && !d.finishedAt ? " so far" : ""}</dd></div>
-                <div><dt className="fact-label">Environment</dt><dd className="fact-value"><Icon name="circle-arrow-up" className="icon-sm" />{d.environmentKind === "production" ? "Production" : d.environmentKind}{d.status === "live" && <span className="badge">Current</span>}</dd></div>
+                <div><dt className="fact-label">Environment</dt><dd className="fact-value"><Icon name="circle-arrow-up" className="icon-sm" />{d.environmentKind === "production" ? "Production" : envs.data ? `Preview ${branchOf(envs.data, d) ?? ""}`.trim() : d.environmentKind}{d.status === "live" && <span className="badge">Current</span>}</dd></div>
                 <div className="fact-span-2"><dt className="fact-label">Triggered by</dt><dd className="fact-value"><TriggeredBy d={d} /></dd></div>
                 <div className="fact-span-2"><dt className="fact-label">Domains</dt><dd className="fact-value">{domains}</dd></div>
                 <div className="fact-span-2">
@@ -112,7 +113,9 @@ export function DeploymentDetail({ projectRef, appRef, deploymentId, tab }: { pr
                     <Source d={d} />
                     {d.rolledBackFrom
                       ? <span className="gitref"><Icon name="rotate-ccw" className="icon-sm" /><span className="fg-2">Rollback of</span><Link className="mono ulink" to={deploymentPath(project, app, d.rolledBackFrom)}>{d.rolledBackFrom}</Link></span>
-                      : <span className="gitref fg-2"><span className="mono truncate">{d.ref}</span></span>}
+                      : d.commit
+                        ? <span className="gitref fg-2"><span className="truncate">{d.commit.message}</span>{d.commit.author && <span className="nowrap">by {d.commit.author}</span>}<span className="mono truncate">{d.commit.repository}</span></span>
+                        : <span className="gitref fg-2"><span className="mono truncate">{d.ref}</span></span>}
                   </dd>
                 </div>
               </dl>

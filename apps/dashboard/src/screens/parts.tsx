@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { brand } from "@onenomad/schema/brand";
 import type { App } from "@onenomad/schema/entities/app";
 import type { Deployment, DeploymentStep } from "@onenomad/schema/entities/deployment";
+import type { EnvironmentView } from "@onenomad/schema/entities/environment";
 import type { Project } from "@onenomad/schema/entities/project";
 import type { DryRunPlan } from "@onenomad/schema/routes/define";
 import type { LogLine } from "@onenomad/schema/routes/logs";
@@ -23,16 +24,26 @@ export function useAppScope(projectRef: string, appRef: string) {
   }, [projectRef, appRef]);
 }
 
+/** An app's environments (production and one preview per branch), so a deployment can say which one it belongs to. */
+export function useEnvironments(projectRef: string, appRef: string) {
+  return useLoad((signal) => api.environmentsList({ params: { project: projectRef, app: appRef }, signal }).then((r) => r.items), [projectRef, appRef]);
+}
+
+/** The branch of the preview a deployment went to; null for production, or when the list is not there (the screens then show the kind). */
+export const branchOf = (envs: EnvironmentView[] | undefined, d: Deployment): string | null =>
+  d.environmentKind === "production" ? null : envs?.find((e) => e.id === d.environmentId)?.branch ?? null;
+
 export const deploymentPath = (p: Project, a: App, id: string) => `${appPath(p, a)}/deployments/${id}`;
 
-/** Where a deployment's code came from. Phase 1 deploys folders (ref is the upload's id); a git source arrives in phase 2. */
+/** Where a deployment's code came from: a folder (ref is the upload's id), or a commit of the GitHub repository. */
 export function Source({ d }: { d: Deployment }) {
+  if (d.commit) return <span className="gitref"><Icon name="git-commit-horizontal" className="icon-sm" /><span className="mono truncate" title={d.commit.sha}>{d.commit.sha.slice(0, 7)}</span></span>;
   if (d.ref.startsWith("upl_")) return <span className="gitref fg-2"><Icon name="terminal" className="icon-sm" /><span>Folder</span></span>;
   return <span className="gitref"><Icon name="git-commit-horizontal" className="icon-sm" /><span className="mono truncate">{d.ref.slice(0, 7)}</span></span>;
 }
 
-export function DepRow({ d, project, app, onRollback, onCancel, onRedeploy }: {
-  d: Deployment; project: Project; app: App; onRollback?: (d: Deployment) => void; onCancel?: (d: Deployment) => void; onRedeploy?: (d: Deployment) => void;
+export function DepRow({ d, project, app, branch, onRollback, onCancel, onRedeploy }: {
+  d: Deployment; project: Project; app: App; branch?: string | null; onRollback?: (d: Deployment) => void; onCancel?: (d: Deployment) => void; onRedeploy?: (d: Deployment) => void;
 }) {
   const items: MenuItem[] = [{ label: "Copy ID", icon: "copy", onSelect: () => void navigator.clipboard.writeText(d.id).catch(() => {}) }];
   if (canRedeploy(d) && onRedeploy) items.push({ label: "Redeploy", icon: "refresh-cw", onSelect: () => onRedeploy(d) });
@@ -47,7 +58,12 @@ export function DepRow({ d, project, app, onRollback, onCancel, onRedeploy }: {
       <div data-c="branch" className="gitref fg-2">
         {d.rolledBackFrom
           ? <><Icon name="rotate-ccw" className="icon-sm" /><span className="truncate">Rollback of <span className="mono">{d.rolledBackFrom}</span></span></>
-          : <span className="truncate">{d.ref.startsWith("upl_") ? `Uploaded with ${brand.cliCommand} deploy` : d.ref}</span>}
+          : <>
+            {branch && <><Icon name="git-branch" className="icon-sm" /><span className="mono truncate">{branch}</span></>}
+            {d.commit
+              ? <span className="truncate" title={d.commit.author ? `${d.commit.message} (${d.commit.author})` : d.commit.message}>{d.commit.message}{d.commit.author && <span className="fg-3"> · {d.commit.author}</span>}</span>
+              : <span className="truncate">{d.ref.startsWith("upl_") ? `Uploaded with ${brand.cliCommand} deploy` : d.ref}</span>}
+          </>}
       </div>
       <div data-c="when"><span className="fg-2 nowrap">{ago(d.createdAt)}</span><ActorMark actor={d.createdBy} /></div>
       <div data-c="more"><Menu label={`Actions for ${d.id}`} items={items} /></div>
