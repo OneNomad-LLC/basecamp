@@ -30,6 +30,8 @@ export const appLimits = {
   nameMaxLength: 100,
   healthCheckPathMaxLength: 2048,
   commandMaxLength: 4096,
+  /** How long a Next.js app's previous version keeps running after a deploy, for tabs opened on it (0 turns it off). */
+  skewProtectionMinutes: { min: 0, max: 1440 },
   rootDirectoryMaxLength: 255,
 } as const;
 
@@ -106,6 +108,8 @@ const healthCheckPath = z.string().superRefine((value, ctx) => {
   if (problem) ctx.addIssue({ code: "custom", message: problem });
 });
 const cpuLimit = z.number().min(appLimits.cpuLimit.min).max(appLimits.cpuLimit.max); // cores
+export const defaultSkewProtectionMinutes = 60;
+const skewProtectionMinutes = z.number().int().min(appLimits.skewProtectionMinutes.min).max(appLimits.skewProtectionMinutes.max);
 const memoryLimitMb = z.number().int().min(appLimits.memoryLimitMb.min).max(appLimits.memoryLimitMb.max);
 
 const appConfigShape = {
@@ -130,6 +134,7 @@ export const appSchema = z.object({
   // Where the app answers now: a full URL, null when no deployment is live. Fetch it as it is.
   url: z.url().nullable(),
   previewsFromForks: z.boolean().default(false).describe("Whether a pull request from a fork gets a preview. Off by default: a fork's code is built with the preview variables, which can hold secrets. Only a project admin turns it on."),
+  skewProtectionMinutes: skewProtectionMinutes.default(defaultSkewProtectionMinutes).describe("Next.js apps only: how many minutes the previous version keeps running after a deploy so tabs opened on it keep working (0 turns it off, at most 1440). Default 60. Only the immediately previous version is kept."),
   rollbackVersionsKept: z.number().int().positive().describe("How many earlier versions that went live are kept so a rollback can reach them, besides the one serving now. Older ones lose their image, log and source."),
   createdAt: timestamp,
 }).meta({ id: "App" });
@@ -156,6 +161,7 @@ export const updateAppInputSchema = z.object({
   healthCheckPath: healthCheckPath.optional(),
   cpuLimit: cpuLimit.optional(),
   memoryLimitMb: memoryLimitMb.optional(),
+  skewProtectionMinutes: skewProtectionMinutes.optional(),
   previewsFromForks: z.boolean().optional().describe("Turning it on needs the project admin role (a fork's build can read the preview variables)."),
 }).meta({ id: "UpdateAppInput" });
 export type UpdateAppInput = z.infer<typeof updateAppInputSchema>;

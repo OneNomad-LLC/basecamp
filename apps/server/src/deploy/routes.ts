@@ -3,7 +3,7 @@ import type { DbOrTx } from "../db/client.ts";
 import { app, deployment } from "../db/schema.ts";
 import { inspectContainer } from "../docker/containers.ts";
 import { listRoutes, removeRoute, setRoute, type CaddyOptions } from "../proxy/caddy.ts";
-import { settingsOf } from "./facts.ts";
+import { routeFor } from "./skew.ts";
 import { containerName } from "./names.ts";
 import { RETIRED } from "./statuses.ts";
 
@@ -31,7 +31,7 @@ export async function routeBackToLive(db: DbOrTx, ops: RouteOps, hostname: strin
     .where(and(eq(deployment.environmentId, d.environmentId), eq(deployment.status, "live"), ne(deployment.id, exceptId)));
   const [theApp] = live ? await db.select().from(app).where(eq(app.id, live.appId)) : [];
   if (live && theApp && (await inspectContainer(containerName(live.id)))?.running && (await ops.hostnameOf(db, live)) === hostname) {
-    await setRoute({ hostname, upstream: `${containerName(live.id)}:${settingsOf(live, theApp).port}`, deploymentId: live.id }, ops.caddy);
+    await setRoute(await routeFor(db, hostname, live, theApp), ops.caddy);
     return "restored";
   }
   await removeRoute(hostname, ops.caddy);
@@ -58,7 +58,7 @@ export async function repointLiveRoutes(db: DbOrTx, ops: RouteOps): Promise<stri
     if (!theApp || (mine.length > 0 && mine.every((r) => r.hostname === want))) continue;
     if (!mine.some((r) => r.hostname === want)) {
       if (!(await inspectContainer(containerName(d.id)))?.running) continue;
-      await setRoute({ hostname: want, upstream: `${containerName(d.id)}:${settingsOf(d, theApp).port}`, deploymentId: d.id }, ops.caddy);
+      await setRoute(await routeFor(db, want, d, theApp), ops.caddy);
       added.push(want);
     }
     for (const r of mine) if (r.hostname !== want) await removeRoute(r.hostname, ops.caddy);

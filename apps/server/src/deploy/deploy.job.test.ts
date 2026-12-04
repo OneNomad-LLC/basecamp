@@ -28,7 +28,7 @@ import { wasLive } from "./retention.ts";
 import { DockerError } from "../docker/errors.ts";
 import { routeHostname } from "../proxy/address.ts";
 import { containerName } from "./names.ts";
-import registerDeployJob, { DeployFailedError, defaultReach, recoverInterruptedWork, runDeploy, type DeployContext } from "./deploy.job.ts";
+import registerDeployJob, { DeployFailedError, defaultReach, expireKeptVersions, recoverInterruptedWork, runDeploy, type DeployContext } from "./deploy.job.ts";
 
 // Lets a test stop a deploy at a named point until it says go: "runContainer" (before the new container exists) or "setRoute" (the switch).
 const gate = vi.hoisted(() => {
@@ -161,7 +161,7 @@ async function seedApp(names: { appSlug?: string; projectSlug?: string } = {}): 
 }
 
 /** A deployment as the build job leaves it: `starting`, image set, build succeeded, the rest pending. */
-async function seedDeployment(s: Seeded, image: string, over: { status?: "starting" | "checking"; memoryLimitMb?: number; healthCheckPath?: string; framework?: "nextjs" } = {}) {
+async function seedDeployment(s: Seeded, image: string, over: { status?: "starting" | "checking"; memoryLimitMb?: number; healthCheckPath?: string; framework?: "nextjs"; skew?: true | string } = {}) {
   const id = newId(idPrefixes.deployment);
   const at = new Date().toISOString();
   await t.db.insert(deployment).values({
@@ -170,7 +170,7 @@ async function seedDeployment(s: Seeded, image: string, over: { status?: "starti
       { name: "build", status: "succeeded", startedAt: at, finishedAt: at },
       ...(["start_container", "health_check", "switch_traffic"] as const).map((name) => ({ name, status: "pending" as const, startedAt: null, finishedAt: null })),
     ],
-    configSnapshot: { port: 3000, healthCheckPath: over.healthCheckPath ?? "/", cpuLimit: 0.5, memoryLimitMb: over.memoryLimitMb ?? 64, buildSettings: {}, ...(over.framework ? { framework: over.framework } : {}) },
+    configSnapshot: { port: 3000, healthCheckPath: over.healthCheckPath ?? "/", cpuLimit: 0.5, memoryLimitMb: over.memoryLimitMb ?? 64, buildSettings: {}, ...(over.framework ? { framework: over.framework } : {}), ...(over.skew ? { skewId: over.skew === true ? id : over.skew } : {}) },
     actorType: "user", actorUserId: s.userId, startedAt: new Date(),
   });
   return id;
@@ -202,9 +202,9 @@ function expectValidEntity(r: Awaited<ReturnType<typeof row>>) {
 }
 
 // fetch cannot set the Host header, and the proxy routes on it.
-const get = (hostname: string, path = "/") =>
+const get = (hostname: string, path = "/", headers: Record<string, string> = {}) =>
   new Promise<{ status: number; body: string }>((resolve, reject) => {
-    const req = request({ host: "127.0.0.1", port: httpPort, path, headers: { host: hostname }, agent: false }, (res) => {
+    const req = request({ host: "127.0.0.1", port: httpPort, path, headers: { host: hostname, ...headers }, agent: false }, (res) => {
       let body = "";
       res.on("data", (d) => (body += d));
       res.on("end", () => resolve({ status: res.statusCode ?? 0, body: body.trim() }));
@@ -214,11 +214,11 @@ const get = (hostname: string, path = "/") =>
     req.end();
   });
 /** Through Docker Desktop's published port a connection can reset for reasons unrelated to Caddy: try again. */
-async function answer(hostname: string, expected?: string, path = "/") {
+async function answer(hostname: string, expected?: string, path = "/", headers: Record<string, string> = {}) {
   let last: unknown;
   for (let i = 0; i < 5; i++) {
     try {
-      const r = await get(hostname, path);
+      const r = await get(hostname, path, headers);
       if (!expected || r.body === expected) return r;
       last = r;
     } catch (e) { last = e; }
@@ -1398,4 +1398,162 @@ describe("Next.js caches survive a redeploy (task 5.2)", () => {
     await removeAppOutsideDatabase(t.db, { dataDir: s.dataDir, caddyAdminUrl: adminUrl }, s.appId);
     await expect(docker().getVolume(nextCacheVolume(s.appId)).inspect()).rejects.toMatchObject({ statusCode: 404 });
   }, 120_000);
+});
+
+describe("skew protection: the previous version of a Next.js app is kept for a window (task 5.3)", () => {
+  const WINDOW_MS = 4_000;
+  const gone = (id: string, appId: string) => until(async () => (await containersOf(id, appId)).length === 0, `the container of ${id} to be removed`, 20_000);
+  const running = async (id: string, appId: string) => (await containersOf(id, appId)).some((c) => c.running);
+  const next = (s: Seeded, image: string) => seedDeployment(s, image, { framework: "nextjs", skew: true });
+
+  it("passes the deployment id to the container, keeps v1 running with its id routed to it, then stops it at the end of the window", async () => {
+    const s = await seedApp();
+    const custom = `skew-${sfx}.example.test`;
+    await t.db.insert(domain).values({ id: newId(idPrefixes.domain), organisationId: s.orgId, appId: s.appId, hostname: custom, status: "verified", verifiedAt: new Date() });
+    const first = await next(s, images.a);
+    await run(s, first, { skewWindowMs: WINDOW_MS });
+    const [c1] = await containersOf(first, s.appId);
+    expect((await docker().getContainer(c1!.id).inspect()).Config.Env).toContain(`NEXT_DEPLOYMENT_ID=${first}`);
+    const host = await hostOf(s, first);
+    expect((await getRoute(host, { adminUrl }))!.previous).toBeUndefined(); // nothing before it
+
+    const second = await next(s, images.b);
+    await run(s, second, { skewWindowMs: WINDOW_MS });
+    expect((await row(second)).status).toBe("live");
+    const old = await row(first);
+    expect(old.status).toBe("superseded");
+    expect(old.keptUntil!.getTime()).toBeGreaterThan(Date.now() - 1000);
+    await sleep(600); // the grace period (300 ms) has passed: the old container is still here
+    expect(await running(first, s.appId)).toBe(true);
+    expect(await getRoute(host, { adminUrl })).toEqual({
+      hostname: host, upstream: `${containerName(second)}:3000`, deploymentId: second,
+      previous: { upstream: `${containerName(first)}:3000`, deploymentId: first, skewId: first },
+    });
+    // The custom domain follows, with the same matchers.
+    expect((await getDomainRoute(custom, { adminUrl }))!.previous).toMatchObject({ deploymentId: first, skewId: first });
+
+    // Unlabelled requests get v2; the first version's id, in the header or the query, gets v1.
+    expect(await answer(host, "B")).toMatchObject({ status: 200 });
+    expect(await answer(host, "A", "/", { "x-deployment-id": first })).toMatchObject({ status: 200 });
+    expect(await answer(host, "A", `/?dpl=${first}`)).toMatchObject({ status: 200 });
+    expect(await answer(custom, "A", "/", { "x-deployment-id": first })).toMatchObject({ status: 200 });
+    expect(await answer(host, "B", "/", { "x-deployment-id": second })).toMatchObject({ status: 200 });
+    const [c2] = await containersOf(second, s.appId);
+    expect((await docker().getContainer(c2!.id).inspect()).Config.Env).toContain(`NEXT_DEPLOYMENT_ID=${second}`);
+    expect((await logsOf(s, second)).map((l) => l.text).join("\n")).toMatch(/previous version stays running for \d+ minutes? so browser tabs opened on it keep working/);
+
+    // The window ends: matchers removed from the route and the domain's, then the container stops.
+    await gone(first, s.appId);
+    expect(await getRoute(host, { adminUrl })).toEqual({ hostname: host, upstream: `${containerName(second)}:3000`, deploymentId: second });
+    expect((await getDomainRoute(custom, { adminUrl }))!.previous).toBeUndefined();
+    expect((await row(first)).keptUntil).toBeNull();
+    expect(await answer(host, "B", "/", { "x-deployment-id": first })).toMatchObject({ status: 200 });
+    expect(await answer(host, "B", `/?dpl=${first}`)).toMatchObject({ status: 200 });
+    expect(await running(second, s.appId)).toBe(true);
+  }, 120_000);
+
+  it("a third deploy stops the oldest at once and keeps only the one before it", async () => {
+    const s = await seedApp();
+    const first = await next(s, images.a);
+    await run(s, first, { skewWindowMs: 60_000 });
+    const second = await next(s, images.b);
+    await run(s, second, { skewWindowMs: 60_000 });
+    expect(await running(first, s.appId)).toBe(true);
+    const third = await next(s, images.a);
+    await run(s, third, { skewWindowMs: 60_000 });
+    await gone(first, s.appId); // after the grace period, not after the window
+    expect((await row(first)).keptUntil).toBeNull();
+    expect(await running(second, s.appId)).toBe(true);
+    expect((await row(second)).keptUntil).not.toBeNull();
+    const host = await hostOf(s, third);
+    expect((await getRoute(host, { adminUrl }))!.previous).toMatchObject({ deploymentId: second, skewId: second });
+    expect(await answer(host, "B", "/", { "x-deployment-id": second })).toMatchObject({ status: 200 }); // the second version's body
+    expect(await answer(host, "A", "/", { "x-deployment-id": first })).toMatchObject({ status: 200 }); // the first id is not kept: the current version answers (its body is A too)
+    expect(await liveIds(s.envId)).toEqual([third]);
+    await expireKeptVersions({ db: t.db, caddyAdminUrl: adminUrl, stopTimeoutSeconds: 2 }); // nothing is due yet
+    expect(await running(second, s.appId)).toBe(true);
+  }, 180_000);
+
+  it("uses the app's setting (default 60 minutes), and 0 turns it off", async () => {
+    const s = await seedApp();
+    const first = await next(s, images.a);
+    await run(s, first);
+    const second = await next(s, images.b);
+    await run(s, second);
+    const minutes = ((await row(first)).keptUntil!.getTime() - Date.now()) / 60_000;
+    expect(minutes).toBeGreaterThan(59);
+    expect(minutes).toBeLessThanOrEqual(60);
+    // The app's setting is read when a version is replaced.
+    await t.db.update(app).set({ skewProtectionMinutes: 0 }).where(eq(app.id, s.appId));
+    const third = await next(s, images.a);
+    await run(s, third);
+    expect((await row(second)).keptUntil).toBeNull();
+    expect((await getRoute(await hostOf(s, third), { adminUrl }))!.previous).toBeUndefined();
+    await gone(second, s.appId);
+    await gone(first, s.appId); // the third deploy released the one kept before
+    expect((await logsOf(s, third)).map((l) => l.text).join("\n")).not.toMatch(/skew protection/);
+  }, 180_000);
+
+  it("keeps nothing for an app that is not Next.js, or a Next.js version built before skew protection", async () => {
+    const s = await seedApp();
+    const first = await seedDeployment(s, images.a);
+    await run(s, first);
+    const second = await seedDeployment(s, images.b);
+    await run(s, second);
+    expect((await row(first)).keptUntil).toBeNull();
+    await gone(first, s.appId);
+    expect(await getRoute(await hostOf(s, second), { adminUrl })).toEqual({ hostname: await hostOf(s, second), upstream: `${containerName(second)}:3000`, deploymentId: second });
+
+    const nextOld = await seedDeployment(s, images.a, { framework: "nextjs" }); // no id in the snapshot
+    await run(s, nextOld);
+    const nextNew = await next(s, images.b);
+    await run(s, nextNew);
+    expect((await row(nextOld)).keptUntil).toBeNull();
+    const [c] = await containersOf(nextNew, s.appId);
+    expect((await docker().getContainer(c!.id).inspect()).Config.Env).toContain(`NEXT_DEPLOYMENT_ID=${nextNew}`);
+  }, 180_000);
+
+  it("a server start keeps a window that has time left and ends one that has passed", async () => {
+    const s = await seedApp();
+    const first = await next(s, images.a);
+    await run(s, first, { skewWindowMs: 60_000 });
+    const second = await next(s, images.b);
+    await run(s, second, { skewWindowMs: 60_000 });
+    await sleep(600);
+    const host = await hostOf(s, second);
+    const recover = () => recoverInterruptedWork({ db: t.db, dataDir: s.dataDir, caddyAdminUrl: adminUrl, stopTimeoutSeconds: 2, retention: false });
+
+    await recover(); // the old container is superseded, but its window is open: neither it nor its matchers are touched
+    expect(await running(first, s.appId)).toBe(true);
+    expect((await getRoute(host, { adminUrl }))!.previous).toMatchObject({ deploymentId: first });
+    expect(await answer(host, "A", "/", { "x-deployment-id": first })).toMatchObject({ status: 200 });
+
+    // The server was down when the window ended.
+    await t.db.update(deployment).set({ keptUntil: sql`now() - interval '1 second'` }).where(eq(deployment.id, first));
+    await recover();
+    expect(await containersOf(first, s.appId)).toHaveLength(0);
+    expect((await getRoute(host, { adminUrl }))!.previous).toBeUndefined();
+    expect((await row(first)).keptUntil).toBeNull();
+    expect(await answer(host, "B", "/", { "x-deployment-id": first })).toMatchObject({ status: 200 });
+  }, 180_000);
+
+  it("a rollback makes the version it goes back to current and the one it leaves the previous", async () => {
+    const s = await seedApp();
+    const first = await next(s, images.a);
+    await run(s, first, { skewWindowMs: 60_000 });
+    const second = await next(s, images.b);
+    await run(s, second, { skewWindowMs: 60_000 });
+    // A rollback is a new row with the target's image and snapshot (so its build id: the first's).
+    const rolled = await seedDeployment(s, images.a, { framework: "nextjs", skew: first });
+    await run(s, rolled, { skewWindowMs: 60_000 });
+    expect((await row(rolled)).status).toBe("live");
+    const host = await hostOf(s, rolled);
+    expect((await getRoute(host, { adminUrl }))!.previous).toMatchObject({ deploymentId: second, skewId: second });
+    expect(await answer(host, "B", "/", { "x-deployment-id": second })).toMatchObject({ status: 200 });
+    expect(await answer(host, "A", "/", { "x-deployment-id": first })).toMatchObject({ status: 200 });
+    const [c] = await containersOf(rolled, s.appId);
+    expect((await docker().getContainer(c!.id).inspect()).Config.Env).toContain(`NEXT_DEPLOYMENT_ID=${first}`);
+    await gone(first, s.appId); // the old kept row of the first version lost its time
+    expect(await running(second, s.appId)).toBe(true);
+  }, 180_000);
 });

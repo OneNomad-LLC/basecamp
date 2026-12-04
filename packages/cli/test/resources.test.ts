@@ -28,7 +28,7 @@ const listed = (p: Record<string, unknown>) => ({ ...p, apps: [] });
 const appOf = (projectId: string, over: Record<string, unknown> = {}) => ({
   id: newId(idPrefixes.app), organisationId: org, projectId, serverId: newId(idPrefixes.server), name: "Web", slug: "web",
   source: { type: "upload" }, buildSettings: { builder: "auto", rootDirectory: ".", installCommand: null, buildCommand: null, startCommand: null, buildMemoryLimitMb: null, buildTimeoutMinutes: null },
-  port: 3000, healthCheckPath: "/", cpuLimit: 1, memoryLimitMb: 512, url: null, rollbackVersionsKept: 10, previewsFromForks: false, createdAt: stamp, ...over,
+  port: 3000, healthCheckPath: "/", cpuLimit: 1, memoryLimitMb: 512, url: null, rollbackVersionsKept: 10, previewsFromForks: false, skewProtectionMinutes: 60, createdAt: stamp, ...over,
 });
 const tokenOf = (over: Record<string, unknown> = {}) => ({
   id: newId(idPrefixes.token), organisationId: org, userId: newId(idPrefixes.user), name: "ci", scopes: ["deploy", "logs:read", "rollback"],
@@ -305,6 +305,20 @@ describe("apps and which project", () => {
       const created = await s.cli(["apps", "create", "API", "--project", "my-site", "--build-memory", "1536"]);
       expect(created.code).toBe(0);
       expect(s.calls[2]!.body).toEqual({ name: "API", buildSettings: { buildMemoryLimitMb: 1536 } });
+    });
+
+    it("--skew-window sets how many minutes the previous version is kept (0 is off) and refuses a value outside 0 to 1440", async () => {
+      const s = await fake(base());
+      expect((await s.cli(["apps", "set", "web", "--project", "my-site", "--skew-window", "90"])).code).toBe(0);
+      expect(s.calls[0]!.body).toEqual({ skewProtectionMinutes: 90 });
+      await s.cli(["apps", "set", "web", "--project", "my-site", "--skew-window", "0"]);
+      expect(s.calls[1]!.body).toEqual({ skewProtectionMinutes: 0 });
+      for (const bad of ["1441", "-1", "x", ""]) {
+        const r = await s.cli(["apps", "set", "web", "--project", "my-site", "--skew-window", bad]);
+        expect(r.code, bad).not.toBe(0);
+        expect(r.stderr).toContain("--skew-window must be a whole number from 0 to 1440");
+      }
+      expect(s.calls).toHaveLength(2);
     });
 
     it("--fork-previews turns previews from forks on or off, and refuses anything else", async () => {

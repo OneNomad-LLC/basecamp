@@ -8,7 +8,13 @@ export const defaultAdminUrl = (): string => process.env[`${brand.envPrefix}CADD
 /** A call that takes longer than this is given up on: a hung Caddy must not stall a switch that holds the environment's row lock. */
 export const ADMIN_TIMEOUT_MS = 10_000;
 export type CaddyOptions = { adminUrl?: string; timeoutMs?: number };
-export type Route = { hostname: string; upstream: string; deploymentId: string };
+/**
+ * Skew protection (task 5.3): the version before the current one, still running. Requests that carry its id (`x-deployment-id` header,
+ * then `dpl` query) go to it; so does an unlabelled `/_next/static/*` request the current version answers 404.
+ * `skewId` is the id the build stamped on its assets (Next.js's deployment id), `deploymentId` is the deployment row.
+ */
+export type PreviousVersion = { upstream: string; deploymentId: string; skewId: string };
+export type Route = { hostname: string; upstream: string; deploymentId: string; previous?: PreviousVersion };
 
 const SERVER_PATH = "/config/apps/http/servers/nd";
 const ID_PREFIX = "nd-route-";
@@ -17,29 +23,44 @@ const ID_PREFIX = "nd-route-";
 const DOMAIN_ID_PREFIX = "nd-domain-";
 const routeId = (hostname: string, prefix = ID_PREFIX): string => `${prefix}${hostname}`;
 
+type Proxy = { handler: "reverse_proxy"; upstreams: [{ dial: string }]; handle_response?: unknown[] };
 type CaddyRoute = {
   "@id": string;
   match: [{ host: [string] }];
   // The vars handler carries the deployment ID: Caddy rejects unknown fields on a route, but vars takes any key.
-  handle: [{ handler: "vars"; nd_deployment: string }, { handler: "reverse_proxy"; upstreams: [{ dial: string }] }];
+  handle: [{ handler: "vars"; nd_deployment: string; nd_previous?: PreviousVersion }, Proxy | { handler: "subroute"; routes: { handle: [Proxy] }[] }];
   terminal: true;
 };
 
-const toCaddy = (r: Route, prefix: string): CaddyRoute => ({
-  "@id": routeId(r.hostname, prefix),
-  match: [{ host: [r.hostname] }],
-  handle: [
-    { handler: "vars", nd_deployment: r.deploymentId },
-    { handler: "reverse_proxy", upstreams: [{ dial: r.upstream }] },
-  ],
-  terminal: true,
-});
+const proxy = (dial: string, extra: Partial<Proxy> = {}): Proxy => ({ handler: "reverse_proxy", upstreams: [{ dial }], ...extra });
 
-const fromCaddy = (c: CaddyRoute): Route => ({
-  hostname: c.match[0].host[0],
-  upstream: c.handle[1].upstreams[0].dial,
-  deploymentId: c.handle[0].nd_deployment,
-});
+const toCaddy = (r: Route, prefix: string): CaddyRoute => {
+  const base: Omit<CaddyRoute, "handle"> = { "@id": routeId(r.hostname, prefix), match: [{ host: [r.hostname] }], terminal: true };
+  const vars = { handler: "vars", nd_deployment: r.deploymentId } as const;
+  if (!r.previous) return { ...base, handle: [vars, proxy(r.upstream)] };
+  const { skewId, upstream: old } = r.previous;
+  return {
+    ...base,
+    handle: [{ ...vars, nd_previous: r.previous }, {
+      handler: "subroute",
+      routes: [
+        // The id in the header (RSC navigations, server actions), then in the query (scripts, images). Anything else goes to the current version.
+        { match: [{ header: { "X-Deployment-Id": [skewId] } }], handle: [proxy(old)], terminal: true },
+        { match: [{ query: { dpl: [skewId] } }], handle: [proxy(old)], terminal: true },
+        // A content-hashed asset with no label that the current version does not have may belong to a tab still on the previous one.
+        { match: [{ path: ["/_next/static/*"] }], terminal: true, handle: [proxy(r.upstream, { handle_response: [{ match: { status_code: [404] }, routes: [{ handle: [proxy(old)] }] }] })] },
+        { handle: [proxy(r.upstream)], terminal: true },
+      ],
+    }],
+  } as unknown as CaddyRoute;
+};
+
+const fromCaddy = (c: CaddyRoute): Route => {
+  const main = c.handle[1];
+  const upstream = main.handler === "subroute" ? main.routes[main.routes.length - 1]!.handle[0].upstreams[0].dial : main.upstreams[0].dial;
+  const previous = c.handle[0].nd_previous;
+  return { hostname: c.match[0].host[0], upstream, deploymentId: c.handle[0].nd_deployment, ...(previous ? { previous } : {}) };
+};
 
 function failure(what: string, cause: string): ApiException {
   return new ApiException(

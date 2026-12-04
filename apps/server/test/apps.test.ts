@@ -238,6 +238,26 @@ describe("appsUpdate", () => {
     expect((await update(owner, { buildSettings: { buildTimeoutMinutes: null } })).json()).toMatchObject({ appliesOnNextDeploy: false });
   });
 
+  it("skewProtectionMinutes: 60 by default, 0 turns it off, 1440 is the most; it is audited, waits for the next deploy, and the developer role may set it (task 5.3)", async () => {
+    const owner = await t.signedInOwner();
+    const shop = await seedShop(owner);
+    expect(appSchema.parse((await create(owner, shop.slug, { name: "Web" })).json()).skewProtectionMinutes).toBe(60);
+    const off = await update(owner, { skewProtectionMinutes: 0 });
+    expect(appSchema.parse(off.json())).toMatchObject({ skewProtectionMinutes: 0 });
+    expect(off.json()).toMatchObject({ appliesOnNextDeploy: true });
+    expect((await t.db.select().from(app))[0]!.skewProtectionMinutes).toBe(0);
+    expect((await t.db.select().from(auditEvent).where(eq(auditEvent.action, "app.update")))[0]).toMatchObject({ detail: { changes: { skewProtectionMinutes: { from: 60, to: 0 } } } });
+    expect(appSchema.parse((await update(owner, { skewProtectionMinutes: 1440 })).json()).skewProtectionMinutes).toBe(1440);
+    expect((await update(owner, { skewProtectionMinutes: 1440 })).json()).toMatchObject({ appliesOnNextDeploy: false }); // already so
+    for (const bad of [-1, 1441, 1.5, "60"]) {
+      expect((await update(owner, { skewProtectionMinutes: bad as number })).json().code, String(bad)).toBe("validation_failed");
+    }
+    expect((await t.db.select().from(app))[0]!.skewProtectionMinutes).toBe(1440);
+    expect((await update(await person(owner, shop.id, "viewer"), { skewProtectionMinutes: 5 })).json().code).toBe("forbidden");
+    expect((await update(await person(owner, shop.id, "developer"), { skewProtectionMinutes: 5 })).statusCode).toBe(200);
+    expect(appSchema.parse((await t.call(routes.appsGet, { as: owner, params: { project: "shop", app: "web" } })).json()).skewProtectionMinutes).toBe(5);
+  });
+
   it("a dry run lists the changes, says they apply on the next deploy, and changes nothing", async () => {
     const owner = await t.signedInOwner();
     const shop = await seedShop(owner);

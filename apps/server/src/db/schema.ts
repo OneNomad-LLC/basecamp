@@ -91,6 +91,8 @@ export const app = pgTable("app", {
   memoryLimitMb: integer("memory_limit_mb").notNull().default(512),
   // Whether a pull request from a fork gets a preview (task 2.10). Off: a fork's build could read the preview variables.
   previewsFromForks: boolean("previews_from_forks").notNull().default(false),
+  // Next.js skew protection (task 5.3): minutes the previous version keeps running after a switch. 0: off.
+  skewProtectionMinutes: integer("skew_protection_minutes").notNull().default(60),
   createdAt: createdAt(),
 }, (t) => [
   uniqueIndex("app_project_slug_uq").on(t.projectId, t.slug),
@@ -236,6 +238,9 @@ export const deployment = pgTable("deployment", {
   createdAt: createdAt(),
   startedAt: tstz("started_at"),
   finishedAt: tstz("finished_at"),
+  // Skew protection (task 5.3): a superseded deployment whose container keeps running until this time, for browser tabs opened on it.
+  // At most one per environment. Null: nothing is kept (the usual grace period applies).
+  keptUntil: tstz("kept_until"),
 }, (t) => [
   index("deployment_env_created_idx").on(t.environmentId, t.createdAt.desc()),
   index("deployment_app_idx").on(t.appId),
