@@ -57,7 +57,7 @@ export function SignIn() {
               <span className="help">{recovery ? "One of the recovery codes you saved. Each works once." : "The 6-digit code from your authenticator app."}</span>
             </div>
             {problem && <ProblemNote problem={problem} />}
-            <button className="btn btn-primary btn-lg signin-submit" type="submit" disabled={busy}>{busy ? "Checking…" : "Sign In"}</button>
+            <button className="btn btn-primary btn-lg signin-submit" type="submit" disabled={busy}>{busy ? "Checkingâ€¦" : "Sign In"}</button>
             <button className="btn btn-ghost" type="button" onClick={() => { setRecovery(!recovery); setCode(""); setProblem(undefined); }}>{recovery ? "Use the code from my app" : "Use a recovery code"}</button>
           </div>
         ) : (
@@ -71,7 +71,7 @@ export function SignIn() {
               <input className="input" id="password" type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
             </div>
             {problem && <ProblemNote problem={problem} />}
-            <button className="btn btn-primary btn-lg signin-submit" type="submit" disabled={busy}>{busy ? "Signing in…" : "Sign In"}</button>
+            <button className="btn btn-primary btn-lg signin-submit" type="submit" disabled={busy}>{busy ? "Signing inâ€¦" : "Sign In"}</button>
           </div>
         )}
         <p className="note">From a terminal: <span className="mono">{brand.cliCommand} login {location.origin}</span></p>

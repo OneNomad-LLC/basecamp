@@ -93,6 +93,8 @@ describe("the pages", () => {
     const login = (await get("/login")).body;
     expect(login).toMatch(/id="password"[^>]*autocomplete="current-password"/);
     expect(login).toMatch(/id="email"[^>]*autocomplete="username"/);
+    // The two-factor step is in the markup, hidden until the password step asks for it.
+    expect(login).toMatch(/<div id="code-step" hidden>[\s\S]*id="code"[^>]*autocomplete="one-time-code"/);
     expect(setup).toContain("camp-admin setup-link");
   });
 

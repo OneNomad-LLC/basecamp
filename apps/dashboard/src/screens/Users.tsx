@@ -22,7 +22,7 @@ export function UsersCard() {
           run={async () => { await api.usersRemove({ params: { user: removing.id } }); toast(`${removing.email} is removed.`); setRemoving(null); users.reload(); }} />
       )}
       {resetting && (
-        <PlanDialog title="Reset Two-Factor" submitLabel="Reset Two-Factor" busyLabel="Resetting…" onClose={() => setResetting(null)}
+        <PlanDialog title="Reset Two-Factor" submitLabel="Reset Two-Factor" busyLabel="Resettingâ€¦" onClose={() => setResetting(null)}
           lede={<><b>{resetting.email}</b> signs in with the password alone again, and is signed out of every browser. Their tokens keep working. They can turn two-factor on again from their Account screen.</>}
           plan={(signal) => api.usersTwoFactorReset({ params: { user: resetting.id }, dryRun: true, signal })}
           run={async () => { await api.usersTwoFactorReset({ params: { user: resetting.id } }); toast(`Two-factor sign-in is off for ${resetting.email}.`); setResetting(null); users.reload(); }} />
@@ -34,7 +34,7 @@ export function UsersCard() {
           <div className="list">
             {users.data.map((u) => (
               <div className="list-row token-row" key={u.id}>
-                <div className="actor"><Avatar id={u.id} /><div className="two-line"><span className="truncate medium">{u.email}</span><span className="fg-2 truncate text-sm">{u.isOwner ? "Owner: every project" : u.projects.length === 0 ? "No projects" : `${u.projects.length} project${u.projects.length === 1 ? "" : "s"}`}{u.twoFactorEnabled && " · two-factor on"}</span></div></div>
+                <div className="actor"><Avatar id={u.id} /><div className="two-line"><span className="truncate medium">{u.email}</span><span className="fg-2 truncate text-sm">{u.isOwner ? "Owner: every project" : u.projects.length === 0 ? "No projects" : `${u.projects.length} project${u.projects.length === 1 ? "" : "s"}`}{u.twoFactorEnabled && " Â· two-factor on"}</span></div></div>
                 <div data-c="scopes" className="pills">{u.projects.map((p) => <span key={p.project.id} className="pill">{p.project.name} Â· {roleLabel(p.role)}</span>)}</div>
                 <div data-c="used" className="fg-2 nowrap" />
                 <div><Menu label={`Actions for ${u.email}`} items={[
