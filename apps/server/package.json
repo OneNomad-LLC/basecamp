@@ -17,7 +17,10 @@
     "@fastify/cookie": "11.1.5",
     "@fastify/multipart": "10.1.9",
     "@fastify/rate-limit": "11.3.0",
+    "@modelcontextprotocol/fastify": "2.0.1",
+    "@modelcontextprotocol/server": "2.4.0",
     "@node-rs/argon2": "2.2.2",
+    "@onenomad/mcp": "workspace:*",
     "@onenomad/schema": "workspace:*",
     "dockerode": "5.0.1",
     "drizzle-orm": "0.45.4",
@@ -29,6 +32,7 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "@modelcontextprotocol/client": "2.4.0",
     "@testcontainers/postgresql": "12.2.2",
     "@types/dockerode": "4.0.2",
     "@types/pg": "8.23.1",

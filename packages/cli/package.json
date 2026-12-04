@@ -18,6 +18,8 @@
     "build": "node -e \"fs.rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.build.json"
   },
   "dependencies": {
+    "@modelcontextprotocol/server": "2.4.0",
+    "@onenomad/mcp": "workspace:*",
     "@onenomad/schema": "workspace:*",
     "@onenomad/sdk": "workspace:*",
     "commander": "15.1.0",
@@ -25,5 +27,8 @@
     "open": "11.0.4",
     "tar": "8.1.0",
     "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "2.4.0"
   }
 }
