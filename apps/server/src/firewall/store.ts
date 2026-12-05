@@ -1,4 +1,5 @@
-import { asc, eq, inArray } from "drizzle-orm";
+import { asc, eq, inArray, notInArray } from "drizzle-orm";
+import { isWildcard } from "@onenomad/schema/entities/domain";
 import type { FirewallRule } from "@onenomad/schema/entities/firewall";
 import type { DbOrTx } from "../db/client.ts";
 import { app, domain, environment, firewallBlock, firewallRule, firewallSetting, project, server } from "../db/schema.ts";
@@ -8,8 +9,8 @@ import { compilePolicy, type ProjectPolicy } from "./engine.ts";
 /** What the gate keeps in memory (task 10.3): for each project that has anything switched on, its compiled policy, and which hosts are its apps'. */
 export interface FirewallState {
   policies: ReadonlyMap<string, ProjectPolicy>;
-  /** Host name (lower case) to project id: every address an app of such a project is served on, previews and custom domains included. */
-  hosts: ReadonlyMap<string, string>;
+  /** Host name (lower case) to project id: every address an app of such a project is served on, previews and custom domains included. A custom domain of any other project is there as `null`: it is not covered, and a wildcard of these projects must not cover it (see `byHost`). */
+  hosts: ReadonlyMap<string, string | null>;
   /** The apps of those projects: what the gate tells Caddy to ask about. */
   appIds: ReadonlySet<string>;
 }
@@ -39,13 +40,15 @@ export async function loadFirewallState(db: DbOrTx): Promise<FirewallState> {
     .innerJoin(project, eq(project.id, app.projectId)).innerJoin(server, eq(server.id, app.serverId)).innerJoin(environment, eq(environment.appId, app.id))
     .where(inArray(app.projectId, list));
   const custom = await db.select({ hostname: domain.hostname, appId: app.id, projectId: app.projectId }).from(domain).innerJoin(app, eq(app.id, domain.appId)).where(inArray(app.projectId, list));
-  const hosts = new Map<string, string>();
+  const hosts = new Map<string, string | null>();
   const appIds = new Set<string>();
   for (const a of addresses) {
     appIds.add(a.appId);
     try { hosts.set(hostnameOf(a).toLowerCase(), a.projectId); } catch { /* a server with no address has no automatic address; its custom domains below still count */ }
   }
   for (const c of custom) { appIds.add(c.appId); hosts.set(c.hostname.toLowerCase(), c.projectId); }
+  const others = await db.select({ hostname: domain.hostname }).from(domain).innerJoin(app, eq(app.id, domain.appId)).where(notInArray(app.projectId, list));
+  for (const o of others) if (!isWildcard(o.hostname)) hosts.set(o.hostname.toLowerCase(), null);
   // An app with no environment yet has no address, but is still the project's: its routes are gated once it has one.
   for (const a of await db.select({ id: app.id }).from(app).where(inArray(app.projectId, list))) appIds.add(a.id);
   return { policies, hosts, appIds };

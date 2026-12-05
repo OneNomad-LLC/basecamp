@@ -35,14 +35,15 @@ export type HostResolver = (host: string, now: number) => Promise<Target | null>
  * with no table of their own). Looked up again when a name is not known (at most every 15 seconds) and every minute, so a removed name is forgotten.
  */
 export function createHostResolver(db: Db, caddy: CaddyOptions): HostResolver {
-  let hosts = new Map<string, Target>();
+  let hosts = new Map<string, Target | null>();
   let loadedAt = -Infinity;
   async function load(now: number): Promise<void> {
     const routes = [...await listRoutes(caddy), ...await listDomainRoutes(caddy)];
     const ids = [...new Set(routes.map((r) => r.deploymentId))];
     const rows = ids.length ? await db.select({ id: deployment.id, appId: deployment.appId, environmentId: deployment.environmentId }).from(deployment).where(inArray(deployment.id, ids)) : [];
     const byId = new Map(rows.map((d) => [d.id, d]));
-    hosts = new Map(routes.flatMap((r) => { const d = byId.get(r.deploymentId); return d ? [[r.hostname.toLowerCase(), { appId: d.appId, environmentId: d.environmentId, deploymentId: d.id }] as const] : []; }));
+    // A route with no deployment (a redirect) is the name's own all the same: it is there as null, so a wildcard route of another app is never taken for it (see byHost).
+    hosts = new Map(routes.map((r) => { const d = byId.get(r.deploymentId); return [r.hostname.toLowerCase(), d ? { appId: d.appId, environmentId: d.environmentId, deploymentId: d.id } : null] as const; }));
     loadedAt = now;
   }
   return async (host, now) => {

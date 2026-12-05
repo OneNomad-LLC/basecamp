@@ -5,13 +5,15 @@ import { firewallSchema, firewallRuleSchema, firewallTrafficSchema } from "@onen
 import type { ProjectRole } from "@onenomad/schema/entities/project-role";
 import { dryRunPlanSchema } from "@onenomad/schema/routes/define";
 import { routes } from "@onenomad/schema/routes/registry";
-import { auditEvent, firewallBlock, firewallCount, firewallRule, project, projectMember } from "../src/db/schema.ts";
+import { createFirewallCheck } from "../src/firewall/check.ts";
+import { domain, auditEvent, firewallBlock, firewallCount, firewallRule, project, projectMember } from "../src/db/schema.ts";
 import { firewallCounts, writeCounts } from "../src/firewall/counts.ts";
 import { PASS_COOKIE, solverSource, VERIFY_PATH } from "../src/firewall/pow.ts";
 import { createEdgeGate } from "../src/gate/index.ts";
 import { GATE_HEADERS, GATE_PATH, setGateSecret } from "../src/proxy/caddy.ts";
 import { deriveGateSecret } from "../src/gate/index.ts";
 import { routeHostname } from "../src/proxy/address.ts";
+import { idPrefixes, newId } from "@onenomad/schema/ids";
 import { seedDeployable } from "./deploy-seed.ts";
 import { withTestApp } from "./app.ts";
 
@@ -41,6 +43,21 @@ const rule = (x: Seeded, body: Record<string, unknown>, as = x.owner) => t.call(
 const addRule = async (x: Seeded, body: Record<string, unknown>) => { const r = await rule(x, body); expect(r.statusCode, r.body).toBe(201); return firewallRuleSchema.parse(r.json()); };
 const read = async (x: Seeded) => firewallSchema.parse((await t.call(routes.firewallGet, { as: x.owner, params: { project: x.project } })).json());
 const country = (c: string) => ({ field: "country" as const, op: "is" as const, values: [c] });
+
+describe("which hosts a project's firewall covers", () => {
+  it("covers the names under its wildcard, but not an exact domain of another project that sits under it (11.4)", async () => {
+    const x = await seed();
+    const blog = await seedDeployable(t.db, x.owner.organisationId, { projectSlug: "blog", appSlug: "web" });
+    await addRule(x, { name: "deny NL", action: "deny", conditions: [country("NL")] });
+    const verified = (appId: string, hostname: string) => ({ id: newId(idPrefixes.domain), organisationId: x.owner.organisationId, appId, hostname, status: "verified" as const });
+    await t.db.insert(domain).values([verified(x.s.app.id, "*.example.com"), verified(blog.app.id, "blog.example.com")]);
+    const fw = createFirewallCheck();
+    await fw.load(t.db);
+    expect(fw.projectOf("other.example.com")).toBe(x.s.project.id);
+    expect(fw.projectOf("blog.example.com")).toBeNull();
+    expect(fw.applies("blog.example.com")).toBe(false);
+  });
+});
 
 describe("the firewall routes", () => {
   it("adds rules in order, shows them with their positions, and takes a position to put one first", async () => {
