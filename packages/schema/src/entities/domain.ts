@@ -143,11 +143,18 @@ export const domainSchema = z.object({
 }).meta({ id: "Domain" });
 export type Domain = z.infer<typeof domainSchema>;
 
+const branchWarning = z.string().nullable().describe("A note when the domain is set to a branch that is not in the app's GitHub repository and has no preview yet (the branch may be created later, so the domain is kept). Null when there is nothing to say, and when GitHub could not be asked.");
+
 /** The answer to adding a domain: the domain, and with a www pair the other half of it. */
 export const domainAddedSchema = domainSchema.extend({
   companion: domainSchema.nullable().describe("With `pair`: the other half of the www pair, added in the same call. Null otherwise."),
+  warning: branchWarning,
 }).meta({ id: "DomainAdded" });
 export type DomainAdded = z.infer<typeof domainAddedSchema>;
+
+/** The answer to changing a domain: the domain, and a note about its branch. */
+export const domainChangedSchema = domainSchema.extend({ warning: branchWarning }).meta({ id: "DomainChanged" });
+export type DomainChanged = z.infer<typeof domainChangedSchema>;
 
 export const domainListSchema = z.object({ items: z.array(domainSchema) }).meta({ id: "DomainList" });
 
@@ -178,14 +185,14 @@ export const addDomainInputSchema = z.object({
   hostname: hostnameSchema.describe("The name to serve the app on, for example shop.example.com, or a wildcard such as *.example.com (every name one label below example.com: it needs a wildcard DNS record, each name gets a certificate on its first visit, and a domain added on its own wins over it). Lowercase ASCII; no IP address. A wildcard can redirect but cannot be redirected to, and has no www pair."),
   redirectTo: hostnameSchema.optional().describe("Redirect this name to another domain of the app instead of serving the app. That domain must already be added and serve the app (not itself redirect)."),
   redirectStatus: redirectStatusSchema.optional().describe(`The redirect's HTTP status (default ${defaultRedirectStatus}). Only with redirectTo, or a pair that redirects.`),
-  branch: branchNameSchema.nullable().optional().describe("Serve this git branch's preview instead of production (null or omitted: production). Both halves of a pair get it. A redirect must be in the same environment as its target."),
+  branch: branchNameSchema.nullable().optional().describe("Serve this git branch's preview instead of production (null or omitted: production). Both halves of a pair get it. A redirect must be in the same environment as its target. For an app from GitHub, a branch the repository does not have (and with no preview yet) is added anyway: the answer's `warning` says so."),
   pair: z.enum(domainPairs).optional().describe("For an apex (example.com) or its www: add the other half too, in the same call. `apex-to-www` makes the apex redirect to www (Vercel's default), `www-to-apex` the reverse, `both` serves the app on both. Not with redirectTo."),
 }).meta({ id: "AddDomainInput" });
 
 export const updateDomainInputSchema = z.object({
   redirectTo: hostnameSchema.nullable().optional().describe("Redirect to this other domain of the app, or null to serve the app again. Omit to keep the current one."),
   redirectStatus: redirectStatusSchema.optional().describe("The redirect's HTTP status. Omit to keep it (a new redirect gets 308)."),
-  branch: branchNameSchema.nullable().optional().describe("Serve this git branch's preview, or null for production. Omit to keep the current one."),
+  branch: branchNameSchema.nullable().optional().describe("Serve this git branch's preview, or null for production. Omit to keep the current one. For an app from GitHub, a branch the repository does not have (and with no preview yet) is accepted: the answer's `warning` says so."),
 }).meta({ id: "UpdateDomainInput" });
 
 export const domainCheckSchema = z.object({

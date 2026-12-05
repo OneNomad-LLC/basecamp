@@ -2,20 +2,28 @@ import { and, asc, eq, inArray, or } from "drizzle-orm";
 import { branchProblem, defaultRedirectStatus, isWildcard, redirectProblem, redirectsHere, wildcardNote, wildcardOf, wwwPair } from "@onenomad/schema/entities/domain";
 import { ApiException, apiError } from "@onenomad/schema/errors";
 import { idPrefixes, newId } from "@onenomad/schema/ids";
+import type { RouteBody } from "@onenomad/schema/routes/define";
 import { routes } from "@onenomad/schema/routes/registry";
 import { recordAudit, routeAuditAction } from "../audit.ts";
 import { filterVisibleProjectIds, loadMemberProjectIds } from "../auth/authorize.ts";
-import { app as appTable, domain, project as projectTable } from "../db/schema.ts";
+import type { Db } from "../db/client.ts";
+import { app as appTable, domain, environment, project as projectTable } from "../db/schema.ts";
+import { githubSourceOf, hasBranch } from "../github/source.ts";
 import { publicCheck, runDomainCheck } from "../domains/checker.ts";
 import { syncDomainRoutes } from "../domains/routes.ts";
 import { checkOf, dnsTargets, redirectOf, toDomain } from "../domains/view.ts";
 import { urlFor } from "../projects/address.ts";
 import { removeDomainRoute } from "../proxy/caddy.ts";
 import { validationFailed } from "../http/errors.ts";
+import type { Config, Deps } from "../http/deps.ts";
 import type { Ctx, Registrar } from "../http/handle.ts";
-import { findProject, findProjectAndApp } from "../projects/lookup.ts";
+import { findProject, findProjectAndApp, type AppRow } from "../projects/lookup.ts";
 import { refreshProtection } from "../protection/refresh.ts";
 
+type DomainRow = typeof domain.$inferSelect;
+type DomainAddBody = RouteBody<typeof routes.domainsAdd>;
+type DomainUpdateBody = RouteBody<typeof routes.domainsUpdate>;
+type RedirectStatus = NonNullable<DomainRow["redirectStatus"]>;
 type DomainRoute = typeof routes.domainsList | typeof routes.domainsAdd | typeof routes.domainsUpdate | typeof routes.domainsVerify | typeof routes.domainsRemove;
 
 /** The app and the caller. Authorises before anything is read or written. */
@@ -51,6 +59,87 @@ const taken = () => new ApiException(apiError("conflict", { reason: "domain_take
   hint: "A name serves one app. Remove it from the other app first, or use a different name.",
 }));
 
+
+const bodyProblem = (path: string, message: string) => validationFailed([{ in: "body", path, message }]);
+
+type Sibling = { hostname: string; redirectTo: string | null; branch: string | null };
+const siblingsOf = (db: Db, appId: string): Promise<Sibling[]> => db.select({ hostname: domain.hostname, redirectTo: domain.redirectTo, branch: domain.branch }).from(domain).where(eq(domain.appId, appId));
+
+/** The branch a domain is set to: the one asked for (null: production), else, for a domain that redirects to another, its target's (it stays in the target's environment), else what it has. */
+const branchOf = (siblings: Sibling[], asked: string | null | undefined, redirectTo: string | null | undefined, current: string | null): string | null =>
+  asked !== undefined ? asked : typeof redirectTo === "string" ? siblings.find((r) => r.hostname === redirectTo)?.branch ?? null : current;
+
+/** The redirect of a domain, checked against the app's other domains and the branch it is to be in; a problem is a validation error on `redirectTo`. */
+function checkRedirect(siblings: Sibling[], hostname: string, to: string, branch: string | null): void {
+  const problem = redirectProblem(siblings, hostname, to, branch);
+  if (problem) throw bodyProblem("redirectTo", problem);
+}
+
+const environmentOf = (branch: string | null): string => (branch === null ? "production" : `preview of ${branch}`);
+const redirectStatusOf = (to: string | null, asked: RedirectStatus | undefined | null): RedirectStatus | null => (to ? asked ?? defaultRedirectStatus : null);
+
+/** What an add does, once checked: the names (and where each redirects to), and the branch. */
+async function planAdd(db: Db, config: Config, app: AppRow, body: DomainAddBody): Promise<{ added: { hostname: string; redirectTo: string | null }[]; branch: string | null }> {
+  const { hostname, pair, redirectTo, redirectStatus } = body;
+  const names = pair ? wwwPair(hostname) : null;
+  for (const name of [hostname, ...(names ? [names.apex, names.www] : [])]) {
+    if (platformName(name, config)) {
+      throw bodyProblem("hostname", "That name is one the platform itself answers on (the server's own address or the domain apps get their addresses under). Use a name of your own.");
+    }
+  }
+  const [existing] = await db.select().from(domain).where(eq(domain.hostname, hostname));
+  if (existing) {
+    if (existing.appId === app.id) {
+      throw new ApiException(apiError("conflict", { reason: "domain_exists" }, { message: `${hostname} is already added to this app.`, hint: "Verify it with the domains verify command, or list the app's domains to see its record." }));
+    }
+    throw taken();
+  }
+  const siblings = await siblingsOf(db, app.id);
+  const branch = branchOf(siblings, body.branch, redirectTo, null);
+  let added = [{ hostname, redirectTo: redirectTo ?? null }];
+  if (pair) {
+    if (!names) throw bodyProblem("pair", isWildcard(hostname) ? "A wildcard has no www pair: add it on its own." : "A pair is an apex (example.com) and its www: give one of the two.");
+    if (redirectTo) throw bodyProblem("redirectTo", "A pair decides which half redirects: leave redirectTo out.");
+    const half = (h: "apex" | "www") => ({ hostname: names[h], redirectTo: h === "apex" ? (pair === "apex-to-www" ? names.www : null) : (pair === "www-to-apex" ? names.apex : null) });
+    const [mine, other] = names.added === "apex" ? [half("apex"), half("www")] : [half("www"), half("apex")];
+    const [elsewhere] = await db.select({ appId: domain.appId }).from(domain).where(eq(domain.hostname, other.hostname));
+    if (elsewhere?.appId === app.id) throw bodyProblem("pair", `${other.hostname} is already added to this app. Add ${hostname} on its own, then use update to make one redirect to the other.`);
+    if (elsewhere) throw taken();
+    added = [mine, other];
+  } else if (redirectTo) {
+    checkRedirect(siblings, hostname, redirectTo, branch);
+  }
+  if (redirectStatus && !added.some((a) => a.redirectTo)) throw bodyProblem("redirectStatus", "A status is for a redirect: give redirectTo, or a pair that redirects.");
+  return { added, branch };
+}
+
+/** What an update does, once checked: where the domain redirects (null: it serves the app), with which status, and its branch. */
+async function planUpdate(db: Db, row: DomainRow, body: DomainUpdateBody): Promise<{ to: string | null; status: RedirectStatus | null; branch: string | null }> {
+  const { redirectTo: asked, redirectStatus: askedStatus, branch: askedBranch } = body;
+  if (asked === undefined && askedStatus === undefined && askedBranch === undefined) throw bodyProblem("redirectTo", "Say what to change: redirectTo (a domain, or null to serve the app again), redirectStatus or branch.");
+  const to = (asked === undefined ? row.redirectTo : asked) || null;
+  if (!to && askedStatus !== undefined) throw bodyProblem("redirectStatus", "A status is for a redirect: give redirectTo too.");
+  const siblings = await siblingsOf(db, row.appId);
+  const branch = branchOf(siblings, askedBranch, asked, row.branch);
+  if (to) checkRedirect(siblings, row.hostname, to, branch);
+  const apart = branchProblem(siblings, row.hostname, branch);
+  if (apart) throw bodyProblem("branch", apart);
+  return { to, status: redirectStatusOf(to, askedStatus ?? row.redirectStatus), branch };
+}
+
+/**
+ * A note for a domain set to a branch the app's repository does not have and that has no preview yet (it may be created later, so the domain is kept): null otherwise, and when
+ * GitHub cannot be asked (the app is not from GitHub, GitHub is not connected, or it did not answer).
+ */
+async function branchNote(deps: Deps, app: AppRow, branch: string | null): Promise<string | null> {
+  const source = githubSourceOf(app);
+  if (branch === null || !source) return null;
+  const [preview] = await deps.db.select({ id: environment.id }).from(environment).where(and(eq(environment.appId, app.id), eq(environment.kind, "preview"), eq(environment.branch, branch)));
+  if (preview || (await hasBranch(deps, app.organisationId, source, branch)) !== false) return null;
+  return `${source.repo} has no branch "${branch}" and the app has no preview of it. The domain has no route until the branch exists and is deployed; check the name if that is not what you meant.`;
+}
+
+const previewNote = (branch: string): string => `It serves the ${branch} preview: it has no route while that branch has nothing live, and it is protected as a preview address.`;
 
 export default (handle: Registrar) => {
   // Every domain of the projects the caller can see: no DNS targets here (they need the app's server), so a server without an IPv4 address still lists.
@@ -97,104 +186,63 @@ export default (handle: Registrar) => {
   handle(routes.domainsAdd, async (ctx) => {
     const { db, config, clock } = ctx.deps;
     const { proj, app, principal } = await open(ctx);
-    const { hostname, pair, redirectStatus } = ctx.body;
-    const bodyProblem = (path: string, message: string) => validationFailed([{ in: "body", path, message }]);
-    const names = pair ? wwwPair(hostname) : null;
-    for (const name of [hostname, ...(names ? [names.apex, names.www] : [])]) {
-      if (platformName(name, config)) {
-        throw bodyProblem("hostname", "That name is one the platform itself answers on (the server's own address or the domain apps get their addresses under). Use a name of your own.");
-      }
-    }
-    const [existing] = await db.select().from(domain).where(eq(domain.hostname, hostname));
-    if (existing) {
-      if (existing.appId === app.id) {
-        throw new ApiException(apiError("conflict", { reason: "domain_exists" }, { message: `${hostname} is already added to this app.`, hint: "Verify it with the domains verify command, or list the app's domains to see its record." }));
-      }
-      throw taken();
-    }
-
-    // What is added: the name, and with a pair its other half. Each is `[hostname, where it redirects to or null]`.
-    const added: [string, string | null][] = [[hostname, ctx.body.redirectTo ?? null]];
-    const siblings = await db.select({ hostname: domain.hostname, redirectTo: domain.redirectTo, branch: domain.branch }).from(domain).where(eq(domain.appId, app.id));
-    // A redirect given no branch takes its target's: it stays in the target's environment.
-    const branch = ctx.body.branch !== undefined ? ctx.body.branch : siblings.find((r) => r.hostname === ctx.body.redirectTo)?.branch ?? null;
-    if (pair) {
-      if (!names) throw bodyProblem("pair", isWildcard(hostname) ? "A wildcard has no www pair: add it on its own." : "A pair is an apex (example.com) and its www: give one of the two.");
-      if (ctx.body.redirectTo) throw bodyProblem("redirectTo", "A pair decides which half redirects: leave redirectTo out.");
-      const otherName = names.added === "apex" ? names.www : names.apex;
-      const [elsewhere] = await db.select({ appId: domain.appId }).from(domain).where(eq(domain.hostname, otherName));
-      if (elsewhere?.appId === app.id) throw bodyProblem("pair", `${otherName} is already added to this app. Add ${hostname} on its own, then use update to make one redirect to the other.`);
-      if (elsewhere) throw taken();
-      const redirects: Record<string, string | null> = { [names.apex]: pair === "apex-to-www" ? names.www : null, [names.www]: pair === "www-to-apex" ? names.apex : null };
-      added[0]![1] = redirects[hostname]!;
-      added.push([otherName, redirects[otherName]!]);
-    } else if (ctx.body.redirectTo) {
-      const problem = redirectProblem(siblings, hostname, ctx.body.redirectTo, branch);
-      if (problem) throw bodyProblem("redirectTo", problem);
-    }
-    if (redirectStatus && !added.some(([, to]) => to)) throw bodyProblem("redirectStatus", "A status is for a redirect: give redirectTo, or a pair that redirects.");
-
+    const { added, branch } = await planAdd(db, config, app, ctx.body);
     const targets = await dnsTargets(db, config, app);
     const where = `${proj.slug}/${app.slug}`;
-    const status = (to: string | null) => (to ? redirectStatus ?? defaultRedirectStatus : null);
+    const status = (to: string | null) => redirectStatusOf(to, ctx.body.redirectStatus);
     const shown = (name: string, to: string | null) => toDomain({ id: "", organisationId: app.organisationId, appId: app.id, hostname: name, status: "pending", redirectTo: to, redirectStatus: status(to), branch, lastCheckedAt: null, lastCheckPassed: null, lastCheckFound: [], lastCheckMessage: null, misconfiguredSince: null, verifiedAt: null, createdAt: clock() }, targets, config);
+    const note = await branchNote(ctx.deps, app, branch);
 
     if (ctx.dryRun) {
       return ctx.plan({
-        summary: `Would add ${added.map(([n]) => n).join(" and ")} to ${where}.`,
-        wouldDo: added.map(([name, to]) => {
-          const preview = shown(name, to);
-          return { action: "add domain", target: `${where} ${name}`, detail: { environment: branch === null ? "production" : `preview of ${branch}`, record: `${preview.record.type} ${preview.record.name} ${preview.record.value}`, ...(preview.alternative ? { alternative: `${preview.alternative.type} ${preview.alternative.name} ${preview.alternative.value}` } : {}), ...(to ? { redirect: `${status(to)} to ${to}` } : {}) } };
+        summary: `Would add ${added.map((a) => a.hostname).join(" and ")} to ${where}.`,
+        wouldDo: added.map(({ hostname, redirectTo: to }) => {
+          const preview = shown(hostname, to);
+          return { action: "add domain", target: `${where} ${hostname}`, detail: { environment: environmentOf(branch), record: `${preview.record.type} ${preview.record.name} ${preview.record.value}`, ...(preview.alternative ? { alternative: `${preview.alternative.type} ${preview.alternative.name} ${preview.alternative.value}` } : {}), ...(to ? { redirect: `${status(to)} to ${to}` } : {}) } };
         }),
-        warnings: ["Each stays pending until its DNS record exists and the domain is verified.", ...added.filter(([n]) => isWildcard(n)).map(([n]) => wildcardNote(n)), ...added.filter(([, to]) => to).map(([name, to]) => `${name} sends its visitors to ${to}, which must be verified too before they arrive.`), ...(branch === null ? [] : [`It serves the ${branch} preview: it has no route while that branch has nothing live, and it is protected as a preview address.`])],
+        warnings: [
+          "Each stays pending until its DNS record exists and the domain is verified.",
+          ...added.filter((a) => isWildcard(a.hostname)).map((a) => wildcardNote(a.hostname)),
+          ...added.filter((a) => a.redirectTo).map((a) => `${a.hostname} sends its visitors to ${a.redirectTo}, which must be verified too before they arrive.`),
+          ...(branch === null ? [] : [previewNote(branch)]),
+          ...(note ? [note] : []),
+        ],
       });
     }
 
     const rows = await db.transaction(async (tx) => {
       const inserted = [];
-      for (const [name, to] of added) {
-        const [created] = await tx.insert(domain).values({ id: newId(idPrefixes.domain), organisationId: app.organisationId, appId: app.id, hostname: name, redirectTo: to, redirectStatus: status(to), branch, createdAt: clock() })
+      for (const { hostname, redirectTo: to } of added) {
+        const [created] = await tx.insert(domain).values({ id: newId(idPrefixes.domain), organisationId: app.organisationId, appId: app.id, hostname, redirectTo: to, redirectStatus: status(to), branch, createdAt: clock() })
           .onConflictDoNothing({ target: domain.hostname }).returning();
         if (!created) throw taken(); // another request added the same name between the check above and here
         await recordAudit(tx, {
           by: principal, action: routeAuditAction.domainsAdd!, target: { type: "domain", id: created.id }, organisationId: app.organisationId, projectId: proj.id, ip: ctx.ip,
-          detail: { hostname: name, app: app.slug, project: proj.slug, branch, ...(to ? { redirectTo: to, redirectStatus: status(to) } : {}) },
+          detail: { hostname, app: app.slug, project: proj.slug, branch, ...(to ? { redirectTo: to, redirectStatus: status(to) } : {}) },
         });
         inserted.push(created);
       }
       return inserted;
     });
-    return { ...toDomain(rows[0]!, targets, config), companion: rows[1] ? toDomain(rows[1], targets, config) : null };
+    const [first, second] = rows;
+    return { ...toDomain(first!, targets, config), companion: second ? toDomain(second, targets, config) : null, warning: note };
   });
 
   handle(routes.domainsUpdate, async (ctx) => {
     const { db, config } = ctx.deps;
     const { proj, app, principal } = await open(ctx);
     const row = await findDomain(ctx, app.id);
-    const bodyProblem = (path: string, message: string) => validationFailed([{ in: "body", path, message }]);
-    const { redirectTo: asked, redirectStatus: askedStatus, branch: askedBranch } = ctx.body;
-    if (asked === undefined && askedStatus === undefined && askedBranch === undefined) throw bodyProblem("redirectTo", "Say what to change: redirectTo (a domain, or null to serve the app again), redirectStatus or branch.");
-    const to = asked === undefined ? row.redirectTo : asked;
-    if (!to && askedStatus !== undefined) throw bodyProblem("redirectStatus", "A status is for a redirect: give redirectTo too.");
-    const siblings = await db.select({ hostname: domain.hostname, redirectTo: domain.redirectTo, branch: domain.branch }).from(domain).where(eq(domain.appId, app.id));
-    // A new redirect given no branch takes its target's, as when adding.
-    const branch = askedBranch !== undefined ? askedBranch : typeof asked === "string" ? siblings.find((r) => r.hostname === asked)?.branch ?? null : row.branch;
-    if (to) {
-      const problem = redirectProblem(siblings, row.hostname, to, branch);
-      if (problem) throw bodyProblem("redirectTo", problem);
-    }
-    const apart = branchProblem(siblings, row.hostname, branch);
-    if (apart) throw bodyProblem("branch", apart);
-    const status = to ? askedStatus ?? row.redirectStatus ?? defaultRedirectStatus : null;
+    const { to, status, branch } = await planUpdate(db, row, ctx.body);
     const where = `${proj.slug}/${app.slug} ${row.hostname}`;
+    const note = await branchNote(ctx.deps, app, branch);
     if (ctx.dryRun) {
       return ctx.plan({
         summary: to ? `Would make ${row.hostname} redirect to ${to} with ${status}.` : `Would make ${row.hostname} serve ${branch === null ? `${proj.slug}/${app.slug}` : `the ${branch} preview of ${proj.slug}/${app.slug}`}.`,
         wouldDo: [
-          { action: "update domain", target: where, detail: { ...(to ? { redirect: `${status} to ${to}` } : { redirect: "none" }), environment: branch === null ? "production" : `preview of ${branch}` } },
+          { action: "update domain", target: where, detail: { ...(to ? { redirect: `${status} to ${to}` } : { redirect: "none" }), environment: environmentOf(branch) } },
           ...(row.status === "verified" ? [{ action: "route domain", target: where }] : []),
         ],
-        warnings: row.status === "verified" ? [] : ["It is not verified yet, so the change shows once it is."],
+        warnings: [...(row.status === "verified" ? [] : ["It is not verified yet, so the change shows once it is."]), ...(note ? [note] : [])],
       });
     }
 
@@ -211,7 +259,7 @@ export default (handle: Registrar) => {
       if (branch !== row.branch) await refreshProtection(db, proj.id, ctx.deps.log); // a branch domain is a preview address, a production one is not (Q-27)
       await syncDomainRoutes(db, { adminUrl: config.caddyAdminUrl }, { appId: app.id });
     }
-    return toDomain(updated, await dnsTargets(db, config, app), config);
+    return { ...toDomain(updated, await dnsTargets(db, config, app), config), warning: note };
   });
 
   handle(routes.domainsVerify, async (ctx) => {
@@ -232,7 +280,7 @@ export default (handle: Registrar) => {
     }
 
     // The same check the server makes on its own in the background (domains/checker.ts); here it is audited as done by the caller.
-    const { row: after, check, targets } = await runDomainCheck({ db, config, clock, resolver, log: ctx.deps.log }, row, app, proj, { by: principal, ip: ctx.ip, manual: true });
+    const { row: after, check, targets } = await runDomainCheck({ db, config, clock, resolver, log: ctx.deps.log }, { row, theApp: app, proj }, { by: principal, ip: ctx.ip, manual: true });
     if (!check.passed) return { domain: toDomain(after, targets, config), check: publicCheck(check) };
     const secure = !!(config.appsDomain || config.ipTls);
     const note = isWildcard(row.hostname)

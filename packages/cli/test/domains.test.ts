@@ -19,7 +19,7 @@ const appId = newId(idPrefixes.app);
 const domainOf = (over: Record<string, unknown> = {}) => ({
   id: newId(idPrefixes.domain), appId, hostname: "shop.example.com", status: "pending",
   record: { type: "A", name: "shop.example.com", value: "203.0.113.10" }, alternative: null,
-  url: "http://shop.example.com", branch: null, redirect: null, check: null, misconfiguredSince: null, companion: null, verifiedAt: null, createdAt: stamp, ...over,
+  url: "http://shop.example.com", branch: null, redirect: null, check: null, misconfiguredSince: null, companion: null, warning: null, verifiedAt: null, createdAt: stamp, ...over,
 });
 const cname = { type: "CNAME", name: "shop.example.com", value: "web-site.apps.example.net" };
 const plan = { dryRun: true, summary: "Would add shop.example.com.", wouldDo: [{ action: "add domain", target: "site/web shop.example.com" }], warnings: [] };
@@ -167,6 +167,15 @@ describe("domains for a git branch", () => {
     expect(back.stdout).toContain("shop.example.com serves the app.");
     expect((await s.cli(["domains", "update", "shop.example.com", "--branch", "x", "--production", "--app", "web"])).code).toBe(2);
     expect(s.calls).toHaveLength(2);
+  });
+
+  it("prints the answer's warning about a branch GitHub does not have, for add and update", async () => {
+    const warning = "fake-user/shop has no branch \"nope\" and the app has no preview of it.";
+    const s = await fake(() => [200, domainOf({ branch: "nope", warning })]);
+    const added = await s.cli(["domains", "add", "beta.example.com", "--branch", "nope", "--app", "web"]);
+    expect(added.stdout).toContain(`Warning: ${warning}`);
+    const changed = await s.cli(["domains", "update", "beta.example.com", "--branch", "nope", "--app", "web"]);
+    expect(changed.stdout).toContain(`Warning: ${warning}`);
   });
 
   it("the lists show the environment", async () => {

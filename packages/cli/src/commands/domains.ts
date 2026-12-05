@@ -115,6 +115,7 @@ export default function register(program: Command, ctx: Context): void {
       const lines = [`Added ${res.hostname} (${res.status})${redirectSentence(res)}.`, recordText(res, ctx)];
       if (companion) lines.push(`Added ${companion.hostname} (${companion.status})${redirectSentence(companion)}.`, recordText(companion, ctx));
       if (isWildcard(hostname)) lines.push(wildcardNote(hostname));
+      if (res.warning) lines.push(`Warning: ${res.warning}`);
       lines.push(`Then run: \`${nd} domains verify ${res.hostname}\`${companion ? ` and \`${nd} domains verify ${companion.hostname}\`` : ""}`);
       const other = wwwPair(hostname);
       if (other && !companion && !res.redirect) lines.push(`Its ${other.added === "apex" ? "www" : "apex"} is not added: \`${nd} domains add ${hostname} --www apex-to-www\` adds both, one redirecting to the other.`);
@@ -127,6 +128,7 @@ export default function register(program: Command, ctx: Context): void {
     [exitCodes.usage, exitCodes.forbidden, exitCodes.notFound, exitCodes.validation, exitCodes.conflict],
     [
       "Adds the name to the app's production environment (or, with --branch, to the preview of that git branch: it shows the branch's live version, follows each deploy of it and has no route while the branch has nothing live), as `pending`, and prints the DNS record to create at your DNS provider (an A record to the server's IPv4 address; for a subdomain on a server with a domain, a CNAME to the app's automatic address also works). Nothing is routed until `domains verify` finds the record.",
+      "For an app imported from GitHub, a --branch the repository does not have (and with no preview yet) is added all the same, with a warning: the branch may be created later.",
       "A name serves one app on this server: adding one that another app has is refused (exit 11). An IP address and the server's own names (and a wildcard that would cover them) are refused (exit 6).",
       "A wildcard such as \"*.example.com\" (quote it, so the shell leaves the star alone) serves the app on every name one label below example.com. It needs a wildcard DNS record (`*` at the DNS provider), each name gets a certificate on its first visit, and a domain added on its own wins over it. A wildcard can redirect (--redirect-to) but cannot be a redirect target, and has no www pair.",
       `--redirect-to makes the name redirect (${defaultRedirectStatus} unless --status says otherwise, keeping the path and query) to another domain of the same app that serves it. The proxy answers it, the app is never reached. A domain of another app, the name itself, a redirecting domain and an unknown name are refused (exit 6).`,
@@ -152,7 +154,8 @@ export default function register(program: Command, ctx: Context): void {
       const body = { ...(opts.serve && { redirectTo: null }), ...(opts.redirectTo !== undefined && { redirectTo: nameArg(opts.redirectTo) }), ...(redirectStatus && { redirectStatus }), ...(opts.production && { branch: null }), ...(opts.branch !== undefined && { branch: branchFlag(opts.branch) }) };
       const res = await ctx.client().domainsUpdate({ params: { project, app, domain: hostname }, body, dryRun: ctx.dryRun, signal: ctx.signal });
       if ("dryRun" in res) return ctx.out.plan(res);
-      ctx.out.result(res, res.redirect ? `${res.hostname} now redirects to ${res.redirect.to} with ${res.redirect.status}.` : res.branch ? `${res.hostname} serves the ${res.branch} preview.` : `${res.hostname} serves the app.`);
+      const what = res.redirect ? `${res.hostname} now redirects to ${res.redirect.to} with ${res.redirect.status}.` : res.branch ? `${res.hostname} serves the ${res.branch} preview.` : `${res.hostname} serves the app.`;
+      ctx.out.result(res, res.warning ? `${what}\nWarning: ${res.warning}` : what);
     });
   ctx.supportsDryRun(update);
   helpAfter(
