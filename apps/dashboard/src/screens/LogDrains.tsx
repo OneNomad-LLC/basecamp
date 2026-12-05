@@ -2,7 +2,7 @@ import { useState } from "react";
 import { datadogSites, drainSources, drainLimits, unverifiedNoteFor, type Drain, type DrainCreated, type DrainDestinationInput } from "@onenomad/schema/entities/drain";
 import { environmentKinds } from "@onenomad/schema/entities/environment";
 import { api, problemOf, useLoad, type Problem } from "../api.ts";
-import { ago } from "../format.ts";
+import { agoInline } from "../format.ts";
 import { Shell } from "../shell.tsx";
 import { Cmd, Dialog, Icon, Menu, ProblemNote, Skeleton, toast } from "../ui.tsx";
 import { PlanDialog } from "./parts.tsx";
@@ -121,7 +121,7 @@ function DrainDialog({ drain, onClose, onSaved }: { drain: Drain | null; onClose
 function Delivery({ d }: { d: Drain }) {
   if (!d.enabled) return <span className="fg-2">Switched off</span>;
   if (d.status.lastError) return <span className="row gap-2"><Icon name="circle-alert" className="icon-sm" /><span>{d.status.lastError}</span></span>;
-  return <span className="fg-2">{d.status.lastSuccessAt ? `Delivered ${ago(d.status.lastSuccessAt).toLowerCase()}` : "Nothing sent yet"}</span>;
+  return <span className="fg-2">{d.status.lastSuccessAt ? `Delivered ${agoInline(d.status.lastSuccessAt)}` : "Nothing sent yet"}</span>;
 }
 
 export function LogDrains() {

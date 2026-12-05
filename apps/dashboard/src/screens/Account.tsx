@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { PASSWORD_MIN_LENGTH } from "@onenomad/schema/routes/auth";
 import { api, problemOf, useLoad, validationProblem, type Problem } from "../api.ts";
-import { ago } from "../format.ts";
+import { agoInline } from "../format.ts";
 import { useSession } from "../session.tsx";
 import { Shell } from "../shell.tsx";
 import { ProblemNote, Skeleton, toast } from "../ui.tsx";
@@ -89,7 +89,7 @@ export function Account() {
               <div className="list">
                 {sessions.data.map((s) => (
                   <div className="list-row" key={s.id} style={{ gridTemplateColumns: "minmax(0, 1fr) auto" }}>
-                    <div className="two-line"><span className="medium">{s.current ? "This session" : "Another browser"}</span><span className="fg-2 text-sm">Signed in {ago(s.createdAt).toLowerCase()} · last used {ago(s.lastUsedAt).toLowerCase()}</span></div>
+                    <div className="two-line"><span className="medium">{s.current ? "This session" : "Another browser"}</span><span className="fg-2 text-sm">Signed in {agoInline(s.createdAt)} · last used {agoInline(s.lastUsedAt)}</span></div>
                     {s.current && <span className="pill pill-current">Current</span>}
                   </div>
                 ))}

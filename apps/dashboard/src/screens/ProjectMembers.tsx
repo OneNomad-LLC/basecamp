@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { Invite } from "@onenomad/schema/entities/invite";
 import type { Member } from "@onenomad/schema/entities/project-member";
 import { api, problemOf, useLoad, type Problem } from "../api.ts";
-import { ago, assignableRoles, canManageMember, roleHelp, roleLabel } from "../format.ts";
+import { assignableRoles, canManageMember, roleHelp, roleLabel, agoInline } from "../format.ts";
 import { useSession } from "../session.tsx";
 import { Shell } from "../shell.tsx";
 import { Avatar, Cmd, Dialog, Icon, Menu, ProblemNote, Skeleton, toast, type MenuItem } from "../ui.tsx";
@@ -65,7 +65,7 @@ function MemberRow({ m, isSelf, menu }: { m: Member; isSelf: boolean; menu: Menu
     <div className="list-row token-row">
       <div className="actor">
         <Avatar id={m.user.id} />
-        <div className="two-line"><span className="truncate medium">{m.user.email}{isSelf && <span className="fg-3"> (you)</span>}</span><span className="fg-2 truncate text-sm">Joined {ago(m.createdAt).toLowerCase()}</span></div>
+        <div className="two-line"><span className="truncate medium">{m.user.email}{isSelf && <span className="fg-3"> (you)</span>}</span><span className="fg-2 truncate text-sm">Joined {agoInline(m.createdAt)}</span></div>
       </div>
       <div data-c="scopes" className="pills"><span className="pill" title={roleHelp[m.role]}>{roleLabel(m.role)}</span></div>
       <div data-c="used" className="fg-2 nowrap" />

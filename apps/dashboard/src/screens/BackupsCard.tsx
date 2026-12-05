@@ -3,7 +3,7 @@ import type { Backup, BackupSettings } from "@onenomad/schema/entities/backup";
 import { backupLimits } from "@onenomad/schema/entities/backup";
 import { api, problemOf, useLoad, validationProblem, type Problem } from "../api.ts";
 import { backupKindNote, backupStatusLabel, bytes, newestFirst, remoteLabel } from "../data.ts";
-import { ago } from "../format.ts";
+import { ago, agoInline } from "../format.ts";
 import { Icon, Menu, ProblemNote, toast } from "../ui.tsx";
 import { DataStatus, useWhile } from "./data-parts.tsx";
 import { PlanDialog } from "./parts.tsx";
@@ -125,7 +125,7 @@ function BackupList() {
     <section className="card" aria-label="All backups">
       {deleting && (
         <PlanDialog title="Delete Backup" danger submitLabel="Delete Backup" busyLabel="Deleting…" onClose={() => setDeleting(undefined)}
-          lede={<>Delete the backup of <span className="mono">{deleting.target}</span> taken {ago(deleting.startedAt).toLowerCase()}. The copy in the off-server bucket, if there is one, is left.</>}
+          lede={<>Delete the backup of <span className="mono">{deleting.target}</span> taken {agoInline(deleting.startedAt)}. The copy in the off-server bucket, if there is one, is left.</>}
           plan={(signal) => api.backupsDelete({ params: { backup: deleting.id }, dryRun: true, signal })}
           run={async () => { await api.backupsDelete({ params: { backup: deleting.id } }); toast("Backup deleted."); setDeleting(undefined); setTick((n) => n + 1); }} />
       )}

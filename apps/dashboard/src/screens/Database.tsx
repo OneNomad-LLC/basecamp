@@ -4,7 +4,7 @@ import type { Backup } from "@onenomad/schema/entities/backup";
 import { serviceAttachNote, serviceLimits, servicePublicWarning, type ServiceAttachment, type ServiceDetail } from "@onenomad/schema/entities/service";
 import { api, problemOf, useLoad, type Problem } from "../api.ts";
 import { backupStatusLabel, bytes, kindInfo, maskUrl, memory, newestFirst, remoteLabel } from "../data.ts";
-import { ago } from "../format.ts";
+import { ago, agoInline } from "../format.ts";
 import { Link, navigate } from "../router.tsx";
 import { appPath, Shell } from "../shell.tsx";
 import { useSession } from "../session.tsx";
@@ -120,7 +120,7 @@ export function Database({ serviceRef }: { serviceRef: string }) {
           )}
           {action?.kind === "restore" && (
             <PlanDialog title="Restore From Backup" danger confirmName={s.slug} submitLabel="Restore" busyLabel="Restoring…" onClose={() => setAction(undefined)}
-              lede={<>Replace what <b>{s.name}</b> holds with the backup taken {ago(action.backup.startedAt).toLowerCase()}. Anything written since is lost. Apps keep running.</>}
+              lede={<>Replace what <b>{s.name}</b> holds with the backup taken {agoInline(action.backup.startedAt)}. Anything written since is lost. Apps keep running.</>}
               plan={(signal) => api.storageServicesRestore({ params, body: { backup: action.backup.id }, dryRun: true, signal })}
               run={async () => {
                 setRestoring(action.backup);
@@ -131,13 +131,13 @@ export function Database({ serviceRef }: { serviceRef: string }) {
           <div className="page-head">
             <div>
               <h1 className="h1">{s.name}</h1>
-              <p className="lede"><span className="mono">{info.label} {s.version}</span> · host <span className="mono">{s.slug}</span> · {memory(s.memoryMb)} · changed {ago(s.updatedAt).toLowerCase()}</p>
+              <p className="lede"><span className="mono">{info.label} {s.version}</span> · host <span className="mono">{s.slug}</span> · {memory(s.memoryMb)} · changed {agoInline(s.updatedAt)}</p>
             </div>
             <div className="btn-row"><DataStatus status={s.status} label={restoring ? "Restoring" : undefined} /></div>
           </div>
 
           {s.status === "creating" && !restoring && <div className="well-note well-note-solo" role="status"><Icon name="loader-circle" className="icon-sm" />Getting {s.name} ready. This takes a few seconds, and longer the first time a version is used on this server.</div>}
-          {restoring && <div className="well-note well-note-solo" role="status"><Icon name="loader-circle" className="icon-sm" />Restoring from the backup taken {ago(restoring.startedAt).toLowerCase()}. Apps keep running; this page updates when it is done.</div>}
+          {restoring && <div className="well-note well-note-solo" role="status"><Icon name="loader-circle" className="icon-sm" />Restoring from the backup taken {agoInline(restoring.startedAt)}. Apps keep running; this page updates when it is done.</div>}
           {s.status === "failed" && <ProblemNote problem={{ message: `${s.name} could not be started${s.statusReason ? `: ${s.statusReason}` : "."}`, hint: "Restart it to try again, or delete it and create it again." }} />}
           {s.publicAccess && <div className="well-note well-note-solo"><Icon name="triangle-alert" className="icon-sm" />{servicePublicWarning}</div>}
 

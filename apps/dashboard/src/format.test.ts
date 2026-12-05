@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assignableRoles, canManageMember, cronPreview, inZone, auditGroups, auditPhrase, ago, duration, failureTitle, roleLabel, safeNext, scopeLabel, statusLabel, statusTone, stepLabel } from "./format.ts";
+import { assignableRoles, canManageMember, cronPreview, inZone, auditGroups, auditPhrase, ago, agoInline, duration, failureTitle, roleLabel, safeNext, scopeLabel, statusLabel, statusTone, stepLabel } from "./format.ts";
 
 const now = Date.parse("2026-12-03T12:00:00.000Z");
 
@@ -10,6 +10,12 @@ describe("format", () => {
     expect(ago("2026-12-03T09:00:00.000Z", now)).toBe("3h ago");
     expect(ago("2026-12-01T09:00:00.000Z", now)).toBe("Dec 1");
     expect(ago("2025-11-30T09:00:00.000Z", now)).toBe("Nov 30, 2025");
+  });
+
+  it("says how long ago inside a sentence, keeping a month's capital", () => {
+    expect(agoInline("2026-12-03T11:59:30.000Z", now)).toBe("just now");
+    expect(agoInline("2026-12-03T11:48:00.000Z", now)).toBe("12m ago");
+    expect(agoInline("2026-12-01T09:00:00.000Z", now)).toBe("Dec 1");
   });
 
   it("gives durations, and none without a start", () => {

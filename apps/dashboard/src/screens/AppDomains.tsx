@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { Domain, DomainAdded, DnsRecord } from "@onenomad/schema/entities/domain";
 import { defaultRedirectStatus, domainPairs, domainProblem, isWildcard, redirectsHere, redirectStatuses, wildcardNote, wwwPair } from "@onenomad/schema/entities/domain";
 import { api, problemOf, useLoad, type Problem } from "../api.ts";
-import { ago } from "../format.ts";
+import { agoInline } from "../format.ts";
 import { Shell } from "../shell.tsx";
 import { CopyButton, Dialog, Icon, Menu, ProblemNote, Skeleton, Status, toast } from "../ui.tsx";
 import { PlanDialog, useAppScope, useEnvironments } from "./parts.tsx";
@@ -245,7 +245,7 @@ function DomainCard({ d, onVerify, onEdit, onRemove, check: fresh, verifying }: 
                 </dl>
               </div>
             )}
-            {d.check && <div className="help">Last checked {ago(d.check.at).toLowerCase()}.</div>}
+            {d.check && <div className="help">Last checked {agoInline(d.check.at)}.</div>}
           </>
         ) : (
           <>
@@ -261,7 +261,7 @@ function DomainCard({ d, onVerify, onEdit, onRemove, check: fresh, verifying }: 
               </div>
             </div>
           )}
-          <div className="fg-2">{d.redirect ? "Answers at" : d.branch ? `Serves the live version of the ${d.branch} branch at` : "Serves the app's live version at"} {isWildcard(d.hostname) ? <span className="mono">{d.url.replace("*.", "any name under ")}</span> : <a className="ulink" href={d.url} target="_blank" rel="noreferrer">{d.url}</a>}. Verified {d.verifiedAt ? ago(d.verifiedAt).toLowerCase() : ""}.{d.check ? ` Last checked ${ago(d.check.at).toLowerCase()}.` : ""}</div>
+          <div className="fg-2">{d.redirect ? "Answers at" : d.branch ? `Serves the live version of the ${d.branch} branch at` : "Serves the app's live version at"} {isWildcard(d.hostname) ? <span className="mono">{d.url.replace("*.", "any name under ")}</span> : <a className="ulink" href={d.url} target="_blank" rel="noreferrer">{d.url}</a>}. Verified {d.verifiedAt ? agoInline(d.verifiedAt) : ""}.{d.check ? ` Last checked ${agoInline(d.check.at)}.` : ""}</div>
           </>
         )}
       </div>

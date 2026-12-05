@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { brand } from "@onenomad/schema/brand";
 import { defaultTokenScopes, elevatedTokenScopes, type TokenCreated, type TokenListItem, type TokenScope } from "@onenomad/schema/entities/token";
 import { api, problemOf, useLoad, type Problem } from "../api.ts";
-import { ago, scopeLabel } from "../format.ts";
+import { ago, scopeLabel, agoInline } from "../format.ts";
 import { navigate, useLocation } from "../router.tsx";
 import { useSession } from "../session.tsx";
 import { Shell } from "../shell.tsx";
@@ -104,12 +104,12 @@ function TokenRow({ t, projectName, showOwner, onRevoke }: { t: TokenListItem; p
   const where = t.projectIds === null ? "All projects" : t.projectIds.map(projectName).join(", ");
   const expired = t.expiresAt !== null && Date.parse(t.expiresAt) < Date.now();
   const meta = [
-    `Created ${ago(t.createdAt).toLowerCase()}`,
+    `Created ${agoInline(t.createdAt)}`,
     showOwner ? `by ${t.owner.email}` : null,
     where,
     t.createdFrom === "server" ? "made on the server" : t.createdFrom !== "api" ? t.createdFrom : null,
   ].filter(Boolean).join(" · ");
-  const ended = t.revokedAt ? `Revoked ${ago(t.revokedAt).toLowerCase()}` : expired ? "Expired" : null;
+  const ended = t.revokedAt ? `Revoked ${agoInline(t.revokedAt)}` : expired ? "Expired" : null;
   return (
     <div className="list-row token-row" data-ended={ended ? "" : undefined}>
       <div className="actor">

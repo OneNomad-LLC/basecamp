@@ -19,6 +19,12 @@ export function ago(iso: string, now = Date.now()): string {
   return d.toLocaleDateString("en-US", { month: "short", day: "numeric", ...(sameYear ? {} : { year: "numeric" }) });
 }
 
+/** `ago` inside a sentence ("Verified 6m ago", "Verified Dec 2"): only "Just now" changes case, so a month keeps its capital. */
+export function agoInline(iso: string, now = Date.now()): string {
+  const s = ago(iso, now);
+  return s === "Just now" ? "just now" : s;
+}
+
 /** "Under 1s", "41s", "1m 17s", "1h 2m". Null without a start. A missing end means "so far". */
 export function duration(startIso: string | null, endIso: string | null, now = Date.now()): string | null {
   if (!startIso) return null;

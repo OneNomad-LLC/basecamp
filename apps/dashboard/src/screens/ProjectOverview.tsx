@@ -5,7 +5,7 @@ import type { Deployment } from "@onenomad/schema/entities/deployment";
 import type { Project } from "@onenomad/schema/entities/project";
 import { api, useLoad } from "../api.ts";
 import { formatCount, formatMs, formatRate } from "../chart.ts";
-import { ago, inProgress } from "../format.ts";
+import { ago, inProgress, agoInline } from "../format.ts";
 import { Link } from "../router.tsx";
 import { appPath, projectPath, Shell } from "../shell.tsx";
 import { Actor, Cmd, Icon, ProblemNote, Skeleton, Status } from "../ui.tsx";
@@ -182,7 +182,7 @@ export function ProjectOverview({ projectRef }: { projectRef: string }) {
           <div className="page-head">
             <div>
               <h1 className="h1">{project.name}</h1>
-              <p className="lede"><span className="mono">{project.slug}</span> · created {ago(project.createdAt).toLowerCase()}</p>
+              <p className="lede"><span className="mono">{project.slug}</span> · created {agoInline(project.createdAt)}</p>
             </div>
             <div className="btn-row"><Link className="btn btn-primary" to={`/new?project=${encodeURIComponent(project.slug)}`}><Icon name="plus" />Add App</Link></div>
           </div>

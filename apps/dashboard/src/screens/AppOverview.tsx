@@ -2,7 +2,7 @@ import { useState } from "react";
 import { brand, redeployCommand } from "@onenomad/schema/brand";
 import type { Deployment } from "@onenomad/schema/entities/deployment";
 import { api, useLoad } from "../api.ts";
-import { ago, failureTitle } from "../format.ts";
+import { ago, failureTitle, agoInline } from "../format.ts";
 import { Link } from "../router.tsx";
 import { appPath, projectPath, Shell } from "../shell.tsx";
 import { Actor, Cmd, Icon, ProblemNote, Skeleton, Status } from "../ui.tsx";
@@ -131,7 +131,7 @@ export function AppOverview({ projectRef, appRef }: { projectRef: string; appRef
               ? <div className="empty">No deployments yet. They appear here as soon as one starts.</div>
               : <div className="list">{deps.data.recent.map((d) => <DepRow key={d.id} d={d} project={project} app={app} branch={branchOf(envs.data, d)} onRollback={(t) => setRollback({ target: t })} onRedeploy={setRedeploy} />)}</div>}
           </section>
-          <p className="foot-note"><span>In <Link className="ulink" to={projectPath(project)}>{project.name}</Link> · created {ago(app.createdAt).toLowerCase()}</span></p>
+          <p className="foot-note"><span>In <Link className="ulink" to={projectPath(project)}>{project.name}</Link> · created {agoInline(app.createdAt)}</span></p>
         </>
       )}
     </Shell>

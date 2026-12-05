@@ -2,7 +2,7 @@ import { useState } from "react";
 import { brand } from "@onenomad/schema/brand";
 import { api, useLoad } from "../api.ts";
 import { formatBytes, formatPercent } from "../chart.ts";
-import { ago, statusLabel } from "../format.ts";
+import { ago, statusLabel, agoInline } from "../format.ts";
 import { Link } from "../router.tsx";
 import { appPath, Shell } from "../shell.tsx";
 import { ActorMark, Cmd, Icon, ProblemNote, Skeleton } from "../ui.tsx";
@@ -31,7 +31,7 @@ export function ProjectApps({ projectRef }: { projectRef: string }) {
           <div className="page-head">
             <div>
               <h1 className="h1">{data.data.project.name}</h1>
-              <p className="lede"><span className="mono">{data.data.project.slug}</span> · created {ago(data.data.project.createdAt).toLowerCase()}</p>
+              <p className="lede"><span className="mono">{data.data.project.slug}</span> · created {agoInline(data.data.project.createdAt)}</p>
             </div>
             <div className="btn-row">
               <Link className="btn btn-primary" to={`/new?project=${encodeURIComponent(data.data.project.slug)}`}><Icon name="plus" />Add App</Link>
