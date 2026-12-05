@@ -19,7 +19,7 @@ const appId = newId(idPrefixes.app);
 const domainOf = (over: Record<string, unknown> = {}) => ({
   id: newId(idPrefixes.domain), appId, hostname: "shop.example.com", status: "pending",
   record: { type: "A", name: "shop.example.com", value: "203.0.113.10" }, alternative: null,
-  url: "http://shop.example.com", branch: null, redirect: null, check: null, misconfiguredSince: null, companion: null, warning: null, verifiedAt: null, createdAt: stamp, ...over,
+  url: "http://shop.example.com", branch: null, redirect: null, check: null, misconfiguredSince: null, dns: null, dnsRecords: null, companion: null, warning: null, verifiedAt: null, createdAt: stamp, ...over,
 });
 const cname = { type: "CNAME", name: "shop.example.com", value: "web-site.apps.example.net" };
 const plan = { dryRun: true, summary: "Would add shop.example.com.", wouldDo: [{ action: "add domain", target: "site/web shop.example.com" }], warnings: [] };
@@ -46,6 +46,21 @@ async function fake(handler: (c: Call) => [number, unknown]) {
 const base = "/v1/projects/site/apps/web/domains";
 
 describe("domains add", () => {
+  it("sends the DNS flags, and says what the provider got instead of printing the record to create", async () => {
+    const rec = { name: "shop.example.com", type: "A", value: "203.0.113.10" };
+    const dnsRecords = { zone: "example.com", provider: "digitalocean", created: [rec], kept: [], replaced: [], conflicts: [{ name: "www.example.com", type: "A", value: "203.0.113.10", found: ["CNAME web.example.net"] }], warning: null };
+    const s = await fake(() => [201, domainOf({ dnsRecords })]);
+    const r = await s.cli(["domains", "add", "shop.example.com", "--app", "web", "--replace-dns-record"]);
+    expect(s.calls[0]!.body).toMatchObject({ hostname: "shop.example.com", replaceDnsRecord: true });
+    expect(r.stdout).toContain("Created A shop.example.com -> 203.0.113.10 at your DNS provider (zone example.com).");
+    expect(r.stdout).toContain("Did not create A www.example.com -> 203.0.113.10: www.example.com already has CNAME web.example.net.");
+    expect(r.stdout).not.toMatch(/TYPE\s+NAME\s+VALUE/);
+    await s.cli(["domains", "add", "shop.example.com", "--app", "web", "--no-dns-record"]);
+    expect(s.calls[1]!.body).toMatchObject({ dnsRecord: false });
+    await s.cli(["domains", "add", "shop.example.com", "--app", "web"]);
+    expect(s.calls[2]!.body).not.toHaveProperty("dnsRecord");
+  });
+
   it("sends the name lowercased and prints the DNS record to create, then the next command", async () => {
     const s = await fake(() => [201, domainOf()]);
     const r = await s.cli(["domains", "add", "Shop.Example.COM", "--app", "web"]);
@@ -265,7 +280,7 @@ describe("domains list", () => {
 });
 
 describe("domains rm", () => {
-  const gone = { id: newId(idPrefixes.domain), deleted: true };
+  const gone = { id: newId(idPrefixes.domain), deleted: true, dns: null };
   const handler = (c: Call): [number, unknown] => [200, c.query.get("dryRun") ? { ...plan, summary: "Would remove the domain." } : gone];
 
   it("needs --yes without a terminal and calls nothing without it", async () => {
@@ -285,6 +300,14 @@ describe("domains rm", () => {
     expect((await s.cli(["domains", "rm", "shop.example.com", "--yes", "--app", "web", "--json"])).json()).toMatchObject({ deleted: true, hostname: "shop.example.com" });
   });
 
+  it("--keep-dns-records sends dnsRecords=false, and the records it deleted or left are said", async () => {
+    const s = await fake(() => [200, { ...gone, dns: { removed: [{ name: "shop.example.com", type: "A", value: "203.0.113.10" }], left: [{ name: "www.example.com", type: "A", value: "203.0.113.10", why: "It was changed at the provider since." }] } }]);
+    const r = await s.cli(["domains", "rm", "shop.example.com", "--yes", "--app", "web", "--keep-dns-records"]);
+    expect(s.calls[0]!.query.get("dnsRecords")).toBe("false");
+    expect(r.stdout).toContain("Deleted A shop.example.com -> 203.0.113.10 at your DNS provider.");
+    expect(r.stdout).toContain("Left A www.example.com -> 203.0.113.10 at your DNS provider: It was changed at the provider since.");
+  });
+
   it("--dry-run shows the plan without asking, and an unknown name is exit 5", async () => {
     const s = await fake(handler);
     const d = await s.cli(["domains", "rm", "shop.example.com", "--app", "web", "--dry-run"]);
@@ -297,7 +320,7 @@ describe("domains rm", () => {
 
 describe("domains list across projects", () => {
   it("with no app lists every domain on the projects you can see, narrowed by --project, one row each", async () => {
-    const item = { id: newId(idPrefixes.domain), hostname: "shop.example.com", project: { id: newId(idPrefixes.project), slug: "site", name: "Site" }, app: { id: appId, slug: "web", name: "Web" }, environment: "production", branch: null, status: "pending", certificate: "pending", redirect: { to: "example.com", status: 308 }, url: "http://shop.example.com", check: null, misconfiguredSince: null, verifiedAt: null, createdAt: stamp };
+    const item = { id: newId(idPrefixes.domain), hostname: "shop.example.com", project: { id: newId(idPrefixes.project), slug: "site", name: "Site" }, app: { id: appId, slug: "web", name: "Web" }, environment: "production", branch: null, status: "pending", certificate: "pending", redirect: { to: "example.com", status: 308 }, url: "http://shop.example.com", check: null, misconfiguredSince: null, dns: null, verifiedAt: null, createdAt: stamp };
     const moved = { ...item, hostname: "old.example.com", status: "verified", certificate: "managed", redirect: null, misconfiguredSince: stamp, check: { at: "2026-01-02T03:04:05.000Z", passed: false, found: ["A 198.51.100.7"], message: "old.example.com points to 198.51.100.7, not to this server (203.0.113.10)." } };
     const s = await fake(() => [200, { items: [item, moved] }]);
     const r = await s.cli(["domains", "ls"]);
