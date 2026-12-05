@@ -60,7 +60,7 @@ function ProjectsTab({ projects, slug }: { projects: ProjectListItem[]; slug: st
                   <div data-c="value">
                     {r.v.secret ? <span className="badge badge-neutral"><Icon name="lock" className="icon-xs" />Secret</span> : <span className="mono truncate">{r.v.value === "" ? <span className="fg-3">(empty)</span> : r.v.value}</span>}
                   </div>
-                  <div data-c="who" className="fg-2 nowrap">{r.app.name} · {envLabel(r.kind)}</div>
+                  <div data-c="who" className="fg-2 truncate" title={`${r.app.name} · ${envLabel(r.kind)}`}>{r.app.name} · {envLabel(r.kind)}</div>
                   <div data-c="more"><Link className="more" to={`${appPath(p, r.app)}/variables${r.kind === "preview" ? "?kind=preview" : ""}`} aria-label={`Open the variables of ${r.app.name}`}><Icon name="settings" /></Link></div>
                 </div>
               ))}
