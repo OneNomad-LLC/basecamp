@@ -1,6 +1,6 @@
-import { domainProblem, type Domain } from "@onenomad/schema/entities/domain";
+import { defaultRedirectStatus, domainPairs, domainProblem, redirectStatuses, wwwPair, type Domain } from "@onenomad/schema/entities/domain";
 import type { Command } from "commander";
-import { canPrompt, confirmByName, needsPrompt } from "../confirm.ts";
+import { askLine, canPrompt, confirmByName, needsPrompt } from "../confirm.ts";
 import { exitCodes, usageError } from "../errors.ts";
 import { linkApplies, usableLink } from "../folder-link.ts";
 import { helpAfter, nd } from "../help.ts";
@@ -13,6 +13,10 @@ import { resolveAppOrOnly } from "../target-app.ts";
 interface Flags {
   app?: string;
   yes?: boolean;
+  redirectTo?: string;
+  status?: string;
+  www?: string;
+  serve?: boolean;
 }
 
 const targetHelp = [
@@ -38,6 +42,29 @@ function recordText(d: Domain, ctx: Context): string {
   return lines.join("\n");
 }
 
+/** `--status` as a number the API accepts, checked here so a typo fails before anything is sent. */
+function statusFlag(raw: string | undefined): (typeof redirectStatuses)[number] | undefined {
+  if (raw === undefined) return undefined;
+  const status = redirectStatuses.find((s) => String(s) === raw.trim());
+  if (!status) throw usageError(`"${raw}" is not a redirect status, so nothing was sent.`, `Use ${redirectStatuses.join(", ")} (${defaultRedirectStatus}, a permanent redirect that keeps the method, is the default).`);
+  return status;
+}
+
+/** A redirect, for a table cell. */
+const redirectCell = (r: Domain["redirect"]): string => (r ? `${r.status} -> ${r.to}` : "-");
+
+const redirectSentence = (d: Domain): string => (d.redirect ? `, redirecting to ${d.redirect.to} with ${d.redirect.status}` : "");
+
+/** Which half redirects, asked at a terminal when an apex or a www is added alone. Enter (or anything else) adds the name alone. */
+async function askPair(ctx: Context, hostname: string): Promise<(typeof domainPairs)[number] | undefined> {
+  const pair = wwwPair(hostname)!;
+  const answer = await askLine(ctx, [
+    `Also add ${pair.added === "apex" ? pair.www : pair.apex}? Type `,
+    `apex-to-www (${pair.apex} redirects to ${pair.www}, the usual choice), www-to-apex (the other way round), both (the app on both) or press Enter for ${hostname} alone:`,
+  ].join(""));
+  return domainPairs.find((p) => p === answer);
+}
+
 const indent = (s: string) => s.split("\n").map((l) => `  ${l}`).join("\n");
 
 export default function register(program: Command, ctx: Context): void {
@@ -46,25 +73,67 @@ export default function register(program: Command, ctx: Context): void {
 
   const add = target(domains.command("add").description("Add a custom domain to the app: shows the DNS record to create"))
     .argument("<name>", "the domain, for example shop.example.com")
+    .option("--redirect-to <name>", "redirect this name to another domain of the app instead of serving the app")
+    .option("--status <code>", `the redirect's status: ${redirectStatuses.join(", ")} (default ${defaultRedirectStatus})`)
+    .option("--www <mode>", `for an apex or its www, add the other half too: ${domainPairs.join(", ")}`)
     .action(async (raw: string, opts: Flags) => {
       const hostname = nameArg(raw);
+      const redirectStatus = statusFlag(opts.status);
+      const redirectTo = opts.redirectTo === undefined ? undefined : nameArg(opts.redirectTo);
+      let pair = domainPairs.find((p) => p === opts.www);
+      if (opts.www !== undefined && !pair) throw usageError(`"${opts.www}" is not a www mode, so nothing was sent.`, `Use ${domainPairs.join(", ")}.`);
+      if (pair && redirectTo) throw usageError("--www and --redirect-to cannot be used together, so nothing was sent.", "--www decides which half redirects; use --redirect-to for any other name.");
+      if (pair && !wwwPair(hostname)) throw usageError(`${hostname} has no www pair, so nothing was sent.`, "--www is for an apex (example.com) or its www (www.example.com).");
       const { project, app } = await resolveAppOrOnly(ctx, opts.app, { guess: canPrompt(ctx) });
-      const res = await ctx.client().domainsAdd({ params: { project, app }, body: { hostname }, dryRun: ctx.dryRun, signal: ctx.signal });
+      if (!pair && !redirectTo && !ctx.dryRun && wwwPair(hostname) && canPrompt(ctx)) pair = await askPair(ctx, hostname);
+      const body = { hostname, ...(redirectTo && { redirectTo }), ...(redirectStatus && { redirectStatus }), ...(pair && { pair }) };
+      const res = await ctx.client().domainsAdd({ params: { project, app }, body, dryRun: ctx.dryRun, signal: ctx.signal });
       if ("dryRun" in res) return ctx.out.plan(res);
-      ctx.out.result(res, [
-        `Added ${res.hostname} (${res.status}).`,
-        recordText(res, ctx),
-        `Then run: \`${nd} domains verify ${res.hostname}\``,
-      ].join("\n"));
+      const { companion } = res;
+      const lines = [`Added ${res.hostname} (${res.status})${redirectSentence(res)}.`, recordText(res, ctx)];
+      if (companion) lines.push(`Added ${companion.hostname} (${companion.status})${redirectSentence(companion)}.`, recordText(companion, ctx));
+      lines.push(`Then run: \`${nd} domains verify ${res.hostname}\`${companion ? ` and \`${nd} domains verify ${companion.hostname}\`` : ""}`);
+      const other = wwwPair(hostname);
+      if (other && !companion && !res.redirect) lines.push(`Its ${other.added === "apex" ? "www" : "apex"} is not added: \`${nd} domains add ${hostname} --www apex-to-www\` adds both, one redirecting to the other.`);
+      ctx.out.result(res, lines.join("\n"));
     });
   ctx.supportsDryRun(add);
   helpAfter(
     add,
-    [`${nd} domains add shop.example.com`, `${nd} domains add shop.example.com --app web --dry-run`],
+    [`${nd} domains add shop.example.com`, `${nd} domains add shop.example.com --app web --dry-run`, `${nd} domains add example.com --www apex-to-www`, `${nd} domains add old.example.com --redirect-to example.com --status 301`],
     [exitCodes.usage, exitCodes.forbidden, exitCodes.notFound, exitCodes.validation, exitCodes.conflict],
     [
       "Adds the name to the app's production environment, as `pending`, and prints the DNS record to create at your DNS provider (an A record to the server's IPv4 address; for a subdomain on a server with a domain, a CNAME to the app's automatic address also works). Nothing is routed until `domains verify` finds the record.",
       "A name serves one app on this server: adding one that another app has is refused (exit 11). A wildcard, an IP address and the server's own names are refused (exit 6).",
+      `--redirect-to makes the name redirect (${defaultRedirectStatus} unless --status says otherwise, keeping the path and query) to another domain of the same app that serves it. The proxy answers it, the app is never reached. A domain of another app, the name itself, a redirecting domain and an unknown name are refused (exit 6).`,
+      "--www adds an apex and its www together: apex-to-www makes the apex redirect to www (Vercel's default), www-to-apex the reverse, both serves the app on both. At a terminal, adding an apex or a www alone asks which; with no terminal it adds just the name.",
+      targetHelp,
+    ].join("\n"),
+  );
+
+  const update = target(domains.command("update").description("Change what a domain does: redirect to another domain of the app, or serve the app again"))
+    .argument("<name>", "the domain")
+    .option("--redirect-to <name>", "redirect to this other domain of the app")
+    .option("--serve", "stop redirecting: serve the app again")
+    .option("--status <code>", `the redirect's status: ${redirectStatuses.join(", ")} (a new redirect gets ${defaultRedirectStatus})`)
+    .action(async (raw: string, opts: Flags) => {
+      const hostname = nameArg(raw);
+      const redirectStatus = statusFlag(opts.status);
+      if (opts.serve && (opts.redirectTo !== undefined || redirectStatus)) throw usageError("--serve cannot be used with --redirect-to or --status, so nothing was sent.", "--serve stops the redirect; --redirect-to and --status change it.");
+      if (!opts.serve && opts.redirectTo === undefined && !redirectStatus) throw usageError("Nothing to change, so nothing was sent.", `Give --redirect-to <name>, --status <code> or --serve, for example \`${nd} domains update www.example.com --redirect-to example.com\`.`);
+      const { project, app } = await resolveAppOrOnly(ctx, opts.app, { guess: canPrompt(ctx) });
+      const body = { ...(opts.serve && { redirectTo: null }), ...(opts.redirectTo !== undefined && { redirectTo: nameArg(opts.redirectTo) }), ...(redirectStatus && { redirectStatus }) };
+      const res = await ctx.client().domainsUpdate({ params: { project, app, domain: hostname }, body, dryRun: ctx.dryRun, signal: ctx.signal });
+      if ("dryRun" in res) return ctx.out.plan(res);
+      ctx.out.result(res, res.redirect ? `${res.hostname} now redirects to ${res.redirect.to} with ${res.redirect.status}.` : `${res.hostname} serves the app.`);
+    });
+  ctx.supportsDryRun(update);
+  helpAfter(
+    update,
+    [`${nd} domains update www.example.com --redirect-to example.com`, `${nd} domains update www.example.com --status 301`, `${nd} domains update www.example.com --serve`],
+    [exitCodes.usage, exitCodes.forbidden, exitCodes.notFound, exitCodes.validation],
+    [
+      `Makes the domain redirect to another domain of the same app (${defaultRedirectStatus} by default, keeping the path and query), or serve the app again with --serve. The target must serve the app: not the domain itself, not a redirecting domain, not another app's (exit 6). A domain that other domains redirect to cannot become a redirect: point them elsewhere first (exit 6). A verified domain changes at once.`,
       targetHelp,
     ].join("\n"),
   );
@@ -109,7 +178,7 @@ export default function register(program: Command, ctx: Context): void {
         // No app named and none linked to this folder: every domain the caller can see (one project's with --project).
         const res = await ctx.client().domainsListAll({ ...(ctx.config.project && { query: { project: ctx.config.project } }), signal: ctx.signal });
         if (res.items.length === 0) return ctx.out.result(res, `No custom domains. Add one: \`${nd} domains add shop.example.com --app <app>\``);
-        const table = renderTable(["NAME", "PROJECT", "APP", "ENV", "DNS", "CERTIFICATE", "ADDED"], res.items.map((d) => [d.hostname, d.project.slug, d.app.slug, d.environment, d.status, d.certificate, d.createdAt.slice(0, 10)]), ctx.out.style);
+        const table = renderTable(["NAME", "PROJECT", "APP", "ENV", "DNS", "CERTIFICATE", "REDIRECT", "ADDED"], res.items.map((d) => [d.hostname, d.project.slug, d.app.slug, d.environment, d.status, d.certificate, redirectCell(d.redirect), d.createdAt.slice(0, 10)]), ctx.out.style);
         const pending = res.items.filter((d) => d.status !== "verified").length;
         return ctx.out.result(res, pending ? `${table}\n${pending} not verified yet: run \`${nd} domains verify <name> --project <project> --app <app>\`.` : table);
       }
@@ -117,11 +186,11 @@ export default function register(program: Command, ctx: Context): void {
       const res = await ctx.client().domainsList({ params: { project, app }, signal: ctx.signal });
       if (res.items.length === 0) return ctx.out.result(res, `No custom domains. Add one: \`${nd} domains add shop.example.com\``);
       const pending = res.items.filter((d) => d.status !== "verified");
-      const table = renderTable(["NAME", "STATUS", "RECORD", "URL"], res.items.map((d) => [d.hostname, d.status, `${d.record.type} ${d.record.value}`, d.url]), ctx.out.style);
+      const table = renderTable(["NAME", "STATUS", "RECORD", "REDIRECT", "URL"], res.items.map((d) => [d.hostname, d.status, `${d.record.type} ${d.record.value}`, redirectCell(d.redirect), d.url]), ctx.out.style);
       ctx.out.result(res, pending.length ? `${table}\n${pending.length} not verified yet: create the record shown, then run \`${nd} domains verify <name>\`.` : table);
     });
   helpAfter(list, [`${nd} domains list`, `${nd} domains ls --project shop`, `${nd} domains list --app web --json`], [exitCodes.forbidden, exitCodes.notFound],
-    ["With --app, or in a folder linked to an app, it lists that app's domains with the DNS record each needs. With neither it lists every domain on the projects you can see (--project narrows it to one): project, app, environment, DNS status, certificate state and the day it was added.", targetHelp].join("\n"));
+    ["With --app, or in a folder linked to an app, it lists that app's domains with the DNS record each needs. With neither it lists every domain on the projects you can see (--project narrows it to one): project, app, environment, DNS status, certificate state, where it redirects and the day it was added.", targetHelp].join("\n"));
 
   const rm = target(domains.command("rm").description("Remove a custom domain: it stops answering at once"))
     .argument("<name>", "the domain")
@@ -142,9 +211,9 @@ export default function register(program: Command, ctx: Context): void {
   helpAfter(
     rm,
     [`${nd} domains rm shop.example.com`, `${nd} domains rm shop.example.com --yes`, `${nd} domains rm shop.example.com --dry-run`],
-    [exitCodes.usage, exitCodes.forbidden, exitCodes.notFound],
+    [exitCodes.usage, exitCodes.forbidden, exitCodes.notFound, exitCodes.conflict],
     [
-      "Drops the route and the record of the domain. A terminal asks you to type the name; with no terminal, or with --json, it never asks and needs --yes (without it: usage error, exit 2). The certificate stays in the proxy's storage; that is harmless.",
+      "Drops the route and the record of the domain. A terminal asks you to type the name; with no terminal, or with --json, it never asks and needs --yes (without it: usage error, exit 2). The certificate stays in the proxy's storage; that is harmless. A domain that other domains redirect to is refused with their names (exit 11): remove them, or change their redirect with `domains update`, first.",
       targetHelp,
     ].join("\n"),
   );

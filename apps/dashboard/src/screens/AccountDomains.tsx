@@ -7,7 +7,7 @@ import { projectFilter } from "../project-filter.ts";
 import { useLocation } from "../router.tsx";
 import { Dialog, Icon, Menu, ProblemNote, Skeleton, Status, toast } from "../ui.tsx";
 import { AccountPage } from "./AccountPage.tsx";
-import { AddDomainDialog } from "./AppDomains.tsx";
+import { AddDomainDialog, EditRedirectDialog } from "./AppDomains.tsx";
 import { PlanDialog } from "./parts.tsx";
 
 // S10, account level: every domain on the projects the caller can see. A domain still belongs to one app, so adding one
@@ -50,6 +50,7 @@ export function AccountDomains() {
   const [find, setFind] = useState("");
   const [picking, setPicking] = useState(false);
   const [target, setTarget] = useState<{ project: string; app: string } | null>(null);
+  const [editing, setEditing] = useState<AccountDomain | null>(null);
   const [removing, setRemoving] = useState<AccountDomain | null>(null);
   const [verifying, setVerifying] = useState<string | null>(null);
   const [problem, setProblem] = useState<Problem>();
@@ -74,6 +75,7 @@ export function AccountDomains() {
       action={<button className="btn btn-primary" type="button" onClick={() => setPicking(true)}><Icon name="plus" />Add Domain</button>}>
       {picking && <PickAppDialog initialProject={slug} onClose={() => setPicking(false)} onPicked={(project, app) => { setPicking(false); setTarget({ project, app }); }} />}
       {target && <AddDomainDialog project={target.project} app={target.app} onClose={() => { setTarget(null); list.reload(); }} onAdded={list.reload} />}
+      {editing && <EditRedirectDialog {...at(editing)} domain={editing} onClose={() => setEditing(null)} onSaved={list.reload} />}
       {removing && (
         <PlanDialog title="Remove Domain" danger submitLabel="Remove Domain" busyLabel="Removing…" onClose={() => setRemoving(null)}
           lede={<><span className="mono">{removing.hostname}</span> stops answering at once. The app's automatic address is not affected.</>}
@@ -96,13 +98,14 @@ export function AccountDomains() {
               <div className="list-row list-head" style={{ gridTemplateColumns: "minmax(0, 1.4fr) minmax(0, 1fr) 100px 150px 90px 28px" }}><span>Domain</span><span>Project / App</span><span>Environment</span><span>DNS / Certificate</span><span>Added</span><span /></div>
               {items.map((d) => (
                 <div className="list-row" key={d.id} style={{ gridTemplateColumns: "minmax(0, 1.4fr) minmax(0, 1fr) 100px 150px 90px 28px" }}>
-                  <span className="mono">{d.hostname}</span>
+                  <span><span className="mono">{d.hostname}</span>{d.redirect && <span className="help"> Redirects to <span className="mono">{d.redirect.to}</span> ({d.redirect.status})</span>}</span>
                   <span>{d.project.name} / {d.app.name}</span>
                   <span>{d.environment}</span>
                   <span><Status status={d.status} /><span className="help"> {certificateLabel[d.certificate]}</span></span>
                   <span className="fg-2">{ago(d.createdAt)}</span>
                   <Menu label={`Actions for ${d.hostname}`} items={[
                     ...(d.status !== "verified" ? [{ label: verifying === d.id ? "Checking…" : "Verify", icon: "refresh-cw" as const, onSelect: () => void verify(d) }] : [{ label: "Visit", icon: "arrow-up-right" as const, onSelect: () => { window.open(d.url, "_blank", "noreferrer"); } }]),
+                    { label: "Edit Redirect", icon: "link" as const, onSelect: () => setEditing(d) },
                     { label: "Remove", icon: "trash-2" as const, onSelect: () => setRemoving(d), danger: true },
                   ]} />
                 </div>

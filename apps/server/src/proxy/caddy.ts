@@ -29,7 +29,12 @@ export const ACCESS_LOG_VERSION_KEY = "nd_upstream";
  * It is on whenever the server knows its own address (CAMP_SERVER_DIAL), so a route read back from Caddy says whether it is.
  * `gate`: the app has an edge policy (protection, firewall), so Caddy asks the server's gate about each request before serving it (see `gateHandler`).
  */
-export type Route = { hostname: string; upstream: string; deploymentId: string; previous?: PreviousVersion; rollout?: RolloutSplit; server?: boolean; gate?: boolean };
+export type Route = { hostname: string; upstream: string; deploymentId: string; previous?: PreviousVersion; rollout?: RolloutSplit; server?: boolean; gate?: boolean; redirect?: Redirect };
+/**
+ * A custom domain that redirects (task 11.1): Caddy answers it itself, to the same path and query on another name, and the app is never reached (so no gate, no server paths, no deployment:
+ * its `upstream` and `deploymentId` are empty). The scheme is the request's own, so a name answered over plain http while its certificate is pending sends the visitor to http too.
+ */
+export type Redirect = { to: string; status: number };
 
 const SERVER_PATH = "/config/apps/http/servers/nd";
 const ID_PREFIX = "nd-route-";
@@ -40,7 +45,7 @@ const routeId = (hostname: string, prefix = ID_PREFIX): string => `${prefix}${ho
 
 type Proxy = { handler: "reverse_proxy"; upstreams: { dial: string }[]; handle_response?: unknown[]; headers?: unknown; rewrite?: unknown; load_balancing?: unknown };
 // The vars handler carries the deployment ID: Caddy rejects unknown fields on a route, but vars takes any key.
-type Vars = { handler: "vars"; nd_deployment: string; nd_previous?: PreviousVersion; nd_rollout?: RolloutSplit; nd_server?: true; nd_gate?: true };
+type Vars = { handler: "vars"; nd_deployment: string; nd_previous?: PreviousVersion; nd_rollout?: RolloutSplit; nd_server?: true; nd_gate?: true; nd_redirect?: Redirect };
 type SkewSubroute = { handler: "subroute"; routes: { match?: unknown[]; handle: ([Proxy] | [unknown, Proxy]); terminal?: true }[] };
 /** What serves the app: its upstream, or (with a previous version still running) the skew-protection routes in front of it, or (during a rolling release) the split between the two versions. */
 type AppHandler = Proxy | SkewSubroute;
@@ -50,7 +55,9 @@ type PlainRoute = RouteBase & { handle: [Vars, AppHandler] };
 type ServerRoute = RouteBase & {
   handle: [Vars & { nd_server: true }, { handler: "subroute"; routes: [{ match: [{ path: [string] }]; handle: [Proxy]; terminal: true }, { handle: [Proxy, typeof stripProbe, AppHandler] | [AppHandler]; terminal: true }] }];
 };
-type CaddyRoute = PlainRoute | ServerRoute;
+type RedirectRoute = RouteBase & { handle: [Vars & { nd_redirect: Redirect }, { handler: "static_response"; status_code: number; headers: { Location: [string] } }] };
+type CaddyRoute = PlainRoute | ServerRoute | RedirectRoute;
+const isRedirectRoute = (c: CaddyRoute): c is RedirectRoute => c.handle[0].nd_redirect !== undefined;
 const isServerRoute = (c: CaddyRoute): c is ServerRoute => c.handle[0].nd_server === true;
 
 const proxy = (dial: string, extra: Partial<Proxy> = {}): Proxy => ({ handler: "reverse_proxy", upstreams: [{ dial }], ...extra });
@@ -99,6 +106,7 @@ const stripProbe = { handler: "headers", request: { delete: [PROBE_HEADER] } } a
 
 /** The route as Caddy has it: the app's own (`appRoute`), with the server's paths in front of it, and the gate in front of the app when the app has a policy. */
 const withServer = (r: Route, prefix: string): CaddyRoute => {
+  if (r.redirect) return redirectRoute(r, r.redirect, prefix);
   const dial = serverDial();
   const c = appRoute(r, prefix);
   if (!dial) return c;
@@ -148,6 +156,11 @@ const rolloutHandler = (r: Route, split: RolloutSplit): SkewSubroute => {
   };
 };
 
+const redirectRoute = (r: Route, redirect: Redirect, prefix: string): RedirectRoute => ({
+  "@id": routeId(r.hostname, prefix), match: [{ host: [r.hostname] }], terminal: true,
+  handle: [{ handler: "vars", nd_deployment: "", nd_redirect: redirect }, { handler: "static_response", status_code: redirect.status, headers: { Location: [`{http.request.scheme}://${redirect.to}{http.request.uri}`] } }],
+});
+
 const appRoute = (r: Route, prefix: string): PlainRoute => {
   const base: RouteBase = { "@id": routeId(r.hostname, prefix), match: [{ host: [r.hostname] }], terminal: true };
   const vars = { handler: "vars", nd_deployment: r.deploymentId } as const;
@@ -171,6 +184,7 @@ const appRoute = (r: Route, prefix: string): PlainRoute => {
 };
 
 const fromCaddy = (c: CaddyRoute): Route => {
+  if (isRedirectRoute(c)) return { hostname: c.match[0].host[0], upstream: "", deploymentId: "", redirect: c.handle[0].nd_redirect };
   const server = isServerRoute(c);
   // With the server's paths on, the app's own handler is the last of the second branch of the wrapping subroute (withServer).
   const main = isServerRoute(c) ? c.handle[1].routes[1].handle.at(-1) as AppHandler : c.handle[1];

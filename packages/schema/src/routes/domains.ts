@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { accountDomainListSchema, addDomainInputSchema, domainListSchema, domainSchema, domainVerifiedSchema } from "../entities/domain.ts";
+import { accountDomainListSchema, addDomainInputSchema, domainAddedSchema, domainListSchema, domainSchema, domainVerifiedSchema, updateDomainInputSchema } from "../entities/domain.ts";
 import { idPrefixes } from "../ids.ts";
 import { access, defineRoute, deleted } from "./define.ts";
 import { appParams } from "./apps.ts";
@@ -32,11 +32,23 @@ export const add = defineRoute({
   operationId: "domainsAdd",
   method: "POST",
   path: base,
-  summary: "Add a custom domain to an app's production environment. It starts `pending`: the answer holds the DNS record to create. A name belongs to one app. Needs a project admin and the `domains` scope.",
+  summary: "Add a custom domain to an app's production environment. It starts `pending`: the answer holds the DNS record to create. A name belongs to one app. With `redirectTo` it redirects to another domain of the app instead of serving it; with `pair` the apex and its www are added together, one redirecting to the other. Needs a project admin and the `domains` scope.",
   access: access.scope("domains"),
   params: appParams,
   body: addDomainInputSchema,
   successStatus: 201,
+  response: domainAddedSchema,
+  errors: ["conflict"],
+});
+
+export const update = defineRoute({
+  operationId: "domainsUpdate",
+  method: "PATCH",
+  path: `${base}/{domain}`,
+  summary: "Change what a domain does: serve the app, or redirect to another domain of the same app (301, 302, 307 or 308, 308 by default; the path and query are kept). The target must serve the app and not redirect itself, and a domain others redirect to cannot become a redirect. Needs a project admin and the `domains` scope.",
+  access: access.scope("domains"),
+  params: domainParams,
+  body: updateDomainInputSchema,
   response: domainSchema,
   errors: ["conflict"],
 });
@@ -55,8 +67,9 @@ export const remove = defineRoute({
   operationId: "domainsRemove",
   method: "DELETE",
   path: `${base}/{domain}`,
-  summary: "Remove a custom domain: it stops answering at once. The app's automatic address is not affected.",
+  summary: "Remove a custom domain: it stops answering at once. The app's automatic address is not affected. A domain that other domains redirect to is refused, naming them.",
   access: access.scope("domains"),
   params: domainParams,
   response: deleted(idPrefixes.domain, "DeletedDomain"),
+  errors: ["conflict"],
 });

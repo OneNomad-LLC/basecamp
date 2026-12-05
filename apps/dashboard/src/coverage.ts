@@ -81,6 +81,7 @@ export const coverage: Record<OperationId, Coverage> = {
   domainsList: on("screens/AppDomains.tsx", "screens/ProjectOverview.tsx"),
   domainsListAll: on("screens/AccountDomains.tsx"),
   domainsRemove: on("screens/AppDomains.tsx"),
+  domainsUpdate: on("screens/AppDomains.tsx", "screens/AccountDomains.tsx"),
   domainsVerify: on("screens/AppDomains.tsx"),
   envDelete: on("screens/AppVariables.tsx"),
   envList: on("screens/AppVariables.tsx"),

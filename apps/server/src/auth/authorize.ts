@@ -109,6 +109,7 @@ export const routeRoles: Record<OperationId, NeededRole | null> = {
   domainsList: "viewer", // SOW: members see a domain, a change needs admin
   domainsAdd: "admin",
   domainsVerify: "admin",
+  domainsUpdate: "admin",
   domainsRemove: "admin",
   environmentsList: "viewer",
   auditList: null, // owner, or a project admin for their projects: decided in the handler, which narrows the list

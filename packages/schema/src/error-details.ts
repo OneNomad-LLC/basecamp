@@ -42,6 +42,7 @@ export const conflictReasons = [
   "rollback_not_switched", // the rollback ended without going live, for example because a newer deployment won (`status`)
   "domain_taken", // the name is already used by another app
   "domain_exists", // the name is already on this app
+  "domain_redirect_target", // other domains redirect to this one, so it cannot be removed (`redirectedFrom`: their names)
   "source_removed", // a redeploy from an earlier deployment whose source is no longer kept (`deploymentId`)
   "github_connected", // GitHub is already connected: remove the connection before connecting again
   "not_github_source", // a sync of an app whose source is an upload, not a GitHub repository
@@ -182,6 +183,7 @@ export const errorDetailSchemas = {
     variable: str.optional().describe("For `variable_taken`: the variable name."),
     prefix: str.optional().describe("For `bucket_prefix_taken`: the prefix."),
     apps: z.array(str).optional().describe("For `bucket_attached`: the slugs of the apps it is attached to."),
+    redirectedFrom: z.array(str).optional().describe("For `domain_redirect_target`: the domains that redirect to the one being removed."),
   }),
   rate_limited: z.object({ retryAfterSeconds: z.number().int().positive() }),
   two_factor_required: z.object({ challenge: str.optional().describe("From a password sign-in: send it back with the code to `authSignInTwoFactor`. Absent when the sign-in step has expired and the password must be entered again.") }),

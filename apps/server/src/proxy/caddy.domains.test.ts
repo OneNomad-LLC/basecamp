@@ -166,3 +166,49 @@ describe("a custom domain's route", () => {
     await expect(https(CUSTOM)).rejects.toThrow();
   });
 });
+
+// A redirect domain (task 11.1): Caddy answers it itself, so the app is never reached, and the path and query go along.
+const WWW = "www.customer.test";
+const APEX = "customer.test";
+const redirectRoute = (hostname: string, to: string, status = 308) => ({ hostname, upstream: "", deploymentId: "", redirect: { to, status } });
+const get = (host: string, path: string) =>
+  new Promise<{ status: number; location: string | undefined; body: string }>((resolve, reject) => {
+    const req = request({ host: "127.0.0.1", port: httpPort, path, headers: { host }, agent: false }, (res) => {
+      let body = "";
+      res.on("data", (d) => (body += d));
+      res.on("end", () => resolve({ status: res.statusCode ?? 0, location: res.headers.location, body: body.trim() }));
+    });
+    req.on("error", reject);
+    req.setTimeout(5000, () => req.destroy(new Error("timeout")));
+    req.end();
+  });
+
+describe("a redirect domain's route", () => {
+  it("answers www with a 308 to the apex keeping the path and query, while the apex serves the app", async () => {
+    await ensureBaseConfig(opts);
+    await setDomainRoute(route(APEX, names.a), opts);
+    await setDomainRoute(redirectRoute(WWW, APEX), opts);
+    const moved = await waitFor(() => get(WWW, "/docs/page?a=1&b=two").then((r) => (r.status === 308 ? r : Promise.reject(new Error(String(r.status))))), "the redirect");
+    expect(moved.location).toBe(`http://${APEX}/docs/page?a=1&b=two`);
+    expect(await get(APEX, "/")).toMatchObject({ status: 200, body: "A", location: undefined });
+    expect((await get(WWW, "/")).location).toBe(`http://${APEX}/`);
+  });
+
+  it("is read back, listed beside the serving routes, and takes the status it was given", async () => {
+    await setDomainRoute(redirectRoute(WWW, APEX, 301), opts);
+    expect(await getDomainRoute(WWW, opts)).toEqual(redirectRoute(WWW, APEX, 301));
+    expect((await get(WWW, "/x")).status).toBe(301);
+    expect((await listDomainRoutes(opts)).map((r) => r.hostname).sort()).toEqual([APEX, WWW]);
+  });
+
+  it("swaps with a serving route in place, both ways", async () => {
+    await setDomainRoute(route(WWW, names.b), opts);
+    expect(await get(WWW, "/")).toMatchObject({ status: 200, body: "B" });
+    expect(await getDomainRoute(WWW, opts)).toEqual(route(WWW, names.b));
+    await setDomainRoute(redirectRoute(WWW, APEX, 302), opts);
+    expect((await get(WWW, "/")).status).toBe(302);
+    await removeDomainRoute(WWW, opts);
+    await removeDomainRoute(APEX, opts);
+    expect(await listDomainRoutes(opts)).toEqual([]);
+  });
+});

@@ -1,4 +1,5 @@
 import { and, eq, inArray } from "drizzle-orm";
+import { defaultRedirectStatus } from "@onenomad/schema/entities/domain";
 import type { DbOrTx } from "../db/client.ts";
 import { app, deployment, domain, environment } from "../db/schema.ts";
 import { inspectContainer } from "../docker/containers.ts";
@@ -9,7 +10,7 @@ import { getDomainRoute, listDomainRoutes, removeDomainRoute, setDomainRoute, ty
 /**
  * Makes Caddy's custom-domain routes match the database: each verified domain routes to its app's live production container
  * (the same upstream as the app's automatic address), and no other route of that kind exists. A domain whose app has nothing
- * running has no route, so it never answers with an error page from a dead upstream. Safe to run at any time and repeatedly;
+ * running has no route, so it never answers with an error page from a dead upstream. A domain that redirects has a route of its own kind whatever the app is doing: Caddy answers it, never the app. Safe to run at any time and repeatedly;
  * a route that is already right is not touched (every write is a Caddy reload).
  *
  * Called after a deploy or rollback goes live (before the old container stops), when a domain is verified, and at every start.
@@ -18,7 +19,7 @@ import { getDomainRoute, listDomainRoutes, removeDomainRoute, setDomainRoute, ty
 export async function syncDomainRoutes(db: DbOrTx, caddy: CaddyOptions, scope: { appId?: string } = {}): Promise<string[]> {
   const rows = await db.select().from(domain).where(scope.appId ? and(eq(domain.status, "verified"), eq(domain.appId, scope.appId)) : eq(domain.status, "verified"));
   const wanted = new Map<string, Route | null>();
-  const appIds = [...new Set(rows.map((r) => r.appId))];
+  const appIds = [...new Set(rows.filter((r) => !r.redirectTo).map((r) => r.appId))];
   const live = appIds.length === 0 ? [] : await db.select({ dep: deployment, app }).from(deployment)
     .innerJoin(environment, eq(environment.id, deployment.environmentId))
     .innerJoin(app, eq(app.id, deployment.appId))
@@ -26,6 +27,7 @@ export async function syncDomainRoutes(db: DbOrTx, caddy: CaddyOptions, scope: {
   const liveOf = new Map(live.map((l) => [l.dep.appId, l]));
   const running = new Map<string, boolean>();
   for (const r of rows) {
+    if (r.redirectTo) { wanted.set(r.hostname, { hostname: r.hostname, upstream: "", deploymentId: "", redirect: { to: r.redirectTo, status: r.redirectStatus ?? defaultRedirectStatus } }); continue; }
     const l = liveOf.get(r.appId);
     if (!l) { wanted.set(r.hostname, null); continue; }
     if (!running.has(l.dep.id)) running.set(l.dep.id, !!(await inspectContainer(containerName(l.dep.id)))?.running);

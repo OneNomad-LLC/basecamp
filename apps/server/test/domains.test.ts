@@ -3,7 +3,7 @@ import { request } from "node:http";
 import { createServer } from "node:net";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { accountDomainListSchema, domainListSchema, domainSchema, domainVerifiedSchema } from "@onenomad/schema/entities/domain";
+import { accountDomainListSchema, domainAddedSchema, domainListSchema, domainSchema, domainVerifiedSchema } from "@onenomad/schema/entities/domain";
 import type { ProjectRole } from "@onenomad/schema/entities/project-role";
 import { dryRunPlanSchema } from "@onenomad/schema/routes/define";
 import { routes } from "@onenomad/schema/routes/registry";
@@ -311,6 +311,183 @@ describe("the account list", () => {
     expect((await listAll(viewer, { project: "blog" })).statusCode).toBe(404);
     const stranger = await t.signedIn({ organisationId: owner.organisationId, isOwner: false });
     expect(accountDomainListSchema.parse((await listAll(stranger)).json()).items).toEqual([]);
+  });
+});
+
+// Redirect domains and the www pair (task 11.1).
+describe("redirect domains", () => {
+  type Redirect = { to: string; status: number } | null;
+  const addBody = (as: Credentials, body: Record<string, unknown>, query: { dryRun?: boolean } = {}, p = params) => t.call(routes.domainsAdd, { as, params: p, body: body as never, query });
+  const update = (as: Credentials, name: string, body: Record<string, unknown>, query: { dryRun?: boolean } = {}) => t.call(routes.domainsUpdate, { as, params: { ...params, domain: name }, body: body as never, query });
+  const problem = (res: { statusCode: number; json: () => { detail?: unknown } }) => JSON.stringify(res.json());
+  const getPath = (host: string, path: string) =>
+    new Promise<{ status: number; location: string | undefined; body: string }>((resolve, reject) => {
+      const req = request({ host: "127.0.0.1", port: httpPort, path, headers: { host }, agent: false }, (res) => {
+        let body = "";
+        res.on("data", (d) => (body += d));
+        res.on("end", () => resolve({ status: res.statusCode ?? 0, location: res.headers.location, body: body.trim() }));
+      });
+      req.on("error", reject);
+      req.setTimeout(5000, () => req.destroy(new Error("timeout")));
+      req.end();
+    });
+  const redirectOf = async (as: Credentials, name: string): Promise<Redirect> => domainListSchema.parse((await list(as)).json()).items.find((d) => d.hostname === name)!.redirect;
+
+  it("a domain that redirects answers 308 with the path and query kept, from Caddy, while the apex serves the app", async () => {
+    const { owner, s } = await seed();
+    const dep = await seedDeployment(t.db, s, owner.userId, { status: "live", image: "x" });
+    await runContainer(containerName(dep.id), "mkdir /www && echo LIVE > /www/index.html && exec httpd -f -p 3000 -h /www");
+    expect((await add(owner, "example.com")).statusCode).toBe(201);
+    const www = await addBody(owner, { hostname: "www.example.com", redirectTo: "example.com" });
+    expect(www.statusCode, www.body).toBe(201);
+    expect(domainSchema.parse(www.json())).toMatchObject({ hostname: "www.example.com", redirect: { to: "example.com", status: 308 } });
+    for (const name of ["example.com", "www.example.com"]) dnsA[name] = [SERVER_IP];
+    await verify(owner, "example.com");
+    await verify(owner, "www.example.com");
+    await sleep(500);
+    expect(await getDomainRoute("www.example.com", { adminUrl })).toMatchObject({ redirect: { to: "example.com", status: 308 } });
+    expect(await getPath("www.example.com", "/docs/a?x=1&y=2")).toMatchObject({ status: 308, location: "http://example.com/docs/a?x=1&y=2" });
+    expect(await getPath("example.com", "/")).toMatchObject({ status: 200, body: "LIVE" });
+  }, 60_000);
+
+  it("takes the status given, and a redirect domain needs no live version of the app", async () => {
+    const { owner } = await seed();
+    await add(owner, "example.com");
+    const res = await addBody(owner, { hostname: "old.example.com", redirectTo: "example.com", redirectStatus: 301 });
+    expect(domainSchema.parse(res.json()).redirect).toEqual({ to: "example.com", status: 301 });
+    dnsA["old.example.com"] = [SERVER_IP];
+    await verify(owner, "old.example.com");
+    expect(await getPath("old.example.com", "/p")).toMatchObject({ status: 301, location: "http://example.com/p" });
+  });
+
+  it("refuses a target that is another app's, itself, a redirecting domain or unknown, and a status with no redirect", async () => {
+    const { owner } = await seed();
+    await t.call(routes.appsCreate, { as: owner, params: { project: "shop" }, body: { name: "Second" } as never });
+    await add(owner, "other.example.com", {}, { project: "shop", app: "second" });
+    await add(owner, "example.com");
+    await addBody(owner, { hostname: "www.example.com", redirectTo: "example.com" });
+    const refused = async (body: Record<string, unknown>) => { const r = await addBody(owner, body); expect(r.statusCode, r.body).toBe(400); return problem(r); };
+    expect(await refused({ hostname: "a.example.com", redirectTo: "other.example.com" })).toMatch(/not a domain of this app/);
+    expect(await refused({ hostname: "a.example.com", redirectTo: "nothing.example.com" })).toMatch(/not a domain of this app/);
+    expect(await refused({ hostname: "a.example.com", redirectTo: "a.example.com" })).toMatch(/not a domain of this app|itself/);
+    expect(await refused({ hostname: "a.example.com", redirectTo: "www.example.com" })).toMatch(/redirects to example\.com itself/);
+    expect(await refused({ hostname: "a.example.com", redirectStatus: 301 })).toMatch(/status is for a redirect/);
+    expect((await t.db.select().from(domain)).map((d) => d.hostname).sort()).toEqual(["example.com", "other.example.com", "www.example.com"]);
+  });
+
+  it("adds an apex and its www in one call, one redirecting to the other, the user's choice", async () => {
+    const { owner } = await seed();
+    const toWww = await addBody(owner, { hostname: "example.com", pair: "apex-to-www" });
+    expect(toWww.statusCode, toWww.body).toBe(201);
+    const added = domainAddedSchema.parse(toWww.json());
+    expect(added).toMatchObject({ hostname: "example.com", redirect: { to: "www.example.com", status: 308 }, companion: { hostname: "www.example.com", redirect: null } });
+    expect(added.companion!.record).toEqual({ type: "A", name: "www.example.com", value: SERVER_IP });
+
+    const toApex = domainAddedSchema.parse((await addBody(owner, { hostname: "www.example.org", pair: "www-to-apex", redirectStatus: 307 })).json());
+    expect(toApex).toMatchObject({ hostname: "www.example.org", redirect: { to: "example.org", status: 307 }, companion: { hostname: "example.org", redirect: null } });
+    const both = domainAddedSchema.parse((await addBody(owner, { hostname: "example.net", pair: "both" })).json());
+    expect(both).toMatchObject({ redirect: null, companion: { hostname: "www.example.net", redirect: null } });
+    expect(await actions()).toEqual(Array(6).fill("domain.add"));
+    expect((await t.db.select().from(domain))).toHaveLength(6);
+  });
+
+  it("refuses a pair for a name that has no other half, with redirectTo, or when the other half exists", async () => {
+    const { owner } = await seed();
+    const refused = async (body: Record<string, unknown>) => { const r = await addBody(owner, body); expect(r.statusCode, r.body).toBe(400); return problem(r); };
+    expect(await refused({ hostname: "shop.example.com", pair: "both" })).toMatch(/apex .* and its www/);
+    expect(await refused({ hostname: "example.com", pair: "both", redirectTo: "www.example.com" })).toMatch(/leave redirectTo out/);
+    await add(owner, "www.example.com");
+    expect(await refused({ hostname: "example.com", pair: "apex-to-www" })).toMatch(/www\.example\.com is already added/);
+    // The other half is another app's: a conflict that tells nothing more, and nothing was added.
+    await t.call(routes.appsCreate, { as: owner, params: { project: "shop" }, body: { name: "Second" } as never });
+    await add(owner, "example.org", {}, { project: "shop", app: "second" });
+    const taken = await addBody(owner, { hostname: "www.example.org", pair: "both" });
+    expect(taken.statusCode).toBe(409);
+    expect((await t.db.select().from(domain)).map((d) => d.hostname).sort()).toEqual(["example.org", "www.example.com"]);
+  });
+
+  it("a dry run of a pair lists both and writes nothing", async () => {
+    const { owner } = await seed();
+    const res = await addBody(owner, { hostname: "example.com", pair: "apex-to-www" }, { dryRun: true });
+    const plan = dryRunPlanSchema.parse(res.json());
+    expect(plan.wouldDo.map((w) => w.target)).toEqual(["shop/web example.com", "shop/web www.example.com"]);
+    expect(plan.wouldDo[0]!.detail).toMatchObject({ redirect: "308 to www.example.com" });
+    expect(await t.db.select().from(domain)).toEqual([]);
+  });
+
+  it("update changes a domain's redirect, its status and back, repoints the route, and audits it", async () => {
+    const { owner } = await seed();
+    await add(owner, "example.com");
+    await add(owner, "other.example.com");
+    await add(owner, "www.example.com");
+    for (const name of ["example.com", "other.example.com", "www.example.com"]) { dnsA[name] = [SERVER_IP]; await verify(owner, name); }
+    const to = await update(owner, "www.example.com", { redirectTo: "example.com" });
+    expect(to.statusCode, to.body).toBe(200);
+    expect(domainSchema.parse(to.json()).redirect).toEqual({ to: "example.com", status: 308 });
+    expect(await getDomainRoute("www.example.com", { adminUrl })).toMatchObject({ redirect: { to: "example.com", status: 308 } });
+    expect(await getPath("www.example.com", "/a?b=1")).toMatchObject({ status: 308, location: "http://example.com/a?b=1" });
+    // Only the status; then another target; then back to serving.
+    expect(domainSchema.parse((await update(owner, "www.example.com", { redirectStatus: 301 })).json()).redirect).toEqual({ to: "example.com", status: 301 });
+    expect(domainSchema.parse((await update(owner, "www.example.com", { redirectTo: "other.example.com" })).json()).redirect).toEqual({ to: "other.example.com", status: 301 });
+    expect((await getPath("www.example.com", "/")).location).toBe("http://other.example.com/");
+    expect(domainSchema.parse((await update(owner, "www.example.com", { redirectTo: null })).json()).redirect).toBeNull();
+    expect(await redirectOf(owner, "www.example.com")).toBeNull();
+    // Nothing is live, so a serving domain has no route.
+    expect(await getDomainRoute("www.example.com", { adminUrl })).toBeNull();
+    expect((await actions()).filter((a) => a === "domain.update")).toHaveLength(4);
+  }, 60_000);
+
+  it("update refuses what add refuses, a domain others redirect to becoming a redirect, an empty change and a status without a redirect", async () => {
+    const { owner } = await seed();
+    await add(owner, "example.com");
+    await addBody(owner, { hostname: "www.example.com", redirectTo: "example.com" });
+    await add(owner, "docs.example.com");
+    const refused = async (name: string, body: Record<string, unknown>) => { const r = await update(owner, name, body); expect(r.statusCode, r.body).toBe(400); return problem(r); };
+    expect(await refused("example.com", { redirectTo: "docs.example.com" })).toMatch(/www\.example\.com redirects to example\.com/);
+    expect(await refused("docs.example.com", { redirectTo: "www.example.com" })).toMatch(/redirects to example\.com itself/);
+    expect(await refused("docs.example.com", { redirectTo: "docs.example.com" })).toMatch(/itself/);
+    expect(await refused("docs.example.com", { redirectTo: "nothing.example.com" })).toMatch(/not a domain of this app/);
+    expect(await refused("docs.example.com", {})).toMatch(/Say what to change/);
+    expect(await refused("docs.example.com", { redirectStatus: 301 })).toMatch(/status is for a redirect/);
+    expect((await update(owner, "nothing.example.com", { redirectTo: null })).statusCode).toBe(404);
+    const plan = await update(owner, "docs.example.com", { redirectTo: "example.com" }, { dryRun: true });
+    expect(dryRunPlanSchema.parse(plan.json()).wouldDo[0]).toMatchObject({ action: "update domain", detail: { redirect: "308 to example.com" } });
+    expect(await redirectOf(owner, "docs.example.com")).toBeNull();
+  });
+
+  it("removing a domain others redirect to is refused with their names, also as a dry run, until they go", async () => {
+    const { owner } = await seed();
+    await add(owner, "example.com");
+    await addBody(owner, { hostname: "www.example.com", redirectTo: "example.com" });
+    await addBody(owner, { hostname: "old.example.com", redirectTo: "example.com" });
+    for (const dryRun of [false, true]) {
+      const res = await remove(owner, "example.com", { dryRun });
+      expect(res.statusCode, res.body).toBe(409);
+      expect(res.json().detail).toMatchObject({ reason: "domain_redirect_target", redirectedFrom: ["old.example.com", "www.example.com"] });
+      expect(res.json().message).toMatch(/old\.example\.com, www\.example\.com redirect to example\.com/);
+    }
+    expect((await remove(owner, "www.example.com")).statusCode).toBe(200);
+    expect((await remove(owner, "example.com")).statusCode).toBe(409);
+    expect((await remove(owner, "old.example.com")).statusCode).toBe(200);
+    expect((await remove(owner, "example.com")).statusCode).toBe(200);
+  });
+
+  it("the lists show the redirect: the app's and the account's", async () => {
+    const { owner } = await seed();
+    await add(owner, "example.com");
+    await addBody(owner, { hostname: "www.example.com", redirectTo: "example.com", redirectStatus: 302 });
+    const mine = domainListSchema.parse((await list(owner)).json()).items;
+    expect(mine.map((d) => [d.hostname, d.redirect])).toEqual([["example.com", null], ["www.example.com", { to: "example.com", status: 302 }]]);
+    const all = accountDomainListSchema.parse((await t.call(routes.domainsListAll, { as: owner, query: {} })).json()).items;
+    expect(all.map((d) => d.redirect)).toEqual([null, { to: "example.com", status: 302 }]);
+  });
+
+  it("changing a redirect needs a project admin", async () => {
+    const { owner, member } = await seed();
+    await add(owner, "example.com");
+    await add(owner, "www.example.com");
+    expect((await update(await member("developer"), "www.example.com", { redirectTo: "example.com" })).statusCode).toBe(403);
+    expect((await update(await member("admin"), "www.example.com", { redirectTo: "example.com" })).statusCode).toBe(200);
   });
 });
 

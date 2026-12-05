@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import { ApiException, apiError } from "@onenomad/schema/errors";
-import type { Domain, DnsRecord } from "@onenomad/schema/entities/domain";
+import { defaultRedirectStatus, type Domain, type DnsRecord } from "@onenomad/schema/entities/domain";
 import { isIPv4 } from "node:net";
 import type { DbOrTx } from "../db/client.ts";
 import { domain, environment, server } from "../db/schema.ts";
@@ -42,11 +42,15 @@ export async function dnsTargets(db: DbOrTx, config: Pick<Deps["config"], "appsD
 // A name like shop.co.uk is then treated as an apex and shows the A record only, which always works. Upgrade if that matters.
 const isSubdomain = (hostname: string): boolean => hostname.split(".").length > 2;
 
+/** Where a domain sends its visitors, or null when it serves the app. */
+export const redirectOf = (row: Pick<Row, "redirectTo" | "redirectStatus">): Domain["redirect"] =>
+  row.redirectTo ? { to: row.redirectTo, status: (row.redirectStatus ?? defaultRedirectStatus) as NonNullable<Domain["redirect"]>["status"] } : null;
+
 export function toDomain(row: Row, targets: DnsTargets, config: Pick<Deps["config"], "appsDomain" | "ipTls">): Domain {
   const record: DnsRecord = { type: "A", name: row.hostname, value: targets.serverIp };
   const alternative: DnsRecord | null = targets.automaticAddress && isSubdomain(row.hostname) ? { type: "CNAME", name: row.hostname, value: targets.automaticAddress } : null;
   return {
     id: row.id as Domain["id"], appId: row.appId as Domain["appId"], hostname: row.hostname, status: row.status, record, alternative,
-    url: urlFor(config, row.hostname), verifiedAt: row.verifiedAt?.toISOString() ?? null, createdAt: row.createdAt.toISOString(),
+    redirect: redirectOf(row), url: urlFor(config, row.hostname), verifiedAt: row.verifiedAt?.toISOString() ?? null, createdAt: row.createdAt.toISOString(),
   };
 }
