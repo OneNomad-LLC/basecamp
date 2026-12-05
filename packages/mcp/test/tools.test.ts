@@ -537,6 +537,7 @@ describe("project settings, people, the server and GitHub", () => {
     ["get_bucket", { bucket: "uploads" }, "GET", "/v1/storage/buckets/uploads", {}, undefined],
     ["update_bucket", { bucket: "uploads", public: true, max_size_mb: null, dry_run: true }, "PATCH", "/v1/storage/buckets/uploads", { dryRun: "true" }, { public: true, maxSizeMb: null }],
     ["github_status", {}, "GET", "/v1/github/connection", {}, undefined],
+    ["start_github_install", { next: "/new", dry_run: true }, "POST", "/v1/github/install/start", { dryRun: "true" }, { next: "/new" }],
     ["list_github_repositories", { q: "shop", installation: 7, limit: 5 }, "GET", "/v1/github/repositories", { q: "shop", installation: "7", limit: "5" }, undefined],
     ["list_github_branches", { repository: "acme/shop", cursor: "c1" }, "GET", "/v1/github/branches", { repository: "acme/shop", cursor: "c1" }, undefined],
     ["inspect_github_repository", { repository: "acme/shop", ref: "main", root_directory: "apps/web" }, "GET", "/v1/github/inspect", { repository: "acme/shop", ref: "main", rootDirectory: "apps/web" }, undefined],

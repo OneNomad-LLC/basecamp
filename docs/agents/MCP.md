@@ -175,6 +175,7 @@ There are 138 tools, and `deploy_folder` as the 139th in local mode; they are th
 | `get_host_usage` | none | the server's own CPU, memory and free disk over the last hour, day or 7 days. Owner only |
 | `import_github_app` | `deploy` | create an app in a project from a GitHub repository, with build settings and variables set before its first deploy |
 | `import_github_project` | `deploy` | import a GitHub repository as a new project in one call: the project, its app, its variables, then the first deploy |
+| `start_github_install` | `deploy` | issue a single-use install state and return GitHub's install page for the app, to install it on another account or organisation; only an install finished in a signed-in browser is recorded. Owner or a project admin. `dry_run` checks only |
 | `create_flag` | `flags:write` | create a feature flag, off in production and preview |
 | `update_flag` | `flags:write` | change a flag's description or replace its variants |
 | `configure_flag` | `flags:write` | turn a flag on or off in an environment and change its off variant, fallthrough, rules or percentage rollout; apps see it within seconds |

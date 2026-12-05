@@ -56,6 +56,17 @@ export const githubManifestStartSchema = z.object({
 }).meta({ id: "GithubManifestStart" });
 export type GithubManifestStart = z.infer<typeof githubManifestStartSchema>;
 
+export const githubInstallStartInputSchema = z.object({
+  next: nextPathSchema.optional().describe("Where the browser goes after GitHub's install screen: a path on this server. Defaults to `/`."),
+}).meta({ id: "GithubInstallStartInput" });
+
+export const githubInstallStartSchema = z.object({
+  installUrl: z.string().describe("GitHub's page for installing the app on an account or organisation, with this server's single-use `state`. Open it in a browser signed in to this server as the same person."),
+  expiresAt: timestamp,
+  note: z.string().describe("What to know before using it: the app must be public on GitHub for an organisation to install it."),
+}).meta({ id: "GithubInstallStart" });
+export type GithubInstallStart = z.infer<typeof githubInstallStartSchema>;
+
 export const githubRepositorySchema = z.object({
   id: z.number().int(),
   fullName: z.string().describe("`owner/name`."),

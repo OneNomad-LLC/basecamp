@@ -100,6 +100,7 @@ export const routeRoles: Record<OperationId, NeededRole | null> = {
   envSharedSetMany: "owner",
   envSharedDelete: "owner",
   githubManifestStart: "owner", // GitConnection: owner
+  githubInstallStart: "admin", // owner or a project admin, as githubRepositories
   githubStatus: null, // no secret in it; any signed-in caller
   githubRepositories: "admin", // owner or a project admin: decided in the handler, since the route is not about one project
   githubBranches: "admin", // as githubRepositories

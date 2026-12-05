@@ -1,6 +1,6 @@
 import { z } from "zod";
 import {
-  githubBranchListSchema, githubDisconnectedSchema, githubInspectionSchema, githubManifestStartInputSchema, githubManifestStartSchema, githubRepositoriesQueryShape,
+  githubBranchListSchema, githubDisconnectedSchema, githubInstallStartInputSchema, githubInstallStartSchema, githubInspectionSchema, githubManifestStartInputSchema, githubManifestStartSchema, githubRepositoriesQueryShape,
   githubRepositoryListSchema, githubRepositoryQueryShape, gitConnectionStatusSchema,
 } from "../entities/git-connection.ts";
 import { access, defineRoute } from "./define.ts";
@@ -19,6 +19,17 @@ export const manifestStart = defineRoute({
   body: githubManifestStartInputSchema,
   response: githubManifestStartSchema,
   errors: ["conflict", "github_needs_https"],
+});
+
+export const installStart = defineRoute({
+  operationId: "githubInstallStart",
+  method: "POST",
+  path: "/v1/github/install/start",
+  summary: "Install the connected GitHub App on another account or organisation: issues a single-use `state` (half an hour, bound to the caller) and returns GitHub's install address carrying it. Open the address in a browser signed in to this server as the same person; only an install finished there is recorded. The app must be public on GitHub for an organisation to install it. Needs the owner or a project admin, and for a token the `deploy` scope.",
+  access: access.scope("deploy"),
+  body: githubInstallStartInputSchema,
+  response: githubInstallStartSchema,
+  errors: ["not_found"],
 });
 
 export const status = defineRoute({

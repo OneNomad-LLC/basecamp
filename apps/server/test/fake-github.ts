@@ -897,7 +897,7 @@ export async function startFakeGitHub(): Promise<FakeGitHub> {
     if (!app) throw new HttpError(404, "Not Found");
     const account = c.url.searchParams.get("account") ?? app.owner.login;
     const list = c.url.searchParams.get("repositories");
-    const inst = install(slug, { account, ...(list ? { repositories: list.split(",").filter(Boolean) } : {}) });
+    const inst = install(slug, { account, ...(c.url.searchParams.get("type") === "Organization" ? { accountType: "Organization" as const } : {}), ...(list ? { repositories: list.split(",").filter(Boolean) } : {}) });
     const setup = app.manifest.setup_url;
     if (typeof setup !== "string") return send(c.res, 200, "<html><body>Installed.</body></html>");
     const to = new URL(setup);

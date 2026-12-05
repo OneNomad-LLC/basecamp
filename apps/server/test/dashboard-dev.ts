@@ -343,7 +343,8 @@ if (fake) {
       const slug = installPage.split("/apps/")[1]!.split("/")[0]!;
       await get(pathOf(await hop(`${installPage}?account=fake-user`)));
       const acme = fake.install(slug, { account: "acme", accountType: "Organization" });
-      await get(`/v1/github/setup?installation_id=${acme.id}`);
+      const issued = (await app.inject({ method: "POST", url: routes.githubInstallStart.path, headers: { cookie: headers.cookie, origin: PUBLIC }, payload: {} })).json();
+      await get(`/v1/github/setup?installation_id=${acme.id}&state=${encodeURIComponent(new URL(issued.installUrl).searchParams.get("state")!)}`);
     } finally { config.publicBaseUrl = BASE; }
   }
 

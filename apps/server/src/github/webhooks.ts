@@ -109,12 +109,11 @@ export function registerGithubWebhook(app: FastifyInstance, deps: Deps): void {
         return ignored();
       }
 
-      // An installation this server does not have is not its business (the app may be installed elsewhere too). `created` is how a new one is learned.
-      if (!(job.event === "installation" && job.action === "created")) {
-        const [known] = await deps.db.select({ id: gitInstallation.id }).from(gitInstallation)
-          .where(and(eq(gitInstallation.connectionId, signed.id), eq(gitInstallation.installationId, job.installationId))).limit(1);
-        if (!known) return ignored();
-      }
+      // An installation this server has not recorded is not its business: the app is public, so strangers install it, and the setup page (not this
+      // webhook, not even `created`) is how an install is recorded.
+      const [known] = await deps.db.select({ id: gitInstallation.id }).from(gitInstallation)
+        .where(and(eq(gitInstallation.connectionId, signed.id), eq(gitInstallation.installationId, job.installationId))).limit(1);
+      if (!known) return ignored();
 
       const queued = await deps.db.transaction(async (tx) => {
         await tx.delete(githubDelivery).where(lt(githubDelivery.createdAt, new Date(deps.clock().getTime() - KEEP_DELIVERIES_MS)));

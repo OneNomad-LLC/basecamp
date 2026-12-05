@@ -52,7 +52,9 @@ async function connect(owner: SignedIn, opts: { account?: string; next?: string 
 /** Another account's installation of the already connected app, recorded the way GitHub's redirect does. */
 async function addInstallation(owner: SignedIn, slug: string, account: string, type: "User" | "Organization", repositories?: string[]) {
   const inst = fake.install(slug, { account, accountType: type, ...(repositories ? { repositories } : {}) });
-  expect((await get(`/v1/github/setup?installation_id=${inst.id}`, owner)).statusCode).toBe(302);
+  const issued = (await t.call(routes.githubInstallStart, { as: asPerson(owner), body: {} })).json();
+  const state = new URL(issued.installUrl).searchParams.get("state")!;
+  expect((await get(`/v1/github/setup?installation_id=${inst.id}&state=${encodeURIComponent(state)}`, owner)).statusCode).toBe(302);
   return inst.id;
 }
 
@@ -77,21 +79,22 @@ describe("coming back to where it started", () => {
     expect((await t.call(routes.githubStatus, { as: asPerson(owner) })).json().installations).toHaveLength(1);
   });
 
-  it("goes to `/` when nothing was asked for, and also when the token that came back is not ours, is another person's or has expired", async () => {
+  it("goes to `/` when nothing was asked for; a state that is not ours, was used, or is another person's records nothing", async () => {
     const owner = await t.signedInOwner();
     const c = await connect(owner);
     expect(c.done.headers.location).toBe("/");
-    expect(new URL(c.installPage).searchParams.has("state")).toBe(false);
+    expect(new URL(c.installPage).searchParams.has("state")).toBe(true);
 
     const withNext = await get("/github/install?next=/new", owner);
     const token = new URL(withNext.headers.location as string).searchParams.get("state")!;
     const id = c.installationId;
     expect((await get(`/v1/github/setup?installation_id=${id}&state=${encodeURIComponent(token)}`, owner)).headers.location).toBe("/new");
-    for (const bad of ["x", `${token}x`, `${token.split(".")[0]}.AAAA`, "e30.AAAA", `${Buffer.from("{}").toString("base64url")}.${token.split(".")[1]}`]) {
-      expect((await get(`/v1/github/setup?installation_id=${id}&state=${encodeURIComponent(bad)}`, owner)).headers.location, bad).toBe("/");
+    for (const bad of ["x", token, `${token.split(".")[0]}.AAAA`, "e30.AAAA"]) {
+      expect((await get(`/v1/github/setup?installation_id=${id}&state=${encodeURIComponent(bad)}`, owner)).statusCode, bad).toBe(400);
     }
     const other = await t.signedIn({ organisationId: owner.organisationId, isOwner: true });
-    expect((await get(`/v1/github/setup?installation_id=${id}&state=${encodeURIComponent(token)}`, other)).headers.location).toBe("/");
+    const mine = new URL((await get("/github/install?next=/new", owner)).headers.location as string).searchParams.get("state")!;
+    expect((await get(`/v1/github/setup?installation_id=${id}&state=${encodeURIComponent(mine)}`, other)).statusCode).toBe(400);
   });
 
   it.each(["//evil.example", "https://evil.example/x", "/\\evil.example", "evil", "/a\nb", "/\t/evil.example", `/${"a".repeat(400)}`])("refuses `next` = %j in the start route and the page, and writes no state", async (next) => {
@@ -138,7 +141,7 @@ describe("GET /github/install: add repositories or another account", () => {
     const back = await hop(`${to.toString()}&account=acme-${rnd()}`);
     expect(new URL(back).pathname).toBe("/v1/github/setup");
     expect(new URL(back).searchParams.get("state")).toBe(to.searchParams.get("state"));
-    expect((await get("/github/install", owner)).headers.location).toBe(c.installPage);
+    expect((await get("/github/install", owner)).headers.location).toMatch(new RegExp(`^${fake.url}/apps/${c.slug}/installations/new\\?state=`));
 
     const project1 = await seedProject(t.db, owner.organisationId);
     const admin = await t.signedIn({ organisationId: owner.organisationId, isOwner: false });

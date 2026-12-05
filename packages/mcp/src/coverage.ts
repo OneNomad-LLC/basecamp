@@ -92,6 +92,7 @@ export const coverage: Record<OperationId, Coverage> = {
   flagsUpdate: by("update_flag"),
   githubBranches: by("list_github_branches"),
   githubInspect: by("inspect_github_repository"),
+  githubInstallStart: by("start_github_install"),
   githubRepositories: by("list_github_repositories"),
   githubStatus: by("github_status"),
   analyticsApp: by("get_app_analytics"),

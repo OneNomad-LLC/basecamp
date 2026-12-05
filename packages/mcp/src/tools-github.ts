@@ -35,6 +35,12 @@ export const githubTools: ToolDef[] = [
     },
   }),
   tool({
+    name: "start_github_install", title: "Install the GitHub app on another account or organisation", ops: ["githubInstallStart"],
+    input: z.object({ next: z.string().optional().describe("A path on the server to return to after GitHub's install screen, for example `/new`. Default `/`.") }),
+    description: "Issue a single-use install state (valid half an hour, bound to the caller) and return GitHub's install page for the connected app as `installUrl`. Give the address to the person: they open it in a browser signed in to this server as the same person, pick the account or organisation and install; only an install finished that way is recorded (then list_github_repositories shows its repositories). An organisation can install the app only when it is public on GitHub: `note` says how to make it public. Needs the owner or a project admin and the `deploy` scope. Use `dry_run: true` to check without issuing a state.",
+    run: async (a, { client, signal }) => written(await client.githubInstallStart({ body: dropUndefined({ next: a.next }), dryRun: dry(a), signal }), (r) => `Open ${r.installUrl} in a browser signed in to this server, before ${r.expiresAt}. ${r.note}`),
+  }),
+  tool({
     name: "list_github_repositories", title: "List GitHub repositories", ops: ["githubRepositories"],
     input: z.object({ q: z.string().min(1).max(100).optional().describe("Keep the repositories whose name contains this text."), installation, limit, cursor }),
     description: "The repositories the connection can see across every installation, newest push first. Needs the owner or a project admin. Returns `{ items, nextCursor }`; each item has `fullName`, `defaultBranch`, `installationId` and `private`.",

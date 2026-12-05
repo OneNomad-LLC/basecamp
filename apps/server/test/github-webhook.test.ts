@@ -536,7 +536,7 @@ describe("installations", () => {
     expect(await deploymentsOf(w.theApp.id)).toHaveLength(1);
   });
 
-  it("created records the installation, the same row the setup page makes: sent again, or after the setup, there is still one", async () => {
+  it("created only refreshes an installation the setup page recorded: a stranger's install is not recorded, and its pushes are ignored", async () => {
     const w = await world();
     const [inst] = await t.db.select().from(gitInstallation);
     const created = fake.installationEvent(inst!.installationId, "created");
@@ -544,21 +544,29 @@ describe("installations", () => {
     await settle();
     expect(await t.db.select().from(gitInstallation)).toHaveLength(1);
 
-    // Removed, then installed again under the same id: back in use.
-    await send(fake.installationEvent(inst!.installationId, "deleted"));
-    await settle();
+    // Refreshed: the account's name and selection follow GitHub's.
+    await t.db.update(gitInstallation).set({ repositorySelection: "selected" });
     await send({ ...created, id: "created-again" });
     await settle();
-    const rows = await t.db.select().from(gitInstallation);
-    expect(rows).toHaveLength(1);
-    expect(rows[0]!.removedAt).toBeNull();
+    expect((await t.db.select().from(gitInstallation))[0]!.repositorySelection).toBe("all");
 
-    // Before the setup page has run (a new installation the server has not seen): the delivery makes the row.
-    await t.db.delete(gitInstallation);
-    await send({ ...created, id: "created-first" });
+    // Removed, then "created" again under the same id: stays removed (only the setup page brings one back).
+    await send(fake.installationEvent(inst!.installationId, "deleted"));
     await settle();
-    expect(await t.db.select().from(gitInstallation)).toEqual([expect.objectContaining({ installationId: inst!.installationId, accountLogin: "fake-user" })]);
-    expect(w.slug).toBeTruthy();
+    await send({ ...created, id: "created-after-delete" });
+    await settle();
+    expect((await t.db.select().from(gitInstallation))[0]!.removedAt).not.toBeNull();
+
+    // Never recorded (a stranger installed the public app): nothing is made, the delivery is ignored, and neither is its push.
+    await t.db.delete(gitInstallation);
+    const res = await send({ ...created, id: "created-first" });
+    expect(res.status).toBe(202);
+    await settle();
+    expect(await t.db.select().from(gitInstallation)).toHaveLength(0);
+    const before = await deploymentsOf(w.theApp.id);
+    expect((await send({ ...pushed(w).event, id: "push-unrecorded" })).status).toBe(202);
+    await settle();
+    expect(await deploymentsOf(w.theApp.id)).toHaveLength(before.length);
   });
 });
 

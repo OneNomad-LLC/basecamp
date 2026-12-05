@@ -31,8 +31,8 @@ export function ConnectGitHub({ status, primary = true, next, label = "Connect G
   return <ConnectLink primary={primary} next={next} label={label} />;
 }
 
-// The app is private to the account that creates it, so an organisation's repositories need the app created under that
-// organisation (Vercel's shared public app has no such step).
+// New apps are registered public, so they can be installed on an organisation. Registering one under an organisation is still
+// offered: the app is then owned by it.
 function ConnectLink({ primary, next, label }: { primary: boolean; next?: string; label: string }) {
   const [org, setOrg] = useState("");
   const name = org.trim();
@@ -54,6 +54,23 @@ function ConnectLink({ primary, next, label }: { primary: boolean; next?: string
         </label>
       </details>
     </div>
+  );
+}
+
+/** Install on another account or organisation: asks the server for a single-use install state, then goes to GitHub's install page carrying it. */
+function InstallButton() {
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<Problem>();
+  const go = async () => {
+    setBusy(true);
+    setProblem(undefined);
+    try { window.location.assign((await api.githubInstallStart({ body: {} })).installUrl); } catch (e) { setProblem(problemOf(e)); setBusy(false); }
+  };
+  return (
+    <>
+      <button className="btn" type="button" disabled={busy} onClick={() => void go()}>{busy ? "Opening GitHub…" : "Install on another account or organisation"}<Icon name="arrow-up-right" className="icon-sm" /></button>
+      {problem && <ProblemNote problem={problem} />}
+    </>
   );
 }
 
@@ -120,9 +137,10 @@ export function GitHubCard() {
               )}
             </div>
             <div className="btn-row">
-              <a className="btn" href={s.connection.installUrl} target="_blank" rel="noreferrer">Install on more repositories<Icon name="arrow-up-right" className="icon-sm" /></a>
+              <InstallButton />
               <a className="btn btn-ghost" href={s.connection.settingsUrl} target="_blank" rel="noreferrer">App settings on GitHub<Icon name="arrow-up-right" className="icon-sm" /></a>
             </div>
+            <div className="note-info"><Icon name="info" className="icon-sm" /><span>Installing on an organisation needs the app to be public. GitHub does not say whether it is, so check: open the app's settings (the button above), choose Advanced, then Make public. An app this server registered earlier is private until you do. Only an install you finish here is recorded; one a stranger makes on GitHub is ignored.</span></div>
           </div>
         )}
       </div>
