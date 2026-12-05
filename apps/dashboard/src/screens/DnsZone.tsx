@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { dnsMinTtl, dnsProviderNames, dnsRecordTypes, type DnsRecord } from "@onenomad/schema/entities/dns";
 import { api, problemOf, useLoad, type Problem } from "../api.ts";
 import { Link } from "../router.tsx";
@@ -67,10 +67,41 @@ function RecordDialog({ zone, minTtl, existing, onClose, onSaved }: { zone: stri
   );
 }
 
+/** Step one of an import: the zone file pasted or chosen. Step two (the plan, then Apply) is a PlanDialog. */
+function ImportDialog({ zone, onClose, onReview }: { zone: string; onClose: () => void; onReview: (text: string) => void }) {
+  const [text, setText] = useState("");
+  const [problem, setProblem] = useState<Problem>();
+  const input = useRef<HTMLInputElement>(null);
+  const pick = async (files: FileList | null) => {
+    const file = files?.[0];
+    if (!file) return;
+    try { setText(await file.text()); setProblem(undefined); } catch (e) { setProblem(problemOf(e)); }
+  };
+  return (
+    <Dialog title="Import Zone File" onClose={onClose} onSubmit={() => { if (text.trim()) onReview(text); }}
+      lede={<>Paste or choose a BIND zone file, such as a Vercel or Cloudflare export, to bring its records into <span className="mono">{zone}</span>. You see what would be added, changed and left alone before anything is sent.</>}
+      foot={<><button className="btn" type="button" onClick={onClose}>Cancel</button><button className="btn btn-primary" type="submit" disabled={!text.trim()}>Review</button></>}>
+      {problem && <ProblemNote problem={problem} />}
+      <div className="field">
+        <div className="btn-row">
+          <label className="label" htmlFor="zone-file">Zone file</label>
+          <input className="sr-file" ref={input} type="file" tabIndex={-1} aria-label="Choose a zone file" onChange={(e) => void pick(e.target.files)} />
+          <button className="btn" type="button" onClick={() => input.current?.click()}><Icon name="upload" />Choose File</button>
+        </div>
+        <textarea className="textarea mono" id="zone-file" rows={12} autoComplete="off" spellCheck={false} placeholder={`$ORIGIN ${zone}.\n@ 3600 IN A 203.0.113.10\nwww 3600 IN CNAME ${zone}.`} value={text} onChange={(e) => setText(e.target.value)} />
+        <span className="help">The apex SOA and NS records are skipped. Names are relative to {zone}.</span>
+      </div>
+    </Dialog>
+  );
+}
+
 export function DnsZone({ zone }: { zone: string }) {
   const list = useLoad((signal) => api.dnsRecordsList({ params: { zone }, signal }), [zone]);
   const [editing, setEditing] = useState<DnsRecord | "new" | null>(null);
   const [removing, setRemoving] = useState<DnsRecord | null>(null);
+  const [importing, setImporting] = useState(false);
+  /** The zone file's text once chosen: its plan is shown, then Apply. */
+  const [review, setReview] = useState<string | null>(null);
   const info = list.data?.zone;
   const minTtl = info ? dnsMinTtl[info.provider as keyof typeof dnsMinTtl] ?? 60 : 60;
 
@@ -82,7 +113,10 @@ export function DnsZone({ zone }: { zone: string }) {
           <h1 className="h1 mono">{zone}</h1>
           <p className="lede">{info ? `At ${dnsProviderNames[info.provider as keyof typeof dnsProviderNames] ?? info.provider}, through ${info.connection.name}. ` : ""}Changes are applied at the provider at once.</p>
         </div>
-        <button className="btn btn-primary" type="button" onClick={() => setEditing("new")} disabled={!info?.writable}><Icon name="plus" />Add Record</button>
+        <div className="btn-row">
+          <button className="btn" type="button" onClick={() => setImporting(true)} disabled={!info?.writable}><Icon name="upload" />Import</button>
+          <button className="btn btn-primary" type="button" onClick={() => setEditing("new")} disabled={!info?.writable}><Icon name="plus" />Add Record</button>
+        </div>
       </div>
       {list.error && <ProblemNote problem={list.error} className="mb-4" />}
       {info && !info.writable && <ProblemNote problem={{ message: `${zone} is read only: ${info.note ?? "the provider does not let this token change it."}` }} className="mb-4" />}
@@ -109,6 +143,19 @@ export function DnsZone({ zone }: { zone: string }) {
         </div>
       )}
       {editing && <RecordDialog zone={zone} minTtl={minTtl} existing={editing === "new" ? undefined : editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); list.reload(); }} />}
+      {importing && <ImportDialog zone={zone} onClose={() => setImporting(false)} onReview={(text) => { setImporting(false); setReview(text); }} />}
+      {review !== null && (
+        <PlanDialog title="Import Zone File" submitLabel="Apply" busyLabel="Importing…" onClose={() => setReview(null)}
+          lede={<>What importing this file into <span className="mono">{zone}</span> would do. Nothing is sent until you apply.</>}
+          plan={(signal) => api.dnsZoneImport({ params: { zone }, body: { zoneFile: review }, dryRun: true, signal })}
+          run={async () => {
+            const res = await api.dnsZoneImport({ params: { zone }, body: { zoneFile: review } });
+            list.reload();
+            if (res.failed > 0) throw new Error(`${res.failed} of the records could not be imported, the rest were. ${res.results.filter((r) => !r.ok).map((r) => `Line ${r.line} (${r.type} ${r.name}): ${r.error}`).join(" ")}`);
+            toast(`Imported: ${res.added} added, ${res.changed} changed, ${res.left} already there.`);
+            setReview(null);
+          }} />
+      )}
       {removing && (
         <PlanDialog title="Delete Record" danger submitLabel="Delete Record" busyLabel="Deleting…" onClose={() => setRemoving(null)}
           lede={<>The {removing.type} record <span className="mono">{removing.name}</span> is deleted at the provider at once.</>}

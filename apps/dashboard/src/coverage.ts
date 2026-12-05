@@ -87,6 +87,7 @@ export const coverage: Record<OperationId, Coverage> = {
   dnsRecordsAdd: on("screens/DnsZone.tsx"),
   dnsRecordsUpdate: on("screens/DnsZone.tsx"),
   dnsRecordsRemove: on("screens/DnsZone.tsx"),
+  dnsZoneImport: on("screens/DnsZone.tsx"),
   domainsAdd: on("screens/AppDomains.tsx"),
   domainsList: on("screens/AppDomains.tsx", "screens/ProjectOverview.tsx"),
   domainsListAll: on("screens/AccountDomains.tsx"),

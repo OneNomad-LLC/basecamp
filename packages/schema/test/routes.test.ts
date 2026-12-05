@@ -114,7 +114,7 @@ describe("route registry", () => {
         "membersList", "membersRemove", "membersSet", "usersList", "usersRemove", "usersTwoFactorReset",
         "accountPasswordChange", "accountSessionsList", "accountSessionsRevokeOthers", "accountTwoFactorStart", "accountTwoFactorConfirm", "accountTwoFactorDisable", "accountTwoFactorRecoveryCodes",
         "usageApp", "usageHost", "usageProject", "metricsApp", "metricsOverview", "insightsApp", "insightsOverview", "insightsSet", "analyticsApp", "analyticsOverview", "analyticsSet",
-        "drainsCreate", "drainsDelete", "drainsList", "drainsTest", "drainsUpdate", "dnsConnectionsCreate", "dnsConnectionsDelete", "dnsConnectionsList", "dnsConnectionsTest", "dnsConnectionsUpdate", "dnsZonesList", "dnsRecordsAdd", "dnsRecordsList", "dnsRecordsRemove", "dnsRecordsUpdate", "protectionGet", "protectionSet",
+        "drainsCreate", "drainsDelete", "drainsList", "drainsTest", "drainsUpdate", "dnsConnectionsCreate", "dnsConnectionsDelete", "dnsConnectionsList", "dnsConnectionsTest", "dnsConnectionsUpdate", "dnsZonesList", "dnsRecordsAdd", "dnsRecordsList", "dnsRecordsRemove", "dnsRecordsUpdate", "dnsZoneImport", "protectionGet", "protectionSet",
         "firewallBlocksCreate", "firewallBlocksDelete", "firewallGet", "firewallRulesCreate", "firewallRulesDelete", "firewallRulesReorder", "firewallRulesUpdate", "firewallTraffic", "firewallUpdate",
         "rolloutsAbort", "rolloutsHold", "rolloutsList", "rolloutsPromote", "rolloutsResume", "rolloutsSettingsGet", "rolloutsSettingsUpdate",
         "uploadsCreate",

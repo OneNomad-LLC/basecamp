@@ -224,6 +224,7 @@ export const routeList = [
   dns.recordsAdd,
   dns.recordsUpdate,
   dns.recordsRemove,
+  dns.zoneImport,
   protection.get,
   protection.update,
   firewall.get,

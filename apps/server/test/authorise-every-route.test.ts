@@ -163,6 +163,7 @@ const requests: Partial<Record<keyof typeof routes, (x: Seeded) => Req>> = {
   dnsRecordsAdd: () => ({ params: { zone: "example.com" }, body: { name: "www", type: "A", value: "192.0.2.1" } }),
   dnsRecordsUpdate: () => ({ params: { zone: "example.com", record: "rec1" }, body: { value: "192.0.2.2" } }),
   dnsRecordsRemove: () => ({ params: { zone: "example.com", record: "rec1" } }),
+  dnsZoneImport: () => ({ params: { zone: "example.com" }, body: { zoneFile: "www A 192.0.2.1\n" } }),
   firewallGet: (x) => ({ params: { project: x.s.project.slug } }),
   firewallTraffic: (x) => ({ params: { project: x.s.project.slug } }),
   firewallUpdate: (x) => ({ params: { project: x.s.project.slug }, body: { attackChallenge: true } }),
@@ -228,7 +229,7 @@ describe("every non-public route with path parameters", () => {
       const mine = authorizeCalls.filter((c) => c.operationId === operationId);
       expect(mine.length, `${operationId} answered ${res.statusCode} without authorising`).toBeGreaterThan(0);
       const accountScoped = Object.keys(requests).filter((id) => id.startsWith("storage") && !/Attach|Detach/.test(id));
-      const projectScoped = !accountScoped.includes(operationId) && !["tokensRevoke", "backupsGet", "backupsDelete", "usersRemove", "usersTwoFactorReset", "envSharedDelete", "notificationsServerUpdate", "notificationsServerDelete", "notificationsServerTest", "drainsUpdate", "drainsDelete", "drainsTest", "dnsConnectionsUpdate", "dnsConnectionsDelete", "dnsConnectionsTest", "dnsRecordsList", "dnsRecordsAdd", "dnsRecordsUpdate", "dnsRecordsRemove"].includes(operationId);
+      const projectScoped = !accountScoped.includes(operationId) && !["tokensRevoke", "backupsGet", "backupsDelete", "usersRemove", "usersTwoFactorReset", "envSharedDelete", "notificationsServerUpdate", "notificationsServerDelete", "notificationsServerTest", "drainsUpdate", "drainsDelete", "drainsTest", "dnsConnectionsUpdate", "dnsConnectionsDelete", "dnsConnectionsTest", "dnsRecordsList", "dnsRecordsAdd", "dnsRecordsUpdate", "dnsRecordsRemove", "dnsZoneImport"].includes(operationId);
       expect(mine.at(-1)!.target).toEqual({ organisationId: seeded.owner.organisationId, projectId: projectScoped ? seeded.s.project.id : null });
     });
 

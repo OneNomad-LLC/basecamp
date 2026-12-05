@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { createDnsConnectionInputSchema, createDnsRecordInputSchema, dnsConnectionListSchema, dnsConnectionSchema, dnsConnectionTestSchema, dnsRecordDeletedSchema, dnsRecordListSchema, dnsRecordSchema, dnsZoneListSchema, updateDnsConnectionInputSchema, updateDnsRecordInputSchema } from "../entities/dns.ts";
+import { createDnsConnectionInputSchema, createDnsRecordInputSchema, dnsConnectionListSchema, dnsConnectionSchema, dnsConnectionTestSchema, dnsImportResultSchema, dnsRecordDeletedSchema, dnsRecordListSchema, dnsRecordSchema, dnsZoneListSchema, importDnsZoneInputSchema, updateDnsConnectionInputSchema, updateDnsRecordInputSchema } from "../entities/dns.ts";
 import { idPrefixes } from "../ids.ts";
 import { access, defineRoute, deleted } from "./define.ts";
 
@@ -52,4 +52,8 @@ export const recordsUpdate = defineRoute({
 export const recordsRemove = defineRoute({
   operationId: "dnsRecordsRemove", method: "DELETE", path: "/v1/dns/zones/{zone}/records/{record}", access: access.scope("domains"), params: dnsRecordParams, response: dnsRecordDeletedSchema, errors: ["conflict"],
   summary: `Delete a record at the provider. The plan names the app domain that uses the name, if one does. ${who}`,
+});
+export const zoneImport = defineRoute({
+  operationId: "dnsZoneImport", method: "POST", path: "/v1/dns/zones/{zone}/import", access: access.scope("domains"), params: dnsZoneParams, body: importDnsZoneInputSchema, response: dnsImportResultSchema, errors: ["conflict"],
+  summary: `Import a BIND zone file into a managed zone, for moving a zone off a host Basecamp cannot reach. Each record is added, changed (one A, AAAA or CNAME value for another at the same name) or left alone when the zone already has it; the apex SOA and NS and unsupported types are skipped and listed. Every record is checked first as a record added by hand is, against the zone as it will be after the import, and a bad line is refused with its line number before anything is sent. TTLs below the provider's lowest are raised to it. With \`dryRun\` the plan is returned and nothing changes. Applied record by record: a provider failure on one is reported and the rest go on. ${who}`,
 });

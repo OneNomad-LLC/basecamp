@@ -28,7 +28,7 @@ What was run, in this file: the tools, the scopes and the failure the story in s
 
 ## 1. What the server offers
 
-There are 137 tools, and `deploy_folder` as the 138th in local mode; they are the same for every client. Each is one or two calls of the same API that `camp` and the dashboard use, so the same rules apply to them: the token's scopes, its project list, and the person's role. A tool that the token's scopes do not allow answers with an error, not silence: `isError` with the code `missing_scope`, the scope's name, and a hint. `whoami` shows the scopes of the token you are using: call it first.
+There are 138 tools, and `deploy_folder` as the 139th in local mode; they are the same for every client. Each is one or two calls of the same API that `camp` and the dashboard use, so the same rules apply to them: the token's scopes, its project list, and the person's role. A tool that the token's scopes do not allow answers with an error, not silence: `isError` with the code `missing_scope`, the scope's name, and a hint. `whoami` shows the scopes of the token you are using: call it first.
 
 | Tool | Scope | What it does |
 |---|---|---|
@@ -145,6 +145,7 @@ There are 137 tools, and `deploy_folder` as the 138th in local mode; they are th
 | `add_dns_record` | `domains` | add a record to a managed zone, applied at the provider at once; the value is checked first (IP for A/AAAA, hostname for CNAME/MX/NS, no CNAME beside other records of its name, the provider's lowest TTL) and nothing is sent when it is wrong. Owner only. `dry_run` available |
 | `update_dns_record` | `domains` | change a record of a managed zone (fields left out keep their value), checked and applied the same way; the plan warns when the name is an app's address. Owner only. `dry_run` available |
 | `delete_dns_record` | `domains` | delete a record at the provider; the apex NS and SOA cannot be deleted. Owner only. `dry_run` available |
+| `import_dns_zone` | `domains` | import a BIND zone file (a Vercel, Cloudflare or other export) into a managed zone: records are added, changed or left alone, the apex SOA and NS and unsupported types skipped and listed; a bad line is refused by its number before anything is sent. Owner only. `dry_run` available |
 | `get_protection` | none | how a project's addresses are protected: off, previews, or previews and production; Basecamp sign-in (members) or a shared password; whether a password is saved (never shown) and whether the server can enforce it |
 | `set_protection` | `deploy` | change a project's deployment protection. The password is write-only and never returned. Needs a project admin. `dry_run` available |
 | `get_firewall` | `deploy` | a project's firewall: its rules in the order they run, the IP block list, and whether attack challenge mode is on |

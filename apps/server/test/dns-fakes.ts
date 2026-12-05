@@ -35,7 +35,7 @@ const paged = <T>(all: T[], url: URL): { page: number; per: number; slice: T[]; 
 
 interface DoRecord { id: number; type: string; name: string; data: string; priority: number | null; port: number | null; ttl: number; weight: number | null; flags: number | null; tag: string | null }
 
-export async function fakeDigitalOcean(token: string, zones: Record<string, Partial<DoRecord>[]>): Promise<FakeProvider & { zones: Map<string, DoRecord[]> }> {
+export async function fakeDigitalOcean(token: string, zones: Record<string, Partial<DoRecord>[]>, refuse?: (b: Partial<DoRecord>) => string | null): Promise<FakeProvider & { zones: Map<string, DoRecord[]> }> {
   let next = 1000;
   const store = new Map<string, DoRecord[]>(Object.entries(zones).map(([z, rs]) => [z, rs.map((r) => ({ id: next++, type: "A", name: "@", data: "", priority: null, port: null, ttl: 1800, weight: null, flags: null, tag: null, ...r }))]));
   const p = await serve((req, url, reply) => {
@@ -53,6 +53,8 @@ export async function fakeDigitalOcean(token: string, zones: Record<string, Part
     if (req.method === "POST") {
       const b = req.body as Partial<DoRecord>;
       if (!b.type || b.data === undefined) return reply(422, { id: "unprocessable_entity", message: "Data needs to be a valid record value" });
+      const no = refuse?.(b);
+      if (no) return reply(422, { id: "unprocessable_entity", message: no });
       const r: DoRecord = { id: next++, priority: null, port: null, weight: null, flags: null, tag: null, ttl: 1800, name: "@", ...b } as DoRecord;
       records.push(r);
       return reply(201, { domain_record: r });

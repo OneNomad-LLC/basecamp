@@ -1,5 +1,5 @@
 import { and, eq, inArray } from "drizzle-orm";
-import { dnsProviderNames, type createDnsRecordInputSchema, type DnsRecord, type DnsZone, type updateDnsRecordInputSchema } from "@onenomad/schema/entities/dns";
+import { dnsProviderNames, type createDnsRecordInputSchema, type DnsImportResult, type DnsRecord, type DnsZone, type importDnsZoneInputSchema, type updateDnsRecordInputSchema } from "@onenomad/schema/entities/dns";
 import type { ConflictReason } from "@onenomad/schema/error-details";
 import { ApiException, apiError } from "@onenomad/schema/errors";
 import { routes } from "@onenomad/schema/routes/registry";
@@ -9,6 +9,8 @@ import { app, dnsConnection, domain, project } from "../db/schema.ts";
 import { DnsProviderError, absolute, type DnsAdapter, type DnsRecord as ProviderRecord } from "../dns/adapter.ts";
 import { adapterFor, readCredentials } from "../dns/index.ts";
 import { checkRecord, readOnlyReason, type Checked } from "../dns/validate.ts";
+import { planImport } from "../dns/import-plan.ts";
+import { parseZoneFile } from "../dns/zonefile.ts";
 import type { Ctx as HandleCtx, Registrar } from "../http/handle.ts";
 import type { AnyRoute } from "@onenomad/schema/routes/registry";
 
@@ -18,6 +20,7 @@ import type { AnyRoute } from "@onenomad/schema/routes/registry";
 type Ctx = Pick<HandleCtx<AnyRoute>, "deps" | "principal" | "authorize">;
 type Create = z.infer<typeof createDnsRecordInputSchema>;
 type Update = z.infer<typeof updateDnsRecordInputSchema>;
+type Import = z.infer<typeof importDnsZoneInputSchema>;
 
 const conflict = (reason: ConflictReason, message: string, hint: string) => new ApiException(apiError("conflict", { reason }, { message, hint }));
 const invalid = (issues: { path: string; message: string }[]) =>
@@ -136,5 +139,43 @@ export default (handle: Registrar) => {
     const p = ctx.principal!;
     await recordAudit(ctx.deps.db, { by: p, action: routeAuditAction.dnsRecordsRemove!, target: target(z.zone.name), organisationId: p.organisationId, ip: ctx.ip, detail });
     return { id: cur.id, deleted: true as const };
+  });
+
+  // Zone import (task 12.4): the file is read and every record checked, against the zone as it will be after the import, before the first provider call.
+  handle(routes.dnsZoneImport, async (ctx) => {
+    const z = await open(ctx, ctx.params.zone, true);
+    const existing = await viaProvider(() => z.adapter.listRecords(z.zone.name));
+    const parsed = parseZoneFile((ctx.body as Import).zoneFile, z.zone.name);
+    const plan = planImport(z.zone.name, z.provider, parsed.records, parsed.skipped, existing);
+    const bad = [...parsed.bad, ...plan.bad].sort((a, b) => a.line - b.line);
+    if (bad.length) throw invalid(bad.slice(0, 50).map((b) => ({ path: `line ${b.line}`, message: `Line ${b.line}: ${b.message}` })));
+    const count = (action: "add" | "change" | "leave") => plan.items.filter((i) => i.action === action).length;
+    const at = dnsProviderNames[z.provider];
+    const skipText = `${plan.skipped.length} skipped`;
+    if (ctx.dryRun) {
+      const wouldDo = plan.items.map((i) => ({ action: `${i.action} DNS record`, target: `${i.record.type} ${label(z.zone.name, i.record.name)} -> ${shown(i.record.value)}`, detail: { line: i.line, ...(i.existing ? { recordId: i.existing.id, was: shown(i.existing.value) } : {}) } }));
+      const warnings = [...plan.items.flatMap((i) => i.notes.map((n) => `Line ${i.line}: ${n}`)), ...plan.skipped.map((s) => `Line ${s.line} skipped: ${s.why}`)];
+      return ctx.plan({ summary: `Would add ${count("add")}, change ${count("change")} and leave ${count("leave")} alone at ${at}; ${skipText}.`, wouldDo, warnings });
+    }
+    const p = ctx.principal!;
+    const base = { zone: z.zone.name, provider: z.provider, connection: z.connection, import: true };
+    const results: DnsImportResult["results"] = [];
+    for (const i of plan.items) {
+      const row = { line: i.line, action: i.action, name: i.record.name, type: i.record.type, value: shown(i.record.value), note: i.notes.join(" ") || null };
+      if (i.action === "leave") { results.push({ ...row, ok: true, error: null }); continue; }
+      try {
+        const made = i.action === "add" ? await z.adapter.createRecord(z.zone.name, i.record) : await z.adapter.updateRecord(z.zone.name, i.existing!.id, i.record);
+        const detail = { ...base, recordId: made.id, record: summaryOf(i.record), ...(i.existing ? { before: summaryOf({ ...i.existing, ttl: i.existing.ttl, priority: i.existing.priority }) } : {}) };
+        await recordAudit(ctx.deps.db, { by: p, action: i.action === "add" ? routeAuditAction.dnsRecordsAdd! : routeAuditAction.dnsRecordsUpdate!, target: target(z.zone.name), organisationId: p.organisationId, ip: ctx.ip, detail });
+        results.push({ ...row, ok: true, error: null });
+      } catch (e) {
+        if (!(e instanceof DnsProviderError)) throw e;
+        results.push({ ...row, ok: false, error: e.message });
+      }
+    }
+    const done = (action: string) => results.filter((r) => r.action === action && r.ok).length;
+    const out = { zone: z.zone.name, added: done("add"), changed: done("change"), left: done("leave"), failed: results.filter((r) => !r.ok).length, results, skipped: plan.skipped };
+    await recordAudit(ctx.deps.db, { by: p, action: routeAuditAction.dnsZoneImport!, target: target(z.zone.name), organisationId: p.organisationId, ip: ctx.ip, detail: { ...base, added: out.added, changed: out.changed, left: out.left, failed: out.failed, skipped: plan.skipped.length } });
+    return out;
   });
 };
