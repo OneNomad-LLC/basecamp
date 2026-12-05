@@ -1057,7 +1057,7 @@ EOF
 # so refuse before anything is changed.
 pg_major_of() { sed -n 's/^[[:space:]]*image:[[:space:]]*postgres:\([0-9][0-9]*\).*/\1/p' "$1" | head -n 1; }
 check_postgres_major() {
-  [ -n "${SRC_COMPOSE:-}" ] || return 0
+  [ -f "${SRC_COMPOSE:-}" ] || return 0
   have docker || return 0
   running_image="$(docker inspect -f '{{.Config.Image}}' "$POSTGRES" </dev/null 2>/dev/null || true)"
   [ -n "$running_image" ] || return 0
@@ -1121,11 +1121,11 @@ get_image() {
 
 # Postgres and Caddy are pulled here, not inside "docker compose up", so a registry failure is reported as that and not as
 # a network or container problem. Only images that are not on this server are pulled: a re-run works without the registry.
-pull_platform_images() {
-  imgs="$(docker compose -p "$NAME" --env-file "$ENV_FILE" -f "$INSTALL_DIR/compose.yml" config --images </dev/null 2>/dev/null | sort -u)" ||
+pull_platform_images() { # [compose file: the installed one by default; an upgrade passes the new version's, before it is put in place]
+  imgs="$(docker compose -p "$NAME" --env-file "$ENV_FILE" -f "${1:-$INSTALL_DIR/compose.yml}" config --images </dev/null 2>/dev/null | sort -u)" ||
     fail_now start $EX_START "Docker could not read the compose file." "Read the compose output with 'docker compose -p ${NAME} --env-file ${ENV_FILE} -f ${INSTALL_DIR}/compose.yml config', then run this again."
   for img in $imgs; do
-    [ "$img" != "$IMAGE" ] || continue
+    [ "$img" != "${IMAGE:-}" ] || continue
     docker image inspect "$img" </dev/null >/dev/null 2>&1 && continue
     step "Pulling $img"
     run docker pull "$img" ||
@@ -1295,9 +1295,27 @@ dry_run_report() {
 #
 # The order, and why: (1) refuse a downgrade, because migrations only run forward; (2) save the database, and wait for it, because a
 # failed start may have run migrations; (3) get the new image BEFORE touching anything, so a failed build or pull changes nothing;
-# (4) keep the image now running as nomad-server:previous; (5) recreate only the server container (--no-deps: Postgres and Caddy are not
-# touched, and the app containers are not Compose's, so apps keep serving, Caddy sends them requests directly); (6) wait for health,
-# which means the new server applied its migrations; (7) on failure, put the database back from (2), start the old image, check it.
+# (4) keep the image now running as nomad-server:previous, and pull every image the new compose.yml names; (5) recreate Postgres when its
+# definition changed (same major only: check_postgres_major refuses the rest before anything is touched), then the server (--no-deps; the app
+# containers are not Compose's, so apps keep serving, Caddy sends them requests directly); (6) wait for health, which means the new server
+# applied its migrations; (7) recreate Caddy when its definition changed, last, so the apps' only gap is Caddy's own restart (its routes come
+# back from the config it saved in the caddy_config volume, checked by counting them); (8) on any failure, put the old compose.yml back,
+# recreate what was changed, put the database back from (2), start the old server image, check it.
+# "Changed" is Compose's own answer: the hash of the service's rendered config (image, command, environment, ports, volumes, networks) against
+# the one it stored on the running container, so a release that an older installer only half applied is found too.
+
+compose_drift() { # compose file: the names of postgres and caddy whose container is not what that file defines (a missing container is not reported)
+  d_hashes="$(docker compose -p "$NAME" --env-file "$ENV_FILE" -f "$1" config --hash="postgres,caddy" </dev/null 2>/dev/null)" || return 0
+  for d_svc in postgres caddy; do
+    d_want="$(printf '%s\n' "$d_hashes" | sed -n "s/^$d_svc //p")"
+    d_have="$(docker inspect -f '{{index .Config.Labels "com.docker.compose.config-hash"}}' "$NAME-$d_svc" </dev/null 2>/dev/null || true)"
+    [ -z "$d_want" ] || [ -z "$d_have" ] || [ "$d_want" = "$d_have" ] || printf '%s ' "$d_svc"
+  done
+}
+in_list() { case " $2 " in *" $1 "*) return 0 ;; esac; return 1; }
+changed_json() { # the services recreated, in order, as JSON strings
+  cj=""; for cs in $1; do cj="${cj}${cj:+,}\"$cs\""; done; printf '%s' "$cj"
+}
 
 version_ok() { # a plain x.y.z, optionally with a -suffix (docker tags cannot hold a +)
   case "$1" in ''|*[!0-9A-Za-z.-]*) return 1 ;; esac
@@ -1412,29 +1430,64 @@ upgrade_fail() { # name exit message hint rolled_back  (the JSON carries what ha
   exit "$2"
 }
 
-# Put the old version back: the database from the backup, the old image under its old name, the old compose file, then the old server.
+# How many routes Caddy serves, counted from inside its own container (the server may not be there: a rollback removes it first); empty when Caddy
+# does not answer. Routes are the apps' and the dashboard's: they come back by themselves because Caddy resumes the config it saved in the
+# caddy_config volume, and counting them is how a Caddy that came up empty is told from one that came up whole.
+caddy_routes() {
+  c_out="$(docker exec "$CADDY" wget -q -O- "http://${ADMIN_NET}.2:2019/config/apps/http/servers/nd/routes" </dev/null 2>/dev/null)" || return 0
+  printf '%s' "$c_out" | grep -o '"@id"' | wc -l | tr -d ' '
+}
+# Caddy has no health check: it is back when it runs, has not restarted, and serves as many routes as before ($1; any number when empty).
+wait_caddy() { # routes_before
+  i=0
+  while [ "$i" -lt 60 ]; do
+    st="$(docker inspect -f '{{.State.Status}} {{.RestartCount}}' "$CADDY" 2>/dev/null || echo "missing 0")"
+    case "${st%% *}" in exited|dead|missing) break ;; esac
+    [ "${st#* }" -lt 2 ] || break
+    n="$(caddy_routes)"
+    if [ -n "$n" ] && { [ -z "$1" ] || [ "$n" = "$1" ]; }; then return 0; fi
+    i=$((i + 2)); sleep 2
+  done
+  LOG_TAIL="$(docker logs --tail 30 "$CADDY" 2>&1 </dev/null || true)"
+  say "--- last log lines of $CADDY"
+  say "$LOG_TAIL"
+  return 1
+}
+
+# Put the old version back: the old compose file, what was recreated from the new one (Postgres, then Caddy: the old server needs both), the database
+# from the backup, the old image under its old name, then the old server.
 roll_back() { # why
-  step "The new server did not start: putting the old version back"
+  step "The upgrade failed: putting the old version back"
   # The new server container goes first, for good: no restart policy may start it again against a database that is being replaced
   # (its start-up would reconcile routes with what it sees there).
   docker update --restart=no "$SERVER" </dev/null >/dev/null 2>&1 || true
   docker rm -f "$SERVER" </dev/null >/dev/null 2>&1 || true
-  if ! restore_database "$ROLLBACK_FILE"; then
-    upgrade_fail upgrade_rollback_failed $EX_ROLLBACK_FAILED "The new server did not start ($1), and the database could not be put back from the backup." \
-      "The server is stopped; the apps still run. The saved copy is $ROLLBACK_FILE. Put it back by hand: docker cp $ROLLBACK_FILE ${POSTGRES}:/tmp/b.dump, then in ${POSTGRES} drop the schemas public and drizzle and run pg_restore --no-owner on it (docs/agents/INSTALL.md, section on upgrades). Then set CAMP_IMAGE=$UP_OLD_REF in $ENV_FILE and run docker compose -p $NAME --env-file $ENV_FILE -f $INSTALL_DIR/compose.yml up -d --no-deps server." false
-  fi
-  ok "database put back from $ROLLBACK_FILE"
+  [ ! -f "$INSTALL_DIR/compose.yml.pre-upgrade" ] || cp "$INSTALL_DIR/compose.yml.pre-upgrade" "$INSTALL_DIR/compose.yml"
   docker tag "$LOCAL_IMAGE:previous" "$UP_OLD_REF" </dev/null >/dev/null 2>&1 || true
   env_set CAMP_IMAGE "$UP_OLD_REF"
-  [ ! -f "$INSTALL_DIR/compose.yml.pre-upgrade" ] || cp "$INSTALL_DIR/compose.yml.pre-upgrade" "$INSTALL_DIR/compose.yml"
+  by_hand="Run docker compose -p $NAME --env-file $ENV_FILE -f $INSTALL_DIR/compose.yml up -d --no-deps postgres caddy server after fixing the cause (the old compose.yml is back in place)."
+  if in_list postgres "$UP_APPLIED"; then
+    { compose up -d --no-deps postgres && wait_upgraded "$POSTGRES"; } || upgrade_fail upgrade_rollback_failed $EX_ROLLBACK_FAILED "The upgrade failed ($1), and the old Postgres did not come back." \
+      "The server is stopped; the apps still run. The saved database copy is $ROLLBACK_FILE. Read 'docker logs ${POSTGRES}'. $by_hand" false
+  fi
+  if in_list caddy "$UP_APPLIED"; then
+    { compose up -d --no-deps caddy && wait_caddy ""; } || upgrade_fail upgrade_rollback_failed $EX_ROLLBACK_FAILED "The upgrade failed ($1), and the old Caddy did not come back." \
+      "The apps are not served until Caddy runs. Read 'docker logs ${CADDY}'. $by_hand" false
+    ok "Caddy is back on its old definition"
+  fi
+  if ! restore_database "$ROLLBACK_FILE"; then
+    upgrade_fail upgrade_rollback_failed $EX_ROLLBACK_FAILED "The upgrade failed ($1), and the database could not be put back from the backup." \
+      "The server is stopped; the apps still run. The saved copy is $ROLLBACK_FILE. Put it back by hand: docker cp $ROLLBACK_FILE ${POSTGRES}:/tmp/b.dump, then in ${POSTGRES} drop the schemas public and drizzle and run pg_restore --no-owner on it (docs/agents/INSTALL.md, section on upgrades). Then $by_hand" false
+  fi
+  ok "database put back from $ROLLBACK_FILE"
   compose up -d --no-deps server || true
   if wait_healthy "$SERVER"; then
     ok "the old server (version ${UP_FROM:-unknown}) is running again"
-    upgrade_fail upgrade_rolled_back $EX_ROLLED_BACK "Version $VERSION_FLAG did not start ($1), so the old version ${UP_FROM:-} is running again with its database as it was." \
-      "Nothing is lost and the apps kept answering. The new server's last log lines are above (and in the JSON). Fix the cause, or ask for a fixed release, then run the upgrade again. The backup is kept: $BACKUP_FILE." true
+    upgrade_fail upgrade_rolled_back $EX_ROLLED_BACK "The upgrade to version $VERSION_FLAG failed ($1), so the old version ${UP_FROM:-} is running again with its database as it was." \
+      "Nothing is lost and the apps kept answering (Caddy's restart, when it was part of this upgrade, took a few seconds). The failing container's last log lines are above (and in the JSON). Fix the cause, or ask for a fixed release, then run the upgrade again. The backup is kept: $BACKUP_FILE." true
   fi
-  upgrade_fail upgrade_rollback_failed $EX_ROLLBACK_FAILED "The new server did not start ($1), the database was put back, but the old server did not come up either." \
-    "The apps still run. Read 'docker logs ${SERVER}'. The old image is $LOCAL_IMAGE:previous; the database is back to $ROLLBACK_FILE's state. Run docker compose -p $NAME --env-file $ENV_FILE -f $INSTALL_DIR/compose.yml up -d --no-deps server after fixing the cause." false
+  upgrade_fail upgrade_rollback_failed $EX_ROLLBACK_FAILED "The upgrade failed ($1), the database was put back, but the old server did not come up either." \
+    "The apps still run. Read 'docker logs ${SERVER}'. The old image is $LOCAL_IMAGE:previous; the database is back to $ROLLBACK_FILE's state. $by_hand" false
 }
 
 upgrade_main() {
@@ -1461,9 +1514,11 @@ upgrade_main() {
   else warn "the running version is unknown (an image from before versions); upgrading anyway."; fi
 
   # Where the new image comes from, and the files that go with it.
+  SRC_COMPOSE=""; SRC_ADMIN=""
   if [ -n "$BUILD_FROM" ]; then
     UP_MODE=build; UP_IMAGE="$LOCAL_IMAGE:$VERSION_FLAG"
     [ -f "$BUILD_FROM/apps/server/Dockerfile" ] || check_fail files_missing $EX_FILES "$BUILD_FROM/apps/server/Dockerfile does not exist." "--build-from must point at a checkout of the Nomad Basecamp source."
+    SRC_COMPOSE="$BUILD_FROM/install/compose.yml"; SRC_ADMIN="$BUILD_FROM/install/camp-admin"
     bv="$(checkout_version)"
     [ -z "$bv" ] || [ "$bv" = "$VERSION_FLAG" ] || warn "the checkout's package.json says version $bv; the image is built and named $VERSION_FLAG as asked."
   else
@@ -1473,17 +1528,31 @@ upgrade_main() {
 
   # A published version brings its own compose.yml (a new volume or setting, such as the access log's): fetch and check it now, before anything is changed (a dry run too), so it can be applied below.
   # A build takes it from the checkout; an --image of the caller's own has no release to fetch it from, and then compose.yml stays as it is.
-  SRC_COMPOSE=""; SRC_ADMIN=""
   if [ "$UP_MODE" = pull ] && [ -z "${IMAGE_FLAG:-}" ]; then fetch_release_files; fi
+
+  # What the new compose.yml changes in the containers that are not the server's. Postgres on another major is refused here, before anything is touched.
+  check_postgres_major
+  UP_DRIFT="$(compose_drift "${SRC_COMPOSE:-$INSTALL_DIR/compose.yml}")"
+  for d in postgres caddy; do
+    in_list "$d" "$UP_DRIFT" || continue
+    want_img="$(docker compose -p "$NAME" --env-file "$ENV_FILE" -f "${SRC_COMPOSE:-$INSTALL_DIR/compose.yml}" config --images "$d" </dev/null 2>/dev/null | head -n 1)"
+    ok "the $d container is not what compose.yml defines (it runs $(docker inspect -f '{{.Config.Image}}' "$NAME-$d" </dev/null 2>/dev/null || echo "?"), the file says ${want_img:-?}): it is recreated by this upgrade"
+  done
 
   if [ "$DRY_RUN" = 1 ]; then
     plan "save the platform database first (camp-admin backup: the server's own backup job, waited for; pg_dump into $DATA_DIR/backups if the server cannot)"
     if [ "$UP_MODE" = build ]; then plan "build the server image $UP_IMAGE from $BUILD_FROM/apps/server/Dockerfile (version $VERSION_FLAG)"; else plan "pull the server image $UP_IMAGE"; fi
     plan "keep the image now running as $LOCAL_IMAGE:previous"
     plan "put the new version's compose.yml in place when it differs (downloaded for a published version, taken from the checkout for a build; the old one is kept for a rollback)"
-    plan "recreate only the server container (${SERVER}) with the new image; ${POSTGRES}, ${CADDY} and every app container are not touched, so apps keep answering"
+    plan "pull every image the new compose.yml names that is not on this server yet, before anything is changed (exit $EX_PULL, nothing changed, when one cannot be pulled)"
+    in_list postgres "$UP_DRIFT" && plan "recreate Postgres (${POSTGRES}) first, same major, and wait until it is healthy: its definition changed. The database volume is kept; the server and every app that uses it lose their connection for those seconds"
+    plan "recreate the server container (${SERVER}) with the new image"
+    in_list caddy "$UP_DRIFT" && plan "recreate Caddy (${CADDY}) last, after the new server is healthy: its definition changed. Its saved config and certificates are kept (volumes); the apps' ports stop answering for the seconds it takes to restart, and it must come back with the same routes"
+    in_list caddy "$UP_DRIFT" || plan "${CADDY} is not touched, so apps keep answering"
+    in_list postgres "$UP_DRIFT" || plan "${POSTGRES} is not touched"
+    plan "every app container is left running"
     plan "wait up to ${READY_WAIT_SECONDS}s for the server's health route (the new server applies its database migrations at start)"
-    plan "if it does not become healthy: put the database back from the backup, start the old image again, check it, and exit $EX_ROLLED_BACK with the new server's last log lines"
+    plan "if the new server, or what was recreated, does not come up healthy: put the old compose.yml back, recreate what was changed from it, put the database back from the backup, start the old server image again, check it, and exit $EX_ROLLED_BACK with the failing container's last log lines"
     if [ -n "$FAILS" ]; then dry_run_report; fi
     say "Dry run: every check passed. Nothing was changed. This is what the upgrade would do:"
     old_ifs="$IFS"; IFS='
@@ -1491,7 +1560,8 @@ upgrade_main() {
     steps=""
     for s in $PLAN; do printf '  would: %s\n' "$s" >&2; steps="${steps}${steps:+,}\"$(json_str "$s")\""; done
     IFS="$old_ifs"
-    [ "$JSON" != 1 ] || printf '{"ok":true,"dryRun":true,"upgrade":{"from":%s,"to":"%s","image":"%s","mode":"%s"},"plan":[%s]}\n' "$(json_or_null "$UP_FROM")" "$(json_str "$VERSION_FLAG")" "$(json_str "$UP_IMAGE")" "$UP_MODE" "$steps"
+    [ "$JSON" != 1 ] || printf '{"ok":true,"dryRun":true,"upgrade":{"from":%s,"to":"%s","image":"%s","mode":"%s"},"changed":[%s],"plan":[%s]}\n' "$(json_or_null "$UP_FROM")" "$(json_str "$VERSION_FLAG")" "$(json_str "$UP_IMAGE")" "$UP_MODE" \
+      "$(changed_json "$(in_list postgres "$UP_DRIFT" && printf 'postgres ')server$(in_list caddy "$UP_DRIFT" && printf ' caddy')")" "$steps"
     exit 0
   fi
 
@@ -1518,15 +1588,27 @@ upgrade_main() {
     fail_now image_pull $EX_IMAGE "The image $UP_IMAGE says it is version $label, not $VERSION_FLAG. Nothing was changed." "Use the image of the version you asked for, or ask for version $label."
   fi
 
+  # Every image the new compose.yml names, before anything is replaced: a registry that does not answer must not leave a half-applied upgrade.
+  [ ! -f "${SRC_COMPOSE:-}" ] || pull_platform_images "$SRC_COMPOSE"
+  UP_ROUTES="$(caddy_routes)"
+
   # The files that go with the new version, when there is a checkout to take them from; both are put back on a rollback.
-  if [ -n "$BUILD_FROM" ]; then SRC_COMPOSE="$BUILD_FROM/install/compose.yml"; SRC_ADMIN="$BUILD_FROM/install/camp-admin"; fi
   if [ -f "${SRC_COMPOSE:-}" ] && ! cmp -s "$SRC_COMPOSE" "$INSTALL_DIR/compose.yml"; then
-    check_postgres_major
     cp "$INSTALL_DIR/compose.yml" "$INSTALL_DIR/compose.yml.pre-upgrade"; cp "$SRC_COMPOSE" "$INSTALL_DIR/compose.yml"; ok "compose.yml updated"
   fi
 
-  step "Replacing the server with $VERSION_FLAG (Postgres, Caddy and the apps keep running)"
+  UP_APPLIED=""
+  if in_list postgres "$UP_DRIFT"; then
+    step "Replacing Postgres (same major version; the database volume is kept)"
+    UP_APPLIED="postgres"
+    if ! compose up -d --no-deps postgres; then LOG_TAIL=""; roll_back "docker compose could not start the new Postgres"; fi
+    if ! wait_upgraded "$POSTGRES"; then roll_back "the new Postgres did not become healthy"; fi
+    ok "Postgres healthy on its new definition"
+  fi
+
+  step "Replacing the server with $VERSION_FLAG (the apps keep running)"
   env_set CAMP_IMAGE "$UP_IMAGE"
+  UP_APPLIED="$UP_APPLIED${UP_APPLIED:+ }server"
   if ! compose up -d --no-deps server; then
     LOG_TAIL=""; roll_back "docker compose could not start it"
   fi
@@ -1537,16 +1619,28 @@ upgrade_main() {
   [ "$got" = "$VERSION_FLAG" ] || warn "the server reports version \"$got\", not $VERSION_FLAG (an image built without the version, or published under another one)."
   ok "server healthy, version $got (Caddy keeps its route to it)"
 
+  if in_list caddy "$UP_DRIFT"; then
+    step "Replacing Caddy (the apps' ports do not answer while it restarts; its saved routes and certificates are kept)"
+    UP_APPLIED="$UP_APPLIED caddy"
+    UP_CADDY_FROM="$(date +%s)"
+    if ! compose up -d --no-deps caddy; then LOG_TAIL=""; roll_back "docker compose could not start the new Caddy"; fi
+    if ! wait_caddy "$UP_ROUTES"; then roll_back "the new Caddy did not come back with its ${UP_ROUTES:-saved} routes"; fi
+    PUBLIC_HOST="$(env_get CAMP_PUBLIC_BASE_URL)"; PUBLIC_HOST="${PUBLIC_HOST#*://}"; PUBLIC_HOST="${PUBLIC_HOST%%[/?#]*}"
+    if ! set_control_route; then LOG_TAIL=""; roll_back "the new Caddy did not accept the route to the server"; fi
+    ok "Caddy healthy on its new definition, serving ${UP_ROUTES:-its} routes again after about $(( $(date +%s) - UP_CADDY_FROM )) seconds"
+  fi
+
   if [ -f "${SRC_ADMIN:-}" ] && ! cmp -s "$SRC_ADMIN" "$BIN_DIR/camp-admin" 2>/dev/null; then
     mkdir -p "$BIN_DIR"; { cp "$SRC_ADMIN" "$BIN_DIR/camp-admin" && chmod 755 "$BIN_DIR/camp-admin"; } || warn "could not update camp-admin in $BIN_DIR."
   fi
   keep_installer
   rm -f "$INSTALL_DIR/compose.yml.pre-upgrade"
   if [ "$JSON" = 1 ]; then
-    printf '{"ok":true,"upgraded":true,"fromVersion":%s,"version":%s,"image":"%s","previousImage":"%s","backup":"%s","changed":["server"],"rolledBack":false}\n' \
-      "$(json_or_null "$UP_FROM")" "$(json_or_null "$got")" "$(json_str "$UP_IMAGE")" "$LOCAL_IMAGE:previous" "$(json_str "$BACKUP_FILE")"
+    printf '{"ok":true,"upgraded":true,"fromVersion":%s,"version":%s,"image":"%s","previousImage":"%s","backup":"%s","changed":[%s],"rolledBack":false}\n' \
+      "$(json_or_null "$UP_FROM")" "$(json_or_null "$got")" "$(json_str "$UP_IMAGE")" "$LOCAL_IMAGE:previous" "$(json_str "$BACKUP_FILE")" "$(changed_json "$UP_APPLIED")"
   else
-    printf '\nNomad Basecamp is now version %s (it was %s).\n\n  Backup taken first: %s\n  Old image kept as:  %s:previous\n  Only the server was replaced; Postgres, Caddy and the apps kept running.\n' "$got" "${UP_FROM:-unknown}" "$BACKUP_FILE" "$LOCAL_IMAGE"
+    printf '\nNomad Basecamp is now version %s (it was %s).\n\n  Backup taken first: %s\n  Old image kept as:  %s:previous\n  Replaced: %s. The apps kept running%s.\n' "$got" "${UP_FROM:-unknown}" "$BACKUP_FILE" "$LOCAL_IMAGE" "$UP_APPLIED" \
+      "$(in_list caddy "$UP_APPLIED" && printf ' (their ports were unanswered for the seconds Caddy took to restart)')"
   fi
   exit 0
 }

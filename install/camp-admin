@@ -45,6 +45,20 @@ if [ "${1:-}" = "upgrade" ]; then
   exec sh "$installer" "$@"
 fi
 
+# doctor: which of postgres and caddy run something other than the installed compose.yml defines, by Compose's own hash of the service's
+# config against the one it stored on the container (the test install.sh upgrade uses). Prints the names; fails when it cannot tell (no file, no Compose).
+compose_drift() {
+  c_prefix="${CAMP_SERVER_CONTAINER%-server}"; c_dir="${CAMP_INSTALL_DIR:-/opt/nomad}"
+  [ -f "$c_dir/compose.yml" ] && [ -f "$c_dir/.env" ] || return 1
+  c_hashes=$(docker compose -p "$c_prefix" --env-file "$c_dir/.env" -f "$c_dir/compose.yml" config --hash="postgres,caddy" 2>/dev/null </dev/null) && [ -n "$c_hashes" ] || return 1
+  for c_svc in postgres caddy; do
+    c_want=$(printf '%s\n' "$c_hashes" | sed -n "s/^$c_svc //p")
+    c_have=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.config-hash"}}' "$c_prefix-$c_svc" 2>/dev/null || true)
+    [ -z "$c_want" ] || [ -z "$c_have" ] || [ "$c_want" = "$c_have" ] || printf '%s ' "$c_svc"
+  done
+  return 0
+}
+
 running=$(docker inspect -f '{{.State.Running}}' "$CAMP_SERVER_CONTAINER" 2>/dev/null || true)
 if [ "$running" != "true" ] && [ "${1:-}" = "doctor" ]; then
   # The server's own doctor needs the server. Without it, say what the host can see, in the same shape, so there is still something to read.
@@ -71,6 +85,10 @@ if [ "$running" != "true" ] && [ "${1:-}" = "doctor" ]; then
     s=$(docker inspect -f '{{.State.Status}}' "$prefix-$c" 2>/dev/null || true); [ -n "$s" ] || s=missing
     if [ "$s" = running ]; then add "$c" ok "The $c container is running." ""; else add "$c" fail "The $c container $prefix-$c is $s." "Start it: docker compose -p $prefix --env-file ${envf} -f $(dirname "$envf")/compose.yml up -d $c."; fi
   done
+  if drift=$(compose_drift); then
+    if [ -z "$drift" ]; then add compose ok "Postgres and Caddy run what compose.yml defines." ""
+    else add compose warn "${drift% } run an older definition than compose.yml (a release changed it and the upgrade that brought it did not apply it, or the file was edited)." "Apply it: camp-admin upgrade --version <the running version> (add --build-from <checkout> when this server was installed from a checkout). It saves the database first, recreates only what changed, and puts the old file and containers back if anything fails."; fi
+  fi
   dir=$(sed -n 's/^CAMP_DATA_DIR=//p' "$envf" 2>/dev/null | tail -n 1)
   if [ -n "$dir" ] && [ -d "$dir" ]; then
     set -- $(df -Pk "$dir" | awk 'NR==2 { print $2, $4 }')
@@ -89,6 +107,10 @@ fi
   exit 126
 }
 
+# The doctor also gets what only this host can see: whether compose.yml matches the containers (the server has no copy of that file).
+doctor_env=""
+if [ "${1:-}" = "doctor" ] && drift=$(compose_drift); then doctor_env="CAMP_COMPOSE_DRIFT=$drift"; fi
+
 # A TTY only when one is attached, so piping and --json output stay clean. Standard input is passed on only when it is piped
 # (the secrets of `key offsite enable` and `restore` are read from it, never from the command line).
 tty=""
@@ -97,6 +119,7 @@ stdin=""
 if [ ! -t 0 ]; then stdin="-i"; fi
 # The container's working directory is apps/server (task 1.36's Dockerfile must set it).
 # shellcheck disable=SC2086
+if [ -n "$doctor_env" ]; then exec docker exec $tty $stdin -e "$doctor_env" "$CAMP_SERVER_CONTAINER" node src/admin/cli.ts "$@"; fi
 if [ "${1:-}" != "restore" ]; then exec docker exec $tty $stdin "$CAMP_SERVER_CONTAINER" node src/admin/cli.ts "$@"; fi
 
 # A whole-server restore replaces the database and the key under the running server, so the server is started again when it has succeeded

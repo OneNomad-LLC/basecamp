@@ -111,8 +111,10 @@ The first release. Everything below is new.
 - **Next.js** features were tested with a Next.js 16 fixture, not with a large real app; the skew-protection window is per app, not per route.
 - **Memory.** A 4 GB server is the minimum; the server's memory peaks at about 410 MiB while it starts. A very large build can run out of
   memory on it; the guide says to ask before adding swap.
-- **Upgrading from a published release** was run against a local registry, not against `ghcr.io`. An upgrade replaces the server container only:
-  a release that changes `compose.yml` (Postgres or Caddy) is not applied by `camp-admin upgrade` yet, so it needs the installer run again.
+- **Upgrading from a published release** was run against a local registry, not against `ghcr.io`. `camp-admin upgrade` recreates Postgres (same
+  major version only) and Caddy as well as the server when the release's `compose.yml` changes them; the apps' ports stop answering for the
+  seconds Caddy takes to restart (measured at about 0.2 seconds on Docker Desktop, not on a real server), and `camp-admin doctor` warns when a
+  container does not match the file. A change of Postgres's major version is still refused.
 - **Account recovery.** There is no recovery for a lost owner password except `camp-admin setup-link` on the server; there is no automatic
   update check (by choice).
 - **Wording.** The names (`camp`, `Nomad Basecamp`, `@onenomad`) are final for this release, but the repository name used in the install

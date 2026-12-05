@@ -112,7 +112,9 @@ describe("install.sh --version", () => {
     expect(plan).toContain("save the platform database first");
     expect(plan).toContain("build the server image nomad-server:0.1.0");
     expect(plan).toContain("nomad-server:previous");
-    expect(plan).toContain("recreate only the server container");
+    expect(plan).toContain("recreate the server container");
+    expect(plan).toContain("pull every image the new compose.yml names");
+    expect(r.json.changed).toEqual(["server"]);
     expect(plan).toContain(`exit 34`);
   });
 
