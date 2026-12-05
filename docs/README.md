@@ -9,6 +9,7 @@ For people and for AI agents who install, use or connect to Nomad Basecamp.
 - [agents/INSTALL.md](agents/INSTALL.md): install the server and the command line on a fresh Linux server, step by step. Written for an AI agent; a person can follow it too.
 - [agents/MCP.md](agents/MCP.md): connect an agent client (Claude Code, Claude Desktop, Cursor, VS Code, Codex) over MCP, remotely or with `camp mcp`.
 - [guides/vercel.md](guides/vercel.md): move a Next.js app from Vercel.
+- [guides/domains.md](guides/domains.md): custom domains: the DNS record, the apex and www pair, redirects, branch domains, wildcards, the automatic checks and moving a domain from Vercel with the least downtime.
 - [guides/flags.md](guides/flags.md): feature flags: make one, read it from a Next.js app with `@onenomad/flags`.
 - [guides/firewall.md](guides/firewall.md): a project's firewall: ordered rules, rate limits, countries, the IP block list and attack challenge mode; what each does, how to avoid locking yourself out.
 - [guides/log-drains.md](guides/log-drains.md): log drains: send runtime, build and request logs to HTTPS, Datadog, Axiom, Better Stack or syslog; verifying the signature; buffering and drops.
