@@ -226,6 +226,31 @@ describe("calls", () => {
     expect(seen[4]).toMatchObject({ method: "DELETE", path: "/v1/drains/logs" });
   });
 
+  it("the firewall tools read the rules, send each change (dry_run on the changing ones), and plan with dry_run", async () => {
+    const fwr = newId(idPrefixes.firewallRule);
+    const rule = { id: fwr, name: "block DE", enabled: true, position: 1, action: "deny", conditions: [{ field: "country", op: "is", values: ["DE"] }], rateLimit: null, createdAt: T, updatedAt: T };
+    const firewall = { attackChallenge: false, rules: [rule], blocked: [], limits: { rules: 100, blocks: 1000 }, active: true };
+    const { client, seen } = stub((s) => (s.method === "GET" ? [200, firewall] : s.path.endsWith("/blocks") ? [201, { id: newId(idPrefixes.firewallBlock), value: "203.0.113.0/24", note: "", createdAt: T }] : s.method === "DELETE" ? [200, { id: fwr, deleted: true }] : s.path.endsWith("/rules") ? [201, rule] : [200, s.path.endsWith("/rules/order") || s.path.endsWith("/firewall") ? firewall : rule]));
+    const mcp = await connect(client);
+    expect(text(await mcp.callTool({ name: "get_firewall", arguments: { project: "shop" } }))).toContain("1. block DE");
+    await mcp.callTool({ name: "add_firewall_rule", arguments: { project: "shop", name: "block DE", action: "deny", conditions: [{ field: "country", op: "is", values: ["DE"] }], position: 1, dry_run: true } });
+    expect(seen[1]).toMatchObject({ method: "POST", path: "/v1/projects/shop/firewall/rules", body: { name: "block DE", action: "deny", position: 1, conditions: [{ field: "country", op: "is", values: ["DE"] }] } });
+    expect(seen[1]!.query.get("dryRun")).toBe("true");
+    await mcp.callTool({ name: "update_firewall_rule", arguments: { project: "shop", rule: fwr, enabled: false, rate_limit: null } });
+    expect(seen[2]).toMatchObject({ method: "PATCH", path: `/v1/projects/shop/firewall/rules/${fwr}`, body: { enabled: false, rateLimit: null } });
+    await mcp.callTool({ name: "reorder_firewall_rules", arguments: { project: "shop", order: [fwr] } });
+    expect(seen[3]).toMatchObject({ method: "POST", path: "/v1/projects/shop/firewall/rules/order", body: { order: [fwr] } });
+    await mcp.callTool({ name: "remove_firewall_rule", arguments: { project: "shop", rule: fwr, dry_run: true } });
+    expect(seen[4]).toMatchObject({ method: "DELETE", path: `/v1/projects/shop/firewall/rules/${fwr}` });
+    expect(text(await mcp.callTool({ name: "block_ip", arguments: { project: "shop", value: "203.0.113.0/24", note: "scanner" } }))).toContain("Blocked 203.0.113.0/24");
+    expect(seen[5]).toMatchObject({ method: "POST", path: "/v1/projects/shop/firewall/blocks", body: { value: "203.0.113.0/24", note: "scanner" } });
+    await mcp.callTool({ name: "unblock_ip", arguments: { project: "shop", value: "203.0.113.0/24" } });
+    expect(seen[6]).toMatchObject({ method: "DELETE", path: "/v1/projects/shop/firewall/blocks/203.0.113.0%2F24" });
+    await mcp.callTool({ name: "set_attack_challenge_mode", arguments: { project: "shop", enabled: true } });
+    expect(seen[7]).toMatchObject({ method: "PATCH", path: "/v1/projects/shop/firewall", body: { attackChallenge: true } });
+    expect((await mcp.callTool({ name: "block_ip", arguments: { project: "shop", value: "not an address" } })).isError).toBe(true);
+  });
+
   it("get_account_insights passes the range and device and says each project's score", async () => {
     const figs = { samples: 120, score: 87, rating: "needs-improvement", lcp: 2100, inp: 180, cls: 0.08, fcp: 1400, ttfb: 420 };
     const { client, seen } = stub(() => [200, { range: "7d", from: "2026-11-28", to: "2026-12-04", environment: "production", device: "all", totals: figs, enabledApps: 1, projects: [{ projectId: newId(idPrefixes.project), projectSlug: "shop", projectName: "Shop", ...figs, apps: [] }] }]);

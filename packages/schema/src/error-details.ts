@@ -68,6 +68,9 @@ export const conflictReasons = [
   "channel_name_taken", // another notification channel of the project (or the server) has this name
   "drain_limit", // the account already has the most log drains it may
   "drain_name_taken", // another log drain has this name
+  "firewall_limit", // the project already has the most firewall rules or blocked addresses it may (`limit`)
+  "firewall_duplicate", // the address or range is already on the block list
+  "gate_unavailable", // the server has no edge gate (installed before it): a firewall cannot be switched on until it is upgraded
   "smtp_not_configured", // email needs SMTP settings and the owner has not saved any
   "no_storage_address", // the server has no address a storage name can be made from, so no signed address can be made
   "owner_not_removable", // the owner cannot be removed or changed this way

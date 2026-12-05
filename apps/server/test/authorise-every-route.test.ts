@@ -150,6 +150,15 @@ const requests: Partial<Record<keyof typeof routes, (x: Seeded) => Req>> = {
   drainsUpdate: () => ({ params: { drain: "main" }, body: { name: "main2" } }),
   drainsDelete: () => ({ params: { drain: "main" } }),
   drainsTest: () => ({ params: { drain: "main" } }),
+  firewallGet: (x) => ({ params: { project: x.s.project.slug } }),
+  firewallTraffic: (x) => ({ params: { project: x.s.project.slug } }),
+  firewallUpdate: (x) => ({ params: { project: x.s.project.slug }, body: { attackChallenge: true } }),
+  firewallRulesCreate: (x) => ({ params: { project: x.s.project.slug }, body: { name: "block", action: "deny", conditions: [{ field: "country", op: "is", values: ["NL"] }] } }),
+  firewallRulesUpdate: (x) => ({ params: { project: x.s.project.slug, rule: "fwr_aaaaaaaaaaaaaaaaaaaaaaaaaa" }, body: { enabled: false } }),
+  firewallRulesDelete: (x) => ({ params: { project: x.s.project.slug, rule: "fwr_aaaaaaaaaaaaaaaaaaaaaaaaaa" } }),
+  firewallRulesReorder: (x) => ({ params: { project: x.s.project.slug }, body: { order: ["fwr_aaaaaaaaaaaaaaaaaaaaaaaaaa"] } }),
+  firewallBlocksCreate: (x) => ({ params: { project: x.s.project.slug }, body: { value: "203.0.113.0/24" } }),
+  firewallBlocksDelete: (x) => ({ params: { project: x.s.project.slug, block: "203.0.113.0/24" } }),
 };
 void ({} as RouteParams<Route> & RouteQuery<Route>);
 
@@ -174,7 +183,7 @@ const call = (route: Route, as: SignedIn, req: Req, dryRun: boolean) => t.call(r
   query: { ...req.query, ...(dryRun && route.method !== "GET" ? { dryRun: true } : {}) } as never,
 });
 
-const watched = ["invite", "user", "session", "project", "app", "environment", "deployment", "token", "audit_event", "job", "source_upload", "project_member", "env_var", "shared_env_var", "domain", "cron_job", "cron_run", "cron_secret", "service", "service_attachment", "bucket", "bucket_attachment", "backup", "flag", "flag_environment", "flag_token"];
+const watched = ["invite", "user", "session", "project", "app", "environment", "deployment", "token", "audit_event", "job", "source_upload", "project_member", "env_var", "shared_env_var", "domain", "cron_job", "cron_run", "cron_secret", "service", "service_attachment", "bucket", "bucket_attachment", "backup", "flag", "flag_environment", "flag_token", "firewall_rule", "firewall_block", "firewall_setting"];
 async function snapshot(): Promise<string> {
   const out: Record<string, unknown> = {};
   for (const table of watched) out[table] = (await t.db.execute(sql.raw(`select * from "${table}" t order by to_jsonb(t)::text`))).rows;

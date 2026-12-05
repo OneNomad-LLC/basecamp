@@ -14,6 +14,7 @@ import { loadApiFiles } from "./load.ts";
 import { registerMcp } from "../mcp/endpoint.ts";
 import { registerPages } from "./pages/register.ts";
 import { registerGateEndpoint } from "../gate/endpoint.ts";
+import { registerFirewallEndpoint } from "../firewall/endpoint.ts";
 import { registerInsightsIntake } from "../insights/intake.ts";
 
 declare module "fastify" {
@@ -75,6 +76,7 @@ export async function createServer(deps: Deps, options: ServerOptions = {}): Pro
   registerGithubWebhook(app, deps);
   registerInsightsIntake(app, deps);
   registerGateEndpoint(app, deps);
+  registerFirewallEndpoint(app, deps);
   registerMcp(app, deps);
   const missing = unhandledRoutes(app);
   if (missing.length) app.log.warn({ routes: missing }, `${missing.length} routes in the contract have no handler yet`);

@@ -18,7 +18,8 @@ import {
 import type { AppSource, StoredBuildSettings } from "@onenomad/schema/entities/app";
 import type { StoredFailure, DeploymentStatus, StoredStep } from "@onenomad/schema/entities/deployment";
 import type { EnvironmentKind } from "@onenomad/schema/entities/environment";
-import type { FlagRollout, FlagRule, FlagType, FlagVariant } from "@onenomad/schema/flags/evaluate";
+import type { FirewallCondition, FirewallRateLimit } from "@onenomad/schema/entities/firewall";
+import type { FlagRollout,FlagRule, FlagType, FlagVariant } from "@onenomad/schema/flags/evaluate";
 import type { ProjectRole } from "@onenomad/schema/entities/project-role";
 import type { ServerStatus } from "@onenomad/schema/entities/server";
 import type { TokenScope } from "@onenomad/schema/entities/token";
@@ -872,3 +873,48 @@ export const logDrain = pgTable("log_drain", {
   createdAt: createdAt(),
   updatedAt: timestamp("updated_at", { withTimezone: true, precision: 3 }).notNull().defaultNow(),
 }, (t) => [uniqueIndex("log_drain_name_uq").on(t.organisationId, t.name)]);
+
+// A project's firewall (task 10.3, Q-27). Rules run in `position` order (1 first; kept gap-free by the API). `conditions` and `rate_limit` are the shapes of
+// @onenomad/schema/entities/firewall. The block list is checked before the rules; `firewall_setting` holds attack challenge mode.
+export const firewallRule = pgTable("firewall_rule", {
+  id: text("id").primaryKey(),
+  organisationId: orgId(),
+  projectId: text("project_id").notNull().references(() => project.id, { onDelete: "cascade" }),
+  position: integer("position").notNull(),
+  name: text("name").notNull(),
+  enabled: boolean("enabled").notNull().default(true),
+  action: text("action").notNull(),
+  conditions: jsonb("conditions").$type<FirewallCondition[]>().notNull(),
+  rateLimit: jsonb("rate_limit").$type<FirewallRateLimit | null>(),
+  createdAt: createdAt(),
+  updatedAt: timestamp("updated_at", { withTimezone: true, precision: 3 }).notNull().defaultNow(),
+}, (t) => [index("firewall_rule_project_idx").on(t.projectId, t.position)]);
+
+export const firewallBlock = pgTable("firewall_block", {
+  id: text("id").primaryKey(),
+  organisationId: orgId(),
+  projectId: text("project_id").notNull().references(() => project.id, { onDelete: "cascade" }),
+  value: text("value").notNull(), // an address or a CIDR range, as parseAddressOrRange keeps it
+  note: text("note").notNull().default(""),
+  createdAt: createdAt(),
+}, (t) => [uniqueIndex("firewall_block_project_value_uq").on(t.projectId, t.value)]);
+
+export const firewallSetting = pgTable("firewall_setting", {
+  projectId: text("project_id").primaryKey().references(() => project.id, { onDelete: "cascade" }),
+  organisationId: orgId(),
+  attackChallenge: boolean("attack_challenge").notNull().default(false),
+  updatedAt: timestamp("updated_at", { withTimezone: true, precision: 3 }).notNull().defaultNow(),
+});
+
+// What the firewall did, by minute, kept 7 days (firewall/counts.ts): one row per project, minute, what decided (a rule's id, or `block_list` or `attack_mode`; a rule
+// since deleted keeps its row, so there is no foreign key) and action.
+export const firewallCount = pgTable("firewall_count", {
+  projectId: text("project_id").notNull().references(() => project.id, { onDelete: "cascade" }),
+  at: tstz("at").notNull(),
+  decidedBy: text("decided_by").notNull(),
+  action: text("action").notNull(),
+  count: integer("count").notNull(),
+}, (t) => [
+  primaryKey({ name: "firewall_count_pk", columns: [t.projectId, t.at, t.decidedBy, t.action] }),
+  index("firewall_count_at_idx").on(t.at),
+]);

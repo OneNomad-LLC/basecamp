@@ -9,7 +9,7 @@ Nomad Basecamp: deploy and operate apps from the terminal. Every command accepts
 - [Global options and environment](#global-options-and-environment)
 - [Getting started](#getting-started): `camp login`, `camp logout`, `camp whoami`, `camp version`, `camp agent-guide`
 - [Deploying](#deploying): `camp deploy`, `camp deployments`, `camp rollback`, `camp logs`, `camp previews`
-- [Projects and apps](#projects-and-apps): `camp projects`, `camp apps`, `camp env`, `camp domains`, `camp cron`, `camp flags`
+- [Projects and apps](#projects-and-apps): `camp projects`, `camp apps`, `camp env`, `camp domains`, `camp cron`, `camp flags`, `camp firewall`
 - [Data](#data): `camp db`, `camp buckets`, `camp backups`
 - [People and access](#people-and-access): `camp users`, `camp members`, `camp invites`, `camp tokens`, `camp audit`
 - [Integrations](#integrations): `camp github`, `camp mcp`, `camp notify`, `camp drains`
@@ -1693,6 +1693,274 @@ Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
   4  refused: the token lacks a scope or your role does not allow it
   5  not found
   2  usage error: unknown command, missing argument or bad flag
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+### `camp firewall`
+
+A project's firewall: ordered rules, an IP block list and attack challenge mode, in front of every address of its apps
+
+Usage: `camp firewall [options] [command]`
+
+#### `camp firewall show`
+
+Show the rules in the order they run, the block list and whether attack challenge mode is on
+
+Usage: `camp firewall show [options]`
+
+````text
+Examples:
+  camp firewall show
+  camp firewall show --json
+
+The project comes from --project, then CAMP_PROJECT. Reading needs a token with the `deploy` scope; changing needs the project admin role. A server installed before the edge gate cannot switch anything on until it is upgraded (exit 11).
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp firewall rules`
+
+The rules: the first whose conditions all hold decides
+
+Usage: `camp firewall rules [options] [command]`
+
+##### `camp firewall rules add`
+
+Add a rule
+
+Usage: `camp firewall rules add [options] <name>`
+
+Arguments:
+
+- `<name>`: what the rule is for
+
+Options:
+
+- `--action <action>`: deny, allow, challenge, rate_limit (required)
+- `--when <condition>`: a condition, repeatable (all must hold): "<field> <operator> <values>" such as "country is NL,DE"; none: every request
+- `--position <n>`: where in the order, 1 is first (default: last)
+- `--off`: add it switched off
+- `--requests <n>`: rate limit: requests one address may make in a window
+- `--window <seconds>`: rate limit: the window, in seconds
+
+````text
+Examples:
+  camp firewall rules add "block Germany" --action deny --when "country is DE"
+  camp firewall rules add "slow the API" --action rate_limit --when "path starts_with /api" --requests 100 --window 60
+  camp firewall rules add "office" --action allow --when "ip is 203.0.113.0/24" --position 1
+  camp firewall rules add "check logins" --action challenge --when "path is /login" --when "method is POST"
+
+Fields: ip, country, path, method, host, user_agent. Operators: is, is not (none of the values), starts_with, ends_with, contains (not every field takes every one; the error says). Several values after the operator are any-of, comma separated. An ip value is an address or a range such as 203.0.113.0/24; a country is a two-letter code.
+Actions: deny (403), allow (let through and skip the rest, attack challenge mode included), challenge (a proof-of-work page; a pass lasts an hour), rate_limit (past --requests per --window seconds from one address: 429 with Retry-After). At most 100 rules.
+The project comes from --project, then CAMP_PROJECT. Reading needs a token with the `deploy` scope; changing needs the project admin role. A server installed before the edge gate cannot switch anything on until it is upgraded (exit 11).
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+  6  validation: the request is not valid; fix the input and run it again
+  11  conflict: the request clashes with the current state (already live, a newer deployment won, nothing running). Read the state, then decide; repeating it unchanged will not help
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+##### `camp firewall rules set`
+
+Change a rule: its name, action, conditions or limit, or switch it off or on
+
+Usage: `camp firewall rules set [options] <rule>`
+
+Arguments:
+
+- `<rule>`: the rule's id, name or position
+
+Options:
+
+- `--rename <name>`: a new name
+- `--action <action>`: deny, allow, challenge, rate_limit
+- `--when <condition>`: replace the conditions with these (repeatable)
+- `--enable`: switch it on
+- `--disable`: switch it off
+- `--requests <n>`: rate limit: requests one address may make in a window
+- `--window <seconds>`: rate limit: the window, in seconds
+
+````text
+Examples:
+  camp firewall rules set "block Germany" --disable
+  camp firewall rules set 2 --when "country is DE,FR"
+  camp firewall rules set "slow the API" --requests 50 --window 60
+
+Fields not given are kept; --when replaces all the conditions. Changing a rule to another action drops its limit; changing one to rate_limit needs --requests and --window. The project comes from --project, then CAMP_PROJECT. Reading needs a token with the `deploy` scope; changing needs the project admin role. A server installed before the edge gate cannot switch anything on until it is upgraded (exit 11).
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+  6  validation: the request is not valid; fix the input and run it again
+  11  conflict: the request clashes with the current state (already live, a newer deployment won, nothing running). Read the state, then decide; repeating it unchanged will not help
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+##### `camp firewall rules move`
+
+Move a rule to another position (1 runs first)
+
+Usage: `camp firewall rules move [options] <rule>`
+
+Arguments:
+
+- `<rule>`: the rule's id, name or position
+
+Options:
+
+- `--to <position>`: the new position, 1 is first (required)
+
+````text
+Examples:
+  camp firewall rules move "office" --to 1
+
+The project comes from --project, then CAMP_PROJECT. Reading needs a token with the `deploy` scope; changing needs the project admin role. A server installed before the edge gate cannot switch anything on until it is upgraded (exit 11).
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+  6  validation: the request is not valid; fix the input and run it again
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+##### `camp firewall rules rm`
+
+Delete a rule
+
+Usage: `camp firewall rules rm [options] <rule>`
+
+Arguments:
+
+- `<rule>`: the rule's id, name or position
+
+Options:
+
+- `--yes`: do not ask first (with no terminal it never asks)
+
+````text
+Examples:
+  camp firewall rules rm "block Germany" --yes
+  camp firewall rules rm 3 --dry-run
+
+The project comes from --project, then CAMP_PROJECT. Reading needs a token with the `deploy` scope; changing needs the project admin role. A server installed before the edge gate cannot switch anything on until it is upgraded (exit 11).
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp firewall block`
+
+The IP block list: addresses and ranges that are always answered 403, before any rule
+
+Usage: `camp firewall block [options] [command]`
+
+##### `camp firewall block add`
+
+Block an IP address or a range
+
+Usage: `camp firewall block add [options] <ip>`
+
+Arguments:
+
+- `<ip>`: an address or a range in CIDR form, for example 203.0.113.0/24 or 2001:db8::/32
+
+Options:
+
+- `--note <text>`: why
+
+````text
+Examples:
+  camp firewall block add 203.0.113.9
+  camp firewall block add 198.51.100.0/24 --note "scanner"
+
+At most 1000 entries. The project comes from --project, then CAMP_PROJECT. Reading needs a token with the `deploy` scope; changing needs the project admin role. A server installed before the edge gate cannot switch anything on until it is upgraded (exit 11).
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  6  validation: the request is not valid; fix the input and run it again
+  11  conflict: the request clashes with the current state (already live, a newer deployment won, nothing running). Read the state, then decide; repeating it unchanged will not help
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+##### `camp firewall block rm`
+
+Take an address or a range off the block list
+
+Usage: `camp firewall block rm [options] <ip>`
+
+Arguments:
+
+- `<ip>`: the address or range, or the entry's id
+
+````text
+Examples:
+  camp firewall block rm 203.0.113.9
+
+The project comes from --project, then CAMP_PROJECT. Reading needs a token with the `deploy` scope; changing needs the project admin role. A server installed before the edge gate cannot switch anything on until it is upgraded (exit 11).
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp firewall attack`
+
+Attack challenge mode: every visitor answers a proof-of-work page first (a pass lasts an hour)
+
+Usage: `camp firewall attack [options] <state>`
+
+Arguments:
+
+- `<state>`: on or off
+
+````text
+Examples:
+  camp firewall attack on
+  camp firewall attack off
+
+The project comes from --project, then CAMP_PROJECT. Reading needs a token with the `deploy` scope; changing needs the project admin role. A server installed before the edge gate cannot switch anything on until it is upgraded (exit 11).
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  11  conflict: the request clashes with the current state (already live, a newer deployment won, nothing running). Read the state, then decide; repeating it unchanged will not help
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp firewall traffic`
+
+What the firewall did: counts of denied, allowed, challenged and rate-limited requests, and by what decided
+
+Usage: `camp firewall traffic [options]`
+
+Options:
+
+- `--range <range>`: 1h, 24h, 7d (default 24h)
+
+````text
+Examples:
+  camp firewall traffic
+  camp firewall traffic --range 7d --json
+
+Counted by the minute and kept 7 days; the last few seconds may not be in yet. Requests that pass with nothing deciding are not counted (see `camp metrics`). The project comes from --project, then CAMP_PROJECT. Reading needs a token with the `deploy` scope; changing needs the project admin role. A server installed before the edge gate cannot switch anything on until it is upgraded (exit 11).
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
 Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
 ````
 
