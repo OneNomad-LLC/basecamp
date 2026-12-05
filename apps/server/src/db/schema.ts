@@ -18,6 +18,7 @@ import {
 import type { AppSource, StoredBuildSettings } from "@onenomad/schema/entities/app";
 import type { StoredFailure, DeploymentStatus, StoredStep } from "@onenomad/schema/entities/deployment";
 import type { EnvironmentKind } from "@onenomad/schema/entities/environment";
+import type { RolloutStage, RolloutStatus } from "@onenomad/schema/entities/rollout";
 import type { FlagRollout, FlagRule, FlagType, FlagVariant } from "@onenomad/schema/flags/evaluate";
 import type { ProjectRole } from "@onenomad/schema/entities/project-role";
 import type { ServerStatus } from "@onenomad/schema/entities/server";
@@ -110,6 +111,10 @@ export const app = pgTable("app", {
   skewProtectionMinutes: integer("skew_protection_minutes").notNull().default(60),
   // Speed Insights (task 9.3): on, the app's Caddy routes send /_basecamp/insights/* to the server, and the intake takes reports for the app.
   insightsEnabled: boolean("insights_enabled").notNull().default(false),
+  // Rolling releases (task 10.5): on, a production deploy goes out in these stages instead of switching all traffic at once. Off by default.
+  rolloutEnabled: boolean("rollout_enabled").notNull().default(false),
+  rolloutAutoAdvance: boolean("rollout_auto_advance").notNull().default(true),
+  rolloutStages: jsonb("rollout_stages").$type<RolloutStage[]>().notNull().default([{ percent: 10, waitMinutes: 5 }, { percent: 50, waitMinutes: 5 }]),
   createdAt: createdAt(),
 }, (t) => [
   uniqueIndex("app_project_slug_uq").on(t.projectId, t.slug),
@@ -872,3 +877,29 @@ export const logDrain = pgTable("log_drain", {
   createdAt: createdAt(),
   updatedAt: timestamp("updated_at", { withTimezone: true, precision: 3 }).notNull().defaultNow(),
 }, (t) => [uniqueIndex("log_drain_name_uq").on(t.organisationId, t.name)]);
+
+// A rolling release (task 10.5): the new version and the one it replaces, both running, and where the release stands. The state is here, not in memory, so a restart
+// carries on (the proxy's route is rebuilt from it). The stages are the app's at the start. `requests` and `errors` are the new version's in the current stage (the 5xx rule).
+// `previous_deployment_id` has no foreign key: retention may delete that row, and the history stays. At most one release per environment is active (progressing or held).
+export const rollout = pgTable("rollout", {
+  id: text("id").primaryKey(),
+  organisationId: orgId(),
+  appId: text("app_id").notNull().references(() => app.id, { onDelete: "cascade" }),
+  environmentId: text("environment_id").notNull().references(() => environment.id, { onDelete: "cascade" }),
+  deploymentId: text("deployment_id").notNull(),
+  previousDeploymentId: text("previous_deployment_id").notNull(),
+  status: text("status").$type<RolloutStatus>().notNull(),
+  stages: jsonb("stages").$type<RolloutStage[]>().notNull(),
+  autoAdvance: boolean("auto_advance").notNull(),
+  stageIndex: integer("stage_index").notNull().default(0),
+  stageStartedAt: tstz("stage_started_at").notNull().defaultNow(),
+  requests: integer("requests").notNull().default(0),
+  errors: integer("errors").notNull().default(0),
+  reason: text("reason"),
+  createdAt: createdAt(),
+  finishedAt: tstz("finished_at"),
+}, (t) => [
+  uniqueIndex("rollout_deployment_uq").on(t.deploymentId),
+  uniqueIndex("rollout_one_active_uq").on(t.environmentId).where(sql`${t.status} in ('progressing', 'held')`),
+  index("rollout_app_idx").on(t.appId, t.createdAt.desc()),
+]);

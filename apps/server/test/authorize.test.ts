@@ -58,7 +58,7 @@ const sow: Record<string, ProjectRole | "owner" | "none"> = {
   membersList: "viewer", membersSet: "admin", membersRemove: "admin", usersList: "owner", usersRemove: "owner", usersTwoFactorReset: "owner",
   accountPasswordChange: "none", accountSessionsList: "none", accountSessionsRevokeOthers: "none", accountTwoFactorStart: "none", accountTwoFactorConfirm: "none", accountTwoFactorDisable: "none", accountTwoFactorRecoveryCodes: "none",
   usageApp: "viewer", usageProject: "viewer", usageHost: "owner", metricsApp: "viewer", metricsOverview: "none",
-  drainsList: "admin", drainsCreate: "admin", drainsUpdate: "admin", drainsDelete: "admin", drainsTest: "admin", insightsApp: "viewer", insightsOverview: "none", insightsSet: "developer",
+  drainsList: "admin", drainsCreate: "admin", drainsUpdate: "admin", drainsDelete: "admin", drainsTest: "admin", rolloutsList: "viewer", rolloutsSettingsGet: "viewer", rolloutsSettingsUpdate: "admin", rolloutsHold: "admin", rolloutsResume: "admin", rolloutsPromote: "admin", rolloutsAbort: "admin", insightsApp: "viewer", insightsOverview: "none", insightsSet: "developer",
 };
 const rank = { viewer: 1, developer: 2, admin: 3 } as const;
 

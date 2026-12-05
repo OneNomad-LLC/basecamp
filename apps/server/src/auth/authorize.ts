@@ -225,6 +225,13 @@ export const routeRoles: Record<OperationId, NeededRole | null> = {
   drainsUpdate: "admin",
   drainsDelete: "admin",
   drainsTest: "admin",
+  rolloutsList: "viewer", // members see a release, as they see its deployments; a project admin changes the settings and moves a release
+  rolloutsSettingsGet: "viewer",
+  rolloutsSettingsUpdate: "admin",
+  rolloutsHold: "admin",
+  rolloutsResume: "admin",
+  rolloutsPromote: "admin",
+  rolloutsAbort: "admin",
   insightsOverview: null, // the endpoint filters with filterVisibleProjectIds
   insightsApp: "viewer", // an app's page speed: members see it, as they see its logs
   insightsSet: "developer", // the switch, as appsUpdate is

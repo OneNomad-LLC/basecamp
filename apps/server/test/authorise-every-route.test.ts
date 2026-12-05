@@ -5,6 +5,7 @@ import { routeList, routes } from "@onenomad/schema/routes/registry";
 import type { Target } from "../src/auth/authorize.ts";
 import { createInvite } from "../src/auth/invites.ts";
 import { projectMember } from "../src/db/schema.ts";
+import { RolloutManager } from "../src/rollout/manager.ts";
 import { seedUser } from "./db.ts";
 import { seedDeployable, seedDeployment, type Deployable } from "./deploy-seed.ts";
 import { withTestApp, type SignedIn } from "./app.ts";
@@ -150,6 +151,13 @@ const requests: Partial<Record<keyof typeof routes, (x: Seeded) => Req>> = {
   drainsUpdate: () => ({ params: { drain: "main" }, body: { name: "main2" } }),
   drainsDelete: () => ({ params: { drain: "main" } }),
   drainsTest: () => ({ params: { drain: "main" } }),
+  rolloutsList: (x) => ({ params: appParams(x) }),
+  rolloutsSettingsGet: (x) => ({ params: appParams(x) }),
+  rolloutsSettingsUpdate: (x) => ({ params: appParams(x), body: { enabled: false } }),
+  rolloutsHold: (x) => ({ params: { ...appParams(x), rollout: "rol_aaaaaaaaaaaaaaaaaaaaaaaaaa" } }),
+  rolloutsResume: (x) => ({ params: { ...appParams(x), rollout: "rol_aaaaaaaaaaaaaaaaaaaaaaaaaa" } }),
+  rolloutsPromote: (x) => ({ params: { ...appParams(x), rollout: "rol_aaaaaaaaaaaaaaaaaaaaaaaaaa" }, body: {} }),
+  rolloutsAbort: (x) => ({ params: { ...appParams(x), rollout: "rol_aaaaaaaaaaaaaaaaaaaaaaaaaa" } }),
 };
 void ({} as RouteParams<Route> & RouteQuery<Route>);
 
@@ -158,6 +166,7 @@ const needsAuthorising = routeList.filter((r) => r.access.kind !== "public" && O
 let seeded: Seeded;
 beforeAll(async () => {
   await t.reset();
+  t.deps.rollouts = new RolloutManager({ db: t.db, clock: () => new Date(), ops: { syncRoutes: async () => undefined, retire: async () => undefined }, manual: true, retireGraceMs: 0 });
   const owner = await t.signedInOwner();
   const stranger = await t.signedIn({ organisationId: owner.organisationId, isOwner: false });
   const s = await seedDeployable(t.db, owner.organisationId);

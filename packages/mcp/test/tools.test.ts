@@ -226,6 +226,27 @@ describe("calls", () => {
     expect(seen[4]).toMatchObject({ method: "DELETE", path: "/v1/drains/logs" });
   });
 
+  it("the rolling release tools read and change the settings, act on a release, and plan with dry_run", async () => {
+    const rol = newId(idPrefixes.rollout);
+    const stages = [{ percent: 10, waitMinutes: 5 }, { percent: 50, waitMinutes: 5 }];
+    const release = { id: rol, status: "progressing", deploymentId: newId(idPrefixes.deployment), previousDeploymentId: newId(idPrefixes.deployment), stages, autoAdvance: true, stageIndex: 0, percent: 10, stageStartedAt: T, nextAdvanceAt: T, requests: 30, errors: 1, errorRate: 0.033, reason: null, createdAt: T, finishedAt: null };
+    const { client, seen } = stub((s) => (s.path.endsWith("/settings") ? [200, { enabled: true, autoAdvance: false, stages }] : s.method === "GET" ? [200, { items: [release] }] : [200, release]));
+    const mcp = await connect(client);
+    const base = "/v1/projects/p/apps/a/rollouts";
+    expect(text(await mcp.callTool({ name: "list_rollouts", arguments: { project: "p", app: "a" } }))).toContain("10% on dep_");
+    expect(text(await mcp.callTool({ name: "get_rollout_settings", arguments: { project: "p", app: "a" } }))).toContain("10% for 5 min, 50% for 5 min");
+    await mcp.callTool({ name: "update_rollout_settings", arguments: { project: "p", app: "a", enabled: true, auto_advance: false, stages, dry_run: true } });
+    expect(seen[2]).toMatchObject({ method: "PATCH", path: `${base}/settings`, body: { enabled: true, autoAdvance: false, stages } });
+    expect(seen[2]!.query.get("dryRun")).toBe("true");
+    for (const [name, verb] of [["hold_rollout", "hold"], ["resume_rollout", "resume"], ["abort_rollout", "abort"]] as const) {
+      await mcp.callTool({ name, arguments: { project: "p", app: "a", rollout: rol, dry_run: true } });
+      expect(seen.at(-1)).toMatchObject({ method: "POST", path: `${base}/${rol}/${verb}` });
+      expect(seen.at(-1)!.query.get("dryRun")).toBe("true");
+    }
+    await mcp.callTool({ name: "promote_rollout", arguments: { project: "p", app: "a", rollout: rol, complete: true } });
+    expect(seen.at(-1)).toMatchObject({ method: "POST", path: `${base}/${rol}/promote`, body: { complete: true } });
+  });
+
   it("get_account_insights passes the range and device and says each project's score", async () => {
     const figs = { samples: 120, score: 87, rating: "needs-improvement", lcp: 2100, inp: 180, cls: 0.08, fcp: 1400, ttfb: 420 };
     const { client, seen } = stub(() => [200, { range: "7d", from: "2026-11-28", to: "2026-12-04", environment: "production", device: "all", totals: figs, enabledApps: 1, projects: [{ projectId: newId(idPrefixes.project), projectSlug: "shop", projectName: "Shop", ...figs, apps: [] }] }]);

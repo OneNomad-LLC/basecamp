@@ -8,6 +8,7 @@ import { projectPath, Shell } from "../shell.tsx";
 import { Icon, ProblemNote, Skeleton, toast } from "../ui.tsx";
 import { PlanDialog, useAppScope } from "./parts.tsx";
 import { DangerCard } from "./ProjectSettings.tsx";
+import { RolloutSettingsCard } from "./rollouts.tsx";
 
 // An app's settings, one card per group, each saved on its own with appsUpdate (fields left out are kept). The server checks
 // every value; its validation issues are shown under the field they name. Settings apply on the next deploy, and the answer's
@@ -162,6 +163,7 @@ export function AppSettings({ projectRef, appRef }: { projectRef: string; appRef
               </form>
             );
           })}
+          {project && <RolloutSettingsCard scope={{ project: project.id, app: app.id }} />}
           {app.source.type === "github" && (
             <section className="card" aria-labelledby="forks-title">
               <label className="choice-row" htmlFor="forks">

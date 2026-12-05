@@ -33,6 +33,8 @@ import { storedVercelCrons, syncVercelCrons } from "../cron/vercel-json.ts";
 import { diagnose, type ContainerFacts, type Diagnosis, type DiagnoseFacts, type HealthCheckFacts } from "./diagnose.ts";
 import { frameworkOf, loadBaseFacts, settingsOf, type BaseFacts } from "./facts.ts";
 import { enforceNextCacheCap, prepareNextCache } from "./next-cache.ts";
+import { firstSplit, openRollout, planRollout } from "../rollout/manager.ts";
+import { baselinesInUse } from "../rollout/split.ts";
 import { keepsPrevious, NEXT_DEPLOYMENT_ID_ENV, previousOf, routeFor, sameRoute, skewIdOf, skewWindowMs } from "./skew.ts";
 import { waitUntilHealthy, type HealthOptions } from "./health.ts";
 import { applyRetention, applyRetentionEverywhere, type RetentionOptions } from "./retention.ts";
@@ -272,9 +274,11 @@ export async function retireContainers(db: DbOrTx, options: { appId?: string; st
   const found = await listContainers(options.appId ? { appId: options.appId } : {});
   const ids = [...new Set(found.map((c) => c.owner?.deploymentId).filter((x): x is string => !!x))];
   if (ids.length === 0) return 0;
+  // The old version of a rolling release (task 10.5) is serving its share of the visitors: it stays until the release is over.
+  const inUse = await baselinesInUse(db);
   const retired = new Set((await db.select({ id: deployment.id }).from(deployment)
     // Not a version kept for skew protection while its window runs.
-    .where(and(inArray(deployment.id, ids), inArray(deployment.status, RETIRED), or(isNull(deployment.keptUntil), lte(deployment.keptUntil, sql`now()`))))).map((r) => r.id));
+    .where(and(inArray(deployment.id, ids), inArray(deployment.status, RETIRED), or(isNull(deployment.keptUntil), lte(deployment.keptUntil, sql`now()`))))).map((r) => r.id).filter((id) => !inUse.has(id)));
   let n = 0;
   for (const c of found) {
     if (!c.owner?.deploymentId || !retired.has(c.owner.deploymentId)) continue;
@@ -388,6 +392,8 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
 
   /** Set by the switch when it kept the version it replaced for skew protection: that deployment and when its window ends. */
   let kept: { id: string; until: Date } | null = null;
+  /** Set by the switch when it started a rolling release (task 10.5) instead of replacing the old version: the first stage's share. */
+  let rolling: { percent: number } | null = null;
 
   /** The one place the route changes. Returns the deployments it superseded. */
   const switchTraffic = async (): Promise<string[]> => {
@@ -408,8 +414,11 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
         // Next.js skew protection: the version being replaced keeps running, and the route sends requests that carry its id to it.
         const [outgoing] = await tx.select().from(deployment)
           .where(and(eq(deployment.environmentId, dep.environmentId), eq(deployment.status, "live"), ne(deployment.id, deploymentId)));
-        const previous = outgoing && keepsPrevious(outgoing, dep, theApp, ctx.skewWindowMs) ? await previousOf(dep, outgoing, theApp) : undefined;
+        // Rolling releases: with them on, the version being replaced keeps running and the route splits between the two (skew protection waits until the release is over).
+        const keep = await planRollout(tx, dep, outgoing, theApp);
+        const previous = !keep && outgoing && keepsPrevious(outgoing, dep, theApp, ctx.skewWindowMs) ? await previousOf(dep, outgoing, theApp) : undefined;
         if (previous) route.previous = previous;
+        if (keep) route.rollout = firstSplit(keep, theApp);
         undo.previous = await getRoute(hostname, caddy);
         // Never take over an address that serves another app (names that run together, or a hash collision). A route
         // whose deployment row is gone belongs to a deleted app and may be replaced.
@@ -461,15 +470,18 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
         const old = await tx.update(deployment).set({ status: "superseded", keptUntil })
           .where(and(eq(deployment.environmentId, dep.environmentId), eq(deployment.status, "live"))).returning({ id: deployment.id });
         kept = keptUntil && old[0] ? { id: old[0].id, until: keptUntil } : null;
+        if (keep) await openRollout(tx, dep, keep, theApp);
+        rolling = keep ? { percent: route.rollout!.percent } : null;
         const finalSteps = patchStep(steps, "switch_traffic", "succeeded");
         const done = await tx.update(deployment).set({ status: "live", steps: finalSteps, finishedAt: sql`now()` })
           .where(and(eq(deployment.id, deploymentId), inArray(deployment.status, ACTIVE))).returning({ id: deployment.id });
         if (done.length === 0) throw new Cancelled();
         steps = finalSteps;
-        return old.map((r) => r.id);
+        return keep ? [] : old.map((r) => r.id); // a release keeps the old version running: nothing is retired after a grace period
       });
     } catch (e) {
       kept = null;
+      rolling = null;
       // The route may have changed but the database did not: put back what was there. If the proxy will not take it
       // back, say so: the new container must then keep running, because the proxy may be sending traffic to it.
       if (undo.changed) {
@@ -687,7 +699,10 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
   // The app's custom domains follow its live version, before the old container stops (a rollback goes through here too).
   await syncDomainRoutes(db, routeOps.caddy, { appId: theApp.id }).catch((e) => ctx.log?.warn({ deploymentId, reason: reasonOf(e) }, "The app's custom domains could not be moved to this version; they are repaired by the next deploy, a verify, or a server start."));
   const keptFor = kept as { id: string; until: Date } | null; // assigned inside the switch's closure, which the compiler does not follow
-  await log("switch_traffic", "system", `Traffic for ${hostname} now goes to this version.${superseded.length ? " The previous version stops after a short grace period." : ""}`);
+  const rollingNow = rolling as { percent: number } | null;
+  await log("switch_traffic", "system", rollingNow
+    ? `Rolling release started: ${rollingNow.percent}% of new visitors of ${hostname} go to this version and the rest stay on the previous one, which keeps running. Each visitor stays on one version. Follow it with the rollout commands or on this app's deployment page.`
+    : `Traffic for ${hostname} now goes to this version.${superseded.length ? " The previous version stops after a short grace period." : ""}`);
   if (keptFor) {
     const minutes = Math.max(1, Math.round((keptFor.until.getTime() - Date.now()) / 60_000));
     await log("switch_traffic", "system", `The previous version stays running for ${minutes} ${minutes === 1 ? "minute" : "minutes"} so browser tabs opened on it keep working (skew protection). Requests that carry its deployment id still go to it; after that they go to this version.`);

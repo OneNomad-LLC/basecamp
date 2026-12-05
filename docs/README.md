@@ -11,6 +11,7 @@ For people and for AI agents who install, use or connect to Nomad Basecamp.
 - [guides/vercel.md](guides/vercel.md): move a Next.js app from Vercel.
 - [guides/flags.md](guides/flags.md): feature flags: make one, read it from a Next.js app with `@onenomad/flags`.
 - [guides/log-drains.md](guides/log-drains.md): log drains: send runtime, build and request logs to HTTPS, Datadog, Axiom, Better Stack or syslog; verifying the signature; buffering and drops.
+- [guides/rolling-releases.md](guides/rolling-releases.md): rolling releases: send a production deploy out in stages, with a cookie that keeps each visitor on one version, a 5xx rollback rule, and hold, promote and abort.
 - [guides/speed-insights.md](guides/speed-insights.md): Speed Insights: real visitors' Core Web Vitals and a score per app, with `@onenomad/insights`; the score formula and what is kept.
 - [../packages/cli/agent-guide.md](../packages/cli/agent-guide.md): the short guide for an AI agent that `camp agent-guide` prints.
 

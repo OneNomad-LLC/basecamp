@@ -14,7 +14,7 @@ export const referencePath = resolve(dirname(fileURLToPath(import.meta.url)), ".
 const areas: ReadonlyArray<readonly [string, readonly string[]]> = [
   ["Getting started", ["login", "logout", "whoami", "version", "agent-guide"]],
   ["Deploying", ["deploy", "deployments", "rollback", "logs", "previews"]],
-  ["Projects and apps", ["projects", "apps", "env", "domains", "cron", "flags"]],
+  ["Projects and apps", ["projects", "apps", "env", "domains", "cron", "flags", "rollout"]],
   ["Data", ["db", "buckets", "backups"]],
   ["People and access", ["users", "members", "invites", "tokens", "audit"]],
   ["Integrations", ["github", "mcp", "notify", "drains"]],

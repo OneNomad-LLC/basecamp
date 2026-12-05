@@ -9,7 +9,7 @@ Nomad Basecamp: deploy and operate apps from the terminal. Every command accepts
 - [Global options and environment](#global-options-and-environment)
 - [Getting started](#getting-started): `camp login`, `camp logout`, `camp whoami`, `camp version`, `camp agent-guide`
 - [Deploying](#deploying): `camp deploy`, `camp deployments`, `camp rollback`, `camp logs`, `camp previews`
-- [Projects and apps](#projects-and-apps): `camp projects`, `camp apps`, `camp env`, `camp domains`, `camp cron`, `camp flags`
+- [Projects and apps](#projects-and-apps): `camp projects`, `camp apps`, `camp env`, `camp domains`, `camp cron`, `camp flags`, `camp rollout`
 - [Data](#data): `camp db`, `camp buckets`, `camp backups`
 - [People and access](#people-and-access): `camp users`, `camp members`, `camp invites`, `camp tokens`, `camp audit`
 - [Integrations](#integrations): `camp github`, `camp mcp`, `camp notify`, `camp drains`
@@ -1693,6 +1693,189 @@ Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
   4  refused: the token lacks a scope or your role does not allow it
   5  not found
   2  usage error: unknown command, missing argument or bad flag
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+### `camp rollout`
+
+Rolling releases: send a production deploy out in stages, hold, promote or abort it
+
+Usage: `camp rollout [options] [command]`
+
+#### `camp rollout list`
+
+List the app's releases, newest first
+
+Usage: `camp rollout list [options]`
+
+Options:
+
+- `--app <app>`: app slug or id (default: the app linked to this folder)
+
+````text
+Examples:
+  camp rollout list
+  camp rollout list --app web --json
+
+Which app: --app <slug>, else the one linked to this folder by `deploy`; at a terminal, else the project's only app (it says so). With no terminal a change never guesses. The project comes from --project, then CAMP_PROJECT.
+Reading needs any role. Changing settings and holding, resuming, promoting or aborting need the admin role and, for a token, the `deploy` scope.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp rollout settings`
+
+Show the app's rolling release settings, or change them
+
+Usage: `camp rollout settings [options]`
+
+Options:
+
+- `--app <app>`: app slug or id (default: the app linked to this folder)
+- `--enable`: release production deploys in stages
+- `--disable`: switch all traffic at once, as before
+- `--auto`: each stage moves on by itself after its wait
+- `--manual`: a release waits at its first stage until promoted
+- `--stages <stages>`: the stages as <percent>:<minutes>, comma separated, rising; the release completes after the last (for example 10:5,50:5)
+
+````text
+Examples:
+  camp rollout settings
+  camp rollout settings --enable --stages 10:5,50:10
+  camp rollout settings --manual --dry-run
+
+Applies to the next production deploy. While a release runs, both versions serve: each visitor stays on one (a cookie). If the new version's 5xx rate is over 5% with at least 20 requests in a stage, it rolls back by itself; that needs the access log (request metrics) on.
+Which app: --app <slug>, else the one linked to this folder by `deploy`; at a terminal, else the project's only app (it says so). With no terminal a change never guesses. The project comes from --project, then CAMP_PROJECT.
+Reading needs any role. Changing settings and holding, resuming, promoting or aborting need the admin role and, for a token, the `deploy` scope.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+  6  validation: the request is not valid; fix the input and run it again
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp rollout hold`
+
+Hold the release where it is: both versions keep their share and the stage stops advancing (the 5xx rule still applies)
+
+Usage: `camp rollout hold [options] [id]`
+
+Arguments:
+
+- `[id]`: the release id, rol_... (default: the app's running release)
+
+Options:
+
+- `--app <app>`: app slug or id (default: the app linked to this folder)
+
+````text
+Examples:
+  camp rollout hold
+  camp rollout hold rol_... --dry-run
+
+Which app: --app <slug>, else the one linked to this folder by `deploy`; at a terminal, else the project's only app (it says so). With no terminal a change never guesses. The project comes from --project, then CAMP_PROJECT.
+Reading needs any role. Changing settings and holding, resuming, promoting or aborting need the admin role and, for a token, the `deploy` scope.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+  11  conflict: the request clashes with the current state (already live, a newer deployment won, nothing running). Read the state, then decide; repeating it unchanged will not help
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp rollout resume`
+
+Resume a held release: the current stage's wait starts again
+
+Usage: `camp rollout resume [options] [id]`
+
+Arguments:
+
+- `[id]`: the release id, rol_... (default: the app's running release)
+
+Options:
+
+- `--app <app>`: app slug or id (default: the app linked to this folder)
+
+````text
+Examples:
+  camp rollout resume
+
+Which app: --app <slug>, else the one linked to this folder by `deploy`; at a terminal, else the project's only app (it says so). With no terminal a change never guesses. The project comes from --project, then CAMP_PROJECT.
+Reading needs any role. Changing settings and holding, resuming, promoting or aborting need the admin role and, for a token, the `deploy` scope.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+  11  conflict: the request clashes with the current state (already live, a newer deployment won, nothing running). Read the state, then decide; repeating it unchanged will not help
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp rollout promote`
+
+Move the release to its next stage (the last one ends it), or send everyone to the new version now with --complete
+
+Usage: `camp rollout promote [options] [id]`
+
+Arguments:
+
+- `[id]`: the release id, rol_... (default: the app's running release)
+
+Options:
+
+- `--complete`: skip the stages left: everyone goes to the new version and the old one stops
+- `--app <app>`: app slug or id (default: the app linked to this folder)
+
+````text
+Examples:
+  camp rollout promote
+  camp rollout promote --complete
+
+Which app: --app <slug>, else the one linked to this folder by `deploy`; at a terminal, else the project's only app (it says so). With no terminal a change never guesses. The project comes from --project, then CAMP_PROJECT.
+Reading needs any role. Changing settings and holding, resuming, promoting or aborting need the admin role and, for a token, the `deploy` scope.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+  11  conflict: the request clashes with the current state (already live, a newer deployment won, nothing running). Read the state, then decide; repeating it unchanged will not help
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp rollout abort`
+
+Abort the release: everyone goes back to the old version and the new one stops
+
+Usage: `camp rollout abort [options] [id]`
+
+Arguments:
+
+- `[id]`: the release id, rol_... (default: the app's running release)
+
+Options:
+
+- `--app <app>`: app slug or id (default: the app linked to this folder)
+
+````text
+Examples:
+  camp rollout abort
+  camp rollout abort --dry-run
+
+Which app: --app <slug>, else the one linked to this folder by `deploy`; at a terminal, else the project's only app (it says so). With no terminal a change never guesses. The project comes from --project, then CAMP_PROJECT.
+Reading needs any role. Changing settings and holding, resuming, promoting or aborting need the admin role and, for a token, the `deploy` scope.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+  11  conflict: the request clashes with the current state (already live, a newer deployment won, nothing running). Read the state, then decide; repeating it unchanged will not help
 Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
 ````
 

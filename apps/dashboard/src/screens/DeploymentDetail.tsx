@@ -6,6 +6,7 @@ import { Link } from "../router.tsx";
 import { useSession } from "../session.tsx";
 import { appPath, Shell } from "../shell.tsx";
 import { Actor, actorName, Avatar, Icon, ProblemNote, Prose, Skeleton, Status, toast } from "../ui.tsx";
+import { RolloutCard } from "./rollouts.tsx";
 import { branchOf, canRedeploy, deploymentPath, FailureDiagnosis, LogView, RedeployDialog, RollbackDialog, Source, Steps, useAppScope, useEnvironments, useLiveDeployment } from "./parts.tsx";
 
 // S7, the defining screen: status, steps, the live log and, for a failure, the diagnosis first: why, whether production is
@@ -91,6 +92,8 @@ export function DeploymentDetail({ projectRef, appRef, deploymentId, tab }: { pr
           </section>
 
           <FailureDiagnosis d={d} project={project} app={app} />
+
+          {d.environmentKind === "production" && <RolloutCard scope={{ project: project.id, app: app.id }} deploymentId={d.id} />}
 
           {f && d.status === "cancelled" && (
             <div className="alert-card"><Icon name="circle-alert" /><div><span className="medium">Cancelled.</span> <span className="fg-2"><Prose text={f.reason} /></span></div></div>

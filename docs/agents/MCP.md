@@ -131,6 +131,13 @@ There are 110 tools, and `deploy_folder` as the 111th in local mode; they are th
 | `update_log_drain` | `deploy` | change a drain's name, destination, projects, sources or environments, or switch it off or on. `dry_run` available |
 | `remove_log_drain` | `deploy` | delete a drain; lines still buffered are lost. `dry_run` available |
 | `test_log_drain` | `deploy` | send one sample line to a drain and say whether it arrived |
+| `list_rollouts` | none | an app's rolling releases: status, the share on the new version, the stage, the new version's 5xx count, when the next stage starts |
+| `get_rollout_settings` | none | whether the app's production deploys go out in stages, whether stages advance by themselves, and the stages |
+| `update_rollout_settings` | `deploy` | turn rolling releases on or off, auto-advance on or off, or change the stages. Admin role. `dry_run` available |
+| `hold_rollout` | `deploy` | hold a running release at its stage (the 5xx rollback rule still applies). Admin role. `dry_run` available |
+| `resume_rollout` | `deploy` | resume a held release. Admin role. `dry_run` available |
+| `promote_rollout` | `deploy` | move a release to its next stage, or with `complete` send everyone to the new version now. Admin role. `dry_run` available |
+| `abort_rollout` | `deploy` | send everyone back to the old version and stop the new one. Admin role. `dry_run` available |
 | `list_server_notification_deliveries` | `deploy` | the server channels' recent deliveries. Owner only |
 | `get_smtp_settings` | `deploy` | the SMTP settings email channels send through; the password is never shown. Owner only |
 | `update_smtp_settings` | `deploy` | set the SMTP host, port, TLS mode, user, password (write-only) and sender. Owner only |

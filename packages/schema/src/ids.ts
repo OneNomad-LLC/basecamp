@@ -25,6 +25,7 @@ export const idPrefixes = {
   notificationTarget: "ntf",
   notificationDelivery: "ntd",
   logDrain: "drn",
+  rollout: "rol",
   // Internal records with no public entity schema.
   session: "ses",
   setupLink: "stp",
