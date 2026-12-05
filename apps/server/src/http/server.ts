@@ -13,6 +13,7 @@ import { createRegistrar } from "./handle.ts";
 import { loadApiFiles } from "./load.ts";
 import { registerMcp } from "../mcp/endpoint.ts";
 import { registerPages } from "./pages/register.ts";
+import { registerAskEndpoint } from "../domains/ask.ts";
 import { registerGateEndpoint } from "../gate/endpoint.ts";
 import { registerFirewallEndpoint } from "../firewall/endpoint.ts";
 import { registerAnalyticsIntake } from "../analytics/intake.ts";
@@ -79,6 +80,7 @@ export async function createServer(deps: Deps, options: ServerOptions = {}): Pro
   registerInsightsIntake(app, deps);
   registerAnalyticsIntake(app, deps);
   registerGateEndpoint(app, deps);
+  registerAskEndpoint(app, deps);
   registerProtectionPages(app, deps);
   registerFirewallEndpoint(app, deps);
   registerMcp(app, deps);

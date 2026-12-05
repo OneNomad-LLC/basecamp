@@ -26,7 +26,8 @@ import { startDomainChecker } from "./domains/checker.ts";
 import { runWorker } from "./jobs/queue.ts";
 import { logError, reasonOf, serverLoggerOptions, type Logger } from "./logger.ts";
 import { createProxyReadiness } from "./proxy/readiness.ts";
-import { ACCESS_LOG_IN_CADDY, ensureAccessLog, ensureBaseConfig, listRoutes, setGateSecret } from "./proxy/caddy.ts";
+import { deriveAskSecret } from "./domains/ask.ts";
+import { ACCESS_LOG_IN_CADDY, askEndpoint, ensureAccessLog, ensureBaseConfig, listRoutes, setGateSecret } from "./proxy/caddy.ts";
 import { createEdgeGate, deriveGateSecret, startGate } from "./gate/index.ts";
 import { openCountryLookup } from "./geo/country.ts";
 import { deriveFirewallSecret } from "./firewall/check.ts";
@@ -55,7 +56,8 @@ async function main() {
   // sets Caddy up as soon as it answers.
   const logRef: { current?: Logger } = {}; // the server's logger, once it exists
   const ipAddress = new URL(s.publicBaseUrl).hostname;
-  const tls = s.appsDomain ? { domain: s.appsDomain, issuer: s.tlsIssuer, email: s.acmeEmail } : s.ipTls ? { ip: ipAddress, issuer: s.tlsIssuer, email: s.acmeEmail } : null;
+  const ask = askEndpoint(deriveAskSecret(key)); // where Caddy asks whether a name under a wildcard domain may have a certificate (11.4)
+  const tls = s.appsDomain ? { domain: s.appsDomain, issuer: s.tlsIssuer, email: s.acmeEmail, ask } : s.ipTls ? { ip: ipAddress, issuer: s.tlsIssuer, email: s.acmeEmail, ask } : null;
   // Before Caddy is set up: a server that is already set up has its record follow the install (a re-run with another public URL).
   await syncServerRecord(db, serverRecordFor(s));
   const proxy = createProxyReadiness({

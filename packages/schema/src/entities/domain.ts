@@ -11,18 +11,32 @@ export const reservedDomainSuffixes = [".sslip.io", ".nip.io"] as const;
 
 const label = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
 
+/** A wildcard domain: `*.example.com`, every name one label below `example.com` (not `example.com` itself, and not `a.b.example.com`). */
+export const isWildcard = (name: string): boolean => name.startsWith("*.");
+
+/** The wildcard a concrete name falls under (`shop.example.com` is under `*.example.com`), or null for a name with no parent to speak of. */
+export const wildcardOf = (name: string): string | null => {
+  const dot = name.indexOf(".");
+  return dot > 0 && name.indexOf(".", dot + 1) > 0 && !name.startsWith("*") ? `*${name.slice(dot)}` : null;
+};
+
+/** What a wildcard needs at the DNS provider, in words: the record shown for it is this one. */
+export const wildcardNote = (name: string): string => `${name} needs a wildcard DNS record: an A record named ${name} (just \`*\` on some DNS providers) pointing at this server. Every name one label below ${name.slice(2)} then serves the app, with a certificate requested on its first visit, unless a domain of its own claims that name.`;
+
 /**
  * Why a name cannot be a custom domain, or null when it can. Checks the name alone; the server also refuses its own host and,
  * in domain mode, names under the server's domain. Only ASCII is accepted: write an international name as punycode (`xn--...`).
+ * A wildcard (`*.example.com`) is a name too: what is under the `*` must be a full name.
  */
 export function domainProblem(name: string): string | null {
-  if (name.includes("*")) return "A wildcard is not a domain name here: add the exact name.";
+  const base = isWildcard(name) ? name.slice(2) : name;
+  if (base.includes("*")) return "A wildcard is written *.example.com: a * as the whole first part, and nowhere else.";
   if (name.length > 253) return "A domain name is at most 253 characters.";
-  const labels = name.split(".");
-  if (labels.length < 2) return "Give a full name such as shop.example.com.";
+  const labels = base.split(".");
+  if (labels.length < 2) return base === name ? "Give a full name such as shop.example.com." : "Give a wildcard such as *.example.com: the name under the * needs two parts.";
   if (!labels.every((l) => label.test(l))) return "Use lowercase letters, digits and dashes, in parts of 1 to 63 characters that do not start or end with a dash. For an international name, use its punycode form (xn--...).";
   if (/^\d+$/.test(labels[labels.length - 1]!)) return "An IP address is not a domain name.";
-  if (reservedDomainSuffixes.some((s) => name.endsWith(s))) return `Names under ${reservedDomainSuffixes.join(" and ")} are the platform's automatic addresses.`;
+  if (reservedDomainSuffixes.some((s) => `.${base}`.endsWith(s))) return `Names under ${reservedDomainSuffixes.join(" and ")} are the platform's automatic addresses.`;
   return null;
 }
 
@@ -63,6 +77,7 @@ export const redirectsHere = (rows: readonly DomainRedirectRow[], hostname: stri
  */
 export function redirectProblem(rows: readonly DomainRedirectRow[], self: string, to: string, branch: string | null): string | null {
   if (to === self) return `${self} cannot redirect to itself.`;
+  if (isWildcard(to)) return `${to} is a wildcard, and a visitor cannot be sent to a wildcard. Redirect to one exact domain.`;
   const target = rows.find((r) => r.hostname === to);
   if (!target) return `${to} is not a domain of this app. A domain redirects to another domain of the same app: add it first.`;
   if (target.redirectTo) return `${to} redirects to ${target.redirectTo} itself. Redirect to the domain that serves the app, so a visitor is sent once.`;
@@ -160,7 +175,7 @@ export type AccountDomain = z.infer<typeof accountDomainSchema>;
 export const accountDomainListSchema = z.object({ items: z.array(accountDomainSchema) }).meta({ id: "AccountDomainList" });
 
 export const addDomainInputSchema = z.object({
-  hostname: hostnameSchema.describe("The name to serve the app on, for example shop.example.com. Lowercase ASCII; no wildcard, no IP address."),
+  hostname: hostnameSchema.describe("The name to serve the app on, for example shop.example.com, or a wildcard such as *.example.com (every name one label below example.com: it needs a wildcard DNS record, each name gets a certificate on its first visit, and a domain added on its own wins over it). Lowercase ASCII; no IP address. A wildcard can redirect but cannot be redirected to, and has no www pair."),
   redirectTo: hostnameSchema.optional().describe("Redirect this name to another domain of the app instead of serving the app. That domain must already be added and serve the app (not itself redirect)."),
   redirectStatus: redirectStatusSchema.optional().describe(`The redirect's HTTP status (default ${defaultRedirectStatus}). Only with redirectTo, or a pair that redirects.`),
   branch: branchNameSchema.nullable().optional().describe("Serve this git branch's preview instead of production (null or omitted: production). Both halves of a pair get it. A redirect must be in the same environment as its target."),

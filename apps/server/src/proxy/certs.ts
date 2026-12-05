@@ -1,4 +1,5 @@
 import { isIP } from "node:net";
+import { isWildcard } from "@onenomad/schema/entities/domain";
 import { checkServerIdentity, connect } from "node:tls";
 import type { Logger } from "../logger.ts";
 import { sleep } from "../sleep.ts";
@@ -54,7 +55,8 @@ export interface SweepOptions { caddy: CaddyOptions; httpsUrl: string; ip: strin
  */
 export async function sweepCertificates(o: SweepOptions): Promise<void> {
   const s3 = await getS3Hostname(o.caddy); // the object storage's name (task 6.5) gets its certificate like an app's
-  const names = [...[...await listRoutes(o.caddy), ...await listDomainRoutes(o.caddy)].map((r) => r.hostname), ...(s3 ? [s3] : [])];
+  // A wildcard has no certificate of its own: each name under it gets one on its first visit.
+  const names = [...[...await listRoutes(o.caddy), ...await listDomainRoutes(o.caddy)].map((r) => r.hostname).filter((h) => !isWildcard(h)), ...(s3 ? [s3] : [])];
   const found = await Promise.all([o.ip, ...names].map(async (h) => ((await hasCertificate(o.httpsUrl, h, o.trusted)) ? h : null)));
   ready.clear();
   for (const h of found) if (h) ready.add(h);

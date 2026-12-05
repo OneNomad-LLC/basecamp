@@ -2,6 +2,7 @@ import { createHmac, randomBytes } from "node:crypto";
 import type { DbOrTx } from "../db/client.ts";
 import type { GateCheck, GateInput, GateResult } from "../gate/types.ts";
 import { PASS } from "../gate/types.ts";
+import { byHost } from "../domains/wildcard.ts";
 import { firewallCounts, type Counts } from "./counts.ts";
 import { decide, rateKey, type Verdict } from "./engine.ts";
 import { challengePage, checkPass, issueChallenge, issuePass, PASS_COOKIE, verifySolution } from "./pow.ts";
@@ -53,9 +54,9 @@ export function createFirewallCheck(o: { now?: () => number; counts?: Counts; co
       counter.retain(new Set([...state.policies.values()].flatMap((p) => p.rules.map(rateKey))));
       return state.appIds;
     },
-    applies: (host) => state.hosts.has(host),
+    applies: (host) => byHost(state.hosts, host) !== undefined,
     check(input) {
-      const projectId = state.hosts.get(input.host);
+      const projectId = byHost(state.hosts, input.host);
       const policy = projectId === undefined ? undefined : state.policies.get(projectId);
       if (!policy) return PASS;
       const at = now();
@@ -64,9 +65,9 @@ export function createFirewallCheck(o: { now?: () => number; counts?: Counts; co
       counts.add(policy.projectId, verdict.by, verdict.kind, at);
       return verdict.kind === "allow" ? PASS : answer(verdict, input);
     },
-    projectOf: (host) => state.hosts.get(host) ?? null,
+    projectOf: (host) => byHost(state.hosts, host) ?? null,
     redeem(host, solution, clientIp) {
-      const projectId = state.hosts.get(host);
+      const projectId = byHost(state.hosts, host);
       const at = now();
       return projectId !== undefined && verifySolution(secret, solution, host, at) ? issuePass(secret, projectId, at, clientIp) : null;
     },

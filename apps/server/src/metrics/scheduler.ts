@@ -3,6 +3,7 @@ import { metricsLimits } from "@onenomad/schema/entities/metrics";
 import { takeLease } from "../cron/scheduler.ts";
 import type { Db } from "../db/client.ts";
 import { deployment } from "../db/schema.ts";
+import { byHost } from "../domains/wildcard.ts";
 import { logError, type Logger } from "../logger.ts";
 import { listDomainRoutes, listRoutes, type CaddyOptions } from "../proxy/caddy.ts";
 import { sleep } from "../sleep.ts";
@@ -46,10 +47,10 @@ export function createHostResolver(db: Db, caddy: CaddyOptions): HostResolver {
   }
   return async (host, now) => {
     if (now - loadedAt > HOSTS_REFRESH_MS) await load(now);
-    const known = hosts.get(host);
+    const known = byHost(hosts, host);
     if (known || now - loadedAt < UNKNOWN_HOST_RETRY_MS) return known ?? null;
     await load(now);
-    return hosts.get(host) ?? null;
+    return byHost(hosts, host) ?? null;
   };
 }
 

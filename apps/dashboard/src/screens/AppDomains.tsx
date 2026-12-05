@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { Domain, DomainAdded, DnsRecord } from "@onenomad/schema/entities/domain";
-import { defaultRedirectStatus, domainPairs, domainProblem, redirectsHere, redirectStatuses, wwwPair } from "@onenomad/schema/entities/domain";
+import { defaultRedirectStatus, domainPairs, domainProblem, isWildcard, redirectsHere, redirectStatuses, wildcardNote, wwwPair } from "@onenomad/schema/entities/domain";
 import { api, problemOf, useLoad, type Problem } from "../api.ts";
 import { ago } from "../format.ts";
 import { Shell } from "../shell.tsx";
@@ -101,7 +101,7 @@ export function AddDomainDialog({ project, app, onClose, onAdded }: { project: s
   const local = typed ? domainProblem(typed) : null;
   const names = typed && !local ? wwwPair(typed) : null;
   const have = new Set(existing.data?.items.map((d) => d.hostname));
-  const targets = (existing.data?.items ?? []).filter((d) => !d.redirect).map((d) => d.hostname);
+  const targets = (existing.data?.items ?? []).filter((d) => !d.redirect && !isWildcard(d.hostname)).map((d) => d.hostname);
   // The other half is offered only while it is free: one already added is changed from its own menu.
   const offerPair = !!names && !redirects && !have.has(names.added === "apex" ? names.www : names.apex);
   const pairRedirects = offerPair && (pair === "apex-to-www" || pair === "www-to-apex");
@@ -122,6 +122,7 @@ export function AddDomainDialog({ project, app, onClose, onAdded }: { project: s
           <div className="stack-4" key={d.id}>
             {both.length > 1 && <div className="medium"><span className="mono">{d.hostname}</span>{d.redirect ? ` redirects to ${d.redirect.to}` : " serves the app"}</div>}
             {both.length === 1 && d.redirect && <div className="well-note well-note-solo"><Icon name="info" className="icon-sm" />Visitors of {d.hostname} are sent to {d.redirect.to} with a {d.redirect.status}. {d.redirect.to} must be verified too before they arrive.</div>}
+            {isWildcard(d.hostname) && <div className="well-note well-note-solo"><Icon name="info" className="icon-sm" />{wildcardNote(d.hostname)}</div>}
             <Dns record={d.record} alternative={d.alternative} />
           </div>
         ))}
@@ -136,8 +137,9 @@ export function AddDomainDialog({ project, app, onClose, onAdded }: { project: s
       <div className="field">
         <label className="label" htmlFor="domain-host">Domain name</label>
         <input className="input mono" id="domain-host" autoComplete="off" spellCheck={false} placeholder="shop.example.com" value={host} onChange={(e) => setHost(e.target.value)} aria-invalid={!!local || undefined} aria-describedby={local ? "domain-host-error" : undefined} />
-        {local ? <span className="field-error" id="domain-host-error">{local}</span> : <span className="help">A full name such as <span className="mono">shop.example.com</span>. No wildcard and no IP address.</span>}
+        {local ? <span className="field-error" id="domain-host-error">{local}</span> : <span className="help">A full name such as <span className="mono">shop.example.com</span>, or a wildcard such as <span className="mono">*.example.com</span>. No IP address.</span>}
       </div>
+      {typed && !local && isWildcard(typed) && <div className="well-note well-note-solo"><Icon name="info" className="icon-sm" />{wildcardNote(typed)}</div>}
       {targets.length > 0 && (
         <div className="field">
           <label className="label" htmlFor="domain-does">What it does</label>
@@ -177,7 +179,7 @@ export function EditRedirectDialog({ project, app, domain, onClose, onSaved }: {
   const all = useLoad((signal) => api.domainsList({ params: { project, app }, signal }), [project, app]);
   const rows = all.data?.items.map((d) => ({ hostname: d.hostname, redirectTo: d.redirect?.to ?? null, branch: d.branch })) ?? [];
   const behind = redirectsHere(rows, domain.hostname);
-  const targets = (all.data?.items ?? []).filter((d) => !d.redirect && d.hostname !== domain.hostname).map((d) => d.hostname);
+  const targets = (all.data?.items ?? []).filter((d) => !d.redirect && !isWildcard(d.hostname) && d.hostname !== domain.hostname).map((d) => d.hostname);
   const save = async () => {
     setBusy(true);
     setProblem(undefined);
@@ -222,7 +224,7 @@ function DomainCard({ d, onVerify, onEdit, onRemove, check: fresh, verifying }: 
         <h2 className="card-title"><span className="mono">{d.hostname}</span><DomainStatus d={d} />{d.branch && <span className="help">Preview of <span className="mono">{d.branch}</span></span>}</h2>
         <div className="card-actions">
           {(pending || invalid) && <button className="btn" type="button" onClick={onVerify} disabled={verifying}><Icon name="refresh-cw" />{verifying ? "Checking…" : pending ? "Verify" : "Check Again"}</button>}
-          {!pending && <a className="btn" href={d.url} target="_blank" rel="noreferrer">Visit<Icon name="arrow-up-right" className="icon-sm" /></a>}
+          {!pending && !isWildcard(d.hostname) && <a className="btn" href={d.url} target="_blank" rel="noreferrer">Visit<Icon name="arrow-up-right" className="icon-sm" /></a>}
           <Menu label={`Actions for ${d.hostname}`} items={[{ label: "Edit", icon: "link", onSelect: onEdit }, { label: "Remove", icon: "trash-2", onSelect: onRemove, danger: true }]} />
         </div>
       </div>
@@ -230,7 +232,7 @@ function DomainCard({ d, onVerify, onEdit, onRemove, check: fresh, verifying }: 
         {d.redirect && <div className="fg-2">Redirects to <span className="mono">{d.redirect.to}</span> with a {d.redirect.status}, to the same path and query. The app is not reached.</div>}
         {pending ? (
           <>
-            <div className="fg-2">Create this record at your DNS provider. The server checks on its own and verifies the domain when it finds it; Verify checks now.</div>
+            <div className="fg-2">Create this record at your DNS provider. The server checks on its own and verifies the domain when it finds it; Verify checks now.{isWildcard(d.hostname) && ` ${wildcardNote(d.hostname)}`}</div>
             <Dns record={d.record} alternative={d.alternative} />
             {check && (
               <div className="check-result" role="status">
@@ -258,7 +260,7 @@ function DomainCard({ d, onVerify, onEdit, onRemove, check: fresh, verifying }: 
               </div>
             </div>
           )}
-          <div className="fg-2">{d.redirect ? "Answers at" : d.branch ? `Serves the live version of the ${d.branch} branch at` : "Serves the app's live version at"} <a className="ulink" href={d.url} target="_blank" rel="noreferrer">{d.url}</a>. Verified {d.verifiedAt ? ago(d.verifiedAt).toLowerCase() : ""}.{d.check ? ` Last checked ${ago(d.check.at).toLowerCase()}.` : ""}</div>
+          <div className="fg-2">{d.redirect ? "Answers at" : d.branch ? `Serves the live version of the ${d.branch} branch at` : "Serves the app's live version at"} {isWildcard(d.hostname) ? <span className="mono">{d.url.replace("*.", "any name under ")}</span> : <a className="ulink" href={d.url} target="_blank" rel="noreferrer">{d.url}</a>}. Verified {d.verifiedAt ? ago(d.verifiedAt).toLowerCase() : ""}.{d.check ? ` Last checked ${ago(d.check.at).toLowerCase()}.` : ""}</div>
           </>
         )}
       </div>

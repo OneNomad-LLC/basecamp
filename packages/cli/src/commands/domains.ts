@@ -1,4 +1,4 @@
-import { defaultRedirectStatus, domainPairs, domainProblem, redirectStatuses, wwwPair, type Domain } from "@onenomad/schema/entities/domain";
+import { defaultRedirectStatus, domainPairs, domainProblem, isWildcard, redirectStatuses, wildcardNote, wwwPair, type Domain } from "@onenomad/schema/entities/domain";
 import type { Command } from "commander";
 import { askLine, canPrompt, confirmByName, needsPrompt } from "../confirm.ts";
 import { exitCodes, usageError } from "../errors.ts";
@@ -93,7 +93,7 @@ export default function register(program: Command, ctx: Context): void {
   const target = (cmd: Command): Command => cmd.option("--app <app>", "app slug or id (default: the app linked to this folder)");
 
   const add = target(domains.command("add").description("Add a custom domain to the app: shows the DNS record to create"))
-    .argument("<name>", "the domain, for example shop.example.com")
+    .argument("<name>", "the domain, for example shop.example.com, or a wildcard such as *.example.com")
     .option("--redirect-to <name>", "redirect this name to another domain of the app instead of serving the app")
     .option("--status <code>", `the redirect's status: ${redirectStatuses.join(", ")} (default ${defaultRedirectStatus})`)
     .option("--branch <name>", "serve this git branch's preview instead of production")
@@ -114,6 +114,7 @@ export default function register(program: Command, ctx: Context): void {
       const { companion } = res;
       const lines = [`Added ${res.hostname} (${res.status})${redirectSentence(res)}.`, recordText(res, ctx)];
       if (companion) lines.push(`Added ${companion.hostname} (${companion.status})${redirectSentence(companion)}.`, recordText(companion, ctx));
+      if (isWildcard(hostname)) lines.push(wildcardNote(hostname));
       lines.push(`Then run: \`${nd} domains verify ${res.hostname}\`${companion ? ` and \`${nd} domains verify ${companion.hostname}\`` : ""}`);
       const other = wwwPair(hostname);
       if (other && !companion && !res.redirect) lines.push(`Its ${other.added === "apex" ? "www" : "apex"} is not added: \`${nd} domains add ${hostname} --www apex-to-www\` adds both, one redirecting to the other.`);
@@ -122,11 +123,12 @@ export default function register(program: Command, ctx: Context): void {
   ctx.supportsDryRun(add);
   helpAfter(
     add,
-    [`${nd} domains add shop.example.com`, `${nd} domains add shop.example.com --app web --dry-run`, `${nd} domains add example.com --www apex-to-www`, `${nd} domains add beta.example.com --branch develop`, `${nd} domains add old.example.com --redirect-to example.com --status 301`],
+    [`${nd} domains add shop.example.com`, `${nd} domains add shop.example.com --app web --dry-run`, `${nd} domains add example.com --www apex-to-www`, `${nd} domains add beta.example.com --branch develop`, `${nd} domains add old.example.com --redirect-to example.com --status 301`, `${nd} domains add "*.example.com"`],
     [exitCodes.usage, exitCodes.forbidden, exitCodes.notFound, exitCodes.validation, exitCodes.conflict],
     [
       "Adds the name to the app's production environment (or, with --branch, to the preview of that git branch: it shows the branch's live version, follows each deploy of it and has no route while the branch has nothing live), as `pending`, and prints the DNS record to create at your DNS provider (an A record to the server's IPv4 address; for a subdomain on a server with a domain, a CNAME to the app's automatic address also works). Nothing is routed until `domains verify` finds the record.",
-      "A name serves one app on this server: adding one that another app has is refused (exit 11). A wildcard, an IP address and the server's own names are refused (exit 6).",
+      "A name serves one app on this server: adding one that another app has is refused (exit 11). An IP address and the server's own names (and a wildcard that would cover them) are refused (exit 6).",
+      "A wildcard such as \"*.example.com\" (quote it, so the shell leaves the star alone) serves the app on every name one label below example.com. It needs a wildcard DNS record (`*` at the DNS provider), each name gets a certificate on its first visit, and a domain added on its own wins over it. A wildcard can redirect (--redirect-to) but cannot be a redirect target, and has no www pair.",
       `--redirect-to makes the name redirect (${defaultRedirectStatus} unless --status says otherwise, keeping the path and query) to another domain of the same app that serves it. The proxy answers it, the app is never reached. A domain of another app, the name itself, a redirecting domain and an unknown name are refused (exit 6).`,
       "--www adds an apex and its www together: apex-to-www makes the apex redirect to www (Vercel's default), www-to-apex the reverse, both serves the app on both. At a terminal, adding an apex or a www alone asks which; with no terminal it adds just the name.",
       targetHelp,

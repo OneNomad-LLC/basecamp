@@ -1,5 +1,5 @@
 import { and, asc, eq, inArray, or } from "drizzle-orm";
-import { branchProblem, defaultRedirectStatus, redirectProblem, redirectsHere, wwwPair } from "@onenomad/schema/entities/domain";
+import { branchProblem, defaultRedirectStatus, isWildcard, redirectProblem, redirectsHere, wildcardNote, wildcardOf, wwwPair } from "@onenomad/schema/entities/domain";
 import { ApiException, apiError } from "@onenomad/schema/errors";
 import { idPrefixes, newId } from "@onenomad/schema/ids";
 import { routes } from "@onenomad/schema/routes/registry";
@@ -35,10 +35,14 @@ async function findDomain(ctx: Ctx<typeof routes.domainsVerify | typeof routes.d
   return row;
 }
 
-/** A name the platform itself answers on: the server's own host, and (domain mode) the domain and everything under it. */
+/** A name the platform itself answers on: the server's own host, and (domain mode) the domain and everything under it. A wildcard is one when it would cover any of those. */
 function platformName(hostname: string, config: { publicBaseUrl: string; appsDomain?: string | null }): boolean {
   const own = new URL(config.publicBaseUrl).hostname.toLowerCase();
   const d = config.appsDomain?.toLowerCase();
+  if (isWildcard(hostname)) {
+    const base = hostname.slice(2);
+    return wildcardOf(own) === hostname || (!!d && (wildcardOf(d) === hostname || base === d || base.endsWith(`.${d}`)));
+  }
   return hostname === own || (!!d && (hostname === d || hostname.endsWith(`.${d}`)));
 }
 
@@ -115,7 +119,7 @@ export default (handle: Registrar) => {
     // A redirect given no branch takes its target's: it stays in the target's environment.
     const branch = ctx.body.branch !== undefined ? ctx.body.branch : siblings.find((r) => r.hostname === ctx.body.redirectTo)?.branch ?? null;
     if (pair) {
-      if (!names) throw bodyProblem("pair", "A pair is an apex (example.com) and its www: give one of the two.");
+      if (!names) throw bodyProblem("pair", isWildcard(hostname) ? "A wildcard has no www pair: add it on its own." : "A pair is an apex (example.com) and its www: give one of the two.");
       if (ctx.body.redirectTo) throw bodyProblem("redirectTo", "A pair decides which half redirects: leave redirectTo out.");
       const otherName = names.added === "apex" ? names.www : names.apex;
       const [elsewhere] = await db.select({ appId: domain.appId }).from(domain).where(eq(domain.hostname, otherName));
@@ -142,7 +146,7 @@ export default (handle: Registrar) => {
           const preview = shown(name, to);
           return { action: "add domain", target: `${where} ${name}`, detail: { environment: branch === null ? "production" : `preview of ${branch}`, record: `${preview.record.type} ${preview.record.name} ${preview.record.value}`, ...(preview.alternative ? { alternative: `${preview.alternative.type} ${preview.alternative.name} ${preview.alternative.value}` } : {}), ...(to ? { redirect: `${status(to)} to ${to}` } : {}) } };
         }),
-        warnings: ["Each stays pending until its DNS record exists and the domain is verified.", ...added.filter(([, to]) => to).map(([name, to]) => `${name} sends its visitors to ${to}, which must be verified too before they arrive.`), ...(branch === null ? [] : [`It serves the ${branch} preview: it has no route while that branch has nothing live, and it is protected as a preview address.`])],
+        warnings: ["Each stays pending until its DNS record exists and the domain is verified.", ...added.filter(([n]) => isWildcard(n)).map(([n]) => wildcardNote(n)), ...added.filter(([, to]) => to).map(([name, to]) => `${name} sends its visitors to ${to}, which must be verified too before they arrive.`), ...(branch === null ? [] : [`It serves the ${branch} preview: it has no route while that branch has nothing live, and it is protected as a preview address.`])],
       });
     }
 
@@ -230,8 +234,10 @@ export default (handle: Registrar) => {
     // The same check the server makes on its own in the background (domains/checker.ts); here it is audited as done by the caller.
     const { row: after, check, targets } = await runDomainCheck({ db, config, clock, resolver, log: ctx.deps.log }, row, app, proj, { by: principal, ip: ctx.ip, manual: true });
     if (!check.passed) return { domain: toDomain(after, targets, config), check: publicCheck(check) };
-    const note = config.appsDomain || config.ipTls
-      ? "A certificate is requested from Let's Encrypt for this name; the first visits may wait a moment for it."
+    const secure = !!(config.appsDomain || config.ipTls);
+    const note = isWildcard(row.hostname)
+      ? `Every name one label below it now serves the app${secure ? ", each getting a certificate from Let's Encrypt on its first visit (the first visit to a new name waits a moment)" : " over plain http, as this server has no domain"}; a domain added on its own wins over it.`
+      : secure ? "A certificate is requested from Let's Encrypt for this name; the first visits may wait a moment for it."
       : "This server has no domain, so the name is served over plain http.";
     return { domain: toDomain(after, targets, config), check: { ...publicCheck(check), message: `${check.message} ${note}` } };
   });
