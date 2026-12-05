@@ -4,8 +4,9 @@ import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { and, eq, inArray } from "drizzle-orm";
 import { routes } from "@onenomad/schema/routes/registry";
+import { idPrefixes, newId } from "@onenomad/schema/ids";
 import { MAX_PREVIEWS_PER_APP } from "@onenomad/schema/entities/environment";
-import { app, auditEvent, deployment, environment, gitInstallation, githubDelivery, job, projectMember } from "../src/db/schema.ts";
+import { app, auditEvent, deployment, domain, environment, gitInstallation, githubDelivery, job, projectMember } from "../src/db/schema.ts";
 import { FETCH_JOB_TYPE } from "../src/github/source.ts";
 import registerReportJob, { commentBody, runReport, standingOf } from "../src/github/report.job.ts";
 import { tryReport } from "../src/github/report.ts";
@@ -241,6 +242,63 @@ describe("push", () => {
     const tag = { ...main.event, id: "tag-1", payload: { ...main.event.payload, ref: "refs/tags/v1" } };
     expect((await send(deleted)).status).toBe(200);
     expect((await send(tag)).status).toBe(200);
+    await settle();
+    expect(await deploymentsOf(w.theApp.id)).toHaveLength(1);
+    expect(await envOf(w.theApp.id, "preview")).toHaveLength(0);
+  });
+});
+
+describe("push to a branch with a domain", () => {
+  const branchDomain = (w: World, branch: string) => t.db.insert(domain).values({ id: newId(idPrefixes.domain), organisationId: w.owner.organisationId, appId: w.theApp.id, hostname: `${branch}-${randomBytes(3).toString("hex")}.example.test`, branch });
+
+  it("deploys that branch's preview at the pushed commit, making the environment, audited and reported as a push", async () => {
+    const w = await world();
+    await branchDomain(w, "stage");
+    const p = pushed(w, "stage", "Stage it");
+    expect((await send(p.event)).status).toBe(200);
+    await settle();
+    const [env] = await envOf(w.theApp.id, "preview", "stage");
+    expect(env).toBeDefined();
+    const made = (await deploymentsOf(w.theApp.id)).filter((d) => d.environmentId === env!.id);
+    expect(made).toHaveLength(1);
+    expect(made[0]).toMatchObject({ commitSha: p.sha, status: "queued" });
+    const [event] = (await audits("deployment.create")).filter((e) => e.targetId === made[0]!.id);
+    expect(event).toMatchObject({ origin: "server", detail: { trigger: "push", sender: "fake-user", sha: p.sha } });
+    expect(fake.statuses(w.repo, p.sha)).toEqual([expect.objectContaining({ state: "pending", context: context("preview") })]);
+
+    // The next push is the next deployment to the same environment; a redelivery is nothing.
+    await send({ ...p.event, id: "again" });
+    const q = pushed(w, "stage", "More");
+    await send(q.event);
+    await settle();
+    expect((await deploymentsOf(w.theApp.id)).filter((d) => d.environmentId === env!.id)).toHaveLength(2);
+    expect(await envOf(w.theApp.id, "preview")).toHaveLength(1);
+  });
+
+  it("builds each commit once when the branch also has an open pull request, whichever event comes first", async () => {
+    const w = await world();
+    await branchDomain(w, "stage");
+    fake.push(w.repo, "stage", { create: true, files: { marker: "stage" }, message: "Work" });
+    const pr = fake.openPullRequest(w.repo, { branch: "stage" });
+    await send(fake.pullRequestEvent(w.repo, pr.number, "opened", { app: w.slug }));
+    await settle();
+    await send(fake.pushEvent(w.repo, "stage", { app: w.slug }));
+    await settle();
+    const q = fake.push(w.repo, "stage", { files: { more: "x" }, message: "More" });
+    await send(fake.pushEvent(w.repo, "stage", { app: w.slug }));
+    await settle();
+    await send(fake.pullRequestEvent(w.repo, pr.number, "synchronize", { app: w.slug }));
+    await settle();
+    const [env] = await envOf(w.theApp.id, "preview", "stage");
+    const made = (await deploymentsOf(w.theApp.id)).filter((d) => d.environmentId === env!.id);
+    expect(made.map((d) => d.commitSha).filter((sha) => sha === q.sha)).toHaveLength(1);
+    expect(made).toHaveLength(2);
+  });
+
+  it("does nothing for a branch that has neither a domain nor a pull request, even when another branch has a domain", async () => {
+    const w = await world();
+    await branchDomain(w, "stage");
+    await send(pushed(w, "feature").event);
     await settle();
     expect(await deploymentsOf(w.theApp.id)).toHaveLength(1);
     expect(await envOf(w.theApp.id, "preview")).toHaveLength(0);

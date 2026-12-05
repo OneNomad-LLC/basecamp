@@ -6,7 +6,7 @@ Commands are written as `camp ...`. Installing the server is in [the install gui
 
 ## What works the same
 
-- **Git push deploys.** Connect GitHub once; each push to the production branch of a repository deploys it.
+- **Git push deploys.** Connect GitHub once; each push to the production branch of a repository deploys it. A pull request gets a preview that follows its pushes, and so does a long-lived branch (such as `stage`) that has a [branch domain](domains.md): a push to it deploys its preview. A push to any other branch deploys nothing.
 - **A preview per pull request, with its URL on the PR.** Opening or pushing to a pull request builds a preview at its own address and posts one comment on the pull request with the address, edited in place on each push. Closing the pull request removes the preview. GitHub also shows a commit status for each deployment.
 - **Environment variables per environment.** Production and preview each have their own set (`camp env set KEY --preview`). Secret variables are stored encrypted and hidden from most people. A change applies on the next deploy, as on Vercel.
 - **`vercel.json` crons.** The `crons` list (`path` and `schedule`) in `vercel.json` becomes cron jobs when a production deploy goes live, and the server calls the path on the schedule. Like Vercel, the schedule is in UTC and the call is sent with `Authorization: Bearer <CRON_SECRET>`, and the app reads `CRON_SECRET` from its environment. Other `vercel.json` settings are ignored.
