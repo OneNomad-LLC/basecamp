@@ -113,3 +113,23 @@ export type DnsRecord = z.infer<typeof dnsRecordSchema>;
 
 export const dnsRecordListSchema = z.object({ zone: dnsZoneSchema, items: z.array(dnsRecordSchema).describe("The apex first, then by name and type.") }).meta({ id: "DnsRecordList" });
 export const dnsRecordDeletedSchema = z.object({ id: z.string(), deleted: z.literal(true) }).meta({ id: "DeletedDnsRecord" });
+
+// Zone import (task 12.4): a BIND zone file read into a managed zone. A dry run answers with the standard plan; applying answers with each record's result.
+export const importDnsZoneInputSchema = z.object({
+  zoneFile: z.string().min(1).max(1_000_000).describe("The text of a BIND zone file, as Vercel, Cloudflare and most hosts export it: `$ORIGIN`, `$TTL`, relative or absolute names, `@`, a blank name for the same as above, comments, parentheses across lines, quoted TXT strings. A, AAAA, CNAME, MX, TXT, CAA, SRV and NS below the apex are imported; the apex SOA and NS and other types are skipped and listed. One bad line refuses the whole import."),
+}).meta({ id: "ImportDnsZoneInput" });
+
+export const dnsImportResultSchema = z.object({
+  zone: z.string(),
+  added: z.number().int(), changed: z.number().int(), left: z.number().int().describe("Records the zone already had, the same."), failed: z.number().int(),
+  results: z.array(z.object({
+    line: z.number().int().describe("The line of the zone file."),
+    action: z.enum(["add", "change", "leave"]),
+    name: z.string(), type: z.string(), value: z.string(),
+    ok: z.boolean(),
+    error: z.string().nullable().describe("The provider's reason when this record failed; null otherwise. A failure does not stop the others."),
+    note: z.string().nullable().describe("What was adjusted, for example a TTL raised to the provider's lowest."),
+  })),
+  skipped: z.array(z.object({ line: z.number().int(), text: z.string(), why: z.string() })).describe("Lines that were not imported, with why."),
+}).meta({ id: "DnsImportResult" });
+export type DnsImportResult = z.infer<typeof dnsImportResultSchema>;

@@ -197,5 +197,28 @@ export default function register(program: Command, ctx: Context): void {
       ctx.out.result(await ctx.client().dnsRecordsRemove({ params: { zone, record }, signal: ctx.signal }), `Deleted record ${record} from ${zone}.`);
     });
   ctx.supportsDryRun(remove);
+
+  // Zone import (task 12.4)
+  const importZone = dns.command("import").description("Import a BIND zone file (a Vercel, Cloudflare or other export) into a managed zone")
+    .argument("<zone>", "the zone's name, for example example.com").argument("<file>", "the zone file, or - to read standard input")
+    .action(async (zone: string, file: string) => {
+      let zoneFile: string;
+      if (file === "-") zoneFile = await readStdin(ctx.io.stdin);
+      else { try { zoneFile = readFileSync(resolve(ctx.cwd, file), "utf8"); } catch { throw usageError(`Could not read "${file}".`, "Check the path and that this user may read the file."); } }
+      const res = await ctx.client().dnsZoneImport({ params: { zone }, body: { zoneFile }, dryRun: ctx.dryRun, signal: ctx.signal });
+      if ("dryRun" in res) return ctx.out.plan(res);
+      const failed = res.results.filter((r) => !r.ok);
+      ctx.out.result(res, [`Imported into ${zone}: ${res.added} added, ${res.changed} changed, ${res.left} already there, ${res.skipped.length} skipped, ${res.failed} failed.`,
+        ...failed.map((r) => `Line ${r.line} (${r.type} ${r.name}) failed: ${r.error}`), ...res.skipped.map((s) => `Line ${s.line} skipped: ${s.why}`)].join("\n"));
+      if (failed.length) process.exitCode = exitCodes.operationFailed;
+    });
+  ctx.supportsDryRun(importZone);
+  helpAfter(importZone, [`${nd} dns import example.com ./example.com.zone --dry-run`, `${nd} dns import example.com ./example.com.zone`, `cat export.txt | ${nd} dns import example.com -`],
+    [exitCodes.usage, exitCodes.forbidden, exitCodes.notFound, exitCodes.validation, exitCodes.conflict, exitCodes.operationFailed], [
+      "Read the plan first with --dry-run: it lists what would be added, changed (one A, AAAA or CNAME value for another) and left alone, and the skipped lines (the apex SOA and NS, unsupported types).",
+      "Every record is checked before anything is sent, against the zone as it will be after the import; a bad line is refused with its line number and nothing is imported. TTLs below the provider's lowest are raised to it.",
+      "Applied record by record: a provider failure on one is reported (exit code operation failed) and the rest go on. Every change is an audit event.",
+      who,
+    ].join("\n"));
   helpAfter(remove, [`${nd} dns remove example.com 1001 --yes`, `${nd} dns remove example.com 1001 --dry-run`], [exitCodes.usage, exitCodes.forbidden, exitCodes.notFound, exitCodes.conflict], `The plan names the app domain that uses the name, if one does. The apex NS and SOA cannot be deleted. ${who}`);
 }

@@ -4108,6 +4108,38 @@ Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
 Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
 ````
 
+#### `camp dns import`
+
+Import a BIND zone file (a Vercel, Cloudflare or other export) into a managed zone
+
+Usage: `camp dns import [options] <zone> <file>`
+
+Arguments:
+
+- `<zone>`: the zone's name, for example example.com
+- `<file>`: the zone file, or - to read standard input
+
+````text
+Examples:
+  camp dns import example.com ./example.com.zone --dry-run
+  camp dns import example.com ./example.com.zone
+  cat export.txt | camp dns import example.com -
+
+Read the plan first with --dry-run: it lists what would be added, changed (one A, AAAA or CNAME value for another) and left alone, and the skipped lines (the apex SOA and NS, unsupported types).
+Every record is checked before anything is sent, against the zone as it will be after the import; a bad line is refused with its line number and nothing is imported. TTLs below the provider's lowest are raised to it.
+Applied record by record: a provider failure on one is reported (exit code operation failed) and the rest go on. Every change is an audit event.
+Needs the owner and, for a token, the `domains` scope.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+  6  validation: the request is not valid; fix the input and run it again
+  11  conflict: the request clashes with the current state (already live, a newer deployment won, nothing running). Read the state, then decide; repeating it unchanged will not help
+  7  the operation failed: a build, deploy or rollback did not succeed. A deploy that failed, was cancelled or was replaced all exit 7; the final event or `failure` tells which
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
 ## Operations
 
 ### `camp usage`

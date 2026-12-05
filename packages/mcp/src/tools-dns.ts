@@ -1,4 +1,4 @@
-import { dnsCredentialsInputSchema, dnsProviderNames, dnsRecordFields, type DnsConnection, type DnsRecord } from "@onenomad/schema/entities/dns";
+import { dnsCredentialsInputSchema, dnsProviderNames, dnsRecordFields, importDnsZoneInputSchema, type DnsConnection, type DnsRecord } from "@onenomad/schema/entities/dns";
 import { z } from "zod";
 import { tool, written, read, dry, plural, dropUndefined, type ToolDef } from "./kit.ts";
 
@@ -67,5 +67,12 @@ export const dnsTools: ToolDef[] = [
     name: "delete_dns_record", title: "Delete a DNS record", ops: ["dnsRecordsRemove"], destructive: true, idempotent: true, input: z.object({ zone, record: z.string().min(1).describe("The record's id, from list_dns_records.") }),
     description: "Delete a record at the provider at once. The apex NS and SOA cannot be deleted. The plan warns when the name is an address of an app. Needs the `domains` scope and the owner. Call with `dry_run: true` first.",
     run: async (a, { client, signal }) => written(await client.dnsRecordsRemove({ params: { zone: a.zone, record: a.record }, dryRun: dry(a), signal }), () => `Deleted record ${a.record} from ${a.zone}.`),
+  }),
+  tool({
+    name: "import_dns_zone", title: "Import a zone file into a DNS zone", ops: ["dnsZoneImport"],
+    input: z.object({ zone, zone_file: importDnsZoneInputSchema.shape.zoneFile }),
+    description: "Import a BIND zone file (what Vercel, Cloudflare and most hosts export) into a managed zone, for moving a zone off a host Basecamp cannot reach. Each record is added, changed (one A, AAAA or CNAME value for another) or left alone when the zone already has it; the apex SOA and NS and other types are skipped and listed. Every record is checked first and a bad line is refused with its line number before anything is sent. Applied record by record: one provider failure is reported and the rest go on. Needs the `domains` scope and the owner. Call with `dry_run: true` first: the plan lists what would be added, changed and left alone, and the skipped lines.",
+    run: async (a, { client, signal }) => written(await client.dnsZoneImport({ params: { zone: a.zone }, body: { zoneFile: a.zone_file }, dryRun: dry(a), signal }),
+      (r) => `Imported into ${r.zone}: ${r.added} added, ${r.changed} changed, ${r.left} already there, ${r.skipped.length} skipped, ${r.failed} failed.${r.results.filter((x) => !x.ok).map((x) => `\nLine ${x.line} (${x.type} ${x.name}): ${x.error}`).join("")}`),
   }),
 ];
