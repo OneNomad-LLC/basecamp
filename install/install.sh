@@ -1437,7 +1437,8 @@ caddy_routes() {
   c_out="$(docker exec "$CADDY" wget -q -O- "http://${ADMIN_NET}.2:2019/config/apps/http/servers/nd/routes" </dev/null 2>/dev/null)" || return 0
   printf '%s' "$c_out" | grep -o '"@id"' | wc -l | tr -d ' '
 }
-# Caddy has no health check: it is back when it runs, has not restarted, and serves as many routes as before ($1; any number when empty).
+# Caddy has no health check: it is back when it runs, has not restarted, and serves as many routes as before ($1), or when that is not known (empty) at least one: an
+# installed server always has the dashboard's route, so a Caddy that answers with none came up empty.
 wait_caddy() { # routes_before
   i=0
   while [ "$i" -lt 60 ]; do
@@ -1445,7 +1446,7 @@ wait_caddy() { # routes_before
     case "${st%% *}" in exited|dead|missing) break ;; esac
     [ "${st#* }" -lt 2 ] || break
     n="$(caddy_routes)"
-    if [ -n "$n" ] && { [ -z "$1" ] || [ "$n" = "$1" ]; }; then return 0; fi
+    if [ -n "$n" ] && [ "$n" -ge 1 ] && { [ -z "$1" ] || [ "$n" = "$1" ]; }; then return 0; fi
     i=$((i + 2)); sleep 2
   done
   LOG_TAIL="$(docker logs --tail 30 "$CADDY" 2>&1 </dev/null || true)"
@@ -1591,6 +1592,11 @@ upgrade_main() {
   # Every image the new compose.yml names, before anything is replaced: a registry that does not answer must not leave a half-applied upgrade.
   [ ! -f "${SRC_COMPOSE:-}" ] || pull_platform_images "$SRC_COMPOSE"
   UP_ROUTES="$(caddy_routes)"
+  # Replacing Caddy is judged by getting the same routes back: with no count to compare to (it did not answer, or answered with none: an installed server always has the
+  # dashboard's route) any Caddy would pass. So it is not replaced, and nothing has been changed yet.
+  if in_list caddy "$UP_DRIFT" && { [ -z "$UP_ROUTES" ] || [ "$UP_ROUTES" -lt 1 ]; }; then
+    fail_now not_ready $EX_NOT_READY "Caddy did not say how many routes it serves, so it cannot be replaced safely. Nothing was changed." "Check 'docker logs ${CADDY}', make sure it answers, then run the upgrade again."
+  fi
 
   # The files that go with the new version, when there is a checkout to take them from; both are put back on a rollback.
   if [ -f "${SRC_COMPOSE:-}" ] && ! cmp -s "$SRC_COMPOSE" "$INSTALL_DIR/compose.yml"; then
