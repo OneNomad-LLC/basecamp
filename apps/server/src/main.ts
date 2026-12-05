@@ -102,7 +102,7 @@ async function main() {
   logRef.current = app.log;
   if (geoWarning) app.log.warn(geoWarning);
   // Before the worker: the routes in Caddy get the server's reserved paths (an install from before them has none) and the gate where an app has a policy. A Caddy that does not answer is not fatal; the next policy change repairs it.
-  await startGate(gate, { db, caddy: { adminUrl: s.caddyAdminUrl } }).catch((e: unknown) => app.log.warn({ reason: reasonOf(e) }, "Could not set up the edge gate on the routes in Caddy; it is tried again when a policy changes."));
+  await startGate(gate, { db, caddy: { adminUrl: s.caddyAdminUrl }, log: app.log }).catch((e: unknown) => app.log.warn({ reason: reasonOf(e) }, "Could not set up the edge gate on the routes in Caddy; it is tried again every few seconds."));
   const stopSweep = s.ipTls && s.caddyHttpsUrl ? startCertificateSweep({ caddy: { adminUrl: s.caddyAdminUrl }, httpsUrl: s.caddyHttpsUrl, ip: ipAddress, trusted: s.tlsIssuer === "acme" }, () => logRef.current) : undefined;
   if (!proxy.isReady()) app.log.warn({ reason: proxy.lastReason() }, `Caddy is not reachable at ${s.caddyAdminUrl}. The server is starting anyway; health will say degraded until it answers.`);
 

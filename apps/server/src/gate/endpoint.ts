@@ -2,7 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import { GATE_HEADERS, GATE_PATH } from "../proxy/caddy.ts";
 import type { Gate } from "./gate.ts";
-import { deriveGateSecret, isOpenProbe, PROBE_HEADER } from "./index.ts";
+import { deriveGateSecret, gateReady, isOpenProbe, PROBE_HEADER } from "./index.ts";
 import { normalisePath } from "./path.ts";
 
 // What Caddy asks before serving a request to an app with a policy (see `gateHandler` in proxy/caddy.ts). It answers 204 for a pass; for anything else the status, headers and
@@ -26,6 +26,8 @@ export function registerGateEndpoint(server: FastifyInstance, deps: { key: Buffe
     // Caddy always sets these. Without them the question is not one, and the answer must not be a pass.
     if (!clientIp || !host || !url) return reply.code(400).send({ error: "bad_gate_request" });
     if (isOpenProbe(host, one(h[PROBE_HEADER]))) return reply.code(204).send();
+    // The policy has not been read yet (the first read failed and is being retried): no address can be told to pass.
+    if (!gateReady()) return reply.header("cache-control", "no-store").header("retry-after", "5").code(503).send("The site is starting. Try again in a moment.");
 
     const result = await deps.gate.decide({
       clientIp, host, url, path: normalisePath(url.split("?")[0]!), method: one(h[GATE_HEADERS.method]) || "GET", scheme: one(h[GATE_HEADERS.scheme]) || "http", userAgent: one(h["user-agent"]),
