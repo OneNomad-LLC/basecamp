@@ -315,7 +315,7 @@ describe("the routes", () => {
     const port = await deadPort();
     const bad = await addDrain(x.owner, https1(`https://${DRAIN_HOST}:${port}/in`, { name: "dead" }));
     const ok = drainTestSchema.parse((await t.call(routes.drainsTest, { as: x.owner, params: { drain: good.id } })).json());
-    expect(ok).toEqual({ ok: true, error: null });
+    expect(ok).toEqual({ ok: true, error: null, note: null }); // HTTPS is verified: no note
     expect(rec.lines()).toHaveLength(1);
     expect(rec.lines()[0]).toMatchObject({ source: "runtime", message: expect.stringContaining("test line") });
     const no = drainTestSchema.parse((await t.call(routes.drainsTest, { as: x.owner, params: { drain: bad.id } })).json());

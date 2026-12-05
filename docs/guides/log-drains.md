@@ -24,7 +24,9 @@ One line has `timestamp`, `source`, `project`, `app`, `environment`, `deployment
 | Better Stack | ingesting host, source token | JSON array to the source's host |
 | Syslog | host, port (default 6514) | RFC 5424 over TLS, octet-counting frames; the server's certificate must be trusted by the system |
 
-The three presets follow each vendor's public ingest documentation but have not been run against live accounts, so use **Send test line** (`camp drains test <drain>`) after adding one. Keys and header values are encrypted, never shown again, and never in an audit entry. To change them, type the destination again.
+> **The Datadog, Axiom and Better Stack presets are not verified.** They follow each service's public ingest documentation but have never been run against a live account, so the request format may be rejected or shown differently than described. The dashboard, the CLI and the test result all say so. After adding one, use **Send test line** (`camp drains test <drain>`) and look for the line in the service before you rely on the drain; an accepted test line only shows the service answered 2xx. HTTPS and syslog are tested end to end.
+
+Keys and header values are encrypted, never shown again, and never in an audit entry. To change them, type the destination again.
 
 ```sh
 printf '%s' "$DD_API_KEY" | camp drains add datadog --type datadog --site datadoghq.eu --key-stdin

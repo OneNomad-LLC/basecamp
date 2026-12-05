@@ -210,7 +210,7 @@ export default (handle: Registrar) => {
     await ctx.authorize({ organisationId: p.organisationId, projectId: null });
     const row = await find(db, p.organisationId, await adminScope(ctx, p), ctx.params.drain);
     if (ctx.dryRun) return ctx.plan({ summary: `Would send one sample line to the drain ${row.name}.`, wouldDo: [{ action: "send test line", target: row.name }], warnings: [] });
-    const result = ctx.deps.drains ? await ctx.deps.drains.test(row.id) : { ok: false, error: "Log drains are not running on this server." };
+    const result = ctx.deps.drains ? await ctx.deps.drains.test(row.id) : { ok: false, error: "Log drains are not running on this server.", note: null };
     await recordAudit(db, { by: p, action: routeAuditAction.drainsTest!, target: target(row), organisationId: p.organisationId, ip: ctx.ip, detail: { name: row.name, ok: result.ok } });
     return result;
   });

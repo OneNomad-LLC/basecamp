@@ -53,7 +53,7 @@ export const drainTools: ToolDef[] = [
   }),
   tool({
     name: "test_log_drain", title: "Send a sample line to a log drain", ops: ["drainsTest"], input: z.object({ drain }),
-    description: "Send one sample line to a drain now. Returns `{ ok, error }`: `error` says why it did not arrive (never the address or a key). Needs the `deploy` scope and the owner or a project admin.",
-    run: async (a, { client, signal }) => written(await client.drainsTest({ params: { drain: a.drain }, dryRun: dry(a), signal }), (r) => (r.ok ? `The sample line to ${a.drain} was sent.` : `The sample line to ${a.drain} did not arrive: ${r.error}`)),
+    description: "Send one sample line to a drain now. Returns `{ ok, error, note }`: `error` says why it did not arrive (never the address or a key); `note` is set for a Datadog, Axiom or Better Stack drain, whose format is not verified against a live account yet: a sent line is not proof the service shows it. Needs the `deploy` scope and the owner or a project admin.",
+    run: async (a, { client, signal }) => written(await client.drainsTest({ params: { drain: a.drain }, dryRun: dry(a), signal }), (r) => `${r.ok ? `The sample line to ${a.drain} was sent.` : `The sample line to ${a.drain} did not arrive: ${r.error}`}${r.note ? ` ${r.note}` : ""}`),
   }),
 ];

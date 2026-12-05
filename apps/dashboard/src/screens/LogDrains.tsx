@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { datadogSites, drainSources, drainLimits, type Drain, type DrainCreated, type DrainDestinationInput } from "@onenomad/schema/entities/drain";
+import { datadogSites, drainSources, drainLimits, unverifiedNoteFor, type Drain, type DrainCreated, type DrainDestinationInput } from "@onenomad/schema/entities/drain";
 import { environmentKinds } from "@onenomad/schema/entities/environment";
 import { api, problemOf, useLoad, type Problem } from "../api.ts";
 import { ago } from "../format.ts";
@@ -85,8 +85,9 @@ function DrainDialog({ drain, onClose, onSaved }: { drain: Drain | null; onClose
         <div className="field">
           <label className="label" htmlFor="drain-kind">Destination</label>
           <div className="select"><select id="drain-kind" value={kind} onChange={(e) => setKind(e.target.value as Kind)}>
-            {(Object.keys(kindLabel) as Kind[]).filter((k) => !drain || drain.kind === "https" || k !== "https").map((k) => <option key={k} value={k}>{kindLabel[k]}</option>)}
+            {(Object.keys(kindLabel) as Kind[]).filter((k) => !drain || drain.kind === "https" || k !== "https").map((k) => <option key={k} value={k}>{kindLabel[k]}{unverifiedNoteFor(k) ? " (not verified)" : ""}</option>)}
           </select></div>
+          {unverifiedNoteFor(kind) && <span className="help">{unverifiedNoteFor(kind)}</span>}
         </div>
         {kind === "https" && <>
           <div className="field"><label className="label" htmlFor="drain-url">Address</label><input className="input" id="drain-url" type="url" placeholder="https://logs.example.com/ingest" value={url} onChange={(e) => setUrl(e.target.value)} /></div>
@@ -131,7 +132,7 @@ export function LogDrains() {
   const [problem, setProblem] = useState<Problem>();
 
   const act = async (run: () => Promise<void>) => { setProblem(undefined); try { await run(); list.reload(); } catch (e) { setProblem(problemOf(e)); } };
-  const test = (d: Drain) => act(async () => { const r = await api.drainsTest({ params: { drain: d.id } }); toast(r.ok ? `A sample line reached ${d.name}.` : `${d.name} did not answer: ${r.error}`); });
+  const test = (d: Drain) => act(async () => { const r = await api.drainsTest({ params: { drain: d.id } }); toast(`${r.ok ? `A sample line reached ${d.name}.` : `${d.name} did not answer: ${r.error}`}${r.note ? ` ${r.note}` : ""}`); });
   const power = (d: Drain) => act(async () => { await api.drainsUpdate({ params: { drain: d.id }, body: { enabled: !d.enabled } }); });
 
   return (

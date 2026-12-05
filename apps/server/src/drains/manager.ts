@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm";
-import { drainDestinationInputSchema, type DrainLine } from "@onenomad/schema/entities/drain";
+import { drainDestinationInputSchema, unverifiedNoteFor, type DrainLine } from "@onenomad/schema/entities/drain";
 import { decrypt } from "../crypto.ts";
 import type { Db } from "../db/client.ts";
 import { logDrain } from "../db/schema.ts";
@@ -212,15 +212,16 @@ export class DrainManager {
   }
 
   /** Sends one sample line now, apart from the buffer. */
-  async test(id: string): Promise<{ ok: boolean; error: string | null }> {
+  async test(id: string): Promise<{ ok: boolean; error: string | null; note: string | null }> {
     const d = this.live.get(id);
-    if (!d) return { ok: false, error: "The drain is not loaded yet. Try again in a moment." };
+    if (!d) return { ok: false, error: "The drain is not loaded yet. Try again in a moment.", note: null };
     const sample: DrainLine = {
       timestamp: this.o.clock().toISOString(), source: "runtime", project: "basecamp-test", app: "sample", environment: "production",
       deploymentId: "dep_00000000000000000000000000", stream: "stdout", message: "A test line from Nomad Basecamp. If you can read it, this drain works.",
     };
     const r = await sendBatch(d.dest, [sample], d.secret, await this.options(d));
-    return r.ok ? { ok: true, error: null } : { ok: false, error: r.error };
+    const note = unverifiedNoteFor(d.dest.kind);
+    return r.ok ? { ok: true, error: null, note } : { ok: false, error: r.error, note };
   }
 
   private async persist(all: boolean, now = this.o.clock().getTime()): Promise<void> {

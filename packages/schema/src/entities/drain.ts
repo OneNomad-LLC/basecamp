@@ -10,6 +10,12 @@ import { environmentKinds } from "./environment.ts";
 
 export const drainSources = ["runtime", "build", "request"] as const;
 export const drainKinds = ["https", "datadog", "axiom", "betterstack", "syslog"] as const;
+
+/** The presets whose request format was written from the service's public documentation and has not been run against a live account. Said wherever they are chosen or tested. */
+export const unverifiedDrainKinds: readonly string[] = ["datadog", "axiom", "betterstack"];
+export const UNVERIFIED_DRAIN_NOTE = "Not verified: the Datadog, Axiom and Better Stack formats follow each service's public documentation and have not been run against a live account. Send a test line and look for it in the service before you rely on this drain.";
+/** The note for a drain of this kind, or null (HTTPS and syslog are verified). */
+export const unverifiedNoteFor = (kind: string): string | null => (unverifiedDrainKinds.includes(kind) ? UNVERIFIED_DRAIN_NOTE : null);
 export const drainFormats = ["ndjson", "json"] as const;
 /** Datadog's sites (https://docs.datadoghq.com/getting_started/site/): the intake host is `http-intake.logs.<site>`. */
 export const datadogSites = ["datadoghq.com", "us3.datadoghq.com", "us5.datadoghq.com", "datadoghq.eu", "ap1.datadoghq.com", "ddog-gov.com"] as const;
@@ -114,4 +120,5 @@ export type DrainCreated = z.infer<typeof drainCreatedSchema>;
 export const drainTestSchema = z.object({
   ok: z.boolean(),
   error: z.string().nullable().describe("Why the sample line did not arrive (never the address or a key); null when it did."),
+  note: z.string().nullable().optional().describe("Set for a Datadog, Axiom or Better Stack drain: that preset's format has not been verified against a live account, so a test line that was accepted is not yet proof the service shows it. Null otherwise."),
 }).meta({ id: "DrainTest" });

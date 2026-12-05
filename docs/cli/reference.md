@@ -3639,7 +3639,7 @@ Arguments:
 
 Options:
 
-- `--type <type>`: https, datadog, axiom, betterstack, syslog (required)
+- `--type <type>`: https, datadog, axiom, betterstack, syslog (datadog, axiom and betterstack are not verified against live accounts yet: test the drain) (required)
 - `--url <url>`: https: the address to POST to
 - `--format <format>`: https: ndjson (default) or json (one array per delivery)
 - `--header <header>`: https: an extra header, "Name: value" (repeat for more)
