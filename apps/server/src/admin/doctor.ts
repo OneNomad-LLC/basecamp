@@ -33,7 +33,7 @@ export const BACKUP_WARN_HOURS = 26;
 const CERT_NAMES_MAX = 25;
 
 /** The checks, in the order the report has them. */
-export const doctorCheckNames = ["disk", "memory", "docker", "builder_image", "certificates", "backup", "off_server", "version", "migrations", "services", "storage"] as const;
+export const doctorCheckNames = ["disk", "memory", "docker", "builder_image", "certificates", "backup", "off_server", "version", "migrations", "services", "storage", "compose"] as const;
 
 export interface CertFinding { name: string; own: boolean; expires: Date | null }
 export interface BackupFinding { status: string; startedAt: Date; finishedAt: Date | null; error: string | null }
@@ -54,6 +54,8 @@ export interface DoctorProbes {
   services(): Promise<{ name: string; status: string; reason: string | null }[]>;
   /** none: no bucket was made, so there is no object storage to check. */
   storage(): Promise<"none" | "running" | "stopped" | "missing">;
+  /** The services (postgres, caddy) whose container is not what the install's compose.yml defines. null: not known from here; only the host can see that file (`camp-admin doctor` passes what it found). */
+  composeDrift(): string[] | null;
 }
 
 const pct = (n: number): string => `${Math.round(n * 100)}%`;
@@ -112,8 +114,17 @@ export async function runChecks(p: DoctorProbes): Promise<DoctorReport> {
           : make("storage", "fail", s === "stopped" ? "The object storage (Garage) is stopped, so buckets do not answer." : "The object storage (Garage) container is missing, though buckets exist.",
             "Restart the server: it starts the object storage and checks it. If that does not help, read `docker logs nd-garage`.");
     }),
+    guarded("compose", "Run `camp-admin doctor` on the server.", () => composeCheck(p.composeDrift(), p.version)),
   ]);
   return { ok: !checks.some((c) => c.status === "fail"), version: p.version, checkedAt: p.now.toISOString(), checks };
+}
+
+export function composeCheck(drift: string[] | null, version: string): DoctorCheck {
+  if (drift === null) return make("compose", "ok", "Whether compose.yml matches the running containers is checked by `camp-admin doctor` on the server, which can see that file.");
+  if (drift.length === 0) return make("compose", "ok", "Postgres and Caddy run what compose.yml defines.");
+  const names = drift.join(" and ");
+  return make("compose", "warn", `${names} ${drift.length === 1 ? "runs" : "run"} an older definition than compose.yml (a release changed it and the upgrade that brought it did not apply it, or the file was edited).`,
+    `Apply it with \`camp-admin upgrade --version ${version}\` (add \`--build-from <checkout>\` when this server was installed from a checkout): it saves the database first, recreates only ${names} and the server, and puts the old file and containers back if anything fails. Apps keep answering, except for the seconds Caddy takes to restart.`);
 }
 
 export function certificateCheck(found: CertFinding[] | null): DoctorCheck {
@@ -224,6 +235,7 @@ export function realProbes(env: DoctorEnv): DoctorProbes {
       return { configured, last: r && configured && r.status === "succeeded" ? { status: r.remoteStatus, error: r.remoteError, at: r.finishedAt ?? r.startedAt } : null };
     },
     pendingMigrations: () => pendingMigrations(env.db),
+    composeDrift: () => { const v = process.env[`${brand.envPrefix}COMPOSE_DRIFT`]; return v === undefined ? null : v.split(/\s+/).filter(Boolean); },
     services: async () => (await env.db.select({ name: service.name, status: service.status, reason: service.statusReason }).from(service).where(eq(service.organisationId, org))),
     storage: async () => {
       const [b] = await env.db.select({ id: bucket.id }).from(bucket).where(eq(bucket.organisationId, org)).limit(1);

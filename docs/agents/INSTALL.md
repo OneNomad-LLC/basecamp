@@ -1288,8 +1288,8 @@ Run the command, read the exit code, find the row. Where a row says "stop", chan
 | 31 | `dns` | domain mode: the domain does not resolve to this server's IPv4 address. Nothing was changed | read `error.message`: it says which of the two names is missing or wrong (`<domain>`, and `nd-dns-check.<domain>` for the wildcard `*.<domain>`) and what each resolves to. Do not install. Ask the person to create or fix the two A records at their DNS provider, DNS only (not proxied), pointing at the `--server-ip` address (section 3.2), wait until `getent ahostsv4 <name>` on the server shows the address, and run the dry run again |
 | 32 | `certificate` | domain mode: the server is running, but no certificate for the domain was issued within 120 seconds | section 9, "Certificates". Nothing else is wrong with the install, and running it again is safe: it only retries the certificate |
 | 33 | `downgrade` | an upgrade (`--version`) to a version older than the running one. Nothing was changed | stop and tell the person: a newer version's database changes cannot be undone by an older server. Do not add `--force` yourself (section 13.2) |
-| 34 | `upgrade_rolled_back` | an upgrade: the new server did not become healthy, so the database was put back from the backup taken first and the old server runs again. The apps kept answering | read `upgrade.serverLog` in the JSON (the new server's last log lines) and tell the person. Check with `camp server doctor` that the old version is back. Do not run the same upgrade again until the cause is fixed (section 13.3) |
-| 35 | `upgrade_rollback_failed` | an upgrade: the new server did not start and putting the old one back failed too. The apps still run | stop. Read `error.message` and `error.hint`: they name the backup file and the commands to finish by hand. Tell the person before running any of them (section 13.3) |
+| 34 | `upgrade_rolled_back` | an upgrade: the new server did not become healthy, or a Postgres or Caddy it recreated did not, so the old `compose.yml` and containers were put back, the database was put back from the backup taken first and the old server runs again. The apps kept answering | read `upgrade.serverLog` in the JSON (the new server's last log lines) and tell the person. Check with `camp server doctor` that the old version is back. Do not run the same upgrade again until the cause is fixed (section 13.3) |
+| 35 | `upgrade_rollback_failed` | an upgrade: the new server (or a recreated Postgres or Caddy) did not start and putting the old one back failed too. The apps still run | stop. Read `error.message` and `error.hint`: they name the backup file and the commands to finish by hand. Tell the person before running any of them (section 13.3) |
 
 ### CLI exit codes
 
@@ -1637,14 +1637,15 @@ Each check is `ok`, `warn` or `fail`, with what was found and, for anything not 
 | `migrations` | | a database change in this version's files has not been applied |
 | `services` | a database is not running | a database failed |
 | `storage` | | buckets exist and Garage is stopped or missing |
+| `compose` | Postgres or Caddy runs an older definition than the install's `compose.yml` (a release changed it and the upgrade did not apply it, or the file was edited). Only `camp-admin doctor` on the server can see that file; `camp server doctor` says so and is `ok` | |
 
 Read the `fix` of each failed check and do only what it says. Free space and a stuck certificate are the usual ones. Anything that needs a decision (deleting data, giving the server more memory or disk) is the person's.
 
 ### 13.2 Upgrade to a named version
 
-Ask the person first. An upgrade replaces the server container: the dashboard and the API are down for a few seconds to a minute while the new server starts. Apps are not touched: Caddy, Postgres and the app containers keep running, and every app keeps answering. A failed upgrade puts the old version back by itself (13.3).
+Ask the person first. An upgrade replaces the server container: the dashboard and the API are down for a few seconds to a minute while the new server starts. The app containers are never touched. When the new `compose.yml` changes Postgres's or Caddy's definition (a newer image of the same major, a new setting), the upgrade recreates that container too, and the dry run says so in `changed`. Recreating Postgres drops the server's database connection for the few seconds it takes (the server is replaced right after). Recreating Caddy is the one moment the apps' ports stop answering: Caddy resumes its saved routes and certificates from its volumes, and in a measured run on Docker Desktop (requests every 20 ms from a container on the apps network) the app's gap was 0.2 seconds, though that is not a promise for a real server's network and published ports. A failed upgrade puts the old version back by itself (13.3).
 
-What it does, in this order: refuses a version older than the running one (database changes only go forward); saves the platform database with the server's own backup, and waits for it; builds the new image from the checkout (or pulls it) before touching anything; keeps the running image as `nomad-server:previous`; puts the new version's `compose.yml` in place when it differs (downloaded from the release for a published version, taken from the checkout for a build; the old one is kept until the upgrade succeeds, and put back on a rollback), which is how a setting the server needs, such as the mount of Caddy's access log for request metrics, reaches an install that is already running; replaces only the server container (Caddy is not touched: the server tells it to write the access log when it starts); waits up to 180 seconds for it to be healthy (the new server applies its database changes as it starts); and, if it does not become healthy, puts the database back from the backup and starts the old image again.
+What it does, in this order: refuses a version older than the running one (database changes only go forward); saves the platform database with the server's own backup, and waits for it; builds the new image from the checkout (or pulls it) before touching anything; keeps the running image as `nomad-server:previous`; puts the new version's `compose.yml` in place when it differs (downloaded from the release for a published version, taken from the checkout for a build; the old one is kept until the upgrade succeeds, and put back on a rollback), which is how a setting the server needs, such as the mount of Caddy's access log for request metrics, reaches an install that is already running; pulls every image the new `compose.yml` names that is not on the server yet, before anything is replaced (exit 30 and nothing changed if a registry fails); compares each of Postgres and Caddy with the new file, using Docker Compose's own hash of the service's configuration against the one stored on the running container (image, command, environment, ports, volumes, networks); refuses a change of Postgres's major version (exit 28) before it touches anything; then recreates, in this order and only when changed, Postgres (waits until it is healthy), the server (waits up to 180 seconds for it to be healthy; the new server applies its database changes as it starts), and last Caddy (waits until it runs and serves as many routes as before, then re-sets the dashboard's route). If any of these fails, it puts the old `compose.yml` back, recreates what it changed from it, puts the database back from the backup, and starts the old server image again. The previous images of Postgres and Caddy stay on the server's disk (the upgrade removes none).
 
 Get the source of the new version into the checkout (section 1.4), then:
 
@@ -1654,7 +1655,7 @@ export NEW_VERSION=0.2.0
 sudo camp-admin upgrade --version "$NEW_VERSION" --build-from "$CHECKOUT" --dry-run --json
 ```
 
-The dry run changes nothing and prints the plan in `plan`, and `upgrade` says from which version to which. Read it, tell the person, then:
+The dry run changes nothing and prints the plan in `plan`, which containers would be recreated in `changed` (`["server"]`, or for example `["postgres","server","caddy"]`), and `upgrade` says from which version to which. Read it, tell the person (if Caddy is in `changed`, say that the apps' ports are unanswered for the seconds it restarts), then:
 
 ```sh
 # on the server
@@ -1666,6 +1667,8 @@ It is slow when the image builds. Run it the way section 2 runs the installer: i
 ```json
 {"ok":true,"upgraded":true,"fromVersion":"0.1.0","version":"0.2.0","image":"nomad-server:0.2.0","previousImage":"nomad-server:previous","backup":"/var/lib/nomad/data/backups/platform/bak_xxxxxxxx.dump","changed":["server"],"rolledBack":false}
 ```
+
+`changed` lists what was recreated, in order. `camp-admin doctor` (13.1) has a `compose` check: a `warn` when Postgres or Caddy runs an older definition than the install's `compose.yml`, which is what an upgrade by an older installer left behind. Its `fix` is the same command: `camp-admin upgrade --version <the running version>`, with `--build-from "$CHECKOUT"` for a server installed from a checkout.
 
 `backup` is a platform backup the restore path understands (section 12.5), kept; do not delete it until the person says. Then check:
 
@@ -1683,7 +1686,7 @@ A version older than the running one exits 33 and changes nothing. Do not add `-
 
 ### 13.3 When an upgrade fails
 
-Exit 34: the new server did not become healthy (it crashed, or its database changes failed). The installer put the database back from the backup it took first, started the old image again, and checked it. Nothing is lost and no app stopped. The JSON carries the new server's last log lines:
+Exit 34: the new server did not become healthy (it crashed, or its database changes failed), or a Postgres or Caddy it recreated did not (`serverLog` then holds that container's last log lines). The installer put the old `compose.yml` back, recreated what it had changed from it, put the database back from the backup it took first, started the old server image again, and checked it. Nothing is lost and no app stopped, except that a failed new Caddy leaves the apps' ports unanswered until the old one is back (about 8 seconds in the test, which breaks Caddy's start on purpose). The JSON carries the new server's last log lines:
 
 ```json
 {"ok":false,"error":{"code":"upgrade_rolled_back","message":"...","hint":"..."},"upgrade":{"from":"0.1.0","to":"0.2.0","rolledBack":true,"backup":"/var/lib/nomad/data/backups/platform/bak_xxxxxxxx.dump","serverLog":"..."}}
@@ -1693,7 +1696,7 @@ Tell the person what `serverLog` says and that the old version is running (`camp
 
 Exit 35: stop. The message names the backup file and the commands to finish by hand: put the database back, set the image back in `/opt/nomad/.env`, start the server. Those commands change the database, so tell the person before running them. The apps run the whole time.
 
-`UNVERIFIED:` the upgrade and its rollback were run on a containerised install under Docker Desktop with an app answering throughout, from an image built from the checkout and from an image pulled from a registry on the same machine. They were not run on a real server, from `ghcr.io` (nothing is published there), with a new version that changes the compose file's Postgres or Caddy, or with a database of real size (the backup and the restore take longer, and the apps are not touched while they run).
+`UNVERIFIED:` the upgrade and its rollback were run on a containerised install under Docker Desktop with an app answering throughout, from an image built from the checkout and from an image pulled from a registry on the same machine. They were not run on a real server, from `ghcr.io` (nothing is published there), with a database of real size (the backup and the restore take longer, and the apps are not touched while they run). A new version that changes the compose file's Postgres (a newer minor) and Caddy (a newer patch) was run in `apps/server/test/upgrade.compose.e2e.test.ts` against Docker Desktop with the real installer in a container: the data survived, Caddy served a small app's route again, a new Caddy that could not start was rolled back (exit 34), and a Postgres major change was refused (exit 28). Not run: a Postgres or Caddy that fails after it started healthy, a real registry for the new images, a published port reached from outside the host, and an upgrade from an installer that predates this one.
 
 ## Published install (after the first release is published)
 

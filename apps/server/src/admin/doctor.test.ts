@@ -20,6 +20,7 @@ const fine = (over: Partial<DoctorProbes> = {}): DoctorProbes => ({
   pendingMigrations: async () => 0,
   services: async () => [],
   storage: async () => "none",
+  composeDrift: () => [],
   ...over,
 });
 const statusOf = (r: Awaited<ReturnType<typeof runChecks>>, name: string) => r.checks.find((c) => c.name === name)!;
@@ -31,6 +32,27 @@ describe("doctor: a healthy server", () => {
     expect(r.checks.every((c) => c.status === "ok" && c.fix === null)).toBe(true);
     expect(r).toMatchObject({ ok: true, version: "0.1.0", checkedAt: NOW.toISOString() });
     expect(doctorText(r)).toContain("Everything is fine.");
+  });
+});
+
+describe("doctor: compose.yml against what runs", () => {
+  const compose = (drift: string[] | null) => runChecks(fine({ composeDrift: () => drift })).then((r) => statusOf(r, "compose"));
+
+  it("is ok when nothing differs, and when the server cannot see the file (only camp-admin on the host can)", async () => {
+    expect((await compose([])).status).toBe("ok");
+    const unknown = await compose(null);
+    expect(unknown.status).toBe("ok");
+    expect(unknown.message).toContain("camp-admin doctor");
+  });
+
+  it("warns, without failing the report, and names the services and the command that applies the file", async () => {
+    const r = await runChecks(fine({ composeDrift: () => ["postgres", "caddy"] }));
+    const c = statusOf(r, "compose");
+    expect(c.status).toBe("warn");
+    expect(c.message).toContain("postgres and caddy run an older definition");
+    expect(c.fix).toContain("camp-admin upgrade --version 0.1.0");
+    expect(r.ok).toBe(true);
+    expect((await compose(["caddy"])).message).toContain("caddy runs an older");
   });
 });
 

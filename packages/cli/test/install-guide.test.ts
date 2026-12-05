@@ -307,8 +307,9 @@ describe("the install guide: upgrade and the doctor (task 7.5)", () => {
   it("names the files and tags the upgrade makes, and the flags it takes exist", () => {
     const s = body("### 13.2 Upgrade to a named version");
     expect(s).toContain("nomad-server:previous");
-    expect(s).toContain("only the server container");
-    expect(installSh).toContain('compose up -d --no-deps server');
+    expect(s).toContain("recreates, in this order and only when changed, Postgres");
+    expect(s).toContain("`changed`");
+    for (const svc of ["postgres", "server", "caddy"]) expect(installSh).toContain(`compose up -d --no-deps ${svc}`);
     expect(installSh).toContain('"$LOCAL_IMAGE:previous"');
     expect(installSh).toContain('PUBLISHED_IMAGE="ghcr.io/onenomad/basecamp-server"');
     expect(s).toContain("ghcr.io/onenomad/basecamp-server");
