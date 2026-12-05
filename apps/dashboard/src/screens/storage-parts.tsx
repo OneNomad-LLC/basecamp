@@ -8,6 +8,9 @@ import { connectionName, defaultPrefix, kindInfo, memory, validPrefix, type Stor
 import { navigate } from "../router.tsx";
 import { Dialog, Icon, ProblemNote, toast } from "../ui.tsx";
 import { ActionDialog } from "./data-parts.tsx";
+import garageLogo from "../logos/garage.svg";
+import postgresLogo from "../logos/postgres.svg";
+import valkeyLogo from "../logos/valkey.svg";
 
 // What the account's Storage page and the project's Storage tab share: how a store is named and addressed, the "Create Storage" side panel (pick a type, then
 // its details) and the "Connect Project" dialog (a project and an app, the environments, the variable prefix, whether the values are secrets).
@@ -27,10 +30,13 @@ export function storesOf(list: StorageList): Store[] {
   ];
 }
 
-const types: { type: StoreType; title: string; text: string; icon: string }[] = [
-  { type: "postgres", title: "Postgres", text: "Postgres database", icon: "database" },
-  { type: "redis", title: "Valkey", text: "Redis-compatible key-value store", icon: "zap" },
-  { type: "bucket", title: "Bucket", text: "S3-compatible object storage, like Vercel Blob", icon: "hard-drive" },
+// The official marks of what runs each store (buckets are Garage), cleaned from each project's own logo file: wiki.postgresql.org
+// (PostgreSQL_logo.3colors.svg), valkey-io/valkey-website (static/img/valkey-horizontal.svg, the mark only) and Deuxfleurs/garage
+// (doc/logo/garage.svg, the mark only).
+const types: { type: StoreType; title: string; text: string; logo: string }[] = [
+  { type: "postgres", title: "Postgres", text: "Postgres database", logo: postgresLogo },
+  { type: "redis", title: "Valkey", text: "Redis-compatible key-value store", logo: valkeyLogo },
+  { type: "bucket", title: "Bucket", text: "S3-compatible object storage, like Vercel Blob", logo: garageLogo },
 ];
 
 /** "Create Storage": the side panel. First "Browse Storage" (which type), then that type's details, then the new store is handed to `onCreated`. */
@@ -69,7 +75,7 @@ export function CreateStoragePanel({ onClose, onCreated }: { onClose: () => void
         <div className="pick-list" role="radiogroup" aria-label="Storage type">
           {types.map((t) => (
             <label className="pick-card" key={t.type}>
-              <span className="tile" aria-hidden="true"><Icon name={t.icon} className="icon-sm" /></span>
+              <span className="tile" aria-hidden="true"><img className="tile-logo" src={t.logo} alt="" /></span>
               <span className="pick-text"><span className="pick-title">{t.title}</span><span className="help">{t.text}</span></span>
               <input className="radio" type="radio" name="storage-type" value={t.type} checked={type === t.type} onChange={() => { setType(t.type); setVersion(kindInfo(t.type).defaultVersion); setMem(String(kindInfo(t.type).defaultMemoryMb)); }} />
             </label>

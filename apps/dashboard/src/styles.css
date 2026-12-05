@@ -459,7 +459,9 @@ img.avatar { object-fit: cover; background: none; }
 .medium { font-weight: var(--weight-medium); }
 .text-sm { font-size: var(--text-sm); line-height: var(--lh-sm); }
 .lh-24 { line-height: 24px; }
+.row { display: flex; align-items: center; }
 .gap-1 { gap: var(--space-1); }
+.gap-2 { gap: var(--space-2); }
 .mb-2 { margin-bottom: var(--space-2); }
 .mb-4 { margin-bottom: var(--space-4); }
 .boot { min-height: 100dvh; background: var(--bg); }
@@ -679,6 +681,7 @@ img.avatar { object-fit: cover; background: none; }
 .pick-card { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-4); border: 1px solid var(--line); border-radius: var(--radius-3); background: var(--surface); cursor: pointer; }
 .pick-card:has(input:checked) { border-color: var(--action); background: var(--surface-2); }
 .pick-card .tile { width: 32px; height: 32px; }
+.tile-logo { width: 20px; height: 20px; object-fit: contain; }
 .pick-text { display: flex; flex-direction: column; min-width: 0; flex: 1; }
 .pick-title { font-weight: var(--weight-medium); }
 .pick-scroll { max-height: 180px; overflow-y: auto; border: 1px solid var(--line); border-radius: var(--radius-3); }
