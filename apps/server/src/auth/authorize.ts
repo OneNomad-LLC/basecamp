@@ -228,6 +228,12 @@ export const routeRoles: Record<OperationId, NeededRole | null> = {
   drainsUpdate: "admin",
   drainsDelete: "admin",
   drainsTest: "admin",
+  dnsConnectionsList: "owner", // 12.1: DNS connections are the account's and the owner's alone: a provider token can change every zone it reaches
+  dnsConnectionsCreate: "owner",
+  dnsConnectionsUpdate: "owner",
+  dnsConnectionsDelete: "owner",
+  dnsConnectionsTest: "owner",
+  dnsZonesList: "owner",
   firewallGet: "viewer", // a project's rules and block list: members may see them, as they see its logs
   firewallTraffic: "viewer",
   firewallUpdate: "admin", // what keeps visitors out of the project's apps is the admins' to change (Q-27)

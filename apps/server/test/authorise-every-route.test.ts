@@ -156,6 +156,9 @@ const requests: Partial<Record<keyof typeof routes, (x: Seeded) => Req>> = {
   drainsUpdate: () => ({ params: { drain: "main" }, body: { name: "main2" } }),
   drainsDelete: () => ({ params: { drain: "main" } }),
   drainsTest: () => ({ params: { drain: "main" } }),
+  dnsConnectionsUpdate: () => ({ params: { connection: "main" }, body: { name: "main2" } }),
+  dnsConnectionsDelete: () => ({ params: { connection: "main" } }),
+  dnsConnectionsTest: () => ({ params: { connection: "main" } }),
   firewallGet: (x) => ({ params: { project: x.s.project.slug } }),
   firewallTraffic: (x) => ({ params: { project: x.s.project.slug } }),
   firewallUpdate: (x) => ({ params: { project: x.s.project.slug }, body: { attackChallenge: true } }),
@@ -221,7 +224,7 @@ describe("every non-public route with path parameters", () => {
       const mine = authorizeCalls.filter((c) => c.operationId === operationId);
       expect(mine.length, `${operationId} answered ${res.statusCode} without authorising`).toBeGreaterThan(0);
       const accountScoped = Object.keys(requests).filter((id) => id.startsWith("storage") && !/Attach|Detach/.test(id));
-      const projectScoped = !accountScoped.includes(operationId) && !["tokensRevoke", "backupsGet", "backupsDelete", "usersRemove", "usersTwoFactorReset", "envSharedDelete", "notificationsServerUpdate", "notificationsServerDelete", "notificationsServerTest", "drainsUpdate", "drainsDelete", "drainsTest"].includes(operationId);
+      const projectScoped = !accountScoped.includes(operationId) && !["tokensRevoke", "backupsGet", "backupsDelete", "usersRemove", "usersTwoFactorReset", "envSharedDelete", "notificationsServerUpdate", "notificationsServerDelete", "notificationsServerTest", "drainsUpdate", "drainsDelete", "drainsTest", "dnsConnectionsUpdate", "dnsConnectionsDelete", "dnsConnectionsTest"].includes(operationId);
       expect(mine.at(-1)!.target).toEqual({ organisationId: seeded.owner.organisationId, projectId: projectScoped ? seeded.s.project.id : null });
     });
 

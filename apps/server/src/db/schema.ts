@@ -975,6 +975,22 @@ export const logDrain = pgTable("log_drain", {
   updatedAt: timestamp("updated_at", { withTimezone: true, precision: 3 }).notNull().defaultNow(),
 }, (t) => [uniqueIndex("log_drain_name_uq").on(t.organisationId, t.name)]);
 
+// A DNS connection (task 12.1, phase 12): the account's link to a DNS provider. `credentials` is the provider and its token (or Porkbun's key pair) as JSON,
+// encrypted with the install key. `zones` is what the token reached at the last check, kept so the connection list and the "a zone in two connections" rule
+// need no call to the provider; `last_error` is that check's failure, in the provider's words and never the token.
+export const dnsConnection = pgTable("dns_connection", {
+  id: text("id").primaryKey(),
+  organisationId: orgId(),
+  name: text("name").notNull(),
+  provider: text("provider").notNull(),
+  credentials: text("credentials").notNull(),
+  zones: jsonb("zones").$type<{ name: string; writable: boolean; note: string | null }[]>().notNull().default([]),
+  zonesCheckedAt: tstz("zones_checked_at"),
+  lastError: text("last_error"),
+  createdAt: createdAt(),
+  updatedAt: timestamp("updated_at", { withTimezone: true, precision: 3 }).notNull().defaultNow(),
+}, (t) => [uniqueIndex("dns_connection_name_uq").on(t.organisationId, t.name)]);
+
 // A project's firewall (task 10.3, Q-27). Rules run in `position` order (1 first; kept gap-free by the API). `conditions` and `rate_limit` are the shapes of
 // @onenomad/schema/entities/firewall. The block list is checked before the rules; `firewall_setting` holds attack challenge mode.
 export const firewallRule = pgTable("firewall_rule", {

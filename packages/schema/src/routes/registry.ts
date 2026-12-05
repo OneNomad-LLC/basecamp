@@ -8,6 +8,7 @@ import * as sharedEnv from "./shared-env.ts";
 import * as cron from "./cron.ts";
 import * as deployments from "./deployments.ts";
 import * as drains from "./drains.ts";
+import * as dns from "./dns.ts";
 import * as protection from "./protection.ts";
 import * as rollouts from "./rollouts.ts";
 import * as domains from "./domains.ts";
@@ -213,6 +214,12 @@ export const routeList = [
   drains.update,
   drains.remove,
   drains.test,
+  dns.connectionsList,
+  dns.connectionsCreate,
+  dns.connectionsUpdate,
+  dns.connectionsDelete,
+  dns.connectionsTest,
+  dns.zonesList,
   protection.get,
   protection.update,
   firewall.get,

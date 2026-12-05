@@ -69,6 +69,9 @@ export const conflictReasons = [
   "channel_name_taken", // another notification channel of the project (or the server) has this name
   "drain_limit", // the account already has the most log drains it may
   "drain_name_taken", // another log drain has this name
+  "dns_name_taken", // another DNS connection has this name
+  "dns_connection_limit", // the account already has the most DNS connections it may
+  "dns_zone_in_two_connections", // a zone of this connection is already reached through another one
   "firewall_limit", // the project already has the most firewall rules or blocked addresses it may (`limit`)
   "firewall_duplicate", // the address or range is already on the block list
   "gate_unavailable", // the server has no edge gate (installed before it): a firewall cannot be switched on until it is upgraded

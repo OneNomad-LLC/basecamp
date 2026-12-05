@@ -43,6 +43,8 @@ export interface Config {
   /** GitHub's web address (CAMP_GITHUB_WEB_URL) and API address (CAMP_GITHUB_API_URL). Unset: github.com and api.github.com. Tests point both at the fake GitHub. */
   githubWebUrl?: string;
   githubApiUrl?: string;
+  /** Tests only: where each DNS provider's API is reached instead of its real address (task 12.1). Leave unset on a server. */
+  dnsApiUrls?: Partial<Record<"digitalocean" | "porkbun" | "cloudflare", string>>;
   /** Tests only: names the object storage container and volumes (`nd-garage-<suffix>`), so a test runs its own Garage and never touches another. */
   garageSuffix?: string;
   /** The built dashboard's folder (CAMP_DASHBOARD_DIR). Unset, or a folder without index.html: the plain pages answer at / and /login. */

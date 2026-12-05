@@ -17,6 +17,7 @@ import { storageTools } from "./tools-storage.ts";
 import { peopleTools } from "./tools-people.ts";
 import { serverTools } from "./tools-server.ts";
 import { drainTools } from "./tools-drains.ts";
+import { dnsTools } from "./tools-dns.ts";
 import { protectionTools } from "./tools-protection.ts";
 import { firewallTools } from "./tools-firewall.ts";
 import { rolloutTools } from "./tools-rollouts.ts";
@@ -425,6 +426,7 @@ ${r.startedAt} ${r.outcome}${r.statusCode ? ` ${r.statusCode}` : ""}${r.duration
     ...peopleTools,
     ...serverTools,
     ...drainTools,
+    ...dnsTools,
     ...protectionTools,
     ...firewallTools,
     ...rolloutTools,

@@ -27,6 +27,26 @@ function useProjectApps(project?: Project): App[] | undefined {
   return apps;
 }
 
+// Whether a DNS provider is connected, which is what puts "DNS" in the account sidebar (the owner's only: nobody else may read the connections). Asked once per
+// screen; the Settings card says so at once when it connects the first one or disconnects the last.
+let hasDns: boolean | undefined;
+export function announceDns(has: boolean): void {
+  hasDns = has;
+  window.dispatchEvent(new Event("dns-nav"));
+}
+function useHasDns(isOwner: boolean): boolean {
+  const [has, setHas] = useState(isOwner && hasDns === true);
+  useEffect(() => {
+    if (!isOwner) return;
+    const ac = new AbortController();
+    api.dnsConnectionsList({ signal: ac.signal }).then((r) => { hasDns = r.items.length > 0; setHas(hasDns); }, () => {});
+    const heard = () => setHas(hasDns === true);
+    window.addEventListener("dns-nav", heard);
+    return () => { ac.abort(); window.removeEventListener("dns-nav", heard); };
+  }, [isOwner]);
+  return isOwner && has;
+}
+
 export interface Crumb { label: string; to?: string; mono?: boolean }
 
 export interface ShellProps {
@@ -86,6 +106,7 @@ export function Shell({ nav, project, app, title, crumbs, subtabs, action, narro
   const { user, organisation } = useSession();
   const { path } = useLocation();
   const [drawer, setDrawer] = useState(false);
+  const dns = useHasDns(user.isOwner);
   useEffect(() => setDrawer(false), [path]);
   useEffect(() => {
     const name = crumbs?.at(-1)?.label ?? title ?? nav;
@@ -104,7 +125,7 @@ export function Shell({ nav, project, app, title, crumbs, subtabs, action, narro
       ? [["Overview", "house", appPath(project, app)], ...appTabs, 0, ["Settings", "settings", `${appPath(project, app)}/settings`]]
       : project
         ? [["Overview", "house", projectPath(project)], ["Apps", "layout-grid", `${projectPath(project)}/apps`], ["Storage", "hard-drive", `${projectPath(project)}/storage`], ["Flags", "flag", `${projectPath(project)}/flags`], ["Firewall", "shield", `${projectPath(project)}/firewall`], ["Activity", "scroll-text", `${projectPath(project)}/activity`], ["Members", "users", `${projectPath(project)}/members`], 0, ["Settings", "settings", `${projectPath(project)}/settings`]]
-        : [["Projects", "layout-grid", "/"], ["Environment Variables", "braces", "/variables"], ["Domains", "globe", "/domains"], ["Storage", "hard-drive", "/storage"], ["Flags", "flag", "/flags"], ["Observability", "activity", "/observability"], ["Speed Insights", "chart-no-axes-column", "/speed-insights"], ["Web Analytics", "eye", "/analytics"], ["Log Drains", "scroll-text", "/log-drains"], 0, ["Activity", "scroll-text", "/activity"], ["Settings", "settings", "/settings"]];
+        : [["Projects", "layout-grid", "/"], ["Environment Variables", "braces", "/variables"], ["Domains", "globe", "/domains"], ...(dns ? [["DNS", "link", "/dns"] as [string, string, string]] : []), ["Storage", "hard-drive", "/storage"], ["Flags", "flag", "/flags"], ["Observability", "activity", "/observability"], ["Speed Insights", "chart-no-axes-column", "/speed-insights"], ["Web Analytics", "eye", "/analytics"], ["Log Drains", "scroll-text", "/log-drains"], 0, ["Activity", "scroll-text", "/activity"], ["Settings", "settings", "/settings"]];
   const current = only && app && nav === "Settings" ? "App Settings" : nav;
   const back = app && project && !only ? { to: projectPath(project), label: project.name } : project ? { to: "/", label: "All Projects" } : null;
 

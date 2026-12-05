@@ -1,0 +1,205 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { DnsProviderError, type DnsAdapter, type DnsRecordInput } from "../src/dns/adapter.ts";
+import { CloudflareAdapter } from "../src/dns/cloudflare.ts";
+import { DigitalOceanAdapter } from "../src/dns/digitalocean.ts";
+import { PorkbunAdapter } from "../src/dns/porkbun.ts";
+import { fakeCloudflare, fakeDigitalOcean, fakePorkbun, type FakeProvider } from "./dns-fakes.ts";
+
+// DNS adapters (task 12.1), each against a local fake of its provider's API: zones, the record mapping to one model, a create, update and delete round trip,
+// the provider's limits and refusals in words, and a token that is never in a message.
+
+const closers: FakeProvider[] = [];
+afterEach(async () => { await Promise.all(closers.splice(0).map((p) => p.close())); });
+const up = <T extends FakeProvider>(p: T): T => { closers.push(p); return p; };
+
+const TOKEN = "tok_live_0123456789abcdef";
+const KEYS = { apiKey: "pk1_aaaaaaaaaaaaaaaa", secretKey: "sk1_bbbbbbbbbbbbbbbb" };
+const fails = async (p: Promise<unknown>): Promise<DnsProviderError> => { try { await p; } catch (e) { return e as DnsProviderError; } throw new Error("expected a refusal"); };
+
+/** The round trip every adapter must make against its fake: create, read back, update, delete. */
+async function roundTrip(a: DnsAdapter, zone: string) {
+  const made = await a.createRecord(zone, { name: "app", type: "A", value: "203.0.113.7", ttl: 600 });
+  expect(made).toMatchObject({ name: "app", type: "A", value: "203.0.113.7", ttl: 600 });
+  expect((await a.listRecords(zone)).map((r) => r.id)).toContain(made.id);
+  const changed = await a.updateRecord(zone, made.id, { name: "app", type: "A", value: "203.0.113.8", ttl: 900 });
+  expect(changed).toMatchObject({ id: made.id, value: "203.0.113.8", ttl: 900 });
+  await a.deleteRecord(zone, made.id);
+  expect((await a.listRecords(zone)).map((r) => r.id)).not.toContain(made.id);
+}
+
+describe("DigitalOcean", () => {
+  const zones = { "example.com": [
+    { type: "NS", name: "@", data: "ns1.digitalocean.com." },
+    { type: "A", name: "@", data: "203.0.113.1", ttl: 300 },
+    { type: "CNAME", name: "www", data: "@" },
+    { type: "MX", name: "@", data: "mail.example.com.", priority: 10 },
+    { type: "MX", name: "@", data: "backup", priority: 20 },
+    { type: "TXT", name: "@", data: "v=spf1 -all" },
+    { type: "SRV", name: "_sip._tcp", data: "sip.example.com.", priority: 5, weight: 10, port: 5060 },
+    { type: "CAA", name: "@", data: "letsencrypt.org", flags: 0, tag: "issue" },
+  ], "other.dev": [] };
+
+  it("lists zones, across pages, and maps every record to the one model", async () => {
+    const many = Object.fromEntries(Array.from({ length: 250 }, (_, i) => [`z${i}.example`, []]));
+    const p = up(await fakeDigitalOcean(TOKEN, { ...zones, ...many }));
+    const a = new DigitalOceanAdapter(TOKEN, { baseUrl: p.url });
+    const listed = await a.listZones();
+    expect(listed).toHaveLength(252);
+    expect(listed[0]).toEqual({ name: "example.com", writable: true, note: null });
+    const byKey = (await a.listRecords("example.com")).map((r) => `${r.type} ${r.name} ${r.value} ${r.ttl} ${r.priority ?? "-"}`);
+    expect(byKey).toEqual([
+      "NS @ ns1.digitalocean.com 1800 -",
+      "A @ 203.0.113.1 300 -",
+      "CNAME www example.com 1800 -",
+      "MX @ mail.example.com 1800 10",
+      "MX @ backup.example.com 1800 20",
+      "TXT @ v=spf1 -all 1800 -",
+      "SRV _sip._tcp 10 5060 sip.example.com 1800 5",
+      'CAA @ 0 issue "letsencrypt.org" 1800 -',
+    ]);
+  });
+
+  it("creates, updates and deletes a record, sending hostnames absolute and sending the token only as a header", async () => {
+    const p = up(await fakeDigitalOcean(TOKEN, zones));
+    const a = new DigitalOceanAdapter(TOKEN, { baseUrl: p.url });
+    await roundTrip(a, "example.com");
+    const mx = await a.createRecord("example.com", { name: "@", type: "MX", value: "mx.example.net", priority: 5 });
+    expect(mx).toMatchObject({ value: "mx.example.net", priority: 5 });
+    expect(p.seen.at(-1)!.body).toMatchObject({ type: "MX", name: "@", data: "mx.example.net.", priority: 5 });
+    await a.createRecord("example.com", { name: "_sip._udp", type: "SRV", value: "1 5061 sip2.example.com", priority: 3 });
+    expect(p.seen.at(-1)!.body).toMatchObject({ data: "sip2.example.com.", priority: 3, weight: 1, port: 5061 });
+    await a.createRecord("example.com", { name: "@", type: "CAA", value: '0 issue "digicert.com"' });
+    expect(p.seen.at(-1)!.body).toMatchObject({ data: "digicert.com", flags: 0, tag: "issue" });
+    expect(p.seen.every((s) => s.headers.authorization === `Bearer ${TOKEN}` && !JSON.stringify(s.body).includes(TOKEN) && !s.path.includes(TOKEN))).toBe(true);
+  });
+
+  it("refuses a bad token with the provider's reason and never repeats the token", async () => {
+    const p = up(await fakeDigitalOcean(TOKEN, zones));
+    const e = await fails(new DigitalOceanAdapter("wrong-token-123456", { baseUrl: p.url }).listZones());
+    expect(e.reason).toBe("bad_credentials");
+    expect(e.message).toBe("DigitalOcean did not accept the token: Unable to authenticate you");
+    expect(e.message).not.toContain("wrong-token");
+  });
+
+  it("says a zone is missing, a TTL is too low, and the provider cannot be reached", async () => {
+    const p = up(await fakeDigitalOcean(TOKEN, zones));
+    const a = new DigitalOceanAdapter(TOKEN, { baseUrl: p.url });
+    expect((await fails(a.listRecords("nope.example"))).reason).toBe("not_found");
+    expect((await fails(a.createRecord("example.com", { name: "x", type: "A", value: "1.2.3.4", ttl: 10 }))).message).toBe("DigitalOcean does not accept a TTL below 30 seconds.");
+    const gone = await fails(new DigitalOceanAdapter(TOKEN, { baseUrl: "http://127.0.0.1:1" }).listZones());
+    expect(gone.reason).toBe("unreachable");
+    expect(gone.message).toMatch(/^DigitalOcean could not be reached: /);
+  });
+});
+
+describe("Porkbun", () => {
+  const zones = {
+    "example.com": { apiAccess: true, records: [
+      { name: "example.com", type: "A", content: "203.0.113.1" },
+      { name: "www.example.com", type: "CNAME", content: "example.com", ttl: "1200" },
+      { name: "example.com", type: "MX", content: "mail.example.com", prio: "10" },
+      { name: "example.com", type: "TXT", content: "v=spf1 -all" },
+      { name: "_sip._tcp.example.com", type: "SRV", content: "10 5060 sip.example.com", prio: "5" },
+    ] },
+    "closed.org": { apiAccess: false, records: [] },
+  };
+
+  it("lists zones and says which have API access off, and maps records to the one model", async () => {
+    const p = up(await fakePorkbun(KEYS, zones));
+    const a = new PorkbunAdapter(KEYS.apiKey, KEYS.secretKey, { baseUrl: p.url });
+    expect(await a.listZones()).toEqual([
+      { name: "example.com", writable: true, note: null },
+      { name: "closed.org", writable: false, note: expect.stringContaining("switch on API Access") },
+    ]);
+    expect((await a.listRecords("example.com")).map((r) => `${r.type} ${r.name} ${r.value} ${r.ttl} ${r.priority ?? "-"}`)).toEqual([
+      "A @ 203.0.113.1 600 -", "CNAME www example.com 1200 -", "MX @ mail.example.com 600 10", "TXT @ v=spf1 -all 600 -", "SRV _sip._tcp 10 5060 sip.example.com 600 5",
+    ]);
+  });
+
+  it("creates, updates and deletes a record, with the keys in the body of every call and nowhere else", async () => {
+    const p = up(await fakePorkbun(KEYS, zones));
+    const a = new PorkbunAdapter(KEYS.apiKey, KEYS.secretKey, { baseUrl: p.url });
+    await roundTrip(a, "example.com");
+    await a.createRecord("example.com", { name: "@", type: "A", value: "203.0.113.9", ttl: 600 });
+    expect(p.seen.at(-2)!.body).toMatchObject({ apikey: KEYS.apiKey, secretapikey: KEYS.secretKey, name: "", type: "A", content: "203.0.113.9", ttl: 600 });
+    expect(p.seen.every((s) => !s.path.includes(KEYS.apiKey) && !s.path.includes(KEYS.secretKey))).toBe(true);
+  });
+
+  it("keeps to the 600 second minimum and says so before calling", async () => {
+    const p = up(await fakePorkbun(KEYS, zones));
+    const a = new PorkbunAdapter(KEYS.apiKey, KEYS.secretKey, { baseUrl: p.url });
+    const before = p.seen.length;
+    const e = await fails(a.createRecord("example.com", { name: "x", type: "A", value: "1.2.3.4", ttl: 300 }));
+    expect(e).toMatchObject({ reason: "ttl_too_low", message: "Porkbun does not accept a TTL below 600 seconds (10 minutes)." });
+    expect(p.seen).toHaveLength(before);
+  });
+
+  it("says a domain's API access is off, in words that say what to do", async () => {
+    const p = up(await fakePorkbun(KEYS, zones));
+    const a = new PorkbunAdapter(KEYS.apiKey, KEYS.secretKey, { baseUrl: p.url });
+    const e = await fails(a.listRecords("closed.org"));
+    expect(e.reason).toBe("api_access_off");
+    expect(e.message).toContain("Open the domain's Details there and switch on API Access");
+  });
+
+  it("refuses bad keys with the provider's reason and never repeats a key", async () => {
+    const p = up(await fakePorkbun(KEYS, zones));
+    const e = await fails(new PorkbunAdapter(KEYS.apiKey, "sk1_not-the-secret", { baseUrl: p.url }).listZones());
+    expect(e).toMatchObject({ reason: "bad_credentials", message: "Porkbun did not accept the token: Invalid API key. (001)" });
+    expect(e.message).not.toContain("sk1_");
+  });
+});
+
+describe("Cloudflare", () => {
+  const zones = { "example.com": [
+    { type: "A", name: "example.com", content: "203.0.113.1", ttl: 1, proxied: true },
+    { type: "CNAME", name: "www.example.com", content: "example.com", ttl: 300, proxied: false },
+    { type: "MX", name: "example.com", content: "mail.example.com", priority: 10, ttl: 300 },
+    { type: "TXT", name: "example.com", content: '"v=spf1 -all"', ttl: 300 },
+    { type: "SRV", name: "_sip._tcp.example.com", content: "10 5060 sip.example.com", ttl: 300, data: { priority: 5, weight: 10, port: 5060, target: "sip.example.com" } },
+    { type: "CAA", name: "example.com", content: '0 issue "letsencrypt.org"', ttl: 300, data: { flags: 0, tag: "issue", value: "letsencrypt.org" } },
+  ], "other.dev": [] };
+
+  it("lists zones across pages and maps records: automatic TTL, proxied kept as information, TXT without its quotes", async () => {
+    const many = Object.fromEntries(Array.from({ length: 120 }, (_, i) => [`z${i}.example`, []]));
+    const p = up(await fakeCloudflare(TOKEN, { ...zones, ...many }));
+    const a = new CloudflareAdapter(TOKEN, { baseUrl: p.url });
+    expect(await a.listZones()).toHaveLength(122);
+    const records = await a.listRecords("example.com");
+    expect(records.map((r) => `${r.type} ${r.name} ${r.value} ${r.ttl ?? "auto"} ${r.priority ?? "-"} ${r.proxied}`)).toEqual([
+      "A @ 203.0.113.1 auto - true", "CNAME www example.com 300 - false", "MX @ mail.example.com 300 10 false", "TXT @ v=spf1 -all 300 - false",
+      "SRV _sip._tcp 10 5060 sip.example.com 300 5 false", 'CAA @ 0 issue "letsencrypt.org" 300 - false',
+    ]);
+  });
+
+  it("creates, updates and deletes a record, never proxied, with the token only as a header", async () => {
+    const p = up(await fakeCloudflare(TOKEN, zones));
+    const a = new CloudflareAdapter(TOKEN, { baseUrl: p.url });
+    await roundTrip(a, "example.com");
+    const created = p.seen.find((s) => s.method === "POST" && s.path.endsWith("/dns_records"))!;
+    expect(created.body).toMatchObject({ type: "A", name: "app.example.com", content: "203.0.113.7", ttl: 600, proxied: false });
+    const patched = p.seen.find((s) => s.method === "PATCH")!;
+    expect(patched.body).not.toHaveProperty("proxied");
+    const srv: DnsRecordInput = { name: "_sip._udp", type: "SRV", value: "1 5061 sip2.example.com", priority: 3 };
+    await a.createRecord("example.com", srv);
+    expect(p.seen.at(-1)!.body).toMatchObject({ name: "_sip._udp.example.com", data: { priority: 3, weight: 1, port: 5061, target: "sip2.example.com" } });
+    await a.createRecord("example.com", { name: "@", type: "TXT", value: "hello world" });
+    expect((await a.listRecords("example.com")).find((r) => r.value === "hello world")).toBeTruthy();
+    expect(p.seen.every((s) => s.headers.authorization === `Bearer ${TOKEN}` && !JSON.stringify(s.body).includes(TOKEN) && !s.path.includes(TOKEN))).toBe(true);
+  });
+
+  it("makes an automatic TTL from none, and refuses one below 60", async () => {
+    const p = up(await fakeCloudflare(TOKEN, zones));
+    const a = new CloudflareAdapter(TOKEN, { baseUrl: p.url });
+    const r = await a.createRecord("example.com", { name: "auto", type: "A", value: "203.0.113.2" });
+    expect(r.ttl).toBeNull();
+    expect((await fails(a.createRecord("example.com", { name: "x", type: "A", value: "1.2.3.4", ttl: 30 }))).reason).toBe("ttl_too_low");
+  });
+
+  it("refuses a bad token with the provider's reason and says a zone is missing", async () => {
+    const p = up(await fakeCloudflare(TOKEN, zones));
+    const e = await fails(new CloudflareAdapter("not-the-token-123456", { baseUrl: p.url }).listZones());
+    expect(e).toMatchObject({ reason: "bad_credentials", message: "Cloudflare did not accept the token: Invalid access token" });
+    expect((await fails(new CloudflareAdapter(TOKEN, { baseUrl: p.url }).listRecords("nope.example"))).reason).toBe("not_found");
+  });
+});

@@ -17,7 +17,7 @@ const areas: ReadonlyArray<readonly [string, readonly string[]]> = [
   ["Projects and apps", ["projects", "apps", "env", "domains", "cron", "flags", "protection", "firewall", "rollout"]],
   ["Data", ["db", "buckets", "backups"]],
   ["People and access", ["users", "members", "invites", "tokens", "audit"]],
-  ["Integrations", ["github", "mcp", "notify", "drains"]],
+  ["Integrations", ["github", "mcp", "notify", "drains", "dns"]],
   ["Operations", ["usage", "metrics", "insights", "analytics", "server"]],
 ];
 

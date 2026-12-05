@@ -12,7 +12,7 @@ Nomad Basecamp: deploy and operate apps from the terminal. Every command accepts
 - [Projects and apps](#projects-and-apps): `camp projects`, `camp apps`, `camp env`, `camp domains`, `camp cron`, `camp flags`, `camp protection`, `camp firewall`, `camp rollout`
 - [Data](#data): `camp db`, `camp buckets`, `camp backups`
 - [People and access](#people-and-access): `camp users`, `camp members`, `camp invites`, `camp tokens`, `camp audit`
-- [Integrations](#integrations): `camp github`, `camp mcp`, `camp notify`, `camp drains`
+- [Integrations](#integrations): `camp github`, `camp mcp`, `camp notify`, `camp drains`, `camp dns`
 - [Operations](#operations): `camp usage`, `camp metrics`, `camp insights`, `camp analytics`, `camp server`
 
 ## Global options and environment
@@ -3818,6 +3818,165 @@ Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
   4  refused: the token lacks a scope or your role does not allow it
   5  not found
   7  the operation failed: a build, deploy or rollback did not succeed. A deploy that failed, was cancelled or was replaced all exit 7; the final event or `failure` tells which
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+### `camp dns`
+
+DNS: connect DigitalOcean, Porkbun or Cloudflare so the zones can be managed from here (optional)
+
+Usage: `camp dns [options] [command]`
+
+#### `camp dns connect`
+
+Connect a DNS provider with an API token
+
+Usage: `camp dns connect [options] <name>`
+
+Arguments:
+
+- `<name>`: a name for the connection, unique in the account
+
+Options:
+
+- `--provider <provider>`: digitalocean, porkbun, cloudflare (required)
+- `--token-stdin`: read the token from standard input (Porkbun: the API key on the first line, the secret key on the second)
+- `--token-file <path>`: read the token from this file instead
+
+````text
+Examples:
+  printf '%s' "$DO_TOKEN" | camp dns connect droplet --provider digitalocean --token-stdin
+  printf '%s\n%s' "$PORKBUN_KEY" "$PORKBUN_SECRET" | camp dns connect porkbun --provider porkbun --token-stdin
+  camp dns connect cf --provider cloudflare --token-file ./cloudflare-token.txt --dry-run
+
+The token is checked with the provider first and stored encrypted; it is never shown again. A refused token is answered with the provider's reason.
+Tokens: DigitalOcean, a personal access token with read and write on domains. Cloudflare, an API token with Zone: Read and DNS: Edit. Porkbun, an API key and secret, with API Access switched on for each domain (a domain without it is listed as read-only). Porkbun keeps TTLs at 600 seconds or more.
+Basecamp only calls the provider's API; it never answers DNS. A zone can be in one connection only.
+Needs the owner and, for a token, the `domains` scope.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  6  validation: the request is not valid; fix the input and run it again
+  11  conflict: the request clashes with the current state (already live, a newer deployment won, nothing running). Read the state, then decide; repeating it unchanged will not help
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp dns connections`
+
+List the DNS connections and the zones each reached when last checked
+
+Usage: `camp dns connections [options]`
+
+````text
+Examples:
+  camp dns connections
+  camp dns connections --json
+
+Tokens are never shown. STATE is the last check's failure, or ok. Needs the owner and, for a token, the `domains` scope.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  4  refused: the token lacks a scope or your role does not allow it
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp dns zones`
+
+List the zones of every connection, asking each provider now
+
+Usage: `camp dns zones [options]`
+
+````text
+Examples:
+  camp dns zones
+
+A connection whose provider cannot be asked is named below the table. Needs the owner and, for a token, the `domains` scope.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  4  refused: the token lacks a scope or your role does not allow it
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp dns test`
+
+Check a connection's token with its provider now and list its zones
+
+Usage: `camp dns test [options] <name>`
+
+Arguments:
+
+- `<name>`: the connection's name or id
+
+````text
+Examples:
+  camp dns test droplet
+
+Needs the owner and, for a token, the `domains` scope.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+  7  the operation failed: a build, deploy or rollback did not succeed. A deploy that failed, was cancelled or was replaced all exit 7; the final event or `failure` tells which
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp dns update`
+
+Rename a connection or replace its token
+
+Usage: `camp dns update [options] <name>`
+
+Arguments:
+
+- `<name>`: the connection's name or id
+
+Options:
+
+- `--rename <name>`: a new name
+- `--token-stdin`: read the new token from standard input (Porkbun: the API key, then the secret key)
+- `--token-file <path>`: read the new token from this file
+
+````text
+Examples:
+  camp dns update droplet --rename main-do
+  printf '%s' "$NEW_TOKEN" | camp dns update droplet --token-stdin
+
+A new token is checked first and must be for the same provider. Needs the owner and, for a token, the `domains` scope.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+  6  validation: the request is not valid; fix the input and run it again
+  11  conflict: the request clashes with the current state (already live, a newer deployment won, nothing running). Read the state, then decide; repeating it unchanged will not help
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp dns disconnect`
+
+Disconnect a provider: forget its token (every record stays at the provider)
+
+Usage: `camp dns disconnect [options] <name>`
+
+Arguments:
+
+- `<name>`: the connection's name or id
+
+Options:
+
+- `--yes`: do not ask first (with no terminal it never asks)
+
+````text
+Examples:
+  camp dns disconnect droplet --yes
+  camp dns disconnect droplet --dry-run
+
+Basecamp changes nothing at the provider. Needs the owner and, for a token, the `domains` scope.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
 Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
 ````
 

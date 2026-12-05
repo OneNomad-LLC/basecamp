@@ -257,6 +257,24 @@ describe("calls", () => {
     expect(seen[4]).toMatchObject({ method: "DELETE", path: "/v1/drains/logs" });
   });
 
+  it("the DNS tools send the credentials, never echo them, say a zone is read-only and the provider's reason, and plan with dry_run", async () => {
+    const dns = newId(idPrefixes.dnsConnection);
+    const conn = { id: dns, name: "pb", provider: "porkbun", zones: [{ name: "wines.com", writable: true, note: null }, { name: "closed.org", writable: false, note: "API access is off." }], zonesCheckedAt: T, lastError: null, createdAt: T, updatedAt: T };
+    const { client, seen } = stub((s) => (s.path.endsWith("/test") ? [200, { ok: false, error: "Porkbun did not accept the token: Invalid API key. (001)", zones: [] }] : s.path === "/v1/dns/zones" ? [200, { items: [{ name: "wines.com", provider: "porkbun", connection: { id: dns, name: "pb" }, writable: true, note: null }], problems: [{ connection: "cf", error: "Cloudflare did not accept the token" }] }] : s.method === "POST" ? [201, conn] : s.method === "GET" ? [200, { items: [conn] }] : [200, conn]));
+    const mcp = await connect(client);
+    const added = await mcp.callTool({ name: "connect_dns_provider", arguments: { name: "pb", credentials: { provider: "porkbun", apiKey: "pk1_key_value_1234", secretKey: "sk1_secret_value_1234" } } });
+    expect(seen[0]).toMatchObject({ method: "POST", path: "/v1/dns/connections", body: { name: "pb", credentials: { provider: "porkbun", apiKey: "pk1_key_value_1234", secretKey: "sk1_secret_value_1234" } } });
+    expect(JSON.stringify(added)).not.toMatch(/pk1_key_value|sk1_secret_value/);
+    expect(text(await mcp.callTool({ name: "list_dns_connections", arguments: {} }))).toContain("pb -> Porkbun; wines.com, closed.org (read-only); ok");
+    expect(text(await mcp.callTool({ name: "test_dns_connection", arguments: { connection: "pb" } }))).toContain("did not pass: Porkbun did not accept the token: Invalid API key. (001)");
+    expect(text(await mcp.callTool({ name: "list_dns_zones", arguments: {} }))).toContain("cf: Cloudflare did not accept the token");
+    await mcp.callTool({ name: "update_dns_connection", arguments: { connection: "pb", name: "porkbun", dry_run: true } });
+    expect(seen[4]).toMatchObject({ method: "PATCH", path: "/v1/dns/connections/pb", body: { name: "porkbun" } });
+    expect(seen[4]!.query.get("dryRun")).toBe("true");
+    await mcp.callTool({ name: "disconnect_dns_provider", arguments: { connection: "pb", dry_run: true } });
+    expect(seen[5]).toMatchObject({ method: "DELETE", path: "/v1/dns/connections/pb" });
+  });
+
   it("the firewall tools read the rules, send each change (dry_run on the changing ones), and plan with dry_run", async () => {
     const fwr = newId(idPrefixes.firewallRule);
     const rule = { id: fwr, name: "block DE", enabled: true, position: 1, action: "deny", conditions: [{ field: "country", op: "is", values: ["DE"] }], rateLimit: null, createdAt: T, updatedAt: T };

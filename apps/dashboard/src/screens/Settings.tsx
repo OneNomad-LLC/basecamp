@@ -1,12 +1,13 @@
 import { useSession } from "../session.tsx";
 import { Shell } from "../shell.tsx";
 import { BackupsCard } from "./BackupsCard.tsx";
+import { DnsCard } from "./DnsSettings.tsx";
 import { GitHubCard } from "./github.tsx";
 import { ChannelsCard, PrivateTargetsCard, SmtpCard } from "./notifications.tsx";
 import { UsersCard } from "./Users.tsx";
 import { HostUsageCard } from "./UsageCharts.tsx";
 
-// The server's own settings: the GitHub connection and, for the owner, the users, backups, email (SMTP) and the server's notification channels.
+// The server's own settings: the GitHub connection and, for the owner, the users, backups, DNS providers, email (SMTP) and the server's notification channels.
 
 export function Settings() {
   const { user } = useSession();
@@ -18,6 +19,7 @@ export function Settings() {
         {user.isOwner && <UsersCard />}
         {user.isOwner && <HostUsageCard />}
         {user.isOwner && <BackupsCard />}
+        {user.isOwner && <DnsCard />}
         {user.isOwner && <SmtpCard />}
         {user.isOwner && <ChannelsCard project={null} title="Server Notifications" />}
         {user.isOwner && <PrivateTargetsCard />}
