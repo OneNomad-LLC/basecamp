@@ -1,7 +1,9 @@
 import type { FirewallRateLimit } from "@onenomad/schema/entities/firewall";
+import { visitorKey } from "./address.ts";
 
 // The firewall's rate counter (task 10.3, Q-27: in the server's memory, one server). A fixed window per rule and address: the window opens at the first request and
 // closes `windowSeconds` later. A request past the limit is refused and does not count, so a visitor who keeps trying gets in as soon as the window is over.
+// An IPv6 visitor is counted by its /64 (address.ts), an IPv4 one by its address.
 // shortcut: a restart forgets every count, and a visitor can make twice the limit across a window's edge; upgrade to a sliding window or a shared store if either matters.
 
 export interface RateHit {
@@ -32,7 +34,7 @@ export function createRateCounter(o: { maxEntries?: number } = {}): RateCounter 
 
   return {
     hit(ruleKey, ip, limit, now) {
-      const key = `${ruleKey}\u0000${ip}`;
+      const key = `${ruleKey}\u0000${visitorKey(ip)}`;
       let w = windows.get(key);
       if (!w || w.end <= now) {
         if (!w && windows.size >= max) make(now);

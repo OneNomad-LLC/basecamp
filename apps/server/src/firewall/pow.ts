@@ -1,4 +1,5 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { visitorKey } from "./address.ts";
 
 // The firewall's challenge (task 10.3, Q-27): a short proof-of-work page served by the server, no third party. The server hands out a signed token (bound to the host, good for
 // five minutes); the page finds a counter so that SHA-256(token + ":" + counter) starts with POW_BITS zero bits, and posts both to /_basecamp/firewall/verify, which checks the
@@ -43,15 +44,15 @@ export function verifySolution(secret: string, s: { token?: unknown; counter?: u
 }
 
 /** The cookie a visitor gets for passing: signed, for one project, with its end time. */
-export function issuePass(secret: string, projectId: string, now: number): { value: string; expiresAt: number } {
+export function issuePass(secret: string, projectId: string, now: number, clientIp: string): { value: string; expiresAt: number } {
   const expiresAt = now + PASS_TTL_MS;
-  return { value: `${expiresAt}.${mac(secret, `pass|${projectId}|${expiresAt}`)}`, expiresAt };
+  return { value: `${expiresAt}.${mac(secret, `pass|${projectId}|${expiresAt}|${visitorKey(clientIp)}`)}`, expiresAt };
 }
 
-export function checkPass(secret: string, projectId: string, value: string | undefined, now: number): boolean {
+export function checkPass(secret: string, projectId: string, value: string | undefined, now: number, clientIp: string): boolean {
   if (!value) return false;
   const m = /^(\d{10,16})\.([0-9a-f]{64})$/.exec(value);
-  return !!m && Number(m[1]) > now && same(m[2]!, mac(secret, `pass|${projectId}|${m[1]}`));
+  return !!m && Number(m[1]) > now && same(m[2]!, mac(secret, `pass|${projectId}|${m[1]}|${visitorKey(clientIp)}`));
 }
 
 const K = "0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,"

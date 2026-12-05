@@ -20,7 +20,7 @@ export function registerFirewallEndpoint(server: FastifyInstance, deps: Pick<Dep
     const hit = tries.hit("verify", request.ip, VERIFY_LIMIT, deps.clock().getTime());
     if (!hit.allowed) return reply.code(429).header("retry-after", String(hit.retryAfterSeconds)).send({ error: "rate_limited" });
     const body = (typeof request.body === "object" && request.body !== null ? request.body : {}) as { token?: unknown; counter?: unknown };
-    const pass = firewall.redeem(host, body);
+    const pass = firewall.redeem(host, body, request.ip); // the address Caddy saw (the server trusts Caddy's forwarded header only): the one the gate will check the pass against
     if (!pass) return reply.code(400).send({ error: "not_solved" });
     reply.setCookie(PASS_COOKIE, pass.value, { path: "/", httpOnly: true, sameSite: "lax", secure: request.protocol === "https", expires: new Date(pass.expiresAt) });
     return reply.code(204).send();

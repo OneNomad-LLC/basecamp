@@ -332,7 +332,7 @@ describe("the firewall at the edge gate", () => {
     const token = /data-token="([^"]+)"/.exec(first.body)![1]!;
 
     // A client that does not do the work: nothing, a made-up counter, or a token for another host.
-    const post = (body: unknown, host = x.host) => t.app.inject({ method: "POST", url: VERIFY_PATH, headers: { host, "content-type": "application/json" }, payload: body as object });
+    const post = (body: unknown, host = x.host) => t.app.inject({ method: "POST", url: VERIFY_PATH, remoteAddress: "203.0.113.7", headers: { host, "content-type": "application/json" }, payload: body as object });
     expect((await post({})).statusCode).toBe(400);
     expect((await post({ token, counter: "12345" })).statusCode).toBe(400);
     expect((await g.ask({ path: "/pricing" })).statusCode).toBe(403);
@@ -351,6 +351,8 @@ describe("the firewall at the edge gate", () => {
     const cookie = `${PASS_COOKIE}=${/=([^;]+)/.exec(setCookie)![1]}`;
 
     expect((await g.ask({ path: "/pricing", cookie })).statusCode).toBe(204);
+    // The pass belongs to the address it was earned from: a copy of the cookie from another address is challenged again.
+    expect((await g.ask({ path: "/pricing", cookie, ip: "203.0.113.99" })).statusCode).toBe(403);
     offset += 59 * 60_000;
     expect((await g.ask({ path: "/pricing", cookie })).statusCode).toBe(204);
     offset += 2 * 60_000;
@@ -368,7 +370,7 @@ describe("the firewall at the edge gate", () => {
     const { bcSolve } = new Function(`${solverSource}; return { bcSolve };`)() as { bcSolve: (t: string, b: number, f: number, c: number) => number };
     let counter = -1;
     for (let from = 0; counter < 0; from += 50_000) counter = bcSolve(token, 17, from, 50_000);
-    const ok = await t.app.inject({ method: "POST", url: VERIFY_PATH, headers: { host: x.host, "content-type": "application/json" }, payload: { token, counter: String(counter) } });
+    const ok = await t.app.inject({ method: "POST", url: VERIFY_PATH, remoteAddress: "203.0.113.7", headers: { host: x.host, "content-type": "application/json" }, payload: { token, counter: String(counter) } });
     const cookie = `${PASS_COOKIE}=${/=([^;]+)/.exec(String(ok.headers["set-cookie"]))![1]}`;
     expect((await g.ask({ path: "/login", cookie })).statusCode).toBe(204);
   });

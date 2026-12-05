@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { challengePage, checkPass, hasLeadingZeroBits, issueChallenge, issuePass, PASS_COOKIE, POW_BITS, solverSource, verifySolution } from "./pow.ts";
 
+const IP = "203.0.113.7";
 const secret = "s".repeat(64);
 const NOW = Date.UTC(2026, 11, 4, 12);
 
@@ -61,15 +62,25 @@ describe("checking a solution", () => {
 
 describe("a pass", () => {
   it("is good for an hour and for its project only", () => {
-    const pass = issuePass(secret, "prj_a", NOW);
+    const pass = issuePass(secret, "prj_a", NOW, IP);
     expect(pass.expiresAt).toBe(NOW + 3_600_000);
-    expect(checkPass(secret, "prj_a", pass.value, NOW + 3_599_000)).toBe(true);
-    expect(checkPass(secret, "prj_a", pass.value, NOW + 3_600_001)).toBe(false);
-    expect(checkPass(secret, "prj_b", pass.value, NOW)).toBe(false);
-    expect(checkPass("t".repeat(64), "prj_a", pass.value, NOW)).toBe(false);
-    expect(checkPass(secret, "prj_a", pass.value.replace(/^\d+/, "99999999999999"), NOW)).toBe(false);
-    expect(checkPass(secret, "prj_a", undefined, NOW)).toBe(false);
-    expect(checkPass(secret, "prj_a", "junk", NOW)).toBe(false);
+    expect(checkPass(secret, "prj_a", pass.value, NOW + 3_599_000, IP)).toBe(true);
+    expect(checkPass(secret, "prj_a", pass.value, NOW + 3_600_001, IP)).toBe(false);
+    expect(checkPass(secret, "prj_b", pass.value, NOW, IP)).toBe(false);
+    expect(checkPass("t".repeat(64), "prj_a", pass.value, NOW, IP)).toBe(false);
+    expect(checkPass(secret, "prj_a", pass.value.replace(/^\d+/, "99999999999999"), NOW, IP)).toBe(false);
+    expect(checkPass(secret, "prj_a", undefined, NOW, IP)).toBe(false);
+    expect(checkPass(secret, "prj_a", "junk", NOW, IP)).toBe(false);
+  });
+
+  it("is good for the address it was earned from (an IPv6 visitor's /64) and not for another", () => {
+    const pass = issuePass(secret, "prj_a", NOW, IP);
+    expect(checkPass(secret, "prj_a", pass.value, NOW, "203.0.113.8")).toBe(false);
+    expect(checkPass(secret, "prj_a", pass.value, NOW, "::ffff:203.0.113.7")).toBe(true);
+    const v6 = issuePass(secret, "prj_a", NOW, "2001:db8:1:2::1");
+    expect(checkPass(secret, "prj_a", v6.value, NOW, "2001:db8:1:2:aaaa::5")).toBe(true); // the same /64 (its privacy addresses change)
+    expect(checkPass(secret, "prj_a", v6.value, NOW, "2001:db8:1:3::1")).toBe(false);
+    expect(checkPass(secret, "prj_a", v6.value, NOW, IP)).toBe(false);
   });
 });
 
