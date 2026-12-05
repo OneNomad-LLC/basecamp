@@ -2,9 +2,8 @@ import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import { brand } from "@onenomad/schema/brand";
 import { ApiException } from "@onenomad/schema/errors";
-import { idPrefixes, newId } from "@onenomad/schema/ids";
 import { recordAudit, serverOrigin, type ServerOrigin } from "../audit.ts";
-import { app, deployment, domain, environment, gitConnection, gitInstallation, project, user } from "../db/schema.ts";
+import { app, deployment, domain, environment, gitInstallation, project, user } from "../db/schema.ts";
 import { IN_PROGRESS } from "../deploy/statuses.ts";
 import type { Deps } from "../http/deps.ts";
 import { registerHandler, type JobInfo } from "../jobs/queue.ts";
@@ -23,7 +22,8 @@ import { deployFromGit } from "./source.ts";
 //   push to a branch with a branch domain  the same, to that branch's preview (made if it is not there); the domain then serves it
 //   pull_request opened, reopened, sync.   make the branch's preview if it is not there and deploy the pull request's head to it
 //   pull_request closed                    remove the preview (merged or not)
-//   installation created, deleted          record the installation, or mark it removed
+//   installation created                   refresh an installation already recorded (never records one: the setup page does)
+//   installation deleted                   mark a recorded installation removed
 //
 // A push to any other branch does nothing: a branch with an open pull request is covered by that pull request's own event, and a branch
 // that has both a domain and a pull request is built once per commit, whichever event comes first (`alreadyOnItsWay`). Everything started here is done by the server itself (`serverOrigin`), and the audit event says
@@ -80,13 +80,11 @@ async function onInstallation(deps: Deps, by: ServerOrigin, p: Extract<Payload, 
     }
     return;
   }
-  // `created`: the same row the setup page makes, so whichever comes first, the other changes nothing. The delivery is signed, so no call to GitHub is needed.
-  const [conn] = await db.select({ id: gitConnection.id, organisationId: gitConnection.organisationId }).from(gitConnection).where(eq(gitConnection.organisationId, by.organisationId));
-  if (!conn || !p.account) return;
-  const values = { accountLogin: p.account, accountType: p.accountType ?? "User", repositorySelection: p.repositorySelection };
-  const [row] = await db.insert(gitInstallation).values({ id: newId(idPrefixes.gitInstallation), organisationId: conn.organisationId, connectionId: conn.id, installationId: p.installationId, ...values })
-    .onConflictDoUpdate({ target: [gitInstallation.connectionId, gitInstallation.installationId], set: { ...values, removedAt: null } }).returning();
-  await recordAudit(db, { by, action: "github.install", target: { type: "git_installation", id: row!.id }, organisationId: conn.organisationId, detail: { installationId: p.installationId, account: p.account, repositorySelection: p.repositorySelection, sender: p.sender } });
+  // `created` never records an installation: the app is public, so anyone on GitHub can install it, and only an install an owner or admin finishes
+  // through the setup page (connect.ts, recordInstallation) counts. It only refreshes a row already recorded (the account's name and selection).
+  if (!p.account) return;
+  await db.update(gitInstallation).set({ accountLogin: p.account, accountType: p.accountType ?? "User", repositorySelection: p.repositorySelection })
+    .where(and(eq(gitInstallation.organisationId, by.organisationId), eq(gitInstallation.installationId, p.installationId), isNull(gitInstallation.removedAt)));
 }
 
 /** The apps of this organisation that deploy this repository (GitHub's id: it survives a rename). */

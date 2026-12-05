@@ -1,8 +1,8 @@
-import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { and, asc, eq, isNull, lt } from "drizzle-orm";
 import { z } from "zod";
 import { brand } from "@onenomad/schema/brand";
-import { isLocalPath, type GitConnectionStatus, type GithubManifestStart, type GithubRepository } from "@onenomad/schema/entities/git-connection";
+import { isLocalPath, type GitConnectionStatus, type GithubInstallStart, type GithubManifestStart, type GithubRepository } from "@onenomad/schema/entities/git-connection";
 import { ApiException, apiError } from "@onenomad/schema/errors";
 import { idPrefixes, newId } from "@onenomad/schema/ids";
 import { recordAudit } from "../audit.ts";
@@ -49,7 +49,9 @@ export function manifestFor(publicBaseUrl: string): Record<string, unknown> {
     redirect_url: `${origin}${callbackPath}`,
     setup_url: `${origin}${setupPath}`,
     setup_on_update: true,
-    public: false,
+    // Public, so the app can be installed on an organisation as well as on its owner's account (a private app only on the owner's). Because
+    // anyone can then install it, an installation counts only when finished through the setup address (see issueInstallState).
+    public: true,
     default_permissions: { contents: "read", metadata: "read", statuses: "write", pull_requests: "write" },
     default_events: ["push", "pull_request"],
   };
@@ -71,32 +73,15 @@ export async function assertCanStart(deps: Pick<Deps, "db" | "config">, organisa
 
 export interface RequestInfo { ip?: string | null }
 
-// Where the browser returns after GitHub's install screen (`next`, a path on this server) travels in the `state` GitHub hands back, twice:
-//   - to the manifest callback: the state we issued, `<random>.<next as base64url>`; the database holds its hash, so `next` cannot be changed on the way;
-//   - to the setup address: a token signed with the install key, bound to the person and valid an hour (the install page may take a while).
-// Anything that does not check out sends the browser to `/`: a bad `next` never becomes a redirect.
-const NEXT_TOKEN_TTL_MS = 60 * 60_000;
-const nextMac = (deps: Pick<Deps, "key">, body: string) => createHmac("sha256", deps.key).update(`github-next:${body}`).digest("base64url");
-
-export function signNext(deps: Pick<Deps, "key" | "clock">, userId: string, next: string): string {
-  const body = Buffer.from(JSON.stringify({ n: next, u: userId, e: deps.clock().getTime() + NEXT_TOKEN_TTL_MS })).toString("base64url");
-  return `${body}.${nextMac(deps, body)}`;
-}
-
-/** The path a signed token names, or null when it is not ours, not this person's, expired, or not a local path. */
-export function readNext(deps: Pick<Deps, "key" | "clock">, userId: string, token: string | undefined): string | null {
-  const [body, mac, ...more] = (token ?? "").split(".");
-  if (!body || !mac || more.length) return null;
-  const want = Buffer.from(nextMac(deps, body));
-  const got = Buffer.from(mac);
-  if (want.length !== got.length || !timingSafeEqual(want, got)) return null;
-  try {
-    const v = JSON.parse(Buffer.from(body, "base64url").toString()) as { n?: unknown; u?: unknown; e?: unknown };
-    return typeof v.n === "string" && isLocalPath(v.n) && v.u === userId && typeof v.e === "number" && v.e > deps.clock().getTime() ? v.n : null;
-  } catch {
-    return null;
-  }
-}
+// An install is recorded only when someone Basecamp knows finishes it here. The app is public (anyone on GitHub can install it), so GitHub's
+// own word is not enough: Basecamp issues a `state` for the install (installUrl below), GitHub hands it back to the setup address, and the setup
+// address needs both that state and a signed-in session of the person it was issued to. The state is single use (deleting it is the check), valid
+// half an hour (GitHub's login, a second factor or an organisation's approval can take a while), and only its hash is stored. Its hash is
+// salted differently from a manifest state, so one can never stand in for the other.
+// Where the browser returns afterwards (`next`, a path on this server) travels in the state as `<random>.<next as base64url>`; the hash covers it,
+// so it cannot be changed on the way. Anything that does not check out sends the browser to `/`: a bad `next` never becomes a redirect.
+export const INSTALL_STATE_TTL_MS = 30 * 60_000;
+const installHash = (state: string) => sha256(`install:${state}`);
 
 const nextOfState = (state: string): string | null => {
   const at = state.indexOf(".");
@@ -105,8 +90,14 @@ const nextOfState = (state: string): string | null => {
   return isLocalPath(next) ? next : null;
 };
 
-const withState = (url: string, deps: Pick<Deps, "key" | "clock">, userId: string, next: string | null | undefined) =>
-  next ? `${url}?state=${encodeURIComponent(signNext(deps, userId, next))}` : url;
+async function issueInstallState(deps: Pick<Deps, "db" | "clock">, principal: Principal, next: string | null | undefined): Promise<{ state: string; expiresAt: Date }> {
+  const state = randomBytes(24).toString("base64url") + (next && isLocalPath(next) ? `.${Buffer.from(next).toString("base64url")}` : "");
+  const now = deps.clock();
+  const expiresAt = new Date(now.getTime() + INSTALL_STATE_TTL_MS);
+  await deps.db.delete(githubManifestState).where(lt(githubManifestState.expiresAt, now));
+  await deps.db.insert(githubManifestState).values({ stateHash: installHash(state), organisationId: principal.organisationId, userId: principal.userId, expiresAt });
+  return { state, expiresAt };
+}
 
 /** Step 1. `principal` must be the owner (the caller authorises). The state is bound to this person and used once. `info.next`: where to return after the install. */
 export async function beginManifest(deps: Deps, principal: Principal, organisation: string | undefined, info: RequestInfo & { next?: string } = {}): Promise<GithubManifestStart> {
@@ -183,16 +174,24 @@ export async function completeManifest(deps: Deps, principal: Principal, q: { co
     if ((e as { cause?: { code?: string } }).cause?.code === "23505") await assertCanStart(deps, principal.organisationId);
     throw e;
   }
-  return { installUrl: withState(`${githubUrls(deps.config).web}/apps/${encodeURIComponent(app.slug)}/installations/new`, deps, principal.userId, nextOfState(q.state)) };
+  const { state } = await issueInstallState(deps, principal, nextOfState(q.state));
+  return { installUrl: `${githubUrls(deps.config).web}/apps/${encodeURIComponent(app.slug)}/installations/new?state=${encodeURIComponent(state)}` };
 }
 
+export const publicAppNote = "An organisation can install the app only when it is public. If GitHub says the app cannot be installed there, make it public: on GitHub open the app's settings (the link in Settings > GitHub), then Advanced, then Make public. GitHub has no API for this, and it does not say through its API whether the app is public, so this note is always shown.";
+
 /**
- * GitHub's page to add repositories or another account to the connected app, and back to `next` afterwards (the setup address reads it).
- * Null when GitHub is not connected.
+ * Starts an install on another account or organisation (or more repositories of one): issues the single-use state and returns GitHub's install page
+ * carrying it; GitHub brings the state back to the setup address, which records the installation. `not_found` when GitHub is not connected.
  */
-export async function installPageUrl(deps: Deps, principal: Principal, next: string | undefined): Promise<string | null> {
-  const status = await connectionStatus(deps, principal.organisationId);
-  return status.connection ? withState(status.connection.installUrl, deps, principal.userId, next) : null;
+export async function beginInstall(deps: Deps, principal: Principal, next: string | undefined, info: RequestInfo = {}): Promise<GithubInstallStart> {
+  const c = (await connectionStatus(deps, principal.organisationId)).connection;
+  if (!c) throw new ApiException(apiError("not_found", { reason: "github_not_connected" }, { message: "GitHub is not connected to this server.", hint: "The owner connects it first." }));
+  const { state, expiresAt } = await issueInstallState(deps, principal, next);
+  await recordAudit(deps.db, {
+    by: principal, action: "github.install_start", target: { type: "git_connection", id: c.id }, organisationId: principal.organisationId, ip: info.ip,
+  });
+  return { installUrl: `${c.installUrl}?state=${encodeURIComponent(state)}`, expiresAt: expiresAt.toISOString(), note: publicAppNote };
 }
 
 const installationFromGitHub = z.object({
@@ -202,11 +201,21 @@ const installationFromGitHub = z.object({
   repository_selection: z.enum(["all", "selected"]),
 });
 
+const badInstallState = () => new ApiException(apiError("validation_failed", { reason: "bad_state", field: "state" }, {
+  message: "This GitHub install was not started here, was already used, has expired (they last half an hour), or was started by someone else, so it is not recorded.",
+  hint: "Start again with Install on another account or organisation in the dashboard.",
+}));
+
 /**
- * Step 3: the installation id comes in the query string, which anyone can write: GitHub is asked, as the app, whether
- * it is one of the app's installations, and what it is. Throws `github_error` when it is not.
+ * Step 3: the installation id comes in the query string, which anyone can write, and the app is public, so anyone can install it: the install
+ * counts only with a `state` issued here to this person, used once (see issueInstallState). Then GitHub is asked, as the app, whether
+ * it is one of the app's installations, and what it is. Returns where the browser goes next (`next`, or null for the dashboard).
+ * Throws `bad_state` for a state that is missing, used, expired or someone else's, and `github_error` for an installation GitHub does not list.
  */
-export async function recordInstallation(deps: Deps, principal: Principal, installationId: number, info: RequestInfo = {}): Promise<void> {
+export async function recordInstallation(deps: Deps, principal: Principal, installationId: number, state: string | undefined, info: RequestInfo = {}): Promise<string | null> {
+  // Deleting is the check: a state works once, even when the rest of this fails.
+  const [used] = state ? await deps.db.delete(githubManifestState).where(eq(githubManifestState.stateHash, installHash(state))).returning() : [];
+  if (!used || used.expiresAt.getTime() <= deps.clock().getTime() || used.userId !== principal.userId || used.organisationId !== principal.organisationId) throw badInstallState();
   const gh = await githubClient(deps, principal.organisationId);
   let found: z.infer<typeof installationFromGitHub> | undefined;
   for (let page = 1; page <= MAX_PAGES && !found; page++) {
@@ -230,6 +239,7 @@ export async function recordInstallation(deps: Deps, principal: Principal, insta
       detail: { installationId, account: values.accountLogin, repositorySelection: values.repositorySelection }, ip: info.ip,
     });
   });
+  return state ? nextOfState(state) : null;
 }
 
 const settingsUrlOf = (web: string, c: { ownerLogin: string; ownerType: string; slug: string }) =>

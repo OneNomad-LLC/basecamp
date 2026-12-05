@@ -197,6 +197,18 @@ describe("github status and repos", () => {
     expect((await none.cli(["github", "status"])).stdout).toContain("needs a public https address");
   });
 
+  it("install prints GitHub's install page with the single-use state and the public-app note, and opens no browser without a terminal", async () => {
+    const answer = { installUrl: "https://github.com/apps/x/installations/new?state=abc", expiresAt: stamp, note: "Make public on GitHub." };
+    const s = await fake({ "POST /v1/github/install/start": [200, answer] });
+    const r = await s.cli(["github", "install"]);
+    expect(r.code).toBe(0);
+    expect(r.stdout).toContain(answer.installUrl);
+    expect(r.stdout).toContain("Make public on GitHub.");
+    expect((await s.cli(["github", "install", "--json"])).json<{ installUrl: string }>().installUrl).toBe(answer.installUrl);
+    const gone = await fake({ "POST /v1/github/install/start": [404, apiError("not_found", { reason: "github_not_connected" })] });
+    expect((await gone.cli(["github", "install"])).code).toBe(exitCodes.notFound);
+  });
+
   it("repos lists what the app can see with the last push, and says what to do when it sees nothing", async () => {
     const repo = { id: 7, fullName: "acme/web", name: "web", owner: { login: "acme", type: "Organization", avatarUrl: "https://github.com/acme.png" }, private: true, defaultBranch: "main", htmlUrl: "https://github.com/acme/web", installationId: 9, pushedAt: "2026-01-01T00:00:00.000Z" };
     const s = await fake({ "GET /v1/github/repositories": [200, { items: [repo, { ...repo, id: 8, fullName: "acme/old", name: "old", private: false, pushedAt: null }], nextCursor: null }] });

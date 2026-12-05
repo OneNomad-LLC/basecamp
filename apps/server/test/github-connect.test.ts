@@ -43,7 +43,7 @@ async function connect(owner: SignedIn, opts: { organisation?: string; installat
   expect(toInstall.statusCode, toInstall.body).toBe(302);
   const installPage = toInstall.headers.location as string;
   const slug = installPage.split("/apps/")[1]!.split("/")[0]!;
-  const setup = await hop(installPage + (opts.installation?.repositories ? `?repositories=${opts.installation.repositories.join(",")}` : ""));
+  const setup = await hop(installPage + (opts.installation?.repositories ? `${installPage.includes("?") ? "&" : "?"}repositories=${opts.installation.repositories.join(",")}` : ""));
   const done = await get(pathOf(setup), owner);
   return { start: s.body, installPage, slug, setupResult: done };
 }
@@ -61,16 +61,16 @@ describe("the flow, start to remove", () => {
     expect(m.name).toContain("Nomad Basecamp");
     expect(m).toMatchObject({
       url: PUBLIC, hook_attributes: { url: `${PUBLIC}/v1/github/webhook`, active: true }, redirect_url: `${PUBLIC}/v1/github/manifest/callback`,
-      setup_url: `${PUBLIC}/v1/github/setup`, setup_on_update: true, public: false,
+      setup_url: `${PUBLIC}/v1/github/setup`, setup_on_update: true, public: true,
       default_permissions: { contents: "read", metadata: "read", statuses: "write", pull_requests: "write" }, default_events: ["push", "pull_request"],
     });
-    expect(c.installPage).toBe(`${fake.url}/apps/${c.slug}/installations/new`);
+    expect(c.installPage.startsWith(`${fake.url}/apps/${c.slug}/installations/new?state=`)).toBe(true);
     expect(c.setupResult.statusCode).toBe(302);
     expect(c.setupResult.headers.location).toBe("/");
 
     const status = await t.call(routes.githubStatus, { as: asPerson(owner) });
     const body = status.json();
-    expect(body).toMatchObject({ connected: true, needsHttps: false, connection: { slug: c.slug, htmlUrl: `${fake.url}/apps/${c.slug}`, webhookUrl: `${PUBLIC}/v1/github/webhook`, settingsUrl: `${fake.url}/settings/apps/${c.slug}`, installUrl: c.installPage } });
+    expect(body).toMatchObject({ connected: true, needsHttps: false, connection: { slug: c.slug, htmlUrl: `${fake.url}/apps/${c.slug}`, webhookUrl: `${PUBLIC}/v1/github/webhook`, settingsUrl: `${fake.url}/settings/apps/${c.slug}`, installUrl: `${fake.url}/apps/${c.slug}/installations/new` } });
     expect(body.installations).toHaveLength(1);
     expect(body.installations[0]).toMatchObject({ account: { login: "fake-user", type: "User" }, repositorySelection: "all" });
     // Nothing secret in the status.
@@ -144,6 +144,111 @@ describe("the flow, start to remove", () => {
   });
 });
 
+/** A state for an install, as the dashboard's "Install on another account or organisation" gets it. */
+async function installState(who: SignedIn): Promise<string> {
+  const res = await t.call(routes.githubInstallStart, { as: asPerson(who), body: {} });
+  expect(res.statusCode, res.body).toBe(200);
+  return new URL(res.json().installUrl).searchParams.get("state")!;
+}
+
+describe("which installations are recorded", () => {
+  const installOf = (slug: string) => `${fake.url}/apps/${slug}/installations/new`;
+  /** GitHub's install page, as the person's browser meets it: it hands the state back at the setup address. */
+  const setupWith = async (slug: string, state: string | undefined, who: SignedIn, extra = "") => {
+    const q = [state ? `state=${encodeURIComponent(state)}` : "", extra].filter(Boolean).join("&");
+    const setup = await hop(`${installOf(slug)}${q ? `?${q}` : ""}`);
+    return get(pathOf(setup), who);
+  };
+  const connected = async () => {
+    const owner = await t.signedInOwner();
+    const c = await connect(owner);
+    await t.db.delete(gitInstallation);
+    return { owner, slug: c.slug };
+  };
+
+  it("records an install finished through the setup page with a state Basecamp issued, and returns to next", async () => {
+    const { owner, slug } = await connected();
+    const issued = (await t.call(routes.githubInstallStart, { as: asPerson(owner), body: { next: "/new" } })).json();
+    expect(issued.installUrl).toMatch(new RegExp(`^${installOf(slug)}\\?state=`));
+    expect(issued.note).toContain("Make public");
+    const res = await setupWith(slug, new URL(issued.installUrl).searchParams.get("state")!, owner);
+    expect(res.statusCode, res.body).toBe(302);
+    expect(res.headers.location).toBe("/new");
+    expect(await t.db.select().from(gitInstallation)).toEqual([expect.objectContaining({ accountLogin: "fake-user" })]);
+    expect((await t.db.select().from(auditEvent)).map((a) => a.action)).toContain("github.install_start");
+  });
+
+  it("an organisation's install appears in the repository list", async () => {
+    const { owner, slug } = await connected();
+    fake.addRepository({ fullName: "acme/org-install", files: { a: "1" } });
+    const res = await setupWith(slug, await installState(owner), owner, "account=acme&type=Organization");
+    expect(res.statusCode, res.body).toBe(302);
+    expect(await t.db.select().from(gitInstallation)).toEqual([expect.objectContaining({ accountLogin: "acme", accountType: "Organization" })]);
+    const repos = (await t.call(routes.githubRepositories, { as: asPerson(owner) })).json();
+    expect(repos.items.map((r: { fullName: string }) => r.fullName)).toContain("acme/org-install");
+  });
+
+  it("records nothing without a state, with one never issued, or with a manifest state", async () => {
+    const { owner, slug } = await connected();
+    const manifest = await start(owner).catch(() => undefined);
+    for (const state of [undefined, "made-up", manifest?.body.state ?? "manifest"]) {
+      const res = await setupWith(slug, state, owner);
+      expect(res.statusCode, String(state)).toBe(400);
+      expect(res.body).toContain("not recorded");
+    }
+    expect(await t.db.select().from(gitInstallation)).toHaveLength(0);
+  });
+
+  it("a state works once", async () => {
+    const { owner, slug } = await connected();
+    const state = await installState(owner);
+    expect((await setupWith(slug, state, owner)).statusCode).toBe(302);
+    await t.db.delete(gitInstallation);
+    expect((await setupWith(slug, state, owner)).statusCode).toBe(400);
+    expect(await t.db.select().from(gitInstallation)).toHaveLength(0);
+  });
+
+  it("an expired state records nothing", async () => {
+    const { owner, slug } = await connected();
+    const state = await installState(owner);
+    await t.db.update(githubManifestState).set({ expiresAt: new Date(Date.now() - 1000) });
+    expect((await setupWith(slug, state, owner)).statusCode).toBe(400);
+    expect(await t.db.select().from(gitInstallation)).toHaveLength(0);
+  });
+
+  it("a state belongs to the person it was issued to", async () => {
+    const { owner, slug } = await connected();
+    const state = await installState(owner);
+    const other = await t.signedIn({ organisationId: owner.organisationId, isOwner: true });
+    expect((await setupWith(slug, state, other)).statusCode).toBe(400);
+    expect(await t.db.select().from(gitInstallation)).toHaveLength(0);
+  });
+
+  it("a person who is neither the owner nor an admin cannot issue a state or finish an install", async () => {
+    const { owner, slug } = await connected();
+    const member = await t.signedIn({ organisationId: owner.organisationId, isOwner: false });
+    expect((await t.call(routes.githubInstallStart, { as: asPerson(member), body: {} })).statusCode).toBe(403);
+    const res = await setupWith(slug, await installState(owner), member);
+    expect(res.statusCode).toBe(403);
+    expect(await t.db.select().from(gitInstallation)).toHaveLength(0);
+  });
+
+  it("a signed-out browser is sent to sign in, and nothing is recorded", async () => {
+    const { owner, slug } = await connected();
+    const setup = await hop(`${installOf(slug)}?state=${encodeURIComponent(await installState(owner))}`);
+    const res = await get(pathOf(setup));
+    expect(res.statusCode).toBe(302);
+    expect(res.headers.location).toContain("/login");
+    expect(await t.db.select().from(gitInstallation)).toHaveLength(0);
+  });
+
+  it("answers 404 when GitHub is not connected, for a dry run too", async () => {
+    const owner = await t.signedInOwner();
+    expect((await t.call(routes.githubInstallStart, { as: asPerson(owner), body: {} })).statusCode).toBe(404);
+    expect((await t.call(routes.githubInstallStart, { as: asPerson(owner), body: {}, query: { dryRun: true } })).statusCode).toBe(404);
+  });
+});
+
 describe("the state", () => {
   const code = async (owner: SignedIn) => {
     const s = await start(owner);
@@ -163,7 +268,8 @@ describe("the state", () => {
     const owner = await t.signedInOwner();
     const c = await code(owner);
     expect((await get(c.path, owner)).statusCode).toBe(302);
-    expect(await t.db.select().from(githubManifestState)).toHaveLength(0);
+    // The manifest state is gone; what is left is the install state the callback issued for the install page.
+    expect(await t.db.select().from(githubManifestState)).toHaveLength(1);
     const again = await get(c.path, owner);
     expect(again.statusCode).toBe(400);
     expect(await t.db.select().from(gitConnection)).toHaveLength(1);
@@ -197,7 +303,7 @@ describe("the setup address", () => {
   it("records only an installation GitHub lists for the app, not whatever the query string says", async () => {
     const owner = await t.signedInOwner();
     await connect(owner);
-    const res = await get("/v1/github/setup?installation_id=987654", owner);
+    const res = await get(`/v1/github/setup?installation_id=987654&state=${await installState(owner)}`, owner);
     expect(res.statusCode).toBe(502);
     expect(res.body).toContain("does not list that installation");
     expect(await t.db.select().from(gitInstallation)).toHaveLength(1);
@@ -208,7 +314,7 @@ describe("the setup address", () => {
     const owner = await t.signedInOwner();
     const c = await connect(owner);
     const [i] = await t.db.select().from(gitInstallation);
-    const update = await get(`/v1/github/setup?installation_id=${i!.installationId}&setup_action=update`, owner);
+    const update = await get(`/v1/github/setup?installation_id=${i!.installationId}&setup_action=update&state=${await installState(owner)}`, owner);
     expect(update.statusCode).toBe(302);
     expect(await t.db.select().from(gitInstallation)).toHaveLength(1);
     expect(c.slug).toBeTruthy();

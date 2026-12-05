@@ -107,6 +107,7 @@ export const coverage: Record<OperationId, Coverage> = {
   githubBranches: on("screens/ImportProject.tsx", "screens/AppDomains.tsx"),
   githubDisconnect: on("screens/github.tsx"),
   githubInspect: on("screens/ImportProject.tsx"),
+  githubInstallStart: on("screens/github.tsx"),
   githubManifestStart: { leftOut: "The server's /github/connect page starts the GitHub App setup; the dashboard links to it." },
   githubRepositories: on("screens/NewProject.tsx"),
   githubStatus: on("screens/NewProject.tsx", "screens/github.tsx"),

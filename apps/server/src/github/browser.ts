@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { brand } from "@onenomad/schema/brand";
 import { githubAccountLogin, nextPathSchema } from "@onenomad/schema/entities/git-connection";
-import { ApiException, apiError } from "@onenomad/schema/errors";
+import { ApiException } from "@onenomad/schema/errors";
 import { routes } from "@onenomad/schema/routes/registry";
 import { authorize, type Principal } from "../auth/authorize.ts";
 import { validationFailed } from "../http/errors.ts";
@@ -12,7 +12,7 @@ import { pageCsp, securityHeaders } from "../http/pages/register.ts";
 import { resolvePrincipal } from "../http/principal.ts";
 import { githubUrls } from "./client.ts";
 import { assertOwnerOrAdmin } from "./access.ts";
-import { beginManifest, callbackPath, completeManifest, connectionStatus, installPageUrl, readNext, recordInstallation, setupPath } from "./connect.ts";
+import { beginManifest, callbackPath, completeManifest, beginInstall, connectionStatus, recordInstallation, setupPath } from "./connect.ts";
 
 // The three browser steps of the manifest flow. They answer with pages and redirects, not JSON, so they are not routes of the
 // contract (see routes/github.ts). They need the owner's browser session: the cookie is SameSite=Lax, which GitHub's top-level redirects carry.
@@ -58,8 +58,8 @@ export function registerGithubBrowserRoutes(app: FastifyInstance, deps: Deps): v
     // Connected already (a second click, a second tab): go on to where this was heading instead of refusing.
     const status = await connectionStatus(deps, owner.organisationId);
     if (status.connection) {
-      const to = status.installations.length ? (q.data.next ?? "/") : await installPageUrl(deps, owner, q.data.next);
-      return securityHeaders(reply, "no-store").redirect(to!, 302);
+      const to = status.installations.length ? (q.data.next ?? "/") : (await beginInstall(deps, owner, q.data.next, { ip: request.ip })).installUrl;
+      return securityHeaders(reply, "no-store").redirect(to, 302);
     }
     const start = await beginManifest(deps, owner, q.data.org, { ip: request.ip, next: q.data.next });
     const page = doc({
@@ -87,17 +87,14 @@ export function registerGithubBrowserRoutes(app: FastifyInstance, deps: Deps): v
   app.get("/github/install", guard("admin", async (request, reply, person) => {
     const q = nextQuery.safeParse(request.query);
     if (!q.success) throw badNext();
-    const to = await installPageUrl(deps, person, q.data.next);
-    if (!to) {
-      throw new ApiException(apiError("not_found", { reason: "github_not_connected" }, { message: "GitHub is not connected to this server.", hint: "The owner connects it first." }));
-    }
-    return securityHeaders(reply, "no-store").redirect(to, 302);
+    return securityHeaders(reply, "no-store").redirect((await beginInstall(deps, person, q.data.next, { ip: request.ip })).installUrl, 302);
   }));
 
   app.get(setupPath, guard("admin", async (request, reply, person) => {
     const q = z.object({ installation_id: z.coerce.number().int().positive(), state: z.string().max(2000).optional() }).safeParse(request.query);
     if (!q.success) throw validationFailed([{ in: "query", path: "installation_id", message: "GitHub's answer needs the id of the installation." }]);
-    await recordInstallation(deps, person, q.data.installation_id, { ip: request.ip });
-    return securityHeaders(reply, "no-store").redirect(readNext(deps, person.userId, q.data.state) ?? "/", 302);
+    // The state is what GitHub brings back from the install page this server sent the person to: without it the install is not recorded.
+    const next = await recordInstallation(deps, person, q.data.installation_id, q.data.state, { ip: request.ip });
+    return securityHeaders(reply, "no-store").redirect(next ?? "/", 302);
   }));
 }

@@ -1,7 +1,7 @@
 import { ApiException, apiError } from "@onenomad/schema/errors";
 import { routes } from "@onenomad/schema/routes/registry";
 import { assertOwnerOrAdmin } from "../github/access.ts";
-import { assertCanStart, beginManifest, connectionStatus, disconnect, listRepositories } from "../github/connect.ts";
+import { assertCanStart, beginInstall, beginManifest, connectionStatus, disconnect, listRepositories, publicAppNote } from "../github/connect.ts";
 import { githubUrls } from "../github/client.ts";
 import { inspectRepository, listBranches, resolveRepository } from "../github/inspect.ts";
 import type { Registrar } from "../http/handle.ts";
@@ -21,6 +21,21 @@ export default (handle: Registrar) => {
       });
     }
     return beginManifest(ctx.deps, p, ctx.body.organisation, { ip: ctx.ip, next: ctx.body.next });
+  });
+
+  handle(routes.githubInstallStart, async (ctx) => {
+    const p = ctx.principal!;
+    await assertOwnerOrAdmin(ctx.deps, p);
+    if (ctx.dryRun) {
+      const s = await connectionStatus(ctx.deps, p.organisationId);
+      if (!s.connection) throw new ApiException(apiError("not_found", { reason: "github_not_connected" }, { message: "GitHub is not connected to this server.", hint: "The owner connects it first." }));
+      return ctx.plan({
+        summary: "Would issue a single-use install state and return GitHub's install page for the app.",
+        wouldDo: [{ action: "create install state", target: s.connection.installUrl, detail: { next: ctx.body.next ?? null } }],
+        warnings: [publicAppNote],
+      });
+    }
+    return beginInstall(ctx.deps, p, ctx.body.next, { ip: ctx.ip });
   });
 
   handle(routes.githubStatus, (ctx) => connectionStatus(ctx.deps, ctx.principal!.organisationId));

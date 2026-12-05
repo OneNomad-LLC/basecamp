@@ -58,7 +58,7 @@ const auditPhrases: Record<string, string> = {
   "deployment.create": "Started a deployment", "deployment.cancel": "Cancelled a deployment", "deployment.rollback": "Rolled back",
   "env.set": "Set a variable", "env.delete": "Removed a variable",
   "env.shared_set": "Set a shared variable", "env.shared_delete": "Removed a shared variable",
-  "github.connect_start": "Started connecting GitHub", "github.connect": "Connected GitHub", "github.install": "Installed the GitHub app",
+  "github.connect_start": "Started connecting GitHub", "github.connect": "Connected GitHub", "github.install_start": "Started installing the GitHub app", "github.install": "Installed the GitHub app",
   "github.uninstall": "Uninstalled the GitHub app", "github.disconnect": "Disconnected GitHub",
   "domain.add": "Added a domain", "domain.verify": "Verified a domain", "domain.update": "Changed a domain", "domain.remove": "Removed a domain",
   "environment.remove": "Removed a preview",

@@ -84,6 +84,7 @@ export const routeList = [
   sharedEnv.remove,
   rollback,
   github.manifestStart,
+  github.installStart,
   github.status,
   github.repositories,
   github.branches,

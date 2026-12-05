@@ -3305,6 +3305,32 @@ Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
 Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
 ````
 
+#### `camp github install`
+
+Install the GitHub app on another account or organisation: prints GitHub's install page and opens it in a browser
+
+Usage: `camp github install [options]`
+
+Options:
+
+- `--no-browser`: do not try to open a browser; print the address only
+- `--next <path>`: a path on the server to return to after GitHub's install screen (default /)
+
+````text
+Examples:
+  camp github install
+  camp github install --no-browser --json
+  camp github install --dry-run
+
+Needs the owner or a project admin and, for a token, the `deploy` scope (exit 4 otherwise), and a GitHub connection (exit 5 when there is none). The address carries a single-use state: open it in a browser signed in to the server as the same person. An organisation can install the app only when it is public on GitHub.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
 #### `camp github repos`
 
 List the repositories this server's GitHub app can see, newest push first: the ones `apps import` accepts
