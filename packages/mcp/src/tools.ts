@@ -13,6 +13,7 @@ import { flagTools } from "./tools-flags.ts";
 import { storageTools } from "./tools-storage.ts";
 import { peopleTools } from "./tools-people.ts";
 import { serverTools } from "./tools-server.ts";
+import { drainTools } from "./tools-drains.ts";
 import { githubTools } from "./tools-github.ts";
 
 // The MCP tool set (F21). Each tool is one or two typed SDK calls: the contract in @onenomad/schema is the only definition of
@@ -395,6 +396,7 @@ ${r.startedAt} ${r.outcome}${r.statusCode ? ` ${r.statusCode}` : ""}${r.duration
     // ---- Project settings, people, the server, GitHub
     ...peopleTools,
     ...serverTools,
+    ...drainTools,
     ...githubTools,
     tool({
       name: "list_audit_events", title: "List audit events", ops: ["auditList"],

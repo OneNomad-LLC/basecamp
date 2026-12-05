@@ -75,6 +75,14 @@ interface FileState {
 }
 const states = new Map<string, FileState>();
 
+/**
+ * Who else hears of every line appended (the log drains, task 10.8). Called in call order, after the secrets are masked and before the size cap is judged:
+ * a drain has its own cap. It must be synchronous and cheap, and an error in it is swallowed, so a drain can never lose or slow a line of the log.
+ */
+export type LogSink = (deploymentId: string, record: LogRecord) => void;
+let sink: LogSink | null = null;
+export const setLogSink = (next: LogSink | null): void => { sink = next; };
+
 function paths(target: LogTarget): { dir: string; file: string; marker: string; removed: string } {
   if (!isId(target.deploymentId, idPrefixes.deployment)) {
     throw new ApiException(
@@ -128,15 +136,17 @@ export async function appendLog(target: LogTarget, entry: AppendEntry, options: 
   const { s, file } = stateFor(target);
   const cap = options.maxBytes ?? DEFAULT_MAX_BYTES;
   const at = entry.timestamp ?? new Date();
-  const make = (e: AppendEntry): string => {
+  const recordOf = (e: AppendEntry): LogRecord => {
     const text = options.secrets?.length ? redact(e.text, options.secrets) : e.text;
-    const record: LogRecord = { timestamp: (e.timestamp ?? at).toISOString(), stream: e.stream, step: e.step, text: text.slice(0, MAX_LINE_CHARS) };
-    return `${JSON.stringify(record)}\n`;
+    return { timestamp: (e.timestamp ?? at).toISOString(), stream: e.stream, step: e.step, text: text.slice(0, MAX_LINE_CHARS) };
   };
+  const make = (e: AppendEntry): string => `${JSON.stringify(recordOf(e))}\n`;
   // The decision runs inside the chain, so lines are judged against the cap and written in call order.
   const write = s.chain.then(async () => {
     const lines: string[] = [];
-    const first = make(entry);
+    const record = recordOf(entry);
+    const first = `${JSON.stringify(record)}\n`;
+    if (sink) { try { sink(target.deploymentId, record); } catch { /* a drain never reaches the log */ } }
     if (!s.truncated && s.bytes + Buffer.byteLength(first) <= cap) {
       lines.push(first);
     } else {

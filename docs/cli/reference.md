@@ -12,7 +12,7 @@ Nomad Basecamp: deploy and operate apps from the terminal. Every command accepts
 - [Projects and apps](#projects-and-apps): `camp projects`, `camp apps`, `camp env`, `camp domains`, `camp cron`, `camp flags`
 - [Data](#data): `camp db`, `camp buckets`, `camp backups`
 - [People and access](#people-and-access): `camp users`, `camp members`, `camp invites`, `camp tokens`, `camp audit`
-- [Integrations](#integrations): `camp github`, `camp mcp`, `camp notify`
+- [Integrations](#integrations): `camp github`, `camp mcp`, `camp notify`, `camp drains`
 - [Operations](#operations): `camp usage`, `camp metrics`, `camp insights`, `camp server`
 
 ## Global options and environment
@@ -3093,6 +3093,171 @@ Owner only; for a token, the `deploy` scope.
 
 Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
   4  refused: the token lacks a scope or your role does not allow it
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+### `camp drains`
+
+Log drains: send the runtime and build logs and the request log to HTTPS, Datadog, Axiom, Better Stack or a syslog server
+
+Usage: `camp drains [options] [command]`
+
+#### `camp drains list`
+
+List the drains: where each sends, what it carries and its delivery status
+
+Usage: `camp drains list [options]`
+
+````text
+Examples:
+  camp drains list
+  camp drains list --json
+
+Keys and header values are never shown. DROPPED counts lines thrown away, oldest first, because the receiver was down or slow and the buffer was full. Needs the owner or a project admin (an admin works only with drains set for their projects) and, for a token, the `deploy` scope.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  4  refused: the token lacks a scope or your role does not allow it
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp drains add`
+
+Add a drain
+
+Usage: `camp drains add [options] <name>`
+
+Arguments:
+
+- `<name>`: a name for the drain, unique in the account
+
+Options:
+
+- `--type <type>`: https, datadog, axiom, betterstack, syslog (required)
+- `--url <url>`: https: the address to POST to
+- `--format <format>`: https: ndjson (default) or json (one array per delivery)
+- `--header <header>`: https: an extra header, "Name: value" (repeat for more)
+- `--site <site>`: datadog: datadoghq.com, us3.datadoghq.com, us5.datadoghq.com, datadoghq.eu, ap1.datadoghq.com, ddog-gov.com
+- `--dataset <name>`: axiom: the dataset
+- `--host <host>`: axiom: the API host (default api.axiom.co); betterstack: the source's ingesting host; syslog: the server
+- `--port <port>`: syslog: its TLS port (default 6514)
+- `--key-stdin`: datadog, axiom, betterstack: read the API key or token from standard input
+- `--projects <slugs>`: only these projects, comma separated (default all; only the owner may leave it out)
+- `--sources <sources>`: runtime, build, request (default all three)
+- `--environments <kinds>`: production, preview (default both)
+
+````text
+Examples:
+  camp drains add logs --type https --url https://logs.example.com/ingest --header "Authorization: Bearer abc"
+  printf '%s' "$DD_API_KEY" | camp drains add dd --type datadog --site datadoghq.eu --key-stdin --sources runtime,request
+  printf '%s' "$AXIOM_TOKEN" | camp drains add axiom --type axiom --dataset basecamp --key-stdin --environments production
+  printf '%s' "$SOURCE_TOKEN" | camp drains add bs --type betterstack --host s1234.eu-nbg-2.betterstackdata.com --key-stdin
+  camp drains add syslog --type syslog --host logs.example.com --port 6514 --projects shop
+
+At most 10 drains. A private network address is refused unless the owner allowed it (`camp notify settings --allow-private-targets`).
+An https drain is signed: its secret is printed once. Presets fill in the address, headers and body their service documents. Syslog is RFC 5424 over TLS and needs a certificate the system trusts.
+Needs the owner or a project admin (an admin works only with drains set for their projects) and, for a token, the `deploy` scope.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  6  validation: the request is not valid; fix the input and run it again
+  11  conflict: the request clashes with the current state (already live, a newer deployment won, nothing running). Read the state, then decide; repeating it unchanged will not help
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp drains update`
+
+Change a drain: its name, destination, projects, sources, environments, or switch it off and on
+
+Usage: `camp drains update [options] <name>`
+
+Arguments:
+
+- `<name>`: the drain's name or id
+
+Options:
+
+- `--rename <name>`: a new name
+- `--type <type>`: a new destination (replaces the old one, keys included); then give its flags as for `add`
+- `--url <url>`: https: the address
+- `--format <format>`: https: ndjson or json
+- `--header <header>`: https: an extra header, "Name: value" (repeat)
+- `--site <site>`: datadog
+- `--dataset <name>`: axiom
+- `--host <host>`: axiom, betterstack, syslog
+- `--port <port>`: syslog
+- `--key-stdin`: read the API key or token from standard input
+- `--projects <slugs>`: replace the projects, comma separated
+- `--sources <sources>`: replace the sources
+- `--environments <kinds>`: replace the environments
+- `--enable`: switch it on
+- `--disable`: switch it off, keeping its settings
+
+````text
+Examples:
+  camp drains update logs --disable
+  camp drains update logs --sources runtime,build --environments production
+  camp drains update logs --type https --url https://logs.example.com/v2/ingest
+
+A new destination keeps an https drain's signing secret. A drain of another kind cannot become an https one: add a new drain. Needs the owner or a project admin (an admin works only with drains set for their projects) and, for a token, the `deploy` scope.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+  6  validation: the request is not valid; fix the input and run it again
+  11  conflict: the request clashes with the current state (already live, a newer deployment won, nothing running). Read the state, then decide; repeating it unchanged will not help
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp drains rm`
+
+Delete a drain (lines still waiting in its buffer are lost)
+
+Usage: `camp drains rm [options] <name>`
+
+Arguments:
+
+- `<name>`: the drain's name or id
+
+Options:
+
+- `--yes`: do not ask first (with no terminal it never asks)
+
+````text
+Examples:
+  camp drains rm logs --yes
+  camp drains rm logs --dry-run
+
+Needs the owner or a project admin (an admin works only with drains set for their projects) and, for a token, the `deploy` scope.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp drains test`
+
+Send one sample line to a drain now and say whether it arrived
+
+Usage: `camp drains test [options] <name>`
+
+Arguments:
+
+- `<name>`: the drain's name or id
+
+````text
+Examples:
+  camp drains test logs
+
+Needs the owner or a project admin (an admin works only with drains set for their projects) and, for a token, the `deploy` scope.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+  7  the operation failed: a build, deploy or rollback did not succeed. A deploy that failed, was cancelled or was replaced all exit 7; the final event or `failure` tells which
 Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
 ````
 

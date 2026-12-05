@@ -849,3 +849,26 @@ export const appHealth = pgTable("app_health", {
   downSince: tstz("down_since"),
   checkedAt: tstz("checked_at"),
 });
+
+// A log drain (task 10.8, Q-27): where an account sends its runtime, build and request lines. `config` is the destination as JSON, encrypted with the
+// install key (its addresses, headers and keys); `signing_secret` is an HTTPS drain's HMAC secret, encrypted. `project_ids` empty means every project;
+// an id of a deleted project stays in the list and matches nothing. The last five columns are the delivery status the dashboard shows.
+export const logDrain = pgTable("log_drain", {
+  id: text("id").primaryKey(),
+  organisationId: orgId(),
+  name: text("name").notNull(),
+  enabled: boolean("enabled").notNull().default(true),
+  kind: text("kind").notNull(),
+  config: text("config").notNull(),
+  signingSecret: text("signing_secret"),
+  projectIds: text("project_ids").array().notNull(),
+  sources: text("sources").array().notNull(),
+  environments: text("environments").array().notNull(),
+  lastSuccessAt: tstz("last_success_at"),
+  lastAttemptAt: tstz("last_attempt_at"),
+  lastError: text("last_error"),
+  sentLines: bigint("sent_lines", { mode: "number" }).notNull().default(0),
+  droppedLines: bigint("dropped_lines", { mode: "number" }).notNull().default(0),
+  createdAt: createdAt(),
+  updatedAt: timestamp("updated_at", { withTimezone: true, precision: 3 }).notNull().defaultNow(),
+}, (t) => [uniqueIndex("log_drain_name_uq").on(t.organisationId, t.name)]);
