@@ -1,4 +1,5 @@
 import { createHmac } from "node:crypto";
+import { isWildcard } from "@onenomad/schema/entities/domain";
 import { apiError, ApiException } from "@onenomad/schema/errors";
 import { brand } from "@onenomad/schema/brand";
 
@@ -69,6 +70,10 @@ export const serverDial = (): string | undefined => process.env[`${brand.envPref
 
 /** The path on the server Caddy asks about a request. It is only answered for a request that carries the secret below. */
 export const GATE_PATH = "/_basecamp/gate";
+/** Where Caddy's on-demand TLS asks whether a name may have a certificate (a wildcard domain's names, see domains/ask.ts); the secret is in its query, set by `askEndpoint`. */
+export const ASK_PATH = "/_basecamp/ask";
+/** The address Caddy asks, on the server's own dial address: `undefined` when the server does not know it (then no name gets a certificate on demand). */
+export const askEndpoint = (secret: string): string | undefined => { const dial = serverDial(); return dial ? `http://${dial}${ASK_PATH}?key=${secret}` : undefined; };
 /** Request headers Caddy sets on that question (it sets them, so a visitor's own copies never reach the server). */
 export const GATE_HEADERS = { secret: "x-basecamp-gate", clientIp: "x-basecamp-client-ip", host: "x-forwarded-host", method: "x-forwarded-method", uri: "x-forwarded-uri", scheme: "x-forwarded-proto" } as const;
 let gateSecret: string | undefined;
@@ -248,6 +253,8 @@ export interface TlsMode {
   /** `acme` is Let's Encrypt; `acme-staging` its rehearsal directory; `internal` Caddy's own authority (tests, trials without DNS). */
   issuer: "acme" | "acme-staging" | "internal";
   email?: string | null;
+  /** Where Caddy asks whether a name under a wildcard domain may have a certificate (`askEndpoint`). Unset: wildcard names get none. */
+  ask?: string | undefined;
 }
 
 const LETS_ENCRYPT = "https://acme-v02.api.letsencrypt.org/directory";
@@ -259,11 +266,36 @@ const issuer = (tls: TlsMode, profile?: string) => tls.issuer === "internal" ? {
 
 // One policy for every name, with the issuer named, so Caddy never falls back to its default pair (Let's Encrypt and ZeroSSL).
 // The server's own address has a policy first: Let's Encrypt only issues a certificate for an address under its short-lived profile.
-const tlsApp = (tls: TlsMode) => ({
+// The names under a wildcard domain get theirs when first visited (on-demand TLS), which Caddy first asks the server about (`permission`); `wildcards` are the domains (`*.example.com`) that have a policy for it.
+const tlsApp = (tls: TlsMode, wildcards: string[] = []) => ({
   automation: {
-    policies: [...(tls.ip ? [{ subjects: [tls.ip], issuers: [issuer(tls, "shortlived")] }] : []), { issuers: [issuer(tls)] }],
+    ...(tls.ask ? { on_demand: { permission: { module: "http", endpoint: tls.ask } } } : {}),
+    policies: [
+      ...(tls.ip ? [{ subjects: [tls.ip], issuers: [issuer(tls, "shortlived")] }] : []),
+      ...(tls.ask && wildcards.length ? [{ subjects: wildcards, on_demand: true, issuers: [issuer(tls)] }] : []),
+      { issuers: [issuer(tls)] },
+    ],
   },
 });
+
+type Policy = { subjects?: string[]; on_demand?: boolean; issuers?: unknown[] };
+const POLICIES = "/config/apps/tls/automation/policies";
+
+/**
+ * Gives the wildcard domains (`*.example.com`) a certificate policy that obtains certificates on demand, with the issuer of the default policy; no other name is on demand. Only when Caddy
+ * was set up with an ask endpoint (`TlsMode.ask`): Caddy refuses on-demand policies without one. Without TLS, or without the endpoint, nothing is changed. Writes only what differs.
+ */
+export async function setWildcardCertificates(names: string[], opts: CaddyOptions = {}): Promise<void> {
+  const what = "set up certificates for wildcard domains";
+  const { json: onDemand } = await call(what, "GET", "/config/apps/tls/automation/on_demand", opts, undefined, [400, 404]);
+  if (!onDemand) return;
+  const { json } = await call(what, "GET", POLICIES, opts, undefined, [400, 404]);
+  if (!Array.isArray(json)) return;
+  const policies = (json as Policy[]).filter((p) => !p.on_demand);
+  const fallback = policies.at(-1);
+  if (!fallback?.issuers) return;
+  await setKey(what, POLICIES, names.length ? [...policies.slice(0, -1), { subjects: [...names].sort(), on_demand: true, issuers: fallback.issuers }, fallback] : policies, opts);
+}
 
 const REDIRECT_ID = "nd-http-redirect";
 
@@ -315,7 +347,10 @@ export async function ensureBaseConfig(opts: CaddyOptions = {}, tls: TlsMode | n
     }
   }
   if (tls) {
-    await setKey(what, "/config/apps/tls", tlsApp(tls), opts);
+    // The wildcard domains' policy is kept across a start (their routes are in place already); `setWildcardCertificates` puts it right after.
+    const { json: had } = await call(what, "GET", POLICIES, opts, undefined, [400, 404]);
+    const wildcards = Array.isArray(had) ? (had as Policy[]).flatMap((p) => (p.on_demand ? p.subjects ?? [] : [])) : [];
+    await setKey(what, "/config/apps/tls", tlsApp(tls, wildcards), opts);
     const { domain } = tls;
     if (domain) {
       for (const r of await rawRoutes(opts)) {
@@ -395,8 +430,12 @@ type Kind = typeof ID_PREFIX | typeof DOMAIN_ID_PREFIX;
 async function put(prefix: Kind, route: Route, opts: CaddyOptions): Promise<void> {
   const id = routeId(route.hostname, prefix);
   const existing = await call(`look up route ${route.hostname}`, "GET", `/id/${id}`, opts, undefined, [404]);
-  if (existing.status === 404) await call(`add route ${route.hostname}`, "POST", `${SERVER_PATH}/routes`, opts, withServer(route, prefix));
-  else await call(`update route ${route.hostname}`, "PATCH", `/id/${id}`, opts, withServer(route, prefix));
+  if (existing.status === 404) {
+    // Caddy takes the first route that matches. A wildcard's route (`*.example.com`) goes last, and any other before the first wildcard: an exact name always wins over the wildcard that covers it.
+    const firstWildcard = isWildcard(route.hostname) ? -1 : (await rawRoutes(opts)).findIndex((r) => r.match?.[0]?.host?.some(isWildcard));
+    if (firstWildcard < 0) await call(`add route ${route.hostname}`, "POST", `${SERVER_PATH}/routes`, opts, withServer(route, prefix));
+    else await call(`add route ${route.hostname}`, "PUT", `${SERVER_PATH}/routes/${firstWildcard}`, opts, withServer(route, prefix));
+  } else await call(`update route ${route.hostname}`, "PATCH", `/id/${id}`, opts, withServer(route, prefix));
 }
 
 async function del(prefix: Kind, hostname: string, opts: CaddyOptions): Promise<void> {

@@ -145,7 +145,7 @@ describe("adding a domain", () => {
     expect(apex.alternative).toBeNull();
   });
 
-  it("refuses a wildcard, an IP address, the platform's own names and a server with no IPv4 address", async () => {
+  it("refuses a malformed wildcard, an IP address, the platform's own names (and a wildcard that would cover them) and a server with no IPv4 address", async () => {
     const { owner, s } = await seed();
     t.deps.config.appsDomain = "apps.example.net";
     const issues = async (name: string) => {
@@ -153,7 +153,11 @@ describe("adding a domain", () => {
       expect(res.statusCode, `${name}: ${res.body}`).toBe(400);
       return JSON.stringify(res.json());
     };
-    expect(await issues("*.example.com")).toMatch(/wildcard/i);
+    expect(await issues("*")).toMatch(/wildcard/i);
+    expect(await issues("*.net")).toMatch(/two parts/);
+    expect(await issues("*.example.net")).toMatch(/platform itself/); // covers apps.example.net
+    expect(await issues("*.apps.example.net")).toMatch(/platform itself/);
+    expect(await issues("*.sslip.io")).toMatch(/automatic addresses/);
     expect(await issues("203.0.113.5")).toMatch(/IP address/);
     expect(await issues("nomad.test")).toMatch(/platform itself/); // the server's own host
     expect(await issues("apps.example.net")).toMatch(/platform itself/);

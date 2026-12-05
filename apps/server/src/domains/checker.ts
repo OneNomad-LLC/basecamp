@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { and, asc, eq, inArray, isNotNull, isNull } from "drizzle-orm";
 import { idPrefixes, newId } from "@onenomad/schema/ids";
 import { takeLease } from "../cron/scheduler.ts";
@@ -11,6 +12,7 @@ import type { AppRow } from "../projects/lookup.ts";
 import { refreshProtection } from "../protection/refresh.ts";
 import { sleep } from "../sleep.ts";
 import { DAY_MS, HOUR_MS } from "../usage/maths.ts";
+import { isWildcard } from "@onenomad/schema/entities/domain";
 import { checkDomain, systemResolver, type DomainCheck, type Resolver } from "./dns.ts";
 import { syncDomainRoutes } from "./routes.ts";
 import { dnsTargets, type DnsTargets } from "./view.ts";
@@ -56,6 +58,17 @@ type Row = typeof domain.$inferSelect;
 export const publicCheck = (c: DomainCheck): Omit<DomainCheck, "unreadable"> => ({ passed: c.passed, expected: c.expected, found: c.found, message: c.message });
 
 /**
+ * The DNS check of a name. A wildcard is checked with a random name under it, one nobody has a record for: it passes only when the wildcard record itself answers (the apex or a record
+ * of one name would not), and the answer is worded for the wildcard, not for the name made up.
+ */
+export async function checkPointsHere(r: Resolver, hostname: string, targets: DnsTargets): Promise<DomainCheck> {
+  if (!isWildcard(hostname)) return checkDomain(r, hostname, targets);
+  const probe = `nd-${randomBytes(6).toString("hex")}.${hostname.slice(2)}`;
+  const c = await checkDomain(r, probe, targets);
+  return { ...c, expected: c.expected.replaceAll(probe, hostname), message: c.message.replaceAll(probe, hostname) };
+}
+
+/**
  * Checks one domain's DNS and records the result: the last check, and the state it changes.
  *   - a pending domain whose DNS is right becomes verified (audited as done by `by`), and its routes and protection are set;
  *   - a verified domain whose DNS is wrong is flagged `misconfigured_since` with one `domain.misconfigured` event, and keeps its route;
@@ -65,7 +78,7 @@ export const publicCheck = (c: DomainCheck): Omit<DomainCheck, "unreadable"> => 
  */
 export async function runDomainCheck(d: DomainCheckDeps, row: Row, theApp: AppRow, proj: { id: string; slug: string }, o: { by: Principal | ServerOrigin; ip?: string | null; manual: boolean }): Promise<{ row: Row; check: DomainCheck; targets: DnsTargets }> {
   const targets = await dnsTargets(d.db, d.config, theApp);
-  const check = await checkDomain(d.resolver ?? systemResolver, row.hostname, targets);
+  const check = await checkPointsHere(d.resolver ?? systemResolver, row.hostname, targets);
   const now = d.clock();
   const verifies = check.passed && row.status !== "verified";
   const flags = !check.passed && !check.unreadable && row.status === "verified";

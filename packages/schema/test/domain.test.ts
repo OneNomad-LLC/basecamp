@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { addDomainInputSchema, branchProblem, domainProblem, hostnameSchema, redirectProblem, wwwPair } from "@onenomad/schema/entities/domain";
+import { addDomainInputSchema, branchProblem, domainProblem, hostnameSchema, isWildcard, redirectProblem, wildcardOf, wwwPair } from "@onenomad/schema/entities/domain";
 
 describe("a custom domain's name", () => {
-  it.each(["shop.example.com", "a.b.c.example.co.uk", "xn--bcher-kva.example", "my-shop.example.com", "1.example.com"])("accepts %s", (name) => {
+  it.each(["shop.example.com", "*.example.com", "*.shop.example.co.uk", "a.b.c.example.co.uk", "xn--bcher-kva.example", "my-shop.example.com", "1.example.com"])("accepts %s", (name) => {
     expect(domainProblem(name)).toBeNull();
     expect(hostnameSchema.parse(name)).toBe(name);
   });
@@ -12,7 +12,11 @@ describe("a custom domain's name", () => {
   });
 
   it.each([
-    ["*.example.com", /wildcard/i],
+    ["*", /wildcard/i],
+    ["a.*.example.com", /wildcard/i],
+    ["*.*.example.com", /wildcard/i],
+    ["*.com", /two parts/],
+    ["*.sslip.io", /automatic addresses/],
     ["localhost", /full name/],
     ["203.0.113.5", /IP address/],
     ["2001:db8::1", /full name/],
@@ -85,5 +89,23 @@ describe("the www pair of a name", () => {
   it("has none for any other subdomain", () => {
     expect(wwwPair("shop.example.com")).toBeNull();
     expect(wwwPair("www.shop.example.com")).toEqual({ apex: "shop.example.com", www: "www.shop.example.com", added: "www" });
+  });
+});
+
+describe("wildcards", () => {
+  it("find the wildcard a name is under: one label below the base", () => {
+    expect(isWildcard("*.example.com")).toBe(true);
+    expect(isWildcard("shop.example.com")).toBe(false);
+    expect(wildcardOf("shop.example.com")).toBe("*.example.com");
+    expect(wildcardOf("a.b.example.com")).toBe("*.b.example.com");
+    expect(wildcardOf("example.com")).toBeNull();
+    expect(wildcardOf("*.example.com")).toBeNull();
+  });
+
+  it("can redirect but cannot be redirected to, and have no www pair", () => {
+    const rows = [{ hostname: "example.com", redirectTo: null, branch: null }, { hostname: "*.example.com", redirectTo: null, branch: null }];
+    expect(redirectProblem(rows, "*.example.com", "example.com", null)).toBeNull();
+    expect(redirectProblem(rows, "shop.other.com", "*.example.com", null)).toMatch(/wildcard/);
+    expect(wwwPair("*.example.com")).toBeNull();
   });
 });

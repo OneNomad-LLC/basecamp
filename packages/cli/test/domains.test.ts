@@ -68,12 +68,21 @@ describe("domains add", () => {
 
   it("refuses a name that can never work before sending anything", async () => {
     const s = await fake(() => [201, domainOf()]);
-    for (const name of ["*.example.com", "203.0.113.5", "localhost"]) {
+    for (const name of ["*", "*.com", "203.0.113.5", "localhost"]) {
       const r = await s.cli(["domains", "add", name, "--app", "web"]);
       expect(r.code, name).toBe(2);
       expect(r.stderr).toContain("nothing was sent");
     }
     expect(s.calls).toHaveLength(0);
+  });
+
+  it("sends a wildcard and says it needs a wildcard DNS record", async () => {
+    const s = await fake(() => [201, domainOf({ hostname: "*.example.com", record: { type: "A", name: "*.example.com", value: "203.0.113.10" } })]);
+    const r = await s.cli(["domains", "add", "*.Example.com", "--app", "web"]);
+    expect(r.code, r.stderr).toBe(0);
+    expect(s.calls[0]).toMatchObject({ body: { hostname: "*.example.com" } });
+    expect(r.stdout).toMatch(/A\s+\*\.example\.com\s+203\.0\.113\.10/);
+    expect(r.stdout).toContain("*.example.com needs a wildcard DNS record");
   });
 
   it("--dry-run shows the plan; a name another app has is exit 11", async () => {

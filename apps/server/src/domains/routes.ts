@@ -1,11 +1,11 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, like } from "drizzle-orm";
 import { defaultRedirectStatus } from "@onenomad/schema/entities/domain";
 import type { DbOrTx } from "../db/client.ts";
 import { app, deployment, domain, environment } from "../db/schema.ts";
 import { inspectContainer } from "../docker/containers.ts";
 import { containerName } from "../deploy/names.ts";
 import { routeFor, sameRoute } from "../deploy/skew.ts";
-import { getDomainRoute, listDomainRoutes, removeDomainRoute, setDomainRoute, type CaddyOptions, type Route } from "../proxy/caddy.ts";
+import { getDomainRoute, listDomainRoutes, removeDomainRoute, setDomainRoute, setWildcardCertificates, type CaddyOptions, type Route } from "../proxy/caddy.ts";
 
 /**
  * Makes Caddy's custom-domain routes match the database: each verified domain routes to the live container of its environment (production, or the preview of the branch it is set to; the same upstream as that environment's automatic address), and no other route of that kind exists. A domain whose app has nothing
@@ -34,6 +34,9 @@ export async function syncDomainRoutes(db: DbOrTx, caddy: CaddyOptions, scope: {
     if (!running.has(l.dep.id)) running.set(l.dep.id, !!(await inspectContainer(containerName(l.dep.id)))?.running);
     wanted.set(r.hostname, running.get(l.dep.id) ? await routeFor(db, r.hostname, l.dep, l.app) : null);
   }
+
+  // Before the routes, so a wildcard's route never exists without its certificate policy (Caddy would try to get one certificate for `*.example.com` and fail). Every app's wildcards, whatever the scope.
+  await setWildcardCertificates((await db.select({ hostname: domain.hostname }).from(domain).where(and(eq(domain.status, "verified"), like(domain.hostname, "*.%")))).map((r) => r.hostname), caddy);
 
   const changed: string[] = [];
   for (const [hostname, route] of wanted) {

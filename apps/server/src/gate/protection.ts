@@ -4,6 +4,7 @@ import type { DbOrTx } from "../db/client.ts";
 import { app, domain, environment, project, server } from "../db/schema.ts";
 import { ServerAddressError, hostnameColumns, hostnameOf } from "../proxy/address.ts";
 import { COOKIE_NAME, fingerprintOf, verifyToken, type CodeBook } from "../protection/sign.ts";
+import { byHost } from "../domains/wildcard.ts";
 import { registerGateCheck } from "./registry.ts";
 import { PASS, type GateCheck, type GateInput, type GateResult } from "./types.ts";
 
@@ -30,7 +31,7 @@ export const protectionContext = (): ProtectionContext | null => context;
 
 let hosts: ReadonlyMap<string, HostPolicy> = new Map();
 /** The protection of a host (lower case, no port), or undefined when it has none. */
-export const policyOf = (host: string): HostPolicy | undefined => hosts.get(host);
+export const policyOf = (host: string): HostPolicy | undefined => byHost(hosts, host);
 
 /**
  * Every protected host: for each project with protection on, the address of each of its preview environments, and (for `all`) of its production environments and its
@@ -81,9 +82,9 @@ export const protection: GateCheck = registerGateCheck({
     hosts = await loadHostPolicies(db);
     return new Set([...hosts.values()].map((p) => p.appId));
   },
-  applies: (host) => hosts.has(host),
+  applies: (host) => byHost(hosts, host) !== undefined,
   check(input) {
-    const policy = hosts.get(input.host);
+    const policy = byHost(hosts, input.host);
     if (!policy) return PASS;
     // Not ready (the server's pages are not up): a protected host is never left open.
     if (!context) return text(503, "Protection is starting. Try again in a moment.\n", { "retry-after": "5" });

@@ -1066,7 +1066,7 @@ Usage: `camp domains add [options] <name>`
 
 Arguments:
 
-- `<name>`: the domain, for example shop.example.com
+- `<name>`: the domain, for example shop.example.com, or a wildcard such as *.example.com
 
 Options:
 
@@ -1083,9 +1083,11 @@ Examples:
   camp domains add example.com --www apex-to-www
   camp domains add beta.example.com --branch develop
   camp domains add old.example.com --redirect-to example.com --status 301
+  camp domains add "*.example.com"
 
 Adds the name to the app's production environment (or, with --branch, to the preview of that git branch: it shows the branch's live version, follows each deploy of it and has no route while the branch has nothing live), as `pending`, and prints the DNS record to create at your DNS provider (an A record to the server's IPv4 address; for a subdomain on a server with a domain, a CNAME to the app's automatic address also works). Nothing is routed until `domains verify` finds the record.
-A name serves one app on this server: adding one that another app has is refused (exit 11). A wildcard, an IP address and the server's own names are refused (exit 6).
+A name serves one app on this server: adding one that another app has is refused (exit 11). An IP address and the server's own names (and a wildcard that would cover them) are refused (exit 6).
+A wildcard such as "*.example.com" (quote it, so the shell leaves the star alone) serves the app on every name one label below example.com. It needs a wildcard DNS record (`*` at the DNS provider), each name gets a certificate on its first visit, and a domain added on its own wins over it. A wildcard can redirect (--redirect-to) but cannot be a redirect target, and has no www pair.
 --redirect-to makes the name redirect (308 unless --status says otherwise, keeping the path and query) to another domain of the same app that serves it. The proxy answers it, the app is never reached. A domain of another app, the name itself, a redirecting domain and an unknown name are refused (exit 6).
 --www adds an apex and its www together: apex-to-www makes the apex redirect to www (Vercel's default), www-to-apex the reverse, both serves the app on both. At a terminal, adding an apex or a www alone asks which; with no terminal it adds just the name.
 Which app: --app <slug>, else the one linked to this folder by `deploy`; at a terminal, else the project's only app (it says so). With no terminal it never guesses for a change. The project comes from --project, then CAMP_PROJECT.

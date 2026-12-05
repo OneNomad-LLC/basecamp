@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { AccountDomain } from "@onenomad/schema/entities/domain";
+import { isWildcard } from "@onenomad/schema/entities/domain";
 import type { ProjectListItem } from "@onenomad/schema/entities/project";
 import { api, problemOf, useLoad, type Problem } from "../api.ts";
 import { ago } from "../format.ts";
@@ -104,7 +105,7 @@ export function AccountDomains() {
                   <span><DomainStatus d={d} /><span className="help"> {certificateLabel[d.certificate]}</span></span>
                   <span className="fg-2">{ago(d.createdAt)}</span>
                   <Menu label={`Actions for ${d.hostname}`} items={[
-                    ...(d.status !== "verified" || d.misconfiguredSince ? [{ label: verifying === d.id ? "Checking…" : "Verify", icon: "refresh-cw" as const, onSelect: () => void verify(d) }] : [{ label: "Visit", icon: "arrow-up-right" as const, onSelect: () => { window.open(d.url, "_blank", "noreferrer"); } }]),
+                    ...(d.status !== "verified" || d.misconfiguredSince ? [{ label: verifying === d.id ? "Checking…" : "Verify", icon: "refresh-cw" as const, onSelect: () => void verify(d) }] : isWildcard(d.hostname) ? [] : [{ label: "Visit", icon: "arrow-up-right" as const, onSelect: () => { window.open(d.url, "_blank", "noreferrer"); } }]),
                     { label: "Edit", icon: "link" as const, onSelect: () => setEditing(d) },
                     { label: "Remove", icon: "trash-2" as const, onSelect: () => setRemoving(d), danger: true },
                   ]} />
