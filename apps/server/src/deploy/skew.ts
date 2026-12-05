@@ -66,4 +66,11 @@ const splitKey = (r: Route["rollout"]): string => (r ? `${r.upstream}|${r.deploy
 
 /** Two routes for the same address that differ in nothing a request can see. */
 export const sameRoute = (a: Route | null, b: Route): boolean =>
-  !!a && redirectKey(a.redirect) === redirectKey(b.redirect) && a.upstream === b.upstream && a.deploymentId === b.deploymentId && JSON.stringify(a.previous ?? null) === JSON.stringify(b.previous ?? null) && splitKey(a.rollout) === splitKey(b.rollout) && !!a.server === !!b.server && !!a.gate === !!b.gate;
+  !!a
+  && redirectKey(a.redirect) === redirectKey(b.redirect)
+  && a.upstream === b.upstream
+  && a.deploymentId === b.deploymentId
+  && JSON.stringify(a.previous ?? null) === JSON.stringify(b.previous ?? null)
+  && splitKey(a.rollout) === splitKey(b.rollout)
+  && !!a.server === !!b.server
+  && !!a.gate === !!b.gate;
