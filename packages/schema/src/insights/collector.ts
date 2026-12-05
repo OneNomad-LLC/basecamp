@@ -3,17 +3,47 @@
 // browser's own PerformanceObserver (no library), sets no cookie, reads no storage, and sends one beacon when the page is hidden or left:
 //   { route: location.pathname, device: "mobile" | "desktop" (from the viewport width), lcp, inp, cls, fcp, ttfb }
 // to the same origin. The server never receives anything else about the visitor, and keeps none of what the request itself carries (address, user agent).
+// Web Analytics (task 10.6) rides on the same script: when the app has it on, the script also sends one page view when a page loads and one for each client-side
+// navigation to another path (history.pushState, replaceState and back or forward), as { path, referrer, search } to ANALYTICS_INTAKE_PATH. The server keeps
+// the path, the referrer's host and the UTM values of `search`, and nothing else of them. The server puts `window.__ndOn = { speed, views }` before the script to say
+// which of the two the app has on; a page that inlines the script without it sends both, and the server refuses what is off.
 
 export const INSIGHTS_PREFIX = "/_basecamp/insights";
 export const INSIGHTS_SCRIPT_PATH = `${INSIGHTS_PREFIX}/script.js`;
 export const INSIGHTS_INTAKE_PATH = `${INSIGHTS_PREFIX}/v`;
+export const ANALYTICS_INTAKE_PATH = "/_basecamp/analytics/v";
 /** A viewport narrower than this is a phone; the figures are kept apart for the two. */
 export const MOBILE_MAX_WIDTH = 768;
 
 export const collectorSource: string = String.raw`(function () {
   var w = window, d = document, P = w.PerformanceObserver;
-  if (w.__ndInsights || !P) return;
+  if (w.__ndInsights) return;
   w.__ndInsights = 1;
+  var on = w.__ndOn || { speed: 1, views: 1 };
+  function post(url, body) {
+    var json = JSON.stringify(body);
+    try {
+      if (navigator.sendBeacon && navigator.sendBeacon(url, new Blob([json], { type: "application/json" }))) return;
+      fetch(url, { method: "POST", body: json, keepalive: true, credentials: "omit", headers: { "content-type": "application/json" } });
+    } catch (e) {}
+  }
+  if (on.views) {
+    var lastPath = "", lastHref = "";
+    var view = function (ref) {
+      lastPath = location.pathname;
+      lastHref = location.href;
+      post("${ANALYTICS_INTAKE_PATH}", { path: location.pathname.slice(0, 200), referrer: ref ? ref.slice(0, 300) : undefined, search: location.search.slice(0, 300) });
+    };
+    var moved = function () { if (location.pathname !== lastPath) view(lastHref); };
+    ["pushState", "replaceState"].forEach(function (k) {
+      var o = history[k];
+      history[k] = function () { var r = o.apply(this, arguments); moved(); return r; };
+    });
+    addEventListener("popstate", moved);
+    if (d.visibilityState === "prerender") d.addEventListener("visibilitychange", function once() { d.removeEventListener("visibilitychange", once); view(d.referrer); });
+    else view(d.referrer);
+  }
+  if (!on.speed || !P) return;
   var v = {}, sent = false, win = 0, winStart = 0, lastShift = 0, ints = {};
   var types = P.supportedEntryTypes || [];
   function watch(type, fn, extra) {
@@ -49,11 +79,7 @@ export const collectorSource: string = String.raw`(function () {
     });
     if (!any) return;
     sent = true;
-    var json = JSON.stringify(body), url = "${INSIGHTS_INTAKE_PATH}";
-    try {
-      if (navigator.sendBeacon && navigator.sendBeacon(url, new Blob([json], { type: "application/json" }))) return;
-      fetch(url, { method: "POST", body: json, keepalive: true, credentials: "omit", headers: { "content-type": "application/json" } });
-    } catch (e) {}
+    post("${INSIGHTS_INTAKE_PATH}", body);
   }
   addEventListener("visibilitychange", function () { if (d.visibilityState === "hidden") send(); });
   addEventListener("pagehide", send);

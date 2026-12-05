@@ -208,6 +208,25 @@ describe("calls", () => {
     expect((await mcp.callTool({ name: "get_app_insights", arguments: { project: "p", app: "a", range: "1h" } })).isError).toBe(true);
   });
 
+  it("get_app_analytics passes the range and each filter and says the totals; get_account_analytics and set_app_analytics (with dry_run) call their routes", async () => {
+    const tag = '<script defer src="/_basecamp/insights/script.js"></script>';
+    const top = [{ value: "/pricing", visitors: 40, pageViews: 60, bounceRate: 0.5 }];
+    const answer = { enabled: true, scriptTag: tag, range: "30d", from: "2026-11-05", to: "2026-12-04", environment: "preview", granularity: "day", totals: { visitors: 50, pageViews: 90, bounceRate: 0.4 }, series: [], pages: top, referrers: [{ ...top[0], value: null }], utmSources: [], utmMediums: [], utmCampaigns: [], countries: [{ ...top[0], value: "DE" }], devices: [], browsers: [], systems: [] };
+    const { client, seen } = stub((s) => (s.method === "PATCH" ? [200, { enabled: true, scriptTag: tag }] : s.path === "/v1/analytics" ? [200, { range: "7d", from: "2026-11-28", to: "2026-12-04", environment: "production", totals: answer.totals, series: [], enabledApps: 1, projects: [{ projectId: newId(idPrefixes.project), projectSlug: "shop", projectName: "Shop", ...answer.totals, apps: [] }] }] : [200, answer]));
+    const mcp = await connect(client);
+    const got = await mcp.callTool({ name: "get_app_analytics", arguments: { project: "p", app: "a", range: "30d", environment: "preview", limit: 5, country: "DE", utm_source: "news", referrer: "" } });
+    expect(seen[0]).toMatchObject({ method: "GET", path: "/v1/projects/p/apps/a/analytics" });
+    expect(Object.fromEntries(seen[0]!.query)).toEqual({ range: "30d", limit: "5", environment: "preview", country: "DE", utmSource: "news", referrer: "" });
+    expect(text(got)).toContain("50 visitors, 90 page views, bounce rate 40%. Top page /pricing, top referrer direct, top country DE.");
+    expect(text(await mcp.callTool({ name: "get_account_analytics", arguments: {} }))).toContain("shop: 50 visitors, 90 page views");
+    expect(seen[1]).toMatchObject({ method: "GET", path: "/v1/analytics" });
+    expect(text(await mcp.callTool({ name: "set_app_analytics", arguments: { project: "p", app: "a", enabled: true } }))).toContain(tag);
+    expect(seen[2]).toMatchObject({ method: "PATCH", path: "/v1/projects/p/apps/a/analytics", body: { enabled: true } });
+    await mcp.callTool({ name: "set_app_analytics", arguments: { project: "p", app: "a", enabled: false, dry_run: true } });
+    expect(seen[3]!.query.get("dryRun")).toBe("true");
+    expect((await mcp.callTool({ name: "get_app_analytics", arguments: { project: "p", app: "a", range: "1h" } })).isError).toBe(true);
+  });
+
   it("the protection tools say how a project is protected, send the password without echoing it, and plan with dry_run", async () => {
     const answer = { mode: "previews", method: "password", passwordSet: true, available: true, updatedAt: T };
     const { client, seen } = stub(() => [200, answer]);

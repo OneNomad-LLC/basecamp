@@ -29,6 +29,7 @@ import { rollback } from "./rollback.ts";
 import * as tokens from "./tokens.ts";
 import * as uploads from "./uploads.ts";
 import * as metrics from "./metrics.ts";
+import * as analytics from "./analytics.ts";
 import * as insights from "./insights.ts";
 import * as usage from "./usage.ts";
 import * as users from "./users.ts";
@@ -203,6 +204,9 @@ export const routeList = [
   insights.app,
   insights.overview,
   insights.set,
+  analytics.app,
+  analytics.overview,
+  analytics.set,
   drains.list,
   drains.create,
   drains.update,

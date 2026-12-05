@@ -72,7 +72,8 @@ async function main() {
   setGateSecret(deriveGateSecret(key));
   firewall.setSecret(deriveFirewallSecret(key)); // passes and challenge tokens (10.3) survive a restart
   let geoWarning: string | undefined;
-  const gate = createEdgeGate({ db, country: openCountryLookup(s.geoDb, (m) => { geoWarning = m; }) });
+  const country = openCountryLookup(s.geoDb, (m) => { geoWarning = m; });
+  const gate = createEdgeGate({ db, country });
   const deps: Deps = {
     db, key, clock: () => new Date(),
     config: {
@@ -84,6 +85,7 @@ async function main() {
       version: serverVersion(),
     },
     resolveHost,
+    country,
     gate,
     healthChecks: {
       proxy: async () => {

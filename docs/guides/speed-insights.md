@@ -1,6 +1,6 @@
 # Speed Insights
 
-Speed Insights shows how fast your pages are for real visitors. A small script in the page measures Core Web Vitals in the visitor's browser and sends them to your own Basecamp server, which keeps the 75th percentile per route, device and day and one score for the app. Nothing goes to a third party, no cookie is set, and nothing that identifies a visitor is kept. It is off until you turn it on for an app. This is Basecamp's own: code that uses `@vercel/speed-insights` needs the change below.
+Speed Insights shows how fast your pages are for real visitors. A small script in the page measures Core Web Vitals in the visitor's browser and sends them to your own Basecamp server, which keeps the 75th percentile per route, device and day and one score for the app. Nothing goes to a third party, no cookie is set, and nothing that identifies a visitor is kept. It is off until you turn it on for an app. The same script tag also carries [Web Analytics](web-analytics.md) (visitors and page views), which has its own switch. This is Basecamp's own: code that uses `@vercel/speed-insights` needs the change below.
 
 ## Turn it on
 

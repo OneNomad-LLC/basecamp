@@ -22,4 +22,6 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
 
 Any other page: `<script defer src="/_basecamp/insights/script.js"></script>` (`scriptTag()` returns it). React is only needed for the component.
 
+The same script also counts page views for Web Analytics (`camp analytics on`), including client-side navigations, with no cookie and no address or user agent kept; each job has its own switch.
+
 See the numbers with `camp insights`, in the dashboard, or from an agent. Full guide: `docs/guides/speed-insights.md` in the Basecamp repository.

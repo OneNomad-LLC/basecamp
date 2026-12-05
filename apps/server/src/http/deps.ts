@@ -59,6 +59,8 @@ export interface Deps {
   clock: () => Date;
   /** Which app and environment a host name belongs to (from the routes in Caddy), for the Speed Insights intake (task 9.3). Unset: the intake answers 404. main.ts shares it with the request metrics. */
   resolveHost?: HostResolver;
+  /** The country of an address, for Web Analytics (task 10.6); the same DB-IP lookup the edge gate uses. Unset: views have no country. main.ts sets it. */
+  country?: (ip: string) => string | null;
   /** The edge gate Caddy asks about requests to apps with a policy (task 10.1). Unset: the gate endpoint answers 404 (no route is gated either). main.ts starts it. */
   gate?: Gate;
   /** Delivers log lines to the account's log drains (task 10.8); the drain routes ask it to read the rows again and to send a test line. main.ts sets it; tests may leave it out. */
