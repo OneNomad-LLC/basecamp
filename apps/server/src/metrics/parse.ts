@@ -5,6 +5,7 @@ export interface RequestLine {
   /** When Caddy wrote the line (the request has finished), milliseconds since the epoch. */
   at: number;
   host: string;
+  method: string;
   path: string;
   status: number;
   durationMs: number;
@@ -27,7 +28,7 @@ export function pathOf(uri: string): string {
 /** Null for anything that is not a finished request: a blank line, a line that is not JSON, one without a host or a time. */
 export function parseLine(line: string): RequestLine | null {
   if (line.length < MIN_LINE_LENGTH || line[0] !== "{") return null;
-  let j: { ts?: unknown; request?: { host?: unknown; uri?: unknown }; duration?: unknown; size?: unknown; status?: unknown };
+  let j: { ts?: unknown; request?: { host?: unknown; uri?: unknown; method?: unknown }; duration?: unknown; size?: unknown; status?: unknown };
   try { j = JSON.parse(line); } catch { return null; }
   const host = j.request?.host;
   const uri = j.request?.uri;
@@ -36,6 +37,7 @@ export function parseLine(line: string): RequestLine | null {
   return {
     at: Math.round(j.ts * 1000),
     host: hostName(host),
+    method: typeof j.request?.method === "string" ? j.request.method.slice(0, 16) : "",
     path: pathOf(uri),
     status: num(j.status),
     durationMs: num(j.duration) * 1000,

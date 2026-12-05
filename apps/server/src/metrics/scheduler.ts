@@ -9,7 +9,7 @@ import { sleep } from "../sleep.ts";
 import { DAY_MS } from "../usage/maths.ts";
 import { Aggregator, type Row } from "./aggregate.ts";
 import { readNext, type Position } from "./follow.ts";
-import { normaliseRoute, parseLine, statusClassOf } from "./parse.ts";
+import { normaliseRoute, parseLine, statusClassOf, type RequestLine } from "./parse.ts";
 import { hourOf, prune, readCursor, rollUp, writeMinutes } from "./store.ts";
 
 // Request metrics (task 9.1): one timer in the server process, with a database lease like the usage sampler's. Every few seconds it reads what Caddy has
@@ -65,7 +65,12 @@ export interface MetricsSchedulerOptions {
   tickMs?: number;
   /** No timer: the caller runs `tick()` itself (tests). */
   manual?: boolean;
+  /** Hears of every request that is recent and belongs to an app (the log drains, task 10.8). Synchronous; a throw is swallowed. */
+  onRequest?: (line: RequestLine, target: Target) => void;
 }
+
+/** Lines older than this are not handed to `onRequest`: after a restart the reading starts from the stored position, and an old backlog is not news. */
+export const ON_REQUEST_FRESH_MS = 2 * 60_000;
 
 export function startMetricsScheduler(o: MetricsSchedulerOptions): { tick(): Promise<void>; stop(): Promise<void> } {
   let agg = new Aggregator();
@@ -96,6 +101,7 @@ export function startMetricsScheduler(o: MetricsSchedulerOptions): { tick(): Pro
         const l = parseLine(text);
         if (!l || l.at < oldest) continue;
         const target = await o.resolve(l.host, now.getTime());
+        if (target && o.onRequest && l.at >= now.getTime() - ON_REQUEST_FRESH_MS) { try { o.onRequest(l, target); } catch { /* a drain never reaches the metrics */ } }
         if (target) agg.add({ at: l.at, ...target, route: normaliseRoute(l.path), statusClass: statusClassOf(l.status), durationMs: l.durationMs, bytes: l.bytes }, offset);
       }
       position = chunk.position;

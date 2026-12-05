@@ -64,13 +64,13 @@ export async function resolveTarget(url: string, allowPrivate: boolean, lookup: 
   return { ok: true, address: first.address, family: first.family === 6 ? 6 : 4 };
 }
 
-/** POSTs JSON to the URL, connecting to `target` (already checked) with the URL's own Host header and TLS name. Resolves with the status; redirects are not followed. */
-export function postJson(url: string, body: string, target: { address: string; family: 4 | 6 }, timeoutMs: number): Promise<number> {
+/** POSTs JSON to the URL (or `extra.headers`, which may name another content type; `extra.ca` is for tests with a certificate of their own), connecting to `target` (already checked) with the URL's own Host header and TLS name. Resolves with the status; redirects are not followed. */
+export function postJson(url: string, body: string, target: { address: string; family: 4 | 6 }, timeoutMs: number, extra: { headers?: Record<string, string>; ca?: string } = {}): Promise<number> {
   return new Promise((resolve, reject) => {
     const u = new URL(url);
     const send = u.protocol === "https:" ? httpsRequest : httpRequest;
     const req = send(u, {
-      method: "POST", headers: { "content-type": "application/json", "content-length": Buffer.byteLength(body), "user-agent": "NomadBasecamp-Notifications" }, agent: false,
+      method: "POST", headers: { "content-type": "application/json", "user-agent": "NomadBasecamp-Notifications", ...extra.headers, "content-length": Buffer.byteLength(body) }, agent: false, ...(extra.ca ? { ca: extra.ca } : {}),
       // Pin the connection to the address that was checked. Node asks for every address with `all` when it tries several.
       lookup: (_h, opts, cb) => (opts && (opts as { all?: boolean }).all ? (cb as (e: null, a: unknown) => void)(null, [{ address: target.address, family: target.family }]) : cb(null, target.address, target.family)),
     }, (res) => { res.resume(); resolve(res.statusCode ?? 0); });

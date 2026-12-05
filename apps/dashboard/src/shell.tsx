@@ -104,7 +104,7 @@ export function Shell({ nav, project, app, title, crumbs, subtabs, action, narro
       ? [["Overview", "house", appPath(project, app)], ...appTabs, 0, ["Settings", "settings", `${appPath(project, app)}/settings`]]
       : project
         ? [["Overview", "house", projectPath(project)], ["Apps", "layout-grid", `${projectPath(project)}/apps`], ["Storage", "hard-drive", `${projectPath(project)}/storage`], ["Flags", "flag", `${projectPath(project)}/flags`], ["Activity", "scroll-text", `${projectPath(project)}/activity`], ["Members", "users", `${projectPath(project)}/members`], 0, ["Settings", "settings", `${projectPath(project)}/settings`]]
-        : [["Projects", "layout-grid", "/"], ["Environment Variables", "braces", "/variables"], ["Domains", "globe", "/domains"], ["Storage", "hard-drive", "/storage"], ["Flags", "flag", "/flags"], ["Observability", "activity", "/observability"], ["Speed Insights", "chart-no-axes-column", "/speed-insights"], 0, ["Activity", "scroll-text", "/activity"], ["Settings", "settings", "/settings"]];
+        : [["Projects", "layout-grid", "/"], ["Environment Variables", "braces", "/variables"], ["Domains", "globe", "/domains"], ["Storage", "hard-drive", "/storage"], ["Flags", "flag", "/flags"], ["Observability", "activity", "/observability"], ["Speed Insights", "chart-no-axes-column", "/speed-insights"], ["Log Drains", "scroll-text", "/log-drains"], 0, ["Activity", "scroll-text", "/activity"], ["Settings", "settings", "/settings"]];
   const current = only && app && nav === "Settings" ? "App Settings" : nav;
   const back = app && project && !only ? { to: projectPath(project), label: project.name } : project ? { to: "/", label: "All Projects" } : null;
 

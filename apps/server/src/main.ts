@@ -12,6 +12,9 @@ import { reconcileBuckets } from "./buckets/provision.job.ts";
 import { BACKUP_GROUP } from "./backups/run.ts";
 import { clearRestoring, isRestoring } from "./backups/maintenance.ts";
 import { startBackupScheduler } from "./backups/scheduler.ts";
+import { DrainManager } from "./drains/manager.ts";
+import { startRuntimeTail } from "./drains/runtime-tail.ts";
+import { setLogSink } from "./logs/store.ts";
 import { createHostResolver, startMetricsScheduler } from "./metrics/scheduler.ts";
 import { startInsightsScheduler } from "./insights/scheduler.ts";
 import { startUsageScheduler } from "./usage/scheduler.ts";
@@ -110,9 +113,15 @@ async function main() {
 
   // Usage (F25): CPU, memory, network and disk of every app container, once a minute, kept a week (see usage/scheduler.ts).
   const usage = startUsageScheduler({ db, clock: deps.clock, dataDir: s.dataDir, holder: `${hostname()}-${process.pid}`, log: app.log });
+  // Log drains (10.8): the account's runtime, build and request lines, sent on in batches (see drains/manager.ts). The log store and the metrics follower below hand it their lines.
+  const drains = new DrainManager({ db, key, clock: deps.clock, log: app.log });
+  deps.drains = drains;
+  await drains.start();
+  setLogSink((deploymentId, record) => drains.ingestLog(deploymentId, record));
+  const runtimeTail = startRuntimeTail({ db, drains, clock: deps.clock });
   // Request metrics (9.1): what Caddy's access log says about each app's traffic, by minute, kept a week (see metrics/scheduler.ts).
   const metrics = s.accessLogFile
-    ? startMetricsScheduler({ db, clock: deps.clock, file: s.accessLogFile, resolve: resolveHost, holder: `${hostname()}-${process.pid}`, log: app.log })
+    ? startMetricsScheduler({ db, clock: deps.clock, file: s.accessLogFile, resolve: resolveHost, holder: `${hostname()}-${process.pid}`, log: app.log, onRequest: (l, t) => drains.ingestRequest(t.deploymentId, l) })
     : undefined;
   if (!metrics) app.log.info("Request metrics are off: CAMP_ACCESS_LOG_FILE is not set, or the folder for it is not there (a compose file from before request metrics).");
   // Speed Insights (9.3): the day's reports rolled into 75th percentiles every two minutes (see insights/scheduler.ts).
@@ -135,6 +144,9 @@ async function main() {
       await backups.stop();
       await usage.stop();
       await metrics?.stop();
+      setLogSink(null);
+      await runtimeTail.stop();
+      await drains.stop();
       await insights.stop();
       await notify.stop();
       await closeDb(db);

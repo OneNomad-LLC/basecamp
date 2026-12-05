@@ -208,6 +208,24 @@ describe("calls", () => {
     expect((await mcp.callTool({ name: "get_app_insights", arguments: { project: "p", app: "a", range: "1h" } })).isError).toBe(true);
   });
 
+  it("the log drain tools send the destination, keep the signing secret out of the text, and plan with dry_run", async () => {
+    const drn = newId(idPrefixes.logDrain);
+    const drain = { id: drn, name: "logs", enabled: true, kind: "https", destination: { url: "https://logs.example.com/…gest", format: "ndjson", headerNames: [], site: null, dataset: null, host: null, port: null }, projects: [], sources: ["runtime"], environments: ["production"], status: { lastSuccessAt: null, lastAttemptAt: null, lastError: null, sentLines: 0, droppedLines: 0 }, createdAt: T, updatedAt: T };
+    const { client, seen } = stub((s) => (s.path.endsWith("/test") ? [200, { ok: false, error: "refused" }] : s.method === "POST" ? [201, { ...drain, signingSecret: "ds_topsecretvalue" }] : s.method === "GET" ? [200, { items: [drain] }] : [200, drain]));
+    const mcp = await connect(client);
+    const added = await mcp.callTool({ name: "add_log_drain", arguments: { name: "logs", destination: { kind: "https", url: "https://logs.example.com/ingest" }, sources: ["runtime"] } });
+    expect(seen[0]).toMatchObject({ method: "POST", path: "/v1/drains", body: { name: "logs", destination: { kind: "https", url: "https://logs.example.com/ingest", format: "ndjson" }, sources: ["runtime"] } });
+    expect(text(added)).not.toContain("ds_topsecretvalue");
+    expect(JSON.stringify(added.structuredContent)).toContain("ds_topsecretvalue");
+    expect(text(await mcp.callTool({ name: "list_log_drains", arguments: {} }))).toContain("logs -> https://logs.example.com/…gest (ndjson)");
+    await mcp.callTool({ name: "update_log_drain", arguments: { drain: "logs", enabled: false, dry_run: true } });
+    expect(seen[2]).toMatchObject({ method: "PATCH", path: "/v1/drains/logs", body: { enabled: false } });
+    expect(seen[2]!.query.get("dryRun")).toBe("true");
+    expect(text(await mcp.callTool({ name: "test_log_drain", arguments: { drain: "logs" } }))).toContain("did not arrive: refused");
+    await mcp.callTool({ name: "remove_log_drain", arguments: { drain: "logs", dry_run: true } });
+    expect(seen[4]).toMatchObject({ method: "DELETE", path: "/v1/drains/logs" });
+  });
+
   it("get_account_insights passes the range and device and says each project's score", async () => {
     const figs = { samples: 120, score: 87, rating: "needs-improvement", lcp: 2100, inp: 180, cls: 0.08, fcp: 1400, ttfb: 420 };
     const { client, seen } = stub(() => [200, { range: "7d", from: "2026-11-28", to: "2026-12-04", environment: "production", device: "all", totals: figs, enabledApps: 1, projects: [{ projectId: newId(idPrefixes.project), projectSlug: "shop", projectName: "Shop", ...figs, apps: [] }] }]);
