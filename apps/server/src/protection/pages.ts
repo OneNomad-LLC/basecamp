@@ -109,7 +109,7 @@ export function registerProtectionPages(server: FastifyInstance, deps: Deps): vo
       const body = (request.body ?? {}) as { password?: unknown; to?: unknown };
       const to = safeReturnPath(typeof body.to === "string" ? body.to : undefined);
       try {
-        attempts({ key: `${request.ip}|${policy.projectId}`, ...ATTEMPTS });
+        attempts.peek({ key: `${request.ip}|${policy.projectId}`, ...ATTEMPTS }); // only failed passwords count: a shared address does not lock out after ten good sign-ins
       } catch (e) {
         if (!(e instanceof ApiException)) throw e;
         const wait = (e.error as { detail?: { retryAfterSeconds?: number } }).detail?.retryAfterSeconds ?? 60;
@@ -117,7 +117,10 @@ export function registerProtectionPages(server: FastifyInstance, deps: Deps): vo
         return send(reply, 429, passwordForm(to, `Too many attempts. Wait ${Math.ceil(wait / 60)} minute${wait > 60 ? "s" : ""} and try again.`));
       }
       const given = typeof body.password === "string" ? body.password : "";
-      if (!given || given.length > 256 || !(await verifyPassword(given, policy.passwordHash))) return send(reply, 401, passwordForm(to, "That password is not right."));
+      if (!given || given.length > 256 || !(await verifyPassword(given, policy.passwordHash))) {
+        try { attempts({ key: `${request.ip}|${policy.projectId}`, ...ATTEMPTS }); } catch (e) { if (!(e instanceof ApiException)) throw e; } // the failure that fills the window is still answered as a wrong password
+        return send(reply, 401, passwordForm(to, "That password is not right."));
+      }
       return letIn(request, reply, policy, host, to);
     });
   });
