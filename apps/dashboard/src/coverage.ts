@@ -70,6 +70,8 @@ export const coverage: Record<OperationId, Coverage> = {
   deploymentsList: on("screens/AppOverview.tsx", "screens/ProjectOverview.tsx", "screens/Deployments.tsx", "screens/Projects.tsx"),
   deploymentsLogs: { leftOut: "The screens follow deploymentsLogsStream, which sends the same lines and then goes on." },
   deploymentsLogsStream: on("screens/parts.tsx"),
+  protectionGet: on("screens/ProtectionCard.tsx"),
+  protectionSet: on("screens/ProtectionCard.tsx"),
   drainsCreate: on("screens/LogDrains.tsx"),
   drainsDelete: on("screens/LogDrains.tsx"),
   drainsList: on("screens/LogDrains.tsx"),

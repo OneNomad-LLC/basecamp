@@ -41,6 +41,8 @@ export const coverage: Record<OperationId, Coverage> = {
   deploymentsGet: by("get_deployment"),
   deploymentsList: by("list_deployments", "redeploy"),
   deploymentsLogs: by("get_build_logs"),
+  protectionGet: by("get_protection"),
+  protectionSet: by("set_protection"),
   drainsCreate: by("add_log_drain"),
   drainsDelete: by("remove_log_drain"),
   drainsList: by("list_log_drains"),

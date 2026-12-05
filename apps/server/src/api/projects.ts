@@ -9,6 +9,7 @@ import type { Registrar } from "../http/handle.ts";
 import { afterCursor, pageOfRows } from "../db/paging.ts";
 import { appUrls } from "../projects/address.ts";
 import { findProject, toProject } from "../projects/lookup.ts";
+import { newProjectProtection } from "../protection/refresh.ts";
 import { freeSlug, isUniqueViolation, slugConflict, slugify } from "../projects/slug.ts";
 import { removeAppOutsideDatabase } from "../projects/teardown.ts";
 import { peekGarage } from "../buckets/garage.ts";
@@ -42,7 +43,7 @@ export default (handle: Registrar) => {
     const id = newId(idPrefixes.project);
     try {
       const row = await db.transaction(async (tx) => {
-        const [created] = await tx.insert(project).values({ id, organisationId: orgId, name: ctx.body.name, slug, createdAt: clock() }).returning();
+        const [created] = await tx.insert(project).values({ id, organisationId: orgId, name: ctx.body.name, slug, ...newProjectProtection(), createdAt: clock() }).returning();
         await tx.insert(projectMember).values({ organisationId: orgId, projectId: id, userId: principal.userId, role: "admin" });
         await recordAudit(tx, { by: principal, action: routeAuditAction.projectsCreate, target: { type: "project", id }, organisationId: orgId, projectId: id, detail: { name: ctx.body.name, slug }, ip: ctx.ip });
         return created!;

@@ -10,7 +10,7 @@ import { CampfireMark, ProblemNote } from "../ui.tsx";
 // authSignIn answers two_factor_required with a challenge; authSignInTwoFactor takes the challenge and the code and sets the session cookie on this origin.
 // `next` brings a person back to where they were sent from, including the plain CLI approval page.
 
-const plainPages = ["/cli-login", "/setup"];
+const plainPages = ["/cli-login", "/setup", "/protection/hop"]; // served by the server, not the dashboard: a full page load
 
 export function SignIn() {
   const { query } = useLocation();

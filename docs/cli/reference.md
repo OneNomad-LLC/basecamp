@@ -9,7 +9,7 @@ Nomad Basecamp: deploy and operate apps from the terminal. Every command accepts
 - [Global options and environment](#global-options-and-environment)
 - [Getting started](#getting-started): `camp login`, `camp logout`, `camp whoami`, `camp version`, `camp agent-guide`
 - [Deploying](#deploying): `camp deploy`, `camp deployments`, `camp rollback`, `camp logs`, `camp previews`
-- [Projects and apps](#projects-and-apps): `camp projects`, `camp apps`, `camp env`, `camp domains`, `camp cron`, `camp flags`
+- [Projects and apps](#projects-and-apps): `camp projects`, `camp apps`, `camp env`, `camp domains`, `camp cron`, `camp flags`, `camp protection`
 - [Data](#data): `camp db`, `camp buckets`, `camp backups`
 - [People and access](#people-and-access): `camp users`, `camp members`, `camp invites`, `camp tokens`, `camp audit`
 - [Integrations](#integrations): `camp github`, `camp mcp`, `camp notify`, `camp drains`
@@ -1693,6 +1693,62 @@ Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
   4  refused: the token lacks a scope or your role does not allow it
   5  not found
   2  usage error: unknown command, missing argument or bad flag
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+### `camp protection`
+
+Deployment protection: ask visitors to sign in (members of the project) or type a shared password before previews, or previews and production, answer
+
+Usage: `camp protection [options] [command]`
+
+#### `camp protection show`
+
+Show how the project is protected
+
+Usage: `camp protection show [options]`
+
+````text
+Examples:
+  camp protection show --project shop
+  camp protection show --json
+
+Showing it needs membership of the project. Changing it needs a project admin and, for a token, the `deploy` scope. The project comes from --project, then CAMP_PROJECT.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  5  not found
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp protection set`
+
+Change the project's protection
+
+Usage: `camp protection set [options]`
+
+Options:
+
+- `--mode <mode>`: off, previews, all: nothing, every preview address, or previews and production (custom domains included)
+- `--method <method>`: signin or password: a member of the project signs in to Basecamp, or one shared password
+- `--password-stdin`: read the shared password (8 to 128 characters) from standard input, so it stays out of the shell history and the process list
+
+````text
+Examples:
+  camp protection set --mode previews --method signin
+  camp protection set --mode all --method signin --dry-run
+  printf '%s' "$PASSWORD" | camp protection set --mode previews --method password --password-stdin
+  camp protection set --mode off
+
+New projects start with previews protected by sign-in; projects from before it are off. `all` also covers production and its custom domains, so anything that calls the app without a browser (a webhook, an outside health check) is turned away.
+Changing the method or the password signs everyone out of the protected addresses. Refused (exit 11) when the server was installed before protection existed: upgrade it first.
+Showing it needs membership of the project. Changing it needs a project admin and, for a token, the `deploy` scope. The project comes from --project, then CAMP_PROJECT.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+  6  validation: the request is not valid; fix the input and run it again
+  11  conflict: the request clashes with the current state (already live, a newer deployment won, nothing running). Read the state, then decide; repeating it unchanged will not help
 Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
 ````
 

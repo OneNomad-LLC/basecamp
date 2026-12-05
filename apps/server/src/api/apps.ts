@@ -10,6 +10,7 @@ import { app, deployment, environment, server } from "../db/schema.ts";
 import type { Registrar } from "../http/handle.ts";
 import { afterCursor, findApp, findProject, pageOfRows, toApp, type AppRow } from "../projects/lookup.ts";
 import { freeSlug, isUniqueViolation, slugConflict, slugify } from "../projects/slug.ts";
+import { refreshProtection } from "../protection/refresh.ts";
 import { removeAppOutsideDatabase } from "../projects/teardown.ts";
 import { appUrls } from "../projects/address.ts";
 import { peekGarage } from "../buckets/garage.ts";
@@ -87,6 +88,7 @@ export default (handle: Registrar) => {
         await recordAudit(tx, { by: principal, action: routeAuditAction.appsCreate!, target: { type: "app", id }, organisationId: proj.organisationId, projectId: proj.id, detail: { name: body.name, slug, project: proj.slug }, ip: ctx.ip });
         return created!;
       });
+      await refreshProtection(db, proj.id, ctx.deps.log); // the new app's addresses are protected from their first request (Q-27)
       return toApp(row);
     } catch (e) {
       if (isUniqueViolation(e)) throw slugConflict("app", slug);

@@ -28,7 +28,7 @@ What was run, in this file: the tools, the scopes and the failure the story in s
 
 ## 1. What the server offers
 
-There are 110 tools, and `deploy_folder` as the 111th in local mode; they are the same for every client. Each is one or two calls of the same API that `camp` and the dashboard use, so the same rules apply to them: the token's scopes, its project list, and the person's role. A tool that the token's scopes do not allow answers with an error, not silence: `isError` with the code `missing_scope`, the scope's name, and a hint. `whoami` shows the scopes of the token you are using: call it first.
+There are 112 tools, and `deploy_folder` as the 113th in local mode; they are the same for every client. Each is one or two calls of the same API that `camp` and the dashboard use, so the same rules apply to them: the token's scopes, its project list, and the person's role. A tool that the token's scopes do not allow answers with an error, not silence: `isError` with the code `missing_scope`, the scope's name, and a hint. `whoami` shows the scopes of the token you are using: call it first.
 
 | Tool | Scope | What it does |
 |---|---|---|
@@ -131,6 +131,8 @@ There are 110 tools, and `deploy_folder` as the 111th in local mode; they are th
 | `update_log_drain` | `deploy` | change a drain's name, destination, projects, sources or environments, or switch it off or on. `dry_run` available |
 | `remove_log_drain` | `deploy` | delete a drain; lines still buffered are lost. `dry_run` available |
 | `test_log_drain` | `deploy` | send one sample line to a drain and say whether it arrived |
+| `get_protection` | none | how a project's addresses are protected: off, previews, or previews and production; Basecamp sign-in (members) or a shared password; whether a password is saved (never shown) and whether the server can enforce it |
+| `set_protection` | `deploy` | change a project's deployment protection. The password is write-only and never returned. Needs a project admin. `dry_run` available |
 | `list_server_notification_deliveries` | `deploy` | the server channels' recent deliveries. Owner only |
 | `get_smtp_settings` | `deploy` | the SMTP settings email channels send through; the password is never shown. Owner only |
 | `update_smtp_settings` | `deploy` | set the SMTP host, port, TLS mode, user, password (write-only) and sender. Owner only |

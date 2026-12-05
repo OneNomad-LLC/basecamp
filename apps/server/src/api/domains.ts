@@ -13,6 +13,7 @@ import { removeDomainRoute } from "../proxy/caddy.ts";
 import { validationFailed } from "../http/errors.ts";
 import type { Ctx, Registrar } from "../http/handle.ts";
 import { findProject, findProjectAndApp } from "../projects/lookup.ts";
+import { refreshProtection } from "../protection/refresh.ts";
 
 type DomainRoute = typeof routes.domainsList | typeof routes.domainsAdd | typeof routes.domainsVerify | typeof routes.domainsRemove;
 
@@ -157,6 +158,7 @@ export default (handle: Registrar) => {
       });
       return updated!;
     });
+    await refreshProtection(db, proj.id, ctx.deps.log); // a domain of a project protected in full is protected from its first request (Q-27)
     // After the row: if Caddy cannot be reached the call fails, the domain stays verified, and verifying again (or the next start) adds the route.
     await syncDomainRoutes(db, { adminUrl: config.caddyAdminUrl }, { appId: app.id });
     const note = config.appsDomain || config.ipTls

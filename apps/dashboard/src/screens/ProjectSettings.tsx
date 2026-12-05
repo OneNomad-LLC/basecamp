@@ -5,6 +5,7 @@ import { navigate } from "../router.tsx";
 import { Shell } from "../shell.tsx";
 import { ProblemNote, Skeleton, toast } from "../ui.tsx";
 import { ChannelsCard } from "./notifications.tsx";
+import { ProtectionCard } from "./ProtectionCard.tsx";
 import { PlanDialog } from "./parts.tsx";
 
 // A project's name (projectsUpdate; the slug never changes) and deleting it with everything in it (projectsDelete, the
@@ -66,6 +67,7 @@ export function ProjectSettings({ projectRef }: { projectRef: string }) {
               <button className="btn btn-primary" type="submit" disabled={!dirty || busy || !name.trim()}>{busy ? "Saving…" : "Save"}</button>
             </div>
           </form>
+          <ProtectionCard project={project.id} />
           <ChannelsCard project={project.id} />
           <DangerCard title="Delete Project" body="Stops and removes every app in this project, with their deployments, images and logs. Tokens limited to it stop reaching it." action="Delete Project" onClick={() => setDeleting(true)} />
         </div>

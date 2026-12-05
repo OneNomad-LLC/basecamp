@@ -18,6 +18,7 @@ import { listRoutes, removeRoute } from "../proxy/caddy.ts";
 import { stopInFlightWork } from "./teardown.ts";
 import { environmentUrl, urlFor } from "./address.ts";
 import { isUniqueViolation } from "./slug.ts";
+import { refreshProtection } from "../protection/refresh.ts";
 import type { AppRow } from "./lookup.ts";
 
 // Previews (task 2.9): one environment of kind `preview` per branch of an app, made on the first deploy to the branch.
@@ -39,7 +40,7 @@ function badBranch(message: string) {
 }
 
 /** The preview environment of `branch`, made when it is not there yet. The branch is kept exactly as given. */
-export async function ensurePreviewEnvironment(deps: Pick<Deps, "db" | "clock">, theApp: Pick<AppRow, "id" | "organisationId">, branch: string): Promise<EnvironmentRow> {
+export async function ensurePreviewEnvironment(deps: Pick<Deps, "db" | "clock" | "log">, theApp: Pick<AppRow, "id" | "organisationId" | "projectId">, branch: string): Promise<EnvironmentRow> {
   const checked = branchNameSchema.safeParse(branch);
   if (!checked.success) throw badBranch(checked.error.issues[0]?.message ?? "That is not a branch name.");
   const find = async () => (await deps.db.select().from(environment)
@@ -55,6 +56,7 @@ export async function ensurePreviewEnvironment(deps: Pick<Deps, "db" | "clock">,
   }
   try {
     const [row] = await deps.db.insert(environment).values({ id: newId(idPrefixes.environment), organisationId: theApp.organisationId, appId: theApp.id, kind: "preview", branch, createdAt: deps.clock() }).returning();
+    await refreshProtection(deps.db, theApp.projectId, deps.log); // a preview of a protected project is protected from its first request (Q-27)
     return row!;
   } catch (e) {
     if (!isUniqueViolation(e)) throw e;

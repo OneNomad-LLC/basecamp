@@ -146,6 +146,8 @@ const requests: Partial<Record<keyof typeof routes, (x: Seeded) => Req>> = {
   insightsApp: (x) => ({ params: appParams(x) }),
   insightsSet: (x) => ({ params: appParams(x), body: { enabled: false } }),
   usageProject: (x) => ({ params: { project: x.s.project.slug } }),
+  protectionGet: (x) => ({ params: { project: x.s.project.slug } }),
+  protectionSet: (x) => ({ params: { project: x.s.project.slug }, body: { mode: "off" } }),
   usersTwoFactorReset: (x) => ({ params: { user: x.memberId } }),
   drainsUpdate: () => ({ params: { drain: "main" }, body: { name: "main2" } }),
   drainsDelete: () => ({ params: { drain: "main" } }),

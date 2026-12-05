@@ -208,6 +208,18 @@ describe("calls", () => {
     expect((await mcp.callTool({ name: "get_app_insights", arguments: { project: "p", app: "a", range: "1h" } })).isError).toBe(true);
   });
 
+  it("the protection tools say how a project is protected, send the password without echoing it, and plan with dry_run", async () => {
+    const answer = { mode: "previews", method: "password", passwordSet: true, available: true, updatedAt: T };
+    const { client, seen } = stub(() => [200, answer]);
+    const mcp = await connect(client);
+    expect(text(await mcp.callTool({ name: "get_protection", arguments: { project: "shop" } }))).toContain("shop: previews protected by a shared password (saved)");
+    expect(seen[0]).toMatchObject({ method: "GET", path: "/v1/projects/shop/protection" });
+    const set = await mcp.callTool({ name: "set_protection", arguments: { project: "shop", mode: "previews", method: "password", password: "correct horse battery", dry_run: true } });
+    expect(seen[1]).toMatchObject({ method: "PATCH", path: "/v1/projects/shop/protection", body: { mode: "previews", method: "password", password: "correct horse battery" } });
+    expect(seen[1]!.query.get("dryRun")).toBe("true");
+    expect(JSON.stringify(set)).not.toContain("correct horse");
+  });
+
   it("the log drain tools send the destination, keep the signing secret out of the text, and plan with dry_run", async () => {
     const drn = newId(idPrefixes.logDrain);
     const drain = { id: drn, name: "logs", enabled: true, kind: "https", destination: { url: "https://logs.example.com/…gest", format: "ndjson", headerNames: [], site: null, dataset: null, host: null, port: null }, projects: [], sources: ["runtime"], environments: ["production"], status: { lastSuccessAt: null, lastAttemptAt: null, lastError: null, sentLines: 0, droppedLines: 0 }, createdAt: T, updatedAt: T };

@@ -8,6 +8,7 @@ import * as sharedEnv from "./shared-env.ts";
 import * as cron from "./cron.ts";
 import * as deployments from "./deployments.ts";
 import * as drains from "./drains.ts";
+import * as protection from "./protection.ts";
 import * as domains from "./domains.ts";
 import * as env from "./env.ts";
 import * as flags from "./flags.ts";
@@ -205,6 +206,8 @@ export const routeList = [
   drains.update,
   drains.remove,
   drains.test,
+  protection.get,
+  protection.update,
   account.twoFactorStart,
   account.twoFactorConfirm,
   account.twoFactorDisable,

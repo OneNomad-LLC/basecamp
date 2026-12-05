@@ -5,6 +5,7 @@ import { ApiException, apiError } from "@onenomad/schema/errors";
 import { idPrefixes, newId } from "@onenomad/schema/ids";
 import { routes } from "@onenomad/schema/routes/registry";
 import { recordAudit, routeAuditAction } from "../audit.ts";
+import { newProjectProtection, refreshProtection } from "../protection/refresh.ts";
 import { actorOf, loadActorLabels } from "../auth/actors.ts";
 import type { Principal } from "../auth/authorize.ts";
 import { encrypt } from "../crypto.ts";
@@ -96,10 +97,10 @@ async function createImport(ctx: ImportCtx, principal: Principal, existing: Proj
   const id = newId(idPrefixes.app);
   const actor = actorOf(principal);
   try {
-    return await db.transaction(async (tx) => {
+    const made = await db.transaction(async (tx) => {
       let proj = existing;
       if (!proj) {
-        const [created] = await tx.insert(project).values({ id: newId(idPrefixes.project), organisationId: orgId, name: p.newProject!.name, slug: p.newProject!.slug, createdAt: clock() }).returning();
+        const [created] = await tx.insert(project).values({ id: newId(idPrefixes.project), organisationId: orgId, name: p.newProject!.name, slug: p.newProject!.slug, ...newProjectProtection(), createdAt: clock() }).returning();
         proj = created!;
         await tx.insert(projectMember).values({ organisationId: orgId, projectId: proj.id, userId: principal.userId, role: "admin" });
         await recordAudit(tx, { by: principal, action: routeAuditAction.projectsCreate, target: { type: "project", id: proj.id }, organisationId: orgId, projectId: proj.id, detail: { name: proj.name, slug: proj.slug, import: p.repo.fullName }, ip: ctx.ip });
@@ -128,6 +129,8 @@ async function createImport(ctx: ImportCtx, principal: Principal, existing: Proj
       const dep = await queueGitDeployment(tx, { app: row!, project: proj, environment: env!, source: p.source, commit: p.commit, by: principal, ip: ctx.ip, now: clock() });
       return { project: proj, row: row!, dep };
     });
+    await refreshProtection(db, made.project.id, ctx.deps.log); // the new app's addresses are protected from their first request (Q-27)
+    return made;
   } catch (e) {
     if (isUniqueViolation(e)) throw slugConflict(existing ? "app" : "project", existing ? p.slug : p.newProject!.slug);
     throw e;

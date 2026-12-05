@@ -13,6 +13,7 @@ import * as users from "@onenomad/schema/routes/users";
 import * as metrics from "@onenomad/schema/routes/metrics";
 import * as insights from "@onenomad/schema/routes/insights";
 import * as drains from "@onenomad/schema/routes/drains";
+import * as protection from "@onenomad/schema/routes/protection";
 import * as usage from "@onenomad/schema/routes/usage";
 import * as backups from "@onenomad/schema/routes/backups";
 import * as server from "@onenomad/schema/routes/server";
@@ -109,14 +110,14 @@ describe("route registry", () => {
         "membersList", "membersRemove", "membersSet", "usersList", "usersRemove", "usersTwoFactorReset",
         "accountPasswordChange", "accountSessionsList", "accountSessionsRevokeOthers", "accountTwoFactorStart", "accountTwoFactorConfirm", "accountTwoFactorDisable", "accountTwoFactorRecoveryCodes",
         "usageApp", "usageHost", "usageProject", "metricsApp", "metricsOverview", "insightsApp", "insightsOverview", "insightsSet",
-        "drainsCreate", "drainsDelete", "drainsList", "drainsTest", "drainsUpdate",
+        "drainsCreate", "drainsDelete", "drainsList", "drainsTest", "drainsUpdate", "protectionGet", "protectionSet",
         "uploadsCreate",
       ].sort(),
     );
   });
 
   it("registers every route defined in a routes file", () => {
-    const modules: Record<string, unknown>[] = [usage, metrics, insights, drains, account, invites, members, users, audit, auth, cron, flags, apps, backups, server, deployments, domains, environments, env, sharedEnv, github, health, logs, projects, services, buckets, storage, notifications, rollback, tokens, uploads];
+    const modules: Record<string, unknown>[] = [usage, metrics, insights, drains, protection, account, invites, members, users, audit, auth, cron, flags, apps, backups, server, deployments, domains, environments, env, sharedEnv, github, health, logs, projects, services, buckets, storage, notifications, rollback, tokens, uploads];
     let found = 0;
     for (const mod of modules) {
       for (const v of Object.values(mod)) {
@@ -135,7 +136,7 @@ describe("route registry", () => {
 });
 
 describe("one naming scheme", () => {
-  const resources = ["health", "server", "auth", "cli", "tokens", "projects", "apps", "uploads", "deployments", "env", "github", "domains", "environments", "audit", "cron", "flags", "services", "backups", "buckets", "storage", "notifications", "invites", "members", "users", "account", "usage", "metrics", "insights", "drains"];
+  const resources = ["health", "server", "auth", "cli", "tokens", "projects", "apps", "uploads", "deployments", "env", "github", "domains", "environments", "audit", "cron", "flags", "services", "backups", "buckets", "storage", "notifications", "invites", "members", "users", "account", "usage", "metrics", "insights", "drains", "protection"];
 
   it("names operations <resource><Action> in camelCase, from a resource the path is about", () => {
     for (const r of routeList) {

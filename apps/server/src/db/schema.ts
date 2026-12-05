@@ -20,6 +20,7 @@ import type { StoredFailure, DeploymentStatus, StoredStep } from "@onenomad/sche
 import type { EnvironmentKind } from "@onenomad/schema/entities/environment";
 import type { FlagRollout, FlagRule, FlagType, FlagVariant } from "@onenomad/schema/flags/evaluate";
 import type { ProjectRole } from "@onenomad/schema/entities/project-role";
+import type { ProtectionMethod, ProtectionMode } from "@onenomad/schema/entities/protection";
 import type { ServerStatus } from "@onenomad/schema/entities/server";
 import type { TokenScope } from "@onenomad/schema/entities/token";
 
@@ -76,6 +77,11 @@ export const project = pgTable("project", {
   organisationId: orgId(),
   name: text("name").notNull(),
   slug: text("slug").notNull(),
+  // Deployment protection (task 10.2): what the edge gate asks of visitors. `off`, `previews` or `all`; a project from before it stays `off`. The password is an Argon2id hash.
+  protectionMode: text("protection_mode").$type<ProtectionMode>().notNull().default("off"),
+  protectionMethod: text("protection_method").$type<ProtectionMethod>().notNull().default("signin"),
+  protectionPasswordHash: text("protection_password_hash"),
+  protectionUpdatedAt: timestamp("protection_updated_at", { withTimezone: true, precision: 3 }),
   createdAt: createdAt(),
 }, (t) => [uniqueIndex("project_org_slug_uq").on(t.organisationId, t.slug)]);
 
