@@ -710,3 +710,7 @@ img.avatar { object-fit: cover; background: none; }
 @media (hover: hover) { .an-pick:hover .an-label { text-decoration: underline; text-underline-offset: 3px; } }
 /* ---------- firewall ---------- */
 .fw-inline { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+
+/* A verified domain whose DNS no longer points at the server ("Invalid configuration"): red with the exclamation, never an X. */
+.invalid-config { display: inline-flex; align-items: center; gap: var(--space-2); font-weight: var(--weight-medium); white-space: nowrap; color: var(--bad-fg); }
+.invalid-config .icon { color: var(--bad); }

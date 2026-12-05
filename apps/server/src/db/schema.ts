@@ -277,6 +277,12 @@ export const domain = pgTable("domain", {
   redirectStatus: integer("redirect_status"),
   // The git branch whose preview the domain serves (Vercel's Git branch setting); null serves production. A redirect shares its target's branch.
   branch: text("branch"),
+  // The last DNS check (11.3), by the background checker or by hand. `misconfiguredSince` is set while a verified domain's DNS no longer points here.
+  lastCheckedAt: tstz("last_checked_at"),
+  lastCheckPassed: boolean("last_check_passed"),
+  lastCheckFound: jsonb("last_check_found").$type<string[]>().notNull().default([]),
+  lastCheckMessage: text("last_check_message"),
+  misconfiguredSince: tstz("misconfigured_since"),
   createdAt: createdAt(),
 }, (t) => [
   uniqueIndex("domain_hostname_uq").on(t.hostname),

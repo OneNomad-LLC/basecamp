@@ -61,6 +61,16 @@ function branchFlag(raw: string): string {
   return raw;
 }
 
+/** The DNS state of a domain, for a table cell: a verified domain whose DNS has moved is `invalid configuration` (it keeps serving). */
+const statusCell = (d: { status: string; misconfiguredSince: string | null }): string => (d.misconfiguredSince ? "invalid configuration" : d.status);
+
+/** When the server last checked a domain's DNS, for a table cell. */
+const checkedCell = (c: Domain["check"]): string => (c ? `${c.at.slice(0, 16).replace("T", " ")} ${c.passed ? "ok" : "not pointing here"}` : "-");
+
+/** What to fix, for each domain whose DNS has moved. */
+const invalidLines = (items: readonly { hostname: string; misconfiguredSince: string | null; check: Domain["check"] }[]): string[] =>
+  items.filter((d) => d.misconfiguredSince).map((d) => `Invalid configuration: ${d.hostname} keeps serving, but ${d.check?.message ?? "its DNS no longer points at this server."}`);
+
 /** A redirect, for a table cell. */
 const redirectCell = (r: Domain["redirect"]): string => (r ? `${r.status} -> ${r.to}` : "-");
 
@@ -168,7 +178,7 @@ export default function register(program: Command, ctx: Context): void {
       }
       // Not yet is the normal state while DNS spreads, so it is an answer, not an error: --json carries check.passed.
       ctx.out.result(res, [
-        `Not verified yet: ${domain.hostname} stays pending.`,
+        domain.status === "verified" ? `Invalid configuration: ${domain.hostname} is verified and keeps serving, but its DNS does not point at this server now.` : `Not verified yet: ${domain.hostname} stays pending.`,
         `Expected: ${check.expected}`,
         `Found:    ${check.found.length ? check.found.join(", ") : "nothing"}`,
         check.message,
@@ -182,7 +192,7 @@ export default function register(program: Command, ctx: Context): void {
     [`${nd} domains verify shop.example.com`, `${nd} domains verify shop.example.com --json`],
     [exitCodes.usage, exitCodes.forbidden, exitCodes.notFound],
     [
-      "Looks the name up from the server. If it points at the server, the domain becomes `verified`, serves the app's live version (and follows each deploy and rollback), and, on a server with a domain, gets its own certificate. If not, it stays pending and the answer says what DNS returned and what was expected: exit 0 either way, so look at `check.passed` in --json. Safe to repeat.",
+      "Looks the name up from the server. If it points at the server, the domain becomes `verified`, serves the app's live version (and follows each deploy and rollback), and, on a server with a domain, gets its own certificate. The server also checks on its own (every minute for the first hour after a domain is added, then every 15 minutes for 14 days, then hourly; a verified domain hourly), so a pending domain verifies itself once its record is in place, and a verified one whose DNS moves shows as invalid configuration (it keeps serving) and is notified once (`domain.misconfigured`). If not, it stays pending and the answer says what DNS returned and what was expected: exit 0 either way, so look at `check.passed` in --json. Safe to repeat.",
       targetHelp,
     ].join("\n"),
   );
@@ -194,16 +204,16 @@ export default function register(program: Command, ctx: Context): void {
         // No app named and none linked to this folder: every domain the caller can see (one project's with --project).
         const res = await ctx.client().domainsListAll({ ...(ctx.config.project && { query: { project: ctx.config.project } }), signal: ctx.signal });
         if (res.items.length === 0) return ctx.out.result(res, `No custom domains. Add one: \`${nd} domains add shop.example.com --app <app>\``);
-        const table = renderTable(["NAME", "PROJECT", "APP", "ENV", "DNS", "CERTIFICATE", "REDIRECT", "ADDED"], res.items.map((d) => [d.hostname, d.project.slug, d.app.slug, envCell(d.branch), d.status, d.certificate, redirectCell(d.redirect), d.createdAt.slice(0, 10)]), ctx.out.style);
+        const table = renderTable(["NAME", "PROJECT", "APP", "ENV", "DNS", "LAST CHECK", "CERTIFICATE", "REDIRECT", "ADDED"], res.items.map((d) => [d.hostname, d.project.slug, d.app.slug, envCell(d.branch), statusCell(d), checkedCell(d.check), d.certificate, redirectCell(d.redirect), d.createdAt.slice(0, 10)]), ctx.out.style);
         const pending = res.items.filter((d) => d.status !== "verified").length;
-        return ctx.out.result(res, pending ? `${table}\n${pending} not verified yet: run \`${nd} domains verify <name> --project <project> --app <app>\`.` : table);
+        return ctx.out.result(res, [table, ...(pending ? [`${pending} not verified yet: the server checks on its own, or run \`${nd} domains verify <name> --project <project> --app <app>\`.`] : []), ...invalidLines(res.items)].join("\n"));
       }
       const { project, app } = await resolveAppOrOnly(ctx, opts.app);
       const res = await ctx.client().domainsList({ params: { project, app }, signal: ctx.signal });
       if (res.items.length === 0) return ctx.out.result(res, `No custom domains. Add one: \`${nd} domains add shop.example.com\``);
       const pending = res.items.filter((d) => d.status !== "verified");
-      const table = renderTable(["NAME", "ENV", "STATUS", "RECORD", "REDIRECT", "URL"], res.items.map((d) => [d.hostname, envCell(d.branch), d.status, `${d.record.type} ${d.record.value}`, redirectCell(d.redirect), d.url]), ctx.out.style);
-      ctx.out.result(res, pending.length ? `${table}\n${pending.length} not verified yet: create the record shown, then run \`${nd} domains verify <name>\`.` : table);
+      const table = renderTable(["NAME", "ENV", "STATUS", "LAST CHECK", "RECORD", "REDIRECT", "URL"], res.items.map((d) => [d.hostname, envCell(d.branch), statusCell(d), checkedCell(d.check), `${d.record.type} ${d.record.value}`, redirectCell(d.redirect), d.url]), ctx.out.style);
+      ctx.out.result(res, [table, ...(pending.length ? [`${pending.length} not verified yet: create the record shown; the server checks on its own, or run \`${nd} domains verify <name>\`.`] : []), ...invalidLines(res.items)].join("\n"));
     });
   helpAfter(list, [`${nd} domains list`, `${nd} domains ls --project shop`, `${nd} domains list --app web --json`], [exitCodes.forbidden, exitCodes.notFound],
     ["With --app, or in a folder linked to an app, it lists that app's domains with the DNS record each needs. With neither it lists every domain on the projects you can see (--project narrows it to one): project, app, environment, DNS status, certificate state, where it redirects and the day it was added.", targetHelp].join("\n"));

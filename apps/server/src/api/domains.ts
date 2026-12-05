@@ -6,9 +6,9 @@ import { routes } from "@onenomad/schema/routes/registry";
 import { recordAudit, routeAuditAction } from "../audit.ts";
 import { filterVisibleProjectIds, loadMemberProjectIds } from "../auth/authorize.ts";
 import { app as appTable, domain, project as projectTable } from "../db/schema.ts";
-import { checkDomain, systemResolver } from "../domains/dns.ts";
+import { publicCheck, runDomainCheck } from "../domains/checker.ts";
 import { syncDomainRoutes } from "../domains/routes.ts";
-import { dnsTargets, redirectOf, toDomain } from "../domains/view.ts";
+import { checkOf, dnsTargets, redirectOf, toDomain } from "../domains/view.ts";
 import { urlFor } from "../projects/address.ts";
 import { removeDomainRoute } from "../proxy/caddy.ts";
 import { validationFailed } from "../http/errors.ts";
@@ -74,7 +74,7 @@ export default (handle: Registrar) => {
           id: d.id as `dom_${string}`, hostname: d.hostname,
           project: { id: p.id as `prj_${string}`, slug: p.slug, name: p.name }, app: { id: a.id as `app_${string}`, slug: a.slug, name: a.name },
           environment: d.branch === null ? "production" as const : "preview" as const, branch: d.branch, status: d.status, redirect: redirectOf(d),
-          certificate: d.status !== "verified" ? "pending" as const : url.startsWith("https:") ? "managed" as const : "none" as const,
+          check: checkOf(d), misconfiguredSince: d.misconfiguredSince?.toISOString() ?? null, certificate: d.status !== "verified" ? "pending" as const : url.startsWith("https:") ? "managed" as const : "none" as const,
           url, verifiedAt: d.verifiedAt?.toISOString() ?? null, createdAt: d.createdAt.toISOString(),
         };
       }),
@@ -133,7 +133,7 @@ export default (handle: Registrar) => {
     const targets = await dnsTargets(db, config, app);
     const where = `${proj.slug}/${app.slug}`;
     const status = (to: string | null) => (to ? redirectStatus ?? defaultRedirectStatus : null);
-    const shown = (name: string, to: string | null) => toDomain({ id: "", organisationId: app.organisationId, appId: app.id, hostname: name, status: "pending", redirectTo: to, redirectStatus: status(to), branch, verifiedAt: null, createdAt: clock() }, targets, config);
+    const shown = (name: string, to: string | null) => toDomain({ id: "", organisationId: app.organisationId, appId: app.id, hostname: name, status: "pending", redirectTo: to, redirectStatus: status(to), branch, lastCheckedAt: null, lastCheckPassed: null, lastCheckFound: [], lastCheckMessage: null, misconfiguredSince: null, verifiedAt: null, createdAt: clock() }, targets, config);
 
     if (ctx.dryRun) {
       return ctx.plan({
@@ -227,25 +227,13 @@ export default (handle: Registrar) => {
       });
     }
 
-    const targets = await dnsTargets(db, config, app);
-    const check = await checkDomain(resolver ?? systemResolver, row.hostname, targets);
-    if (!check.passed) return { domain: toDomain(row, targets, config), check };
-
-    const verified = await db.transaction(async (tx) => {
-      const [updated] = await tx.update(domain).set({ status: "verified", verifiedAt: row.verifiedAt ?? clock() }).where(eq(domain.id, row.id)).returning();
-      await recordAudit(tx, {
-        by: principal, action: routeAuditAction.domainsVerify!, target: { type: "domain", id: row.id }, organisationId: app.organisationId, projectId: proj.id, ip: ctx.ip,
-        detail: { hostname: row.hostname, app: app.slug, project: proj.slug, found: check.found },
-      });
-      return updated!;
-    });
-    await refreshProtection(db, proj.id, ctx.deps.log); // a domain of a project protected in full is protected from its first request (Q-27)
-    // After the row: if Caddy cannot be reached the call fails, the domain stays verified, and verifying again (or the next start) adds the route.
-    await syncDomainRoutes(db, { adminUrl: config.caddyAdminUrl }, { appId: app.id });
+    // The same check the server makes on its own in the background (domains/checker.ts); here it is audited as done by the caller.
+    const { row: after, check, targets } = await runDomainCheck({ db, config, clock, resolver, log: ctx.deps.log }, row, app, proj, { by: principal, ip: ctx.ip, manual: true });
+    if (!check.passed) return { domain: toDomain(after, targets, config), check: publicCheck(check) };
     const note = config.appsDomain || config.ipTls
       ? "A certificate is requested from Let's Encrypt for this name; the first visits may wait a moment for it."
       : "This server has no domain, so the name is served over plain http.";
-    return { domain: toDomain(verified, targets, config), check: { ...check, message: `${check.message} ${note}` } };
+    return { domain: toDomain(after, targets, config), check: { ...publicCheck(check), message: `${check.message} ${note}` } };
   });
 
   handle(routes.domainsRemove, async (ctx) => {

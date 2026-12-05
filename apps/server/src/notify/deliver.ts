@@ -33,8 +33,8 @@ const WEBHOOK_TIMEOUT_MS = 10_000;
 const BATCH = 50;
 
 /** The channel switch an event type goes through: a recovery follows its outage's switch. */
-export const switchOf = (type: string): string => (type === "app.recovered" ? "app.down" : type);
-const KNOWN = ["deploy.failed", "app.down", "app.recovered", "cron.failed", "backup.failed"];
+export const switchOf = (type: string): string => (type === "app.recovered" ? "app.down" : type === "domain.recovered" ? "domain.misconfigured" : type);
+const KNOWN = ["deploy.failed", "app.down", "app.recovered", "cron.failed", "backup.failed", "domain.misconfigured", "domain.recovered"];
 
 interface ChannelConfig { url?: string; to?: string[] }
 export const readConfig = (row: Pick<ChannelRow, "config">, key: Buffer): ChannelConfig => JSON.parse(decrypt(row.config, key)) as ChannelConfig;

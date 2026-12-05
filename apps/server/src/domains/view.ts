@@ -46,11 +46,15 @@ const isSubdomain = (hostname: string): boolean => hostname.split(".").length > 
 export const redirectOf = (row: Pick<Row, "redirectTo" | "redirectStatus">): Domain["redirect"] =>
   row.redirectTo ? { to: row.redirectTo, status: (row.redirectStatus ?? defaultRedirectStatus) as NonNullable<Domain["redirect"]>["status"] } : null;
 
+/** The last DNS check of a domain, or null before the first. */
+export const checkOf = (row: Pick<Row, "lastCheckedAt" | "lastCheckPassed" | "lastCheckFound" | "lastCheckMessage">): Domain["check"] =>
+  row.lastCheckedAt ? { at: row.lastCheckedAt.toISOString(), passed: row.lastCheckPassed ?? false, found: row.lastCheckFound, message: row.lastCheckMessage ?? "" } : null;
+
 export function toDomain(row: Row, targets: DnsTargets, config: Pick<Deps["config"], "appsDomain" | "ipTls">): Domain {
   const record: DnsRecord = { type: "A", name: row.hostname, value: targets.serverIp };
   const alternative: DnsRecord | null = targets.automaticAddress && isSubdomain(row.hostname) ? { type: "CNAME", name: row.hostname, value: targets.automaticAddress } : null;
   return {
     id: row.id as Domain["id"], appId: row.appId as Domain["appId"], hostname: row.hostname, status: row.status, record, alternative, branch: row.branch,
-    redirect: redirectOf(row), url: urlFor(config, row.hostname), verifiedAt: row.verifiedAt?.toISOString() ?? null, createdAt: row.createdAt.toISOString(),
+    redirect: redirectOf(row), check: checkOf(row), misconfiguredSince: row.misconfiguredSince?.toISOString() ?? null, url: urlFor(config, row.hostname), verifiedAt: row.verifiedAt?.toISOString() ?? null, createdAt: row.createdAt.toISOString(),
   };
 }

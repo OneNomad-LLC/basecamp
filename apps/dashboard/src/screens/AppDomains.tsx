@@ -24,6 +24,11 @@ function Dns({ record, alternative }: { record: DnsRecord; alternative: DnsRecor
   return <div className="stack-4">{row(record, 0)}{alternative && <><div className="help">Or, for a subdomain, point it at the app's automatic address, which follows the server if its address changes:</div>{row(alternative, 1)}</>}</div>;
 }
 
+/** The DNS state of a domain: pending, verified, or (verified, but its DNS no longer points here) Invalid configuration. It keeps serving while it is invalid. */
+export function DomainStatus({ d }: { d: { status: string; misconfiguredSince: string | null } }) {
+  return d.misconfiguredSince ? <span className="invalid-config"><Icon name="circle-alert" />Invalid configuration</span> : <Status status={d.status} />;
+}
+
 type Status = (typeof redirectStatuses)[number];
 const statusLabel: Record<Status, string> = { 301: "301 Moved permanently", 302: "302 Found (temporary)", 307: "307 Temporary, keeps the method", 308: "308 Permanent, keeps the method" };
 
@@ -204,16 +209,19 @@ export function EditRedirectDialog({ project, app, domain, onClose, onSaved }: {
   );
 }
 
-interface Check { expected: string; found: string[]; message: string }
+interface Check { expected?: string; found: string[]; message: string }
 
-function DomainCard({ d, onVerify, onEdit, onRemove, check, verifying }: { d: Domain; onVerify: () => void; onEdit: () => void; onRemove: () => void; check?: Check; verifying: boolean }) {
+function DomainCard({ d, onVerify, onEdit, onRemove, check: fresh, verifying }: { d: Domain; onVerify: () => void; onEdit: () => void; onRemove: () => void; check?: Check; verifying: boolean }) {
   const pending = d.status !== "verified";
+  const invalid = !pending && d.misconfiguredSince !== null;
+  // What Verify just found, else what the server's own last check found.
+  const check: Check | undefined = fresh ?? (d.check && !d.check.passed ? d.check : undefined);
   return (
     <section className="card" aria-label={d.hostname}>
       <div className="card-head">
-        <h2 className="card-title"><span className="mono">{d.hostname}</span><Status status={d.status} />{d.branch && <span className="help">Preview of <span className="mono">{d.branch}</span></span>}</h2>
+        <h2 className="card-title"><span className="mono">{d.hostname}</span><DomainStatus d={d} />{d.branch && <span className="help">Preview of <span className="mono">{d.branch}</span></span>}</h2>
         <div className="card-actions">
-          {pending && <button className="btn" type="button" onClick={onVerify} disabled={verifying}><Icon name="refresh-cw" />{verifying ? "Checking…" : "Verify"}</button>}
+          {(pending || invalid) && <button className="btn" type="button" onClick={onVerify} disabled={verifying}><Icon name="refresh-cw" />{verifying ? "Checking…" : pending ? "Verify" : "Check Again"}</button>}
           {!pending && <a className="btn" href={d.url} target="_blank" rel="noreferrer">Visit<Icon name="arrow-up-right" className="icon-sm" /></a>}
           <Menu label={`Actions for ${d.hostname}`} items={[{ label: "Edit", icon: "link", onSelect: onEdit }, { label: "Remove", icon: "trash-2", onSelect: onRemove, danger: true }]} />
         </div>
@@ -222,21 +230,36 @@ function DomainCard({ d, onVerify, onEdit, onRemove, check, verifying }: { d: Do
         {d.redirect && <div className="fg-2">Redirects to <span className="mono">{d.redirect.to}</span> with a {d.redirect.status}, to the same path and query. The app is not reached.</div>}
         {pending ? (
           <>
-            <div className="fg-2">Create this record at your DNS provider, then choose Verify.</div>
+            <div className="fg-2">Create this record at your DNS provider. The server checks on its own and verifies the domain when it finds it; Verify checks now.</div>
             <Dns record={d.record} alternative={d.alternative} />
             {check && (
               <div className="check-result" role="status">
                 <div className="medium">Not pointing at this server yet</div>
                 <div>{check.message}</div>
                 <dl className="stack-2 mt-2">
-                  <div><dt className="fact-label">Expected</dt><dd className="mono">{check.expected}</dd></div>
+                  {check.expected && <div><dt className="fact-label">Expected</dt><dd className="mono">{check.expected}</dd></div>}
                   <div><dt className="fact-label">Found</dt><dd className="mono">{check.found.length ? check.found.join(", ") : "No answer"}</dd></div>
                 </dl>
               </div>
             )}
+            {d.check && <div className="help">Last checked {ago(d.check.at).toLowerCase()}.</div>}
           </>
         ) : (
-          <div className="fg-2">{d.redirect ? "Answers at" : d.branch ? `Serves the live version of the ${d.branch} branch at` : "Serves the app's live version at"} <a className="ulink" href={d.url} target="_blank" rel="noreferrer">{d.url}</a>. Verified {d.verifiedAt ? ago(d.verifiedAt).toLowerCase() : ""}.</div>
+          <>
+          {invalid && (
+            <div className="note-bad" role="alert">
+              <Icon name="circle-alert" />
+              <div className="stack-2">
+                <div className="note-bad-title">Invalid configuration</div>
+                <div>It no longer points at this server, but it keeps serving the app until you change it. {d.check?.message}</div>
+                <div className="fg-2">DNS answered: <span className="mono">{d.check?.found.length ? d.check.found.join(", ") : "nothing"}</span></div>
+                <div className="fg-2">Change the record to:</div>
+                <Dns record={d.record} alternative={d.alternative} />
+              </div>
+            </div>
+          )}
+          <div className="fg-2">{d.redirect ? "Answers at" : d.branch ? `Serves the live version of the ${d.branch} branch at` : "Serves the app's live version at"} <a className="ulink" href={d.url} target="_blank" rel="noreferrer">{d.url}</a>. Verified {d.verifiedAt ? ago(d.verifiedAt).toLowerCase() : ""}.{d.check ? ` Last checked ${ago(d.check.at).toLowerCase()}.` : ""}</div>
+          </>
         )}
       </div>
     </section>

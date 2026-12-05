@@ -99,16 +99,30 @@ export const dnsRecordSchema = z.object({
 }).meta({ id: "DnsRecord" });
 export type DnsRecord = z.infer<typeof dnsRecordSchema>;
 
+/** What the last DNS check of a domain found: the server makes one in the background (a minute apart at first, then less often) and whenever someone verifies by hand. */
+export const domainLastCheckSchema = z.object({
+  at: timestamp,
+  passed: z.boolean().describe("Whether the name pointed at this server."),
+  found: z.array(z.string()).describe("What DNS answered, for example `A 203.0.113.5`; empty when there was no answer."),
+  message: z.string().describe("In words: what was found and, when it was wrong, the record to fix."),
+}).meta({ id: "DomainLastCheck" });
+export type DomainLastCheck = z.infer<typeof domainLastCheckSchema>;
+
+const lastCheck = domainLastCheckSchema.nullable().describe("The last DNS check of this name, by the server or by hand. Null before the first.");
+const misconfiguredSince = timestamp.nullable().describe("When it went wrong, UTC with milliseconds. Set when the domain is verified but its DNS no longer points at this server (\"Invalid configuration\"): it keeps serving from its route, and the owner is notified once. Null when it is right, and while it is pending.");
+
 export const domainSchema = z.object({
   id: idSchema(idPrefixes.domain),
   appId: idSchema(idPrefixes.app),
   hostname: z.string(),
-  status: openEnum(domainStatuses).describe("`pending` until the name has been checked to point at this server; then `verified`, and it serves the app's live version."),
+  status: openEnum(domainStatuses).describe("`pending` until the name has been checked to point at this server (the server checks on its own, or verify it by hand); then `verified`, and it serves the app's live version."),
   record: dnsRecordSchema.describe("The DNS record to create at your DNS provider: an A record to the server's IPv4 address."),
   alternative: dnsRecordSchema.nullable().describe("Where the name is a subdomain and the server has a domain: a CNAME to the app's automatic address, which also works and follows the server if its address changes. Null otherwise."),
   url: z.string().describe("Where the app answers once verified: https when the server is in domain mode (a certificate is requested on its own), plain http when it is not."),
   branch: z.string().nullable().describe("The git branch whose preview this domain serves (Vercel's Git branch setting): it routes to that branch's live deployment, follows each new deploy of the branch, and has no route while the branch has nothing live. Null: it serves production."),
   redirect: domainRedirectSchema.nullable().describe("Null when the domain serves the app; otherwise where every request to it is sent, by the proxy, without reaching the app."),
+  check: lastCheck,
+  misconfiguredSince,
   verifiedAt: timestamp.nullable(),
   createdAt: timestamp,
 }).meta({ id: "Domain" });
@@ -136,6 +150,8 @@ export const accountDomainSchema = z.object({
   redirect: domainRedirectSchema.nullable().describe("Null when the domain serves the app; otherwise where it sends visitors."),
   certificate: z.enum(domainCertificates).describe("`pending` until the domain is verified; `managed` once it is, when the server gets certificates on its own (a domain, or an IP address with TLS); `none` when the server serves plain http."),
   url: z.string(),
+  check: lastCheck,
+  misconfiguredSince,
   verifiedAt: timestamp.nullable(),
   createdAt: timestamp,
 }).meta({ id: "AccountDomain" });
