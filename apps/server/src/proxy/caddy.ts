@@ -14,8 +14,12 @@ export type CaddyOptions = { adminUrl?: string; timeoutMs?: number };
  * `skewId` is the id the build stamped on its assets (Next.js's deployment id), `deploymentId` is the deployment row.
  */
 export type PreviousVersion = { upstream: string; deploymentId: string; skewId: string };
-/** `insights`: Speed Insights is on for the app (task 9.3), so `/_basecamp/insights/*` on this address goes to the server instead of the app. */
-export type Route = { hostname: string; upstream: string; deploymentId: string; previous?: PreviousVersion; insights?: boolean };
+/**
+ * `server`: the route sends `/_basecamp/*` to the server instead of the app (task 10.1: that folder is reserved on every address; the server answers 404 for a feature that is off).
+ * It is on whenever the server knows its own address (CAMP_SERVER_DIAL), so a route read back from Caddy says whether it is.
+ * `gate`: the app has an edge policy (protection, firewall), so Caddy asks the server's gate about each request before serving it (see `gateHandler`).
+ */
+export type Route = { hostname: string; upstream: string; deploymentId: string; previous?: PreviousVersion; server?: boolean; gate?: boolean };
 
 const SERVER_PATH = "/config/apps/http/servers/nd";
 const ID_PREFIX = "nd-route-";
@@ -24,34 +28,69 @@ const ID_PREFIX = "nd-route-";
 const DOMAIN_ID_PREFIX = "nd-domain-";
 const routeId = (hostname: string, prefix = ID_PREFIX): string => `${prefix}${hostname}`;
 
-type Proxy = { handler: "reverse_proxy"; upstreams: [{ dial: string }]; handle_response?: unknown[]; headers?: unknown };
+type Proxy = { handler: "reverse_proxy"; upstreams: [{ dial: string }]; handle_response?: unknown[]; headers?: unknown; rewrite?: unknown };
 // The vars handler carries the deployment ID: Caddy rejects unknown fields on a route, but vars takes any key.
-type Vars = { handler: "vars"; nd_deployment: string; nd_previous?: PreviousVersion; nd_insights?: true };
+type Vars = { handler: "vars"; nd_deployment: string; nd_previous?: PreviousVersion; nd_server?: true; nd_gate?: true };
 type SkewSubroute = { handler: "subroute"; routes: { match?: unknown[]; handle: [Proxy]; terminal?: true }[] };
 /** What serves the app: its upstream, or (with a previous version still running) the skew-protection routes in front of it. */
 type AppHandler = Proxy | SkewSubroute;
 type RouteBase = { "@id": string; match: [{ host: [string] }]; terminal: true };
 type PlainRoute = RouteBase & { handle: [Vars, AppHandler] };
-/** Speed Insights on: the server answers its own paths, and the app's handler is the second branch. */
-type InsightsRoute = RouteBase & {
-  handle: [Vars & { nd_insights: true }, { handler: "subroute"; routes: [{ match: [{ path: [string] }]; handle: [Proxy]; terminal: true }, { handle: [AppHandler]; terminal: true }] }];
+/** The server answers its own paths on the app's address, and the app's handler (behind the gate, when the app has a policy) is the second branch. */
+type ServerRoute = RouteBase & {
+  handle: [Vars & { nd_server: true }, { handler: "subroute"; routes: [{ match: [{ path: [string] }]; handle: [Proxy]; terminal: true }, { handle: [Proxy, AppHandler] | [AppHandler]; terminal: true }] }];
 };
-type CaddyRoute = PlainRoute | InsightsRoute;
-const isInsights = (c: CaddyRoute): c is InsightsRoute => c.handle[0].nd_insights === true;
+type CaddyRoute = PlainRoute | ServerRoute;
+const isServerRoute = (c: CaddyRoute): c is ServerRoute => c.handle[0].nd_server === true;
 
 const proxy = (dial: string, extra: Partial<Proxy> = {}): Proxy => ({ handler: "reverse_proxy", upstreams: [{ dial }], ...extra });
 
-export const INSIGHTS_ROUTE_PATH = "/_basecamp/insights/*";
-/** Where Caddy reaches the server (CAMP_SERVER_DIAL, set by the installer: the server's address on the admin network). Unset: no insights route can be made. */
+/** Reserved on every app address: Caddy sends it to the server (Speed Insights' script and intake, and what the edge policies serve: sign-in and password pages, the challenge). */
+export const RESERVED_PATH = "/_basecamp/*";
+/** Where Caddy reaches the server (CAMP_SERVER_DIAL, set by the installer: the server's address on the admin network). Unset: no route can go to the server, and no app can be gated. */
 export const serverDial = (): string | undefined => process.env[`${brand.envPrefix}SERVER_DIAL`] || undefined;
 
-/** The route as Caddy has it: the app's own (`appRoute`), with the server's paths in front of it when Speed Insights is on. */
-const withInsights = (r: Route, prefix: string): CaddyRoute => {
-  const dial = r.insights ? serverDial() : undefined;
+/** The path on the server Caddy asks about a request. It is only answered for a request that carries the secret below. */
+export const GATE_PATH = "/_basecamp/gate";
+/** Request headers Caddy sets on that question (it sets them, so a visitor's own copies never reach the server). */
+export const GATE_HEADERS = { secret: "x-basecamp-gate", clientIp: "x-basecamp-client-ip", host: "x-forwarded-host", method: "x-forwarded-method", uri: "x-forwarded-uri", scheme: "x-forwarded-proto" } as const;
+let gateSecret: string | undefined;
+/** Set once at start (main.ts): what the server will accept as proof the question came from its own Caddy. Unset: no route is gated, and the caller must not rely on one. */
+export const setGateSecret = (secret: string | undefined): void => { gateSecret = secret; };
+/** Whether a route made now can be gated. */
+export const gateAvailable = (): boolean => serverDial() !== undefined && gateSecret !== undefined;
+
+/**
+ * Caddy's `forward_auth`, spelt out: a GET of GATE_PATH to the server with the request's address (the connection's, not a header), host, method, URI and scheme, and the
+ * visitor's own headers (cookies, user agent). A 2xx answer lets the request go on to the app; anything else (403, 429, a redirect, a page) goes to the visitor as it is,
+ * with its body. A gate that cannot answer (down, or crashing) gives the visitor a 502 or 500, never the app: it fails closed.
+ */
+const gateHandler = (dial: string, secret: string): Proxy => proxy(dial, {
+  rewrite: { method: "GET", uri: GATE_PATH },
+  headers: {
+    request: {
+      set: {
+        [GATE_HEADERS.secret]: [secret],
+        [GATE_HEADERS.clientIp]: ["{http.request.remote.host}"],
+        [GATE_HEADERS.host]: ["{http.request.host}"],
+        [GATE_HEADERS.method]: ["{http.request.method}"],
+        [GATE_HEADERS.uri]: ["{http.request.uri}"],
+        [GATE_HEADERS.scheme]: ["{http.request.scheme}"],
+      },
+    },
+  },
+  handle_response: [{ match: { status_code: [2] }, routes: [] }],
+});
+
+/** The route as Caddy has it: the app's own (`appRoute`), with the server's paths in front of it, and the gate in front of the app when the app has a policy. */
+const withServer = (r: Route, prefix: string): CaddyRoute => {
+  const dial = serverDial();
   const c = appRoute(r, prefix);
   if (!dial) return c;
-  // The server answers its own paths on the app's address (the script and the intake); everything else goes where it went before.
-  return { ...c, handle: [{ ...c.handle[0], nd_insights: true }, { handler: "subroute", routes: [{ match: [{ path: [INSIGHTS_ROUTE_PATH] }], handle: [proxy(dial)], terminal: true }, { handle: [c.handle[1]], terminal: true }] }] };
+  const gate = r.gate && gateSecret ? gateHandler(dial, gateSecret) : undefined;
+  const behind: [Proxy, AppHandler] | [AppHandler] = gate ? [gate, c.handle[1]] : [c.handle[1]];
+  // The reserved folder is never gated: it is where the sign-in and challenge pages the gate sends visitors to are served from.
+  return { ...c, handle: [{ ...c.handle[0], nd_server: true, ...(gate ? { nd_gate: true as const } : {}) }, { handler: "subroute", routes: [{ match: [{ path: [RESERVED_PATH] }], handle: [proxy(dial)], terminal: true }, { handle: behind, terminal: true }] }] };
 };
 
 const appRoute = (r: Route, prefix: string): PlainRoute => {
@@ -76,12 +115,12 @@ const appRoute = (r: Route, prefix: string): PlainRoute => {
 };
 
 const fromCaddy = (c: CaddyRoute): Route => {
-  const insights = isInsights(c);
-  // With insights on, the app's own handler is the second branch of the wrapping subroute (withInsights).
-  const main = isInsights(c) ? c.handle[1].routes[1].handle[0] : c.handle[1];
+  const server = isServerRoute(c);
+  // With the server's paths on, the app's own handler is the last of the second branch of the wrapping subroute (withServer).
+  const main = isServerRoute(c) ? c.handle[1].routes[1].handle.at(-1) as AppHandler : c.handle[1];
   const upstream = main.handler === "subroute" ? main.routes[main.routes.length - 1]!.handle[0].upstreams[0].dial : main.upstreams[0].dial;
   const previous = c.handle[0].nd_previous;
-  return { hostname: c.match[0].host[0], upstream, deploymentId: c.handle[0].nd_deployment, ...(previous ? { previous } : {}), ...(insights ? { insights } : {}) };
+  return { hostname: c.match[0].host[0], upstream, deploymentId: c.handle[0].nd_deployment, ...(previous ? { previous } : {}), ...(server ? { server } : {}), ...(c.handle[0].nd_gate ? { gate: true } : {}) };
 };
 
 function failure(what: string, cause: string): ApiException {
@@ -284,8 +323,8 @@ type Kind = typeof ID_PREFIX | typeof DOMAIN_ID_PREFIX;
 async function put(prefix: Kind, route: Route, opts: CaddyOptions): Promise<void> {
   const id = routeId(route.hostname, prefix);
   const existing = await call(`look up route ${route.hostname}`, "GET", `/id/${id}`, opts, undefined, [404]);
-  if (existing.status === 404) await call(`add route ${route.hostname}`, "POST", `${SERVER_PATH}/routes`, opts, withInsights(route, prefix));
-  else await call(`update route ${route.hostname}`, "PATCH", `/id/${id}`, opts, withInsights(route, prefix));
+  if (existing.status === 404) await call(`add route ${route.hostname}`, "POST", `${SERVER_PATH}/routes`, opts, withServer(route, prefix));
+  else await call(`update route ${route.hostname}`, "PATCH", `/id/${id}`, opts, withServer(route, prefix));
 }
 
 async function del(prefix: Kind, hostname: string, opts: CaddyOptions): Promise<void> {

@@ -30,3 +30,10 @@ sides can depend on it.
 Everything the published packages and the server image depend on at runtime, with each one's licence, is listed in
 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md). Regenerate it with `node scripts/third-party-licenses.ts` after the
 dependencies change; the same script fails when a copyleft licence reaches one of the MIT packages.
+
+## Data
+
+The server image carries the DB-IP Lite country database (`dbip-country-lite`), used to work out which country a visitor's address is in for firewall rules
+(task 10.1). It is licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), which asks for this credit: **IP geolocation by
+[DB-IP](https://db-ip.com)**. The dashboard shows the same credit next to the country rules. The file is fetched when the image is built, from a pinned address and
+checked against a pinned SHA-256 (see `apps/server/Dockerfile`), and is not changed. The running server downloads nothing.
