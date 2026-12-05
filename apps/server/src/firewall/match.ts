@@ -56,6 +56,7 @@ export function compileBlocks(values: readonly string[]): (ip: string) => boolea
 }
 
 type Test = (f: Facts) => boolean;
+const bare = (p: string): string => (p.length > 1 && p.endsWith("/") ? p.slice(0, -1) : p);
 
 function compileCondition(c: FirewallCondition): Test {
   const any = (test: (actual: string, value: string) => boolean, read: (f: Facts) => string | null, fold: (s: string) => string): Test => {
@@ -70,7 +71,8 @@ function compileCondition(c: FirewallCondition): Test {
   };
   const fold = c.field === "path" ? keep : c.field === "country" || c.field === "method" ? upper : lower;
   const part: Record<string, (a: string, v: string) => boolean> = {
-    is: (a, v) => a === v, is_not: (a, v) => a === v, starts_with: (a, v) => a.startsWith(v), ends_with: (a, v) => a.endsWith(v), contains: (a, v) => a.includes(v),
+    // A path equals another with or without its trailing slash (`/admin` and `/admin/` are one page to most servers); the others compare as written.
+    is: c.field === "path" ? (a, v) => bare(a) === bare(v) : (a, v) => a === v, is_not: c.field === "path" ? (a, v) => bare(a) === bare(v) : (a, v) => a === v, starts_with: (a, v) => a.startsWith(v), ends_with: (a, v) => a.endsWith(v), contains: (a, v) => a.includes(v),
   };
   if (c.field === "ip") {
     const list = compileBlocks(c.values);

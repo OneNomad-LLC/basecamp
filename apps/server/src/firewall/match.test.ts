@@ -32,6 +32,15 @@ describe("the rule matcher: one condition", () => {
     expect(holds({ field: "country", op: "is_not", values: ["NL"] }, { country: null })).toBe(true);
   });
 
+  it("takes a path with and without its trailing slash as one for `is` and `is_not`, and the root as itself", () => {
+    expect(holds({ field: "path", op: "is", values: ["/admin"] }, { path: "/admin/" })).toBe(true);
+    expect(holds({ field: "path", op: "is", values: ["/admin/"] }, { path: "/admin" })).toBe(true);
+    expect(holds({ field: "path", op: "is", values: ["/admin"] }, { path: "/admin/x" })).toBe(false);
+    expect(holds({ field: "path", op: "is_not", values: ["/admin"] }, { path: "/admin/" })).toBe(false);
+    expect(holds({ field: "path", op: "is", values: ["/"] }, { path: "/" })).toBe(true);
+    expect(holds({ field: "path", op: "starts_with", values: ["/admin/"] }, { path: "/admin" })).toBe(false); // the others compare as written
+  });
+
   it("matches a path as sent: exactly, by start, end or part, and case matters", () => {
     expect(holds({ field: "path", op: "is", values: ["/admin/users"] })).toBe(true);
     expect(holds({ field: "path", op: "is", values: ["/Admin/users"] })).toBe(false);

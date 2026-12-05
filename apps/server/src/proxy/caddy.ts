@@ -48,7 +48,7 @@ type RouteBase = { "@id": string; match: [{ host: [string] }]; terminal: true };
 type PlainRoute = RouteBase & { handle: [Vars, AppHandler] };
 /** The server answers its own paths on the app's address, and the app's handler (behind the gate, when the app has a policy) is the second branch. */
 type ServerRoute = RouteBase & {
-  handle: [Vars & { nd_server: true }, { handler: "subroute"; routes: [{ match: [{ path: [string] }]; handle: [Proxy]; terminal: true }, { handle: [Proxy, AppHandler] | [AppHandler]; terminal: true }] }];
+  handle: [Vars & { nd_server: true }, { handler: "subroute"; routes: [{ match: [{ path: [string] }]; handle: [Proxy]; terminal: true }, { handle: [Proxy, typeof stripProbe, AppHandler] | [AppHandler]; terminal: true }] }];
 };
 type CaddyRoute = PlainRoute | ServerRoute;
 const isServerRoute = (c: CaddyRoute): c is ServerRoute => c.handle[0].nd_server === true;
@@ -92,13 +92,18 @@ const gateHandler = (dial: string, secret: string): Proxy => proxy(dial, {
   handle_response: [{ match: { status_code: [2] }, routes: [] }],
 });
 
+/** The header the deploy's own probe carries to pass a gated route (see openProbe in gate/index.ts). */
+export const PROBE_HEADER = "x-basecamp-probe";
+/** After the gate has seen it: the app is never given the probe's token. */
+const stripProbe = { handler: "headers", request: { delete: [PROBE_HEADER] } } as const;
+
 /** The route as Caddy has it: the app's own (`appRoute`), with the server's paths in front of it, and the gate in front of the app when the app has a policy. */
 const withServer = (r: Route, prefix: string): CaddyRoute => {
   const dial = serverDial();
   const c = appRoute(r, prefix);
   if (!dial) return c;
   const gate = r.gate && gateSecret ? gateHandler(dial, gateSecret) : undefined;
-  const behind: [Proxy, AppHandler] | [AppHandler] = gate ? [gate, c.handle[1]] : [c.handle[1]];
+  const behind: [Proxy, typeof stripProbe, AppHandler] | [AppHandler] = gate ? [gate, stripProbe, c.handle[1]] : [c.handle[1]];
   // The reserved folder is never gated: it is where the sign-in and challenge pages the gate sends visitors to are served from.
   return { ...c, handle: [{ ...c.handle[0], nd_server: true, ...(gate ? { nd_gate: true as const } : {}) }, { handler: "subroute", routes: [{ match: [{ path: [RESERVED_PATH] }], handle: [proxy(dial)], terminal: true }, { handle: behind, terminal: true }] }] };
 };
