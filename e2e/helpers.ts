@@ -47,6 +47,17 @@ export function sendRequests(names: { client: string; caddy: string }, host: str
   return JSON.parse(r.stdout.trim().split("\n").at(-1)!) as string[];
 }
 
+export interface Via { status: number; headers: Record<string, string | string[]>; body: string }
+
+/** Requests to `host` through Caddy from the client container, one after the other on a fresh connection each (so the address Caddy sees is the container's). Bodies are text. Where no answer came, `status` is 0 and `body` the error. */
+export function fetchVia(names: { client: string; caddy: string }, host: string, items: { path: string; method?: string; headers?: Record<string, string>; body?: string }[]): Via[] {
+  const script = `const http = require("node:http"); const { HOST, TARGET, ITEMS } = JSON.parse(process.env.SEND);
+(async () => { const out = []; for (const i of ITEMS) out.push(await new Promise((done) => { const r = http.request({ host: TARGET, port: 80, path: i.path, method: i.method || "GET", headers: { ...i.headers, host: HOST }, agent: false, timeout: 15000 }, (x) => { const c = []; x.on("data", (d) => c.push(d)); x.on("end", () => done({ status: x.statusCode, headers: x.headers, body: Buffer.concat(c).toString() })); }); r.on("error", (e) => done({ status: 0, headers: {}, body: e.code || e.message })); r.on("timeout", () => r.destroy(new Error("timeout"))); r.end(i.body); })); console.log(JSON.stringify(out)); })();`;
+  const r = docker(["exec", "-e", `SEND=${JSON.stringify({ HOST: host, TARGET: names.caddy, ITEMS: items })}`, names.client, "node", "-e", script]);
+  if (r.status !== 0) throw new Error(`could not send the requests: ${r.stderr}`);
+  return JSON.parse(r.stdout.trim().split("\n").at(-1)!) as Via[];
+}
+
 /**
  * A release that is the server image `base` with another start command: it changes the database, then exits, as a failed migration would. It is built here and served by a
  * throwaway registry (`registryName`, on 127.0.0.1:`registryPort`), so an upgrade takes the path of a published image with a version that exists only here. Returns the image reference to pass to `--image`.

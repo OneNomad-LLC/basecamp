@@ -12,7 +12,7 @@ export const lookupLocal = async () => [{ address: "127.0.0.1", family: 4 }];
 
 export interface Hit { path: string; headers: IncomingHttpHeaders; body: string }
 
-export async function startHttpsReceiver(answers: number[] = [200], opts: { hang?: boolean } = {}) {
+export async function startHttpsReceiver(answers: number[] = [200], opts: { hang?: boolean; bind?: string } = {}) {
   const hits: Hit[] = [];
   const server = createHttps({ cert, key }, (req, res) => {
     let body = "";
@@ -24,7 +24,7 @@ export async function startHttpsReceiver(answers: number[] = [200], opts: { hang
       res.end("ok");
     });
   });
-  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  await new Promise<void>((r) => server.listen(0, opts.bind ?? "127.0.0.1", r));
   const port = (server.address() as AddressInfo).port;
   return {
     url: `https://${DRAIN_HOST}:${port}/ingest/secrettokenvalue`, host: DRAIN_HOST, port, hits,
@@ -35,7 +35,7 @@ export async function startHttpsReceiver(answers: number[] = [200], opts: { hang
 }
 
 /** A syslog server over TLS: reads octet-counted messages (`<length> <message>`) and keeps the messages. */
-export async function startSyslogTls() {
+export async function startSyslogTls(bind = "127.0.0.1") {
   const messages: string[] = [];
   const server = tls.createServer({ cert, key }, (socket) => {
     let buf = Buffer.alloc(0);
@@ -53,7 +53,7 @@ export async function startSyslogTls() {
     socket.on("end", () => socket.end());
     socket.on("error", () => undefined);
   });
-  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  await new Promise<void>((r) => server.listen(0, bind, r));
   const port = (server.address() as AddressInfo).port;
   return { host: DRAIN_HOST, port, messages, close: () => new Promise<void>((r) => { server.close(() => r()); server.unref(); }) };
 }
