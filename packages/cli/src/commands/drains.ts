@@ -1,4 +1,4 @@
-import { datadogSites, drainFormats, drainKinds, drainLimits, drainSources, type Drain, type DrainDestinationInput } from "@onenomad/schema/entities/drain";
+import { datadogSites, drainFormats, drainKinds, drainLimits, drainSources, unverifiedNoteFor, type Drain, type DrainDestinationInput } from "@onenomad/schema/entities/drain";
 import { environmentKinds } from "@onenomad/schema/entities/environment";
 import type { Command } from "commander";
 import { confirmByName, needsPrompt } from "../confirm.ts";
@@ -93,7 +93,7 @@ export default function register(program: Command, ctx: Context): void {
 
   const add = drains.command("add").description("Add a drain")
     .argument("<name>", "a name for the drain, unique in the account")
-    .requiredOption("--type <type>", `${drainKinds.join(", ")}`)
+    .requiredOption("--type <type>", `${drainKinds.join(", ")} (datadog, axiom and betterstack are not verified against live accounts yet: test the drain)`)
     .option("--url <url>", "https: the address to POST to")
     .option("--format <format>", "https: ndjson (default) or json (one array per delivery)")
     .option("--header <header>", "https: an extra header, \"Name: value\" (repeat for more)", (v: string, all: string[] = []) => [...all, v])
@@ -117,6 +117,7 @@ export default function register(program: Command, ctx: Context): void {
       ctx.out.result(res, [
         `Added ${res.name}: ${where(res)}, carrying ${carries(res)}.`,
         ...(res.signingSecret ? [`Signing secret (shown only now, keep it): ${res.signingSecret}`, `Every delivery has X-Basecamp-Signature: sha256=<HMAC-SHA256 of the body with this secret>.`] : []),
+        ...(unverifiedNoteFor(res.kind) ? [unverifiedNoteFor(res.kind)!] : []),
         `Check it arrives: \`${nd} drains test ${res.name}\``,
       ].join("\n"));
     });
@@ -180,8 +181,8 @@ export default function register(program: Command, ctx: Context): void {
     .action(async (name: string) => {
       const res = await ctx.client().drainsTest({ params: { drain: name }, dryRun: ctx.dryRun, signal: ctx.signal });
       if ("dryRun" in res) return ctx.out.plan(res);
-      if (!res.ok) throw new CliError({ code: "operation_failed", message: `The sample line to ${name} did not arrive: ${res.error}`, hint: `Check the drain with \`${nd} drains list\`, fix it with \`${nd} drains update ${name}\` and test again.`, exitCode: exitCodes.operationFailed });
-      ctx.out.result(res, `The sample line to ${name} was sent.`);
+      if (!res.ok) throw new CliError({ code: "operation_failed", message: `The sample line to ${name} did not arrive: ${res.error}${res.note ? ` ${res.note}` : ""}`, hint: `Check the drain with \`${nd} drains list\`, fix it with \`${nd} drains update ${name}\` and test again.`, exitCode: exitCodes.operationFailed });
+      ctx.out.result(res, `The sample line to ${name} was sent.${res.note ? ` ${res.note}` : ""}`);
     });
   ctx.supportsDryRun(test);
   helpAfter(test, [`${nd} drains test logs`], [exitCodes.forbidden, exitCodes.notFound, exitCodes.operationFailed], who);

@@ -18,7 +18,7 @@ With **auto-advance** on, each stage moves on by itself when its wait is over. W
 
 ## What visitors see
 
-While a release runs the proxy splits new visitors by weight and sets a cookie, `nd_release`, so a visitor stays on the version they were first sent to, across stages, until the release ends. A visitor who comes back after it ends gets the new version. A deploy of an app with the setting off never sets the cookie.
+While a release runs the proxy draws each new visitor's version at random, by weight (at 10%, each new visitor has a one in ten chance of the new version; it is not a rotation, so a proxy reload or another app's deploy never changes the odds), and sets a cookie, `nd_release`, so a visitor stays on the version they were first sent to, across stages, until the release ends. The cookie holds a keyed hash of the version's deployment id, so it cannot be made up, and one left by an earlier release pins nothing. The deploy's own health check carries the new version's cookie, so it tests the new version whatever the weights are. A visitor who comes back after it ends gets the new version. A deploy of an app with the setting off never sets the cookie.
 
 The old version keeps running for the whole release, so a rollback is instant: nothing is rebuilt or restarted. Skew protection (the previous version kept for open tabs) pauses while a release runs, because the old version is already running.
 

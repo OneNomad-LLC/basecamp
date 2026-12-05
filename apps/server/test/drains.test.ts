@@ -125,6 +125,26 @@ describe("delivery", () => {
     expect(rec.hits[0]!.body).not.toContain("supersecret");
   });
 
+  it("sends none of a deployment's lines when its variables cannot be read (they could not be masked), and says so once", async () => {
+    const warn = vi.fn();
+    const x = await seed({ log: { warn, error: vi.fn() } });
+    // A snapshot sealed with another key: the install key was replaced.
+    await t.db.update(deployment).set({ envSnapshot: encrypt(JSON.stringify([{ key: "API_KEY", value: "sk_live_supersecret", secret: true }]), Buffer.alloc(32, 7)) }).where(eq(deployment.id, x.dep.id));
+    const rec = await https();
+    await addDrain(x.owner, https1(rec.url));
+    for (let i = 0; i < 3; i++) {
+      x.manager.ingestLog(x.dep.id, { timestamp: now.toISOString(), stream: "stdout", step: "runtime", text: "calling with sk_live_supersecret now" });
+      await settle();
+    }
+    x.manager.ingestRequest(x.dep.id, request(now) as never);
+    await settle();
+    await pass();
+    expect(rec.hits).toHaveLength(0);
+    const said = warn.mock.calls.filter(([, msg]) => String(msg).includes("variables could not be read"));
+    expect(said).toHaveLength(1);
+    expect(JSON.stringify(warn.mock.calls)).not.toContain("supersecret");
+  });
+
   it("tries a failed batch again after a wait that grows, keeps its lines, and shows the error", async () => {
     const x = await seed();
     const rec = await https([500, 500, 200]);
@@ -295,7 +315,7 @@ describe("the routes", () => {
     const port = await deadPort();
     const bad = await addDrain(x.owner, https1(`https://${DRAIN_HOST}:${port}/in`, { name: "dead" }));
     const ok = drainTestSchema.parse((await t.call(routes.drainsTest, { as: x.owner, params: { drain: good.id } })).json());
-    expect(ok).toEqual({ ok: true, error: null });
+    expect(ok).toEqual({ ok: true, error: null, note: null }); // HTTPS is verified: no note
     expect(rec.lines()).toHaveLength(1);
     expect(rec.lines()[0]).toMatchObject({ source: "runtime", message: expect.stringContaining("test line") });
     const no = drainTestSchema.parse((await t.call(routes.drainsTest, { as: x.owner, params: { drain: bad.id } })).json());

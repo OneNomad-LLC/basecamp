@@ -40,6 +40,8 @@ Requests whose user agent is a robot (search engines, monitors, link previews, s
 
 A visitor is `sha256(salt, app, IP address, user agent)`, cut to 32 characters. The salt is random, made on the first view of each UTC day, and **deleted when the day is over**. So the same person on the same app counts once for the day, and tomorrow they get another hash that cannot be linked to today's, even by the person running the server. The IP address and the user agent are used for the hash and for the country and device, and are not written anywhere.
 
+The hash is **pseudonymous, not anonymous, until the day's salt is deleted**. The salt sits in the same database as the hashes (it has to: a restart, or a second process, must use the same one), so anyone who can read that database during the day, or in a backup taken then, could test whether a known address and user agent produced a given hash. Once the salt is gone, a hash can no longer be tied back to an address or a person, and a day's backups made after that hold nothing that can. Treat backups of the database from the day's own views like the visitor data they are.
+
 What follows from that, and is worth knowing:
 
 - Visitors over several days are the sum of the days' visitors: someone who comes back on three days is three visitors. A "unique visitors this month" number is not available without tracking people, which this does not.

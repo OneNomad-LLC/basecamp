@@ -128,7 +128,8 @@ beforeAll(async () => {
   try {
     await Promise.all([ensureImage(CADDY_IMAGE), ensureImage(UPSTREAM_IMAGE)]);
     await docker.createNetwork({ Name: names.net });
-    await run(names.app, UPSTREAM_IMAGE, "mkdir -p /www/forbidden && echo hello-app > /www/index.html && echo hello-forbidden > /www/forbidden/index.html && exec httpd -f -p 8080 -h /www");
+    // /cgi-bin/h.sh answers with the probe header the app was given.
+    await run(names.app, UPSTREAM_IMAGE, "mkdir -p /www/forbidden /www/cgi-bin && printf '#!/bin/sh\\necho Content-type: text/plain\\necho\\necho \"probe=[$HTTP_X_BASECAMP_PROBE]\"\\n' > /www/cgi-bin/h.sh && chmod +x /www/cgi-bin/h.sh && echo hello-app > /www/index.html && echo hello-forbidden > /www/forbidden/index.html && exec httpd -f -p 8080 -h /www");
     const config = JSON.stringify({ admin: { listen: "0.0.0.0:2019", origins: [`127.0.0.1:${adminPort}`] } });
     await run(names.caddy, CADDY_IMAGE, `echo '${config}' > /c.json && exec caddy run --config /c.json`, {
       ExposedPorts: { "2019/tcp": {}, "80/tcp": {} },
@@ -169,6 +170,11 @@ describe("the gate on a real Caddy", () => {
     expect(last()).toMatchObject({ host: "gated.test", method: "GET", path: "/", url: "/?x=1&y=2", scheme: "http", userAgent: "agent-007", cookies: { a: "1", b: "two" } });
     expect(last().clientIp).toMatch(/^\d+\.\d+\.\d+\.\d+$/);
     expect(["AA", "BB"]).toContain(last().country);
+  });
+
+  it("never gives the app the probe header, whoever sent it", async () => {
+    expect((await get("gated.test", "/cgi-bin/h.sh", { headers: { "x-other": "kept" } })).body).toBe("probe=[]");
+    expect((await get("gated.test", "/cgi-bin/h.sh", { headers: { "x-basecamp-probe": "from-a-visitor" } })).body).toBe("probe=[]");
   });
 
   it("does not ask the gate about an ungated host", async () => {

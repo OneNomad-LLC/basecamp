@@ -13,6 +13,18 @@ describe("rate limiter", () => {
     expect(() => limit({ key: "a", max: 2, windowMs: 10_000 })).toThrow(expect.objectContaining({ error: expect.objectContaining({ code: "rate_limited" }) }));
   });
 
+  it("peek refuses a key that is at its maximum without counting anything, and lets it through when the window is over", () => {
+    const time = { now: 1_000_000 };
+    const limit = createRateLimiter(clockAt(time));
+    for (let i = 0; i < 50; i++) limit.peek({ key: "a", max: 2, windowMs: 10_000 }); // never counts
+    limit({ key: "a", max: 2, windowMs: 10_000 });
+    expect(() => limit.peek({ key: "a", max: 2, windowMs: 10_000 })).not.toThrow();
+    limit({ key: "a", max: 2, windowMs: 10_000 });
+    expect(() => limit.peek({ key: "a", max: 2, windowMs: 10_000 })).toThrow(expect.objectContaining({ error: expect.objectContaining({ code: "rate_limited" }) }));
+    time.now += 10_001;
+    expect(() => limit.peek({ key: "a", max: 2, windowMs: 10_000 })).not.toThrow();
+  });
+
   it("starts a fresh window once the old one has ended, even for a key no sweep has reached", () => {
     const time = { now: 1_000_000 };
     const limit = createRateLimiter(clockAt(time));

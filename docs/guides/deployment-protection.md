@@ -46,5 +46,6 @@ The pages under `/_basecamp/` on every app address belong to Basecamp and are ne
 - A protected app's other addresses are unaffected: protection covers the addresses Basecamp serves for it (its automatic address per environment, and its verified custom domains under `all`).
 - The sign-in code and the cookie are signed with a key derived from the server's encryption key, so they survive restarts and stop working if the key is replaced.
 - Used codes are remembered in the server's memory (one server). A restart forgets them, but a code lasts only a minute.
-- Password attempts are counted in the server's memory per visitor address and project; a restart resets the count.
+- Wrong passwords are counted in the server's memory per visitor address and project (ten in fifteen minutes, then a wait); right ones are not, so a shared office address is never locked out by many people signing in. A restart resets the count.
+- If the gate cannot read its policy when the server starts (the database was not ready), the addresses that ask the gate answer 503 until it can, and the server tries again every few seconds; nothing is let through unchecked meanwhile.
 - Every change is in the audit trail (what changed, never the password or its hash).

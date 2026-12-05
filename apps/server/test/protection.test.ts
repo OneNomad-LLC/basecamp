@@ -257,6 +257,15 @@ describe("the shared password", () => {
     expect((await post(x.preview, "password=open+sesame+now", "198.51.100.8")).statusCode).toBe(302);
   });
 
+  it("counts only the wrong passwords: a shared address can sign in many times with the right one", async () => {
+    const x = await seed();
+    await protectedByPassword(x);
+    for (let i = 0; i < 25; i++) expect((await post(x.preview, "password=open+sesame+now")).statusCode, `sign-in ${i}`).toBe(302);
+    // The right ones used none of the ten failures it is allowed.
+    for (let i = 0; i < 10; i++) expect((await post(x.preview, "password=wrong")).statusCode).toBe(401);
+    expect((await post(x.preview, "password=open+sesame+now")).statusCode).toBe(429);
+  });
+
   it("does not open for an address protected by sign-in, or an unprotected one", async () => {
     const x = await seed();
     await t.db.update(project).set({ protectionMode: "previews", protectionMethod: "signin" });

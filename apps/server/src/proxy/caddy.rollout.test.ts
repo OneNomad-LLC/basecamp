@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Docker from "dockerode";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { ACCESS_LOG_VERSION_KEY, ROLLOUT_COOKIE, ensureAccessLog, ensureBaseConfig, getRoute, setRoute, type Route } from "./caddy.ts";
+import { ACCESS_LOG_VERSION_KEY, ROLLOUT_COOKIE, ensureAccessLog, ensureBaseConfig, getRoute, rolloutToken, setRoute, type Route } from "./caddy.ts";
 import { parseLine } from "../metrics/parse.ts";
 
 // Rolling releases (task 10.5) against a real Caddy: a route with two versions splits new visitors by weight, keeps each visitor on the version it first got
@@ -113,20 +113,36 @@ const fresh = async (host: string, n: number) => {
 describe("a rolling release in a real Caddy", () => {
   it("sends the share of new visitors the stage names to the new version, and the rest to the old one", async () => {
     await setRoute(route("split.test", 30), opts);
-    const a = await fresh("split.test", 100);
+    const a = await fresh("split.test", 200);
     const news = a.filter((x) => x.body === "NEW").length;
     expect(a.every((x) => x.status === 200 && (x.body === "NEW" || x.body === "OLD"))).toBe(true);
-    expect(news).toBeGreaterThanOrEqual(25);
-    expect(news).toBeLessThanOrEqual(35);
+    // 30% of 200 is 60 (a standard deviation of about 6.5): well inside 36 to 84.
+    expect(news).toBeGreaterThanOrEqual(36);
+    expect(news).toBeLessThanOrEqual(84);
     // The next stage: the same route, with more on the new version.
     await setRoute(route("split.test", 90), opts);
     const b = await fresh("split.test", 100);
-    expect(b.filter((x) => x.body === "NEW").length).toBeGreaterThanOrEqual(85);
+    expect(b.filter((x) => x.body === "NEW").length).toBeGreaterThanOrEqual(78);
+  });
+
+  it("draws each new visitor on its own: the first visitors after a config load are not all on the new version, and another host's route does not restart anything", async () => {
+    // The old rotation sent the first `percent` cookie-less requests after every load to the new version.
+    await setRoute(route("draw.test", 10), opts);
+    const first = await fresh("draw.test", 10);
+    expect(first.some((x) => x.body === "OLD")).toBe(true);
+    // Writing an unrelated route reloads Caddy's whole config. Over several reloads a restarted rotation would show 10 NEW in a row at 10%.
+    for (let i = 0; i < 3; i++) {
+      await setRoute({ hostname: `other-${i}.test`, upstream: `${names.old}:8080`, deploymentId: `dpl_o${i}` }, opts);
+      expect((await fresh("draw.test", 10)).some((x) => x.body === "OLD")).toBe(true);
+    }
+    const many = await fresh("draw.test", 300);
+    const share = many.filter((x) => x.body === "NEW").length / 300;
+    expect(share).toBeGreaterThan(0.03);
+    expect(share).toBeLessThan(0.2);
   });
 
   it("keeps a visitor on the version it first got, for both versions", async () => {
-    // The weights are applied in rotation (10 new, then 90 old, and again), so 30 new visitors meet both versions.
-    await setRoute(route("sticky.test", 10), opts);
+    await setRoute(route("sticky.test", 50), opts);
     const first = await fresh("sticky.test", 30);
     const cookies = new Map<string, string>(); // version -> its cookie
     for (const x of first) if (x.cookie) cookies.set(x.body, x.cookie);
@@ -134,11 +150,24 @@ describe("a rolling release in a real Caddy", () => {
     for (const [version, cookie] of cookies) {
       const again = await Promise.all(Array.from({ length: 15 }, () => get("sticky.test", { cookie })));
       expect(again.map((x) => x.body), version).toEqual(Array(15).fill(version));
+      expect(again.every((x) => x.cookie === null)).toBe(true); // already marked: no new cookie
     }
-    // A visitor on the new version stays on it when the stage moves on, and one on the old version stays on the old one: that is what the cookie is for.
+    // The cookie is found among others, and survives the stage moving on.
     await setRoute(route("sticky.test", 90), opts);
-    expect((await get("sticky.test", { cookie: cookies.get("OLD")! })).body).toBe("OLD");
+    expect((await get("sticky.test", { cookie: `a=b; ${cookies.get("OLD")!}; c=d` })).body).toBe("OLD");
     expect((await get("sticky.test", { cookie: cookies.get("NEW")! })).body).toBe("NEW");
+  });
+
+  it("does not take a guessed or an old cookie for a version", async () => {
+    await setRoute(route("forge.test", 50), opts);
+    // A cookie made from the upstream's address (what Caddy's own cookie policy used) pins nothing: the visitor is drawn, so both versions turn up.
+    const guesses = [`${ROLLOUT_COOKIE}=${names.old}:8080`, `${ROLLOUT_COOKIE}=${names.cur}:8080`, `${ROLLOUT_COOKIE}=${rolloutToken("dpl_other")}`];
+    const seen = new Set<string>();
+    for (let i = 0; i < 20; i++) seen.add((await get("forge.test", { cookie: guesses[i % 3]! })).body);
+    expect([...seen].sort()).toEqual(["NEW", "OLD"]);
+    // The token of the new version, though, is how the deploy's health check reaches it whatever the weights say.
+    const pinned = await Promise.all(Array.from({ length: 20 }, () => get("forge.test", { cookie: `${ROLLOUT_COOKIE}=${rolloutToken("dpl_new")}` })));
+    expect(pinned.every((x) => x.body === "NEW")).toBe(true);
   });
 
   it("reads the release back, and a plain route afterwards sends everyone to the one version", async () => {

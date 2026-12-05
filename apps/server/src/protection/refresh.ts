@@ -13,8 +13,8 @@ import { gateAvailable } from "../proxy/caddy.ts";
 export const newProjectProtection = (): { protectionMode: ProtectionMode } => ({ protectionMode: gateAvailable() ? "previews" : "off" });
 
 /**
- * The gate reads its policy again, when the project has protection on. A failure is logged and not thrown: the app, preview or domain exists either way, and the next change
- * or a restart reads it again. shortcut: no retry; upgrade if a failed read (Caddy down) is seen to leave a preview open.
+ * The gate reads its policy again, when the project has protection on. A failure is logged and not thrown: the app, preview or domain exists either way, and `policyChanged`
+ * has scheduled the read again (every few seconds, until one works), so a failed read does not leave the address open until the next change.
  */
 export async function refreshProtection(db: DbOrTx, projectId: string, log?: Logger): Promise<void> {
   const [row] = await db.select({ mode: project.protectionMode }).from(project).where(eq(project.id, projectId));

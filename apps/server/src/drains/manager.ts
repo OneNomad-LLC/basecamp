@@ -1,9 +1,9 @@
 import { eq } from "drizzle-orm";
-import { drainDestinationInputSchema, type DrainLine } from "@onenomad/schema/entities/drain";
+import { drainDestinationInputSchema, unverifiedNoteFor, type DrainLine } from "@onenomad/schema/entities/drain";
 import { decrypt } from "../crypto.ts";
 import type { Db } from "../db/client.ts";
 import { logDrain } from "../db/schema.ts";
-import { logError, type Logger } from "../logger.ts";
+import { logError, warnLimited, type Logger } from "../logger.ts";
 import { allowsPrivateTargets } from "../notify/deliver.ts";
 import type { Lookup } from "../notify/target.ts";
 import type { LogRecord } from "../logs/store.ts";
@@ -78,7 +78,7 @@ export class DrainManager {
 
   constructor(o: DrainManagerOptions) {
     this.o = { flushMs: DRAIN_DEFAULTS.flushMs, batchMax: DRAIN_DEFAULTS.batchMax, bufferCap: DRAIN_DEFAULTS.bufferCap, tickMs: DRAIN_DEFAULTS.tickMs, persistMs: DRAIN_DEFAULTS.persistMs, backoffStartMs: DRAIN_DEFAULTS.backoffStartMs, ...o };
-    this.resolve = createContextResolver(o.db, o.key);
+    this.resolve = createContextResolver(o.db, o.key, o.log);
   }
 
   /** True when some enabled drain wants runtime lines: the runtime follower runs only then. */
@@ -133,7 +133,7 @@ export class DrainManager {
       const source = sourceOf(r);
       if (!this.wanted.has(source)) return;
       this.withContext(deploymentId, (c) => this.push(c, source, { timestamp: r.timestamp, stream: r.stream, message: r.text }));
-    } catch { /* intake must never reach the caller */ }
+    } catch (e) { warnLimited(this.o.log, "drain-intake", e, "A log line could not be handed to the log drains; it is dropped."); } // intake must never reach the caller
   }
 
   /** A finished request the access log shows. `deploymentId` is the deployment that served it. */
@@ -141,13 +141,13 @@ export class DrainManager {
     try {
       if (!deploymentId || !this.wanted.has("request")) return;
       this.withContext(deploymentId, (c) => this.push(c, "request", { timestamp: new Date(l.at).toISOString(), host: l.host, method: l.method, path: l.path, status: l.status, durationMs: Math.round(l.durationMs * 100) / 100, bytes: l.bytes }));
-    } catch { /* as above */ }
+    } catch (e) { warnLimited(this.o.log, "drain-intake", e, "A request line could not be handed to the log drains; it is dropped."); }
   }
 
   private withContext(deploymentId: string, then: (c: LineContext) => void): void {
     const c = this.resolve(deploymentId);
     // A known deployment is handled at once; a new one after one query, in the order the lines came.
-    if (c instanceof Promise) void c.then((x) => { if (x) then(x); }).catch(() => undefined);
+    if (c instanceof Promise) void c.then((x) => { if (x) then(x); }).catch((e: unknown) => warnLimited(this.o.log, "drain-intake", e, "A log line could not be handed to the log drains; it is dropped."));
     else if (c) then(c);
   }
 
@@ -212,15 +212,16 @@ export class DrainManager {
   }
 
   /** Sends one sample line now, apart from the buffer. */
-  async test(id: string): Promise<{ ok: boolean; error: string | null }> {
+  async test(id: string): Promise<{ ok: boolean; error: string | null; note: string | null }> {
     const d = this.live.get(id);
-    if (!d) return { ok: false, error: "The drain is not loaded yet. Try again in a moment." };
+    if (!d) return { ok: false, error: "The drain is not loaded yet. Try again in a moment.", note: null };
     const sample: DrainLine = {
       timestamp: this.o.clock().toISOString(), source: "runtime", project: "basecamp-test", app: "sample", environment: "production",
       deploymentId: "dep_00000000000000000000000000", stream: "stdout", message: "A test line from Nomad Basecamp. If you can read it, this drain works.",
     };
     const r = await sendBatch(d.dest, [sample], d.secret, await this.options(d));
-    return r.ok ? { ok: true, error: null } : { ok: false, error: r.error };
+    const note = unverifiedNoteFor(d.dest.kind);
+    return r.ok ? { ok: true, error: null, note } : { ok: false, error: r.error, note };
   }
 
   private async persist(all: boolean, now = this.o.clock().getTime()): Promise<void> {

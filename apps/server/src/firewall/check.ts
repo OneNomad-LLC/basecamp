@@ -22,8 +22,8 @@ export const deriveFirewallSecret = (key: Buffer): string => createHmac("sha256"
 export interface FirewallCheck extends GateCheck {
   /** The project whose firewall covers this host, or null. */
   projectOf(host: string): string | null;
-  /** Checks a solved challenge for this host and, if it holds, the pass cookie to set; null otherwise. */
-  redeem(host: string, solution: { token?: unknown; counter?: unknown }): { value: string; expiresAt: number } | null;
+  /** Checks a solved challenge for this host and, if it holds, the pass cookie to set (good for the visitor's address, or its /64 for IPv6); null otherwise. */
+  redeem(host: string, solution: { token?: unknown; counter?: unknown }, clientIp: string):{ value: string; expiresAt: number } | null;
   /** Sets the key passes and challenge tokens are signed with (main.ts: derived from the install key). */
   setSecret(secret: string): void;
 }
@@ -59,16 +59,16 @@ export function createFirewallCheck(o: { now?: () => number; counts?: Counts; co
       const policy = projectId === undefined ? undefined : state.policies.get(projectId);
       if (!policy) return PASS;
       const at = now();
-      const verdict = decide(policy, input, checkPass(secret, policy.projectId, input.cookies[PASS_COOKIE], at), counter, at);
+      const verdict = decide(policy, input, checkPass(secret, policy.projectId, input.cookies[PASS_COOKIE], at, input.clientIp), counter, at);
       if (verdict.kind === "pass") return PASS;
       counts.add(policy.projectId, verdict.by, verdict.kind, at);
       return verdict.kind === "allow" ? PASS : answer(verdict, input);
     },
     projectOf: (host) => state.hosts.get(host) ?? null,
-    redeem(host, solution) {
+    redeem(host, solution, clientIp) {
       const projectId = state.hosts.get(host);
       const at = now();
-      return projectId !== undefined && verifySolution(secret, solution, host, at) ? issuePass(secret, projectId, at) : null;
+      return projectId !== undefined && verifySolution(secret, solution, host, at) ? issuePass(secret, projectId, at, clientIp) : null;
     },
     setSecret: (s) => { secret = s; },
   };

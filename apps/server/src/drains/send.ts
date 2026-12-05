@@ -53,14 +53,15 @@ async function sendSyslog(d: Extract<Destination, { kind: "syslog" }>, lines: Dr
   const frames = syslogFrames(lines);
   return new Promise<SendResult>((resolve) => {
     let done = false;
+    let connected = false; // the handshake finished: a connection that closes before that read nothing
     const finish = (r: SendResult) => { if (!done) { done = true; socket.destroy(); resolve(r); } };
     // Connects to the address that was checked and verifies the certificate against the name, as a request to the name would.
     const socket = tls.connect({ host: t.address, port: d.port, servername: /^[\d.]+$|:/.test(d.host) ? undefined : d.host, ...(o.ca ? { ca: o.ca } : {}) });
     socket.setTimeout(o.timeoutMs ?? SEND_TIMEOUT_MS, () => finish({ ok: false, error: "The receiver did not answer in time.", retry: true }));
     socket.on("error", (e) => finish({ ok: false, error: why(e), retry: true }));
     // `end` flushes the frames and half-closes. Syslog has no answer: the server closing its side says it read them, and a server that keeps the connection open gets one second.
-    socket.on("secureConnect", () => socket.end(frames, () => { setTimeout(() => finish({ ok: true }), 1000).unref(); }));
-    socket.on("close", () => finish({ ok: true }));
+    socket.on("secureConnect", () => { connected = true; socket.end(frames, () => { setTimeout(() => finish({ ok: true }), 1000).unref(); }); });
+    socket.on("close", () => finish(connected ? { ok: true } : { ok: false, error: "The receiver closed the connection before it was set up.", retry: true }));
     socket.resume();
   });
 }
