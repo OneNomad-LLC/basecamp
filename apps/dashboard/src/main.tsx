@@ -36,6 +36,7 @@ const AccountStorage = lazy(() => import("./screens/AccountStorage.tsx").then((m
 const AccountFlags = lazy(() => import("./screens/AccountFlags.tsx").then((m) => ({ default: m.AccountFlags })));
 const FlagPage = lazy(() => import("./screens/FlagPage.tsx").then((m) => ({ default: m.FlagPage })));
 const ProjectFlags = lazy(() => import("./screens/ProjectFlags.tsx").then((m) => ({ default: m.ProjectFlags })));
+const ProjectFirewall = lazy(() => import("./screens/Firewall.tsx").then((m) => ({ default: m.Firewall })));
 const Settings = lazy(() => import("./screens/Settings.tsx").then((m) => ({ default: m.Settings })));
 const Activity = lazy(() => import("./screens/Activity.tsx").then((m) => ({ default: m.Activity })));
 const Account = lazy(() => import("./screens/Account.tsx").then((m) => ({ default: m.Account })));
@@ -75,6 +76,7 @@ function Screen({ path }: { path: string }) {
   if ((m = match("/projects/:project/storage/:bucket", path))) return <StoreRedirect key={m.bucket} kind="bucket" name={m.bucket!} />;
   if ((m = match("/projects/:project/flags", path))) return <ProjectFlags projectRef={m.project!} />;
   if ((m = match("/projects/:project/flags/:flag", path))) return <FlagPage key={m.flag} projectRef={m.project!} flagRef={m.flag!} />;
+  if ((m = match("/projects/:project/firewall", path))) return <ProjectFirewall key={m.project} projectRef={m.project!} />;
   if ((m = match("/projects/:project/settings", path))) return <ProjectSettings projectRef={m.project!} />;
   if ((m = match("/projects/:project/members", path))) return <ProjectMembers key={m.project} projectRef={m.project!} />;
   if ((m = match(APP, path))) return <AppOverview projectRef={m.project!} appRef={m.app!} />;
