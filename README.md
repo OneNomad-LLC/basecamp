@@ -49,6 +49,7 @@ The command line needs Node 24 or newer. After the first release is published it
 - [Install guide](docs/agents/INSTALL.md): install the server and the command line, step by step.
 - [MCP setup](docs/agents/MCP.md): connect Claude Code, Claude Desktop, Cursor, VS Code or Codex.
 - [Moving a Next.js app from Vercel](docs/guides/vercel.md)
+- [Custom domains](docs/guides/domains.md): the apex and www pair, redirects, branch domains, wildcards.
 - [CLI reference](docs/cli/reference.md): every command and option, generated from the commands.
 - [Agent guide](packages/cli/agent-guide.md): a short guide for an AI agent. `camp agent-guide` prints it.
 - [All documentation](docs/README.md)
