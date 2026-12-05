@@ -116,6 +116,8 @@ export const app = pgTable("app", {
   skewProtectionMinutes: integer("skew_protection_minutes").notNull().default(60),
   // Speed Insights (task 9.3): on, the app's Caddy routes send /_basecamp/insights/* to the server, and the intake takes reports for the app.
   insightsEnabled: boolean("insights_enabled").notNull().default(false),
+  // Web Analytics (task 10.6): on, the intake takes page views for the app (analytics/intake.ts). Separate from Speed Insights.
+  analyticsEnabled: boolean("analytics_enabled").notNull().default(false),
   createdAt: createdAt(),
 }, (t) => [
   uniqueIndex("app_project_slug_uq").on(t.projectId, t.slug),
@@ -790,6 +792,82 @@ export const insightDaily = pgTable("insight_daily", {
   primaryKey({ name: "insight_daily_pk", columns: [t.appId, t.environmentId, t.day, t.route, t.device, t.deploymentId] }),
   index("insight_daily_day_idx").on(t.day),
 ]);
+
+// Web Analytics (task 10.6). A page view, kept 2 days, only so that each day can be worked out again (analytics/store.ts). What identifies a visitor is not here: no
+// address, no user agent, no cookie; `visitor` is a hash that includes the day's salt, which is deleted after a day, so it cannot be traced back. `path` has no query;
+// `referrer` is a host; empty strings mean none (direct, no UTM, country not known).
+const analyticsDims = {
+  path: text("path").notNull(),
+  referrer: text("referrer").notNull().default(""),
+  utmSource: text("utm_source").notNull().default(""),
+  utmMedium: text("utm_medium").notNull().default(""),
+  utmCampaign: text("utm_campaign").notNull().default(""),
+  country: text("country").notNull().default(""),
+  device: text("device").notNull(),
+  browser: text("browser").notNull(),
+  os: text("os").notNull(),
+};
+export const analyticsView = pgTable("analytics_view", {
+  appId: text("app_id").notNull().references(() => app.id, { onDelete: "cascade" }),
+  environmentId: text("environment_id").notNull().references(() => environment.id, { onDelete: "cascade" }),
+  at: tstz("at").notNull(),
+  visitor: text("visitor").notNull(),
+  ...analyticsDims,
+}, (t) => [index("analytics_view_app_at_idx").on(t.appId, t.at), index("analytics_view_at_idx").on(t.at)]);
+
+// Per app, environment, UTC day and every combination of the dimensions: the views, the different visitors and those of them who viewed one page only (bounces).
+// Visitors are counted inside one row, so adding rows together counts a visitor once for each row they are in (a visitor who saw two pages is in two rows): good for the lists of
+// pages, referrers and UTM values, where a visitor is in one row of the list; the totals, the countries, devices, browsers and systems come from the two tables below.
+export const analyticsDaily = pgTable("analytics_daily", {
+  appId: text("app_id").notNull().references(() => app.id, { onDelete: "cascade" }),
+  environmentId: text("environment_id").notNull().references(() => environment.id, { onDelete: "cascade" }),
+  day: date("day", { mode: "string" }).notNull(),
+  ...analyticsDims,
+  views: integer("views").notNull(),
+  visitors: integer("visitors").notNull(),
+  bounces: integer("bounces").notNull(),
+}, (t) => [
+  primaryKey({ name: "analytics_daily_pk", columns: [t.appId, t.environmentId, t.day, t.path, t.referrer, t.utmSource, t.utmMedium, t.utmCampaign, t.country, t.device, t.browser, t.os] }),
+  index("analytics_daily_day_idx").on(t.day),
+]);
+
+// The same per app, environment, UTC day and the four things that belong to the visitor (country, device, browser and system), whatever pages they saw: a visitor is in
+// one row of a day, so the countries, devices, browsers and systems are exact, and so are the totals under a filter on them.
+export const analyticsVisitorDaily = pgTable("analytics_visitor_daily", {
+  appId: text("app_id").notNull().references(() => app.id, { onDelete: "cascade" }),
+  environmentId: text("environment_id").notNull().references(() => environment.id, { onDelete: "cascade" }),
+  day: date("day", { mode: "string" }).notNull(),
+  country: text("country").notNull().default(""),
+  device: text("device").notNull(),
+  browser: text("browser").notNull(),
+  os: text("os").notNull(),
+  views: integer("views").notNull(),
+  visitors: integer("visitors").notNull(),
+  bounces: integer("bounces").notNull(),
+}, (t) => [
+  primaryKey({ name: "analytics_visitor_daily_pk", columns: [t.appId, t.environmentId, t.day, t.country, t.device, t.browser, t.os] }),
+  index("analytics_visitor_daily_day_idx").on(t.day),
+]);
+
+// Exact figures for an app and environment per hour (grain 'hour', `at` the start of the UTC hour) and per day (grain 'day', `at` the start of the UTC day). Kept 90 days.
+export const analyticsTotal = pgTable("analytics_total", {
+  appId: text("app_id").notNull().references(() => app.id, { onDelete: "cascade" }),
+  environmentId: text("environment_id").notNull().references(() => environment.id, { onDelete: "cascade" }),
+  grain: text("grain").$type<"hour" | "day">().notNull(),
+  at: tstz("at").notNull(),
+  views: integer("views").notNull(),
+  visitors: integer("visitors").notNull(),
+  bounces: integer("bounces").notNull(),
+}, (t) => [
+  primaryKey({ name: "analytics_total_pk", columns: [t.appId, t.environmentId, t.grain, t.at] }),
+  index("analytics_total_at_idx").on(t.at),
+]);
+
+// The salt of one UTC day, in the hash that makes a visitor. A day's row is deleted when the day is over (analytics/store.ts prune).
+export const analyticsSalt = pgTable("analytics_salt", {
+  day: date("day", { mode: "string" }).primaryKey(),
+  salt: text("salt").notNull(),
+});
 
 // A place that hears about events (task 7.3, F24). `project_id` null: a server channel, for events that belong to no project. `config` is encrypted with the
 // install key: JSON `{ "url": ... }` for a webhook (the address carries a token) or `{ "to": [...] }` for email. `events` are the ones it is switched on for.

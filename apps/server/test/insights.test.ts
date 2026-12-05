@@ -91,7 +91,7 @@ describe("the intake", () => {
     expect(res.headers["cache-control"]).toBe("public, max-age=3600");
     expect(res.headers["set-cookie"]).toBeUndefined();
     expect(res.headers["strict-transport-security"]).toBeUndefined();
-    expect(res.body.startsWith("(function")).toBe(true);
+    expect(res.body.startsWith('window.__ndOn={"speed":1,"views":0};\n(function')).toBe(true);
   });
 
   it("limits each app to its own rate: past the limit the answer is 429 with a wait, and another app is not affected", async () => {

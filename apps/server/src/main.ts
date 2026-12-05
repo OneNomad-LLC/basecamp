@@ -65,7 +65,8 @@ async function main() {
   // The edge gate (10.1): Caddy asks it about requests to apps with a policy, and only answers to the secret derived from the key.
   setGateSecret(deriveGateSecret(key));
   let geoWarning: string | undefined;
-  const gate = createEdgeGate({ db, country: openCountryLookup(s.geoDb, (m) => { geoWarning = m; }) });
+  const country = openCountryLookup(s.geoDb, (m) => { geoWarning = m; });
+  const gate = createEdgeGate({ db, country });
   const deps: Deps = {
     db, key, clock: () => new Date(),
     config: {
@@ -77,6 +78,7 @@ async function main() {
       version: serverVersion(),
     },
     resolveHost,
+    country,
     gate,
     healthChecks: {
       proxy: async () => {

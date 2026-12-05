@@ -13,7 +13,7 @@ Nomad Basecamp: deploy and operate apps from the terminal. Every command accepts
 - [Data](#data): `camp db`, `camp buckets`, `camp backups`
 - [People and access](#people-and-access): `camp users`, `camp members`, `camp invites`, `camp tokens`, `camp audit`
 - [Integrations](#integrations): `camp github`, `camp mcp`, `camp notify`, `camp drains`
-- [Operations](#operations): `camp usage`, `camp metrics`, `camp insights`, `camp server`
+- [Operations](#operations): `camp usage`, `camp metrics`, `camp insights`, `camp analytics`, `camp server`
 
 ## Global options and environment
 
@@ -3452,6 +3452,99 @@ Examples:
   camp insights off --app web --dry-run
 
 Removes the route from every address of the app and refuses reports. What was kept stays until it expires. Needs the developer role and, for a token, the `deploy` scope. Safe to repeat.
+Which app: --app <slug>, else the one linked to this folder by `deploy`. With no terminal it never guesses for a change.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+  11  conflict: the request clashes with the current state (already live, a newer deployment won, nothing running). Read the state, then decide; repeating it unchanged will not help
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+### `camp analytics`
+
+An app's Web Analytics: visitors, page views, bounce rate and the top pages, referrers, countries, devices, browsers and systems; `on` and `off` switch it
+
+Usage: `camp analytics [options] [command]`
+
+Options:
+
+- `--app <app>`: app slug or id (default: the app linked to this folder)
+- `--account`: every project you can see, busiest first, instead of one app
+- `--range <range>`: how far back: 1d, 7d, 30d, 90d (default 7d; 1d is today, by hour) (default: `7d`)
+- `--environment <environment>`: production (the default), preview, all, or an environment id
+- `--limit <n>`: how many entries in each list (default 10) (default: `10`)
+- `--page <value>`: only views of this path
+- `--referrer <value>`: only views from this referrer host ("" for direct)
+- `--utm-source <value>`: only views with this utm_source
+- `--utm-medium <value>`: only views with this utm_medium
+- `--utm-campaign <value>`: only views with this utm_campaign
+- `--country <value>`: only views from this country (two letters; "" for not known)
+- `--device <value>`: only desktop, mobile or tablet
+- `--browser <value>`: only this browser
+- `--os <value>`: only this operating system
+
+````text
+Examples:
+  camp analytics
+  camp analytics --range 30d --app web
+  camp analytics --country DE --page /pricing
+  camp analytics --account
+  camp analytics --json
+
+Visitors, page views and bounce rate over the range, and the top pages, referrers, UTM values, countries, devices, browsers and systems. No cookie is set and no address or user agent is kept: a visitor is a hash that changes every day, so over several days the visitors of each day add up. Bounce rate is the share of visitors who saw one page. Each --page, --referrer, --country ... option keeps only the views with that value, in the totals and in every list. Raw views are kept 2 days, hourly and daily figures 90. --json: the whole answer. Guide: docs/guides/web-analytics.md.
+Which app: --app <slug>, else the one linked to this folder by `deploy`; at a terminal, else the project's only app (it says so). The project comes from --project, then CAMP_PROJECT. --account covers every project you can see. A viewer may read.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+  2  usage error: unknown command, missing argument or bad flag
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp analytics on`
+
+Turn Web Analytics on for the app: the server takes page views from its pages
+
+Usage: `camp analytics on [options]`
+
+Options:
+
+- `--app <app>`: app slug or id (default: the app linked to this folder)
+
+````text
+Examples:
+  camp analytics on
+  camp analytics on --app web --dry-run
+
+The server takes page views on every address of the app (its own, previews, custom domains). Nothing is collected until the app's pages carry the script tag, which is the one of Speed Insights; Speed Insights itself stays off unless you turn it on. Needs the developer role and, for a token, the `deploy` scope. Safe to repeat.
+Which app: --app <slug>, else the one linked to this folder by `deploy`. With no terminal it never guesses for a change.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+  11  conflict: the request clashes with the current state (already live, a newer deployment won, nothing running). Read the state, then decide; repeating it unchanged will not help
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp analytics off`
+
+Turn Web Analytics off: page views are refused
+
+Usage: `camp analytics off [options]`
+
+Options:
+
+- `--app <app>`: app slug or id (default: the app linked to this folder)
+
+````text
+Examples:
+  camp analytics off
+  camp analytics off --app web --dry-run
+
+Page views are refused. What was kept stays until it expires. Needs the developer role and, for a token, the `deploy` scope. Safe to repeat.
 Which app: --app <slug>, else the one linked to this folder by `deploy`. With no terminal it never guesses for a change.
 
 Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:

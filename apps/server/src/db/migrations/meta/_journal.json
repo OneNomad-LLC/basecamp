@@ -204,6 +204,13 @@
       "when": 1796432487598,
       "tag": "0028_deployment_protection",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1796433992445,
+      "tag": "0029_web_analytics",
+      "breakpoints": true
     }
   ]
 }

@@ -227,6 +227,9 @@ export const routeRoles: Record<OperationId, NeededRole | null> = {
   drainsUpdate: "admin",
   drainsDelete: "admin",
   drainsTest: "admin",
+  analyticsOverview: null, // the endpoint filters with visibleProjects
+  analyticsApp: "viewer", // an app's visitors: members see them, as they see Speed Insights
+  analyticsSet: "developer", // the switch, as insightsSet is
   insightsOverview: null, // the endpoint filters with filterVisibleProjectIds
   insightsApp: "viewer", // an app's page speed: members see it, as they see its logs
   insightsSet: "developer", // the switch, as appsUpdate is

@@ -14,6 +14,7 @@ import { loadApiFiles } from "./load.ts";
 import { registerMcp } from "../mcp/endpoint.ts";
 import { registerPages } from "./pages/register.ts";
 import { registerGateEndpoint } from "../gate/endpoint.ts";
+import { registerAnalyticsIntake } from "../analytics/intake.ts";
 import { registerInsightsIntake } from "../insights/intake.ts";
 import { registerProtectionPages } from "../protection/pages.ts";
 
@@ -75,6 +76,7 @@ export async function createServer(deps: Deps, options: ServerOptions = {}): Pro
   registerGithubBrowserRoutes(app, deps);
   registerGithubWebhook(app, deps);
   registerInsightsIntake(app, deps);
+  registerAnalyticsIntake(app, deps);
   registerGateEndpoint(app, deps);
   registerProtectionPages(app, deps);
   registerMcp(app, deps);

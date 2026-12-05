@@ -8,6 +8,7 @@ import { isNomadApiError, isNomadError } from "@onenomad/sdk/errors";
 import { z } from "zod";
 import { project, app, deploymentId, environmentKind, limit, cursor, cronJobId, cronFields, logTail, tool, written, read, dry, plural, more, describeDeployment, logText, buildSettings, dropUndefined, camelBuildSettings, type ToolContext, type ToolDef } from "./kit.ts";
 import { metricsTools } from "./tools-metrics.ts";
+import { analyticsTools } from "./tools-analytics.ts";
 import { insightsTools } from "./tools-insights.ts";
 import { flagTools } from "./tools-flags.ts";
 import { storageTools } from "./tools-storage.ts";
@@ -20,7 +21,7 @@ import { githubTools } from "./tools-github.ts";
 // The MCP tool set (F21). Each tool is one or two typed SDK calls: the contract in @onenomad/schema is the only definition of
 // what the API does, so a tool adds a description written for an agent, an input shape and a short text summary, and nothing else.
 // The remote endpoint (3.5) and `camp mcp` (3.6) both create an SDK client with the caller's credentials and register these.
-// The shared pieces are in kit.ts; the flags, metrics, insights, storage, people, server and GitHub tools are in tools-*.ts and listed here in their place.
+// The shared pieces are in kit.ts; the flags, metrics, insights, analytics, storage, people, server and GitHub tools are in tools-*.ts and listed here in their place.
 export type { Answer, ToolContext, ToolDef } from "./kit.ts";
 
 /** What `camp mcp` (local mode) adds: deploying a folder of this machine, which only a local process can read. */
@@ -168,6 +169,7 @@ export function createTools(opts: McpOptions = {}): ToolDef[] {
 
     ...metricsTools,
     ...insightsTools,
+    ...analyticsTools,
     tool({
       name: "update_app", title: "Change an app's settings", ops: ["appsUpdate"], idempotent: true,
       input: z.object({

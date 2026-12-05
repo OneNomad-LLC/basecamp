@@ -14,6 +14,7 @@ For people and for AI agents who install, use or connect to Nomad Basecamp.
 - [guides/deployment-protection.md](guides/deployment-protection.md): deployment protection: ask visitors to sign in as a project member or type a shared password before previews (or previews and production) answer.
 - [guides/deployment-protection.md](guides/deployment-protection.md): deployment protection: ask visitors to sign in as a project member or type a shared password before previews (or previews and production) answer.
 - [guides/speed-insights.md](guides/speed-insights.md): Speed Insights: real visitors' Core Web Vitals and a score per app, with `@onenomad/insights`; the score formula and what is kept.
+- [guides/web-analytics.md](guides/web-analytics.md): Web Analytics: visitors, page views, bounce rate and the top lists without a cookie; the daily visitor hash, what is kept, the DB-IP credit.
 - [../packages/cli/agent-guide.md](../packages/cli/agent-guide.md): the short guide for an AI agent that `camp agent-guide` prints.
 
 ## Reference

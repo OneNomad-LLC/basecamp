@@ -28,7 +28,7 @@ What was run, in this file: the tools, the scopes and the failure the story in s
 
 ## 1. What the server offers
 
-There are 112 tools, and `deploy_folder` as the 113th in local mode; they are the same for every client. Each is one or two calls of the same API that `camp` and the dashboard use, so the same rules apply to them: the token's scopes, its project list, and the person's role. A tool that the token's scopes do not allow answers with an error, not silence: `isError` with the code `missing_scope`, the scope's name, and a hint. `whoami` shows the scopes of the token you are using: call it first.
+There are 115 tools, and `deploy_folder` as the 116th in local mode; they are the same for every client. Each is one or two calls of the same API that `camp` and the dashboard use, so the same rules apply to them: the token's scopes, its project list, and the person's role. A tool that the token's scopes do not allow answers with an error, not silence: `isError` with the code `missing_scope`, the scope's name, and a hint. `whoami` shows the scopes of the token you are using: call it first.
 
 | Tool | Scope | What it does |
 |---|---|---|
@@ -41,6 +41,8 @@ There are 112 tools, and `deploy_folder` as the 113th in local mode; they are th
 | `get_project_usage` | none | the newest production usage of every app in a project, one row each |
 | `get_app_metrics` | none | an app's requests as the proxy saw them: count, status 2xx to 5xx, bytes, and median, 95th and 99th percentile time to answer, over the last hour to 30 days, with the busiest routes (`:id` for ids). For seeing that a deploy broke or slowed a route. Nothing about visitors is kept |
 | `get_app_insights` | none | an app's Speed Insights from real visitors' browsers: the 75th percentile of LCP, INP, CLS, FCP and TTFB and the Real Experience Score (0 to 100), by day, route, device and deployment, over 1 to 90 days. For seeing that a deploy made a page slower. `enabled: false` means the switch is off. Nothing about visitors is kept |
+| `get_app_analytics` | none | an app's Web Analytics without a cookie: visitors, page views and bounce rate over 1 to 90 days, and the top pages, referrers, UTM sources, mediums and campaigns, countries, device classes, browsers and systems; each of `page`, `referrer`, `utm_source`, `utm_medium`, `utm_campaign`, `country`, `device`, `browser`, `os` filters the totals and every list. `enabled: false` means the switch is off. Countries are IP geolocation by DB-IP (CC BY 4.0). No address or user agent is kept |
+| `get_account_analytics` | none | the same totals for every project the token can see, by day, and each project and its apps, busiest first |
 | `get_account_insights` | none | the same for every project the token can see: the score and vitals for all of them, and for each project and its apps, busiest first |
 | `get_account_metrics` | none | the same for every project the token can see: totals over time, and each project's requests, 5xx and 95th percentile, busiest first |
 | `list_deployments` | none | an app's deployments, newest first |
@@ -73,6 +75,7 @@ There are 112 tools, and `deploy_folder` as the 113th in local mode; they are th
 | `create_project` | `deploy` | create a project |
 | `create_app` | `deploy` | create an app that takes uploaded folders |
 | `update_app` | `deploy` | change an app's name, port, health check, limits or build settings. It reaches the running app on the next deploy |
+| `set_app_analytics` | `deploy` | turn Web Analytics on or off for an app; the pages need the same script tag as Speed Insights, which stays separate. Idempotent. `dry_run` available |
 | `set_app_insights` | `deploy` | turn Speed Insights on or off for an app: on routes `/_basecamp/insights/*` on every address of the app to the server and gives the script tag to add to its pages; off removes the route. Idempotent |
 | `update_project` | `deploy` | rename a project; its slug never changes. Needs a project admin |
 | `set_env_vars` | `deploy` | set variables, secrets included. Changing a secret that already exists needs `secrets:read` (or an owner or project admin behind the token) |

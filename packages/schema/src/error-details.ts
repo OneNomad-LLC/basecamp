@@ -80,6 +80,7 @@ export const conflictReasons = [
   "protection_unavailable", // deployment protection cannot be enforced: the server was installed before the edge gate and does not know its own address for the proxy (run the upgrade)
   "protection_needs_password", // the password method is chosen and no shared password is saved
   "insights_unavailable", // Speed Insights cannot be routed: the server was installed before it and does not know its own address for the proxy (run the upgrade)
+  "analytics_unavailable", // Web Analytics cannot be routed, for the same reason as Speed Insights (run the upgrade)
 ] as const;
 export type ConflictReason = (typeof conflictReasons)[number];
 
