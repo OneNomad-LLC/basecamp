@@ -21,7 +21,7 @@ async function serve(handler: Handler): Promise<FakeProvider> {
       handler(s, url, (status, body) => { res.writeHead(status, { "content-type": "application/json" }); res.end(body === undefined ? "" : JSON.stringify(body)); });
     });
   });
-  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  await new Promise<void>((r) => server.listen(0, process.env.CAMP_FAKE_BIND ?? "127.0.0.1", r));
   return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, seen, close: () => new Promise((r) => { server.close(() => r()); server.closeAllConnections(); }) };
 }
 

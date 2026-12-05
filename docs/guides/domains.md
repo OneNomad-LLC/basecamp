@@ -79,6 +79,8 @@ Quote the star so the shell leaves it alone. Then:
 
 ## Domains in a zone managed here
 
+This is optional. [The DNS guide](dns.md) says how to connect DigitalOcean, Porkbun or Cloudflare, what each token needs, how to move a zone's nameservers and how to import a zone exported from Vercel.
+
 When the name's zone is one a DNS connection holds (`camp dns connect`), adding the domain makes its record at the provider too, so there is nothing to create by hand: an A record to this server for a name or an apex, `*` for a wildcard, both names for `--www`. The app's and the account's Domains pages say which domains have their DNS managed here. Only the account owner changes DNS; for anyone else adding a domain works as before.
 
 - The domain is added first and its records second. If the provider refuses, the domain is still added, the answer carries a warning, and the record to create by hand is shown as usual.

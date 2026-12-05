@@ -84,7 +84,7 @@ async function main() {
       appsDomain: s.appsDomain, ipTls: s.ipTls, serverIp: s.serverIp, caddyHttpsUrl: s.caddyHttpsUrl, tlsIssuer: s.tlsIssuer,
       cookie: cookieSettings(s.publicBaseUrl), maxUploadBytes: s.maxUploadBytes, trustProxy: s.trustProxy,
       sseHeartbeatMs: SSE_HEARTBEAT_MS, dashboardDir: s.dashboardDir,
-      githubWebUrl: s.githubWebUrl, githubApiUrl: s.githubApiUrl,
+      githubWebUrl: s.githubWebUrl, githubApiUrl: s.githubApiUrl, dnsApiUrls: s.dnsApiUrls,
       version: serverVersion(),
     },
     resolveHost,

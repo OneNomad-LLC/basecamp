@@ -58,6 +58,8 @@ export interface Settings {
   githubWebUrl: string;
   /** GitHub's API address (CAMP_GITHUB_API_URL, default https://api.github.com). */
   githubApiUrl: string;
+  /** Tests only: where a DNS provider's API is reached instead of its real address (CAMP_DNS_API_URL_DIGITALOCEAN, _PORKBUN, _CLOUDFLARE). Unset on a server. */
+  dnsApiUrls: Partial<Record<"digitalocean" | "porkbun" | "cloudflare", string>>;
   /**
    * Caddy's access log as the server sees it (CAMP_ACCESS_LOG_FILE): a file on a volume the server shares with Caddy, read for the request metrics (task 9.1).
    * Null when it is unset or the folder it should be in is not there (a compose file from before the metrics): then Caddy is not told to write it.
@@ -180,6 +182,10 @@ export function readSettings(env: Record<string, string | undefined>): Settings 
     }
     return u.origin;
   };
+  const dnsApiUrls = Object.fromEntries((["digitalocean", "porkbun", "cloudflare"] as const).flatMap((p) => {
+    const suffix = `DNS_API_URL_${p.toUpperCase()}`;
+    return optional(suffix) === undefined ? [] : [[p, githubUrl(suffix, `https://api.${p}.example`)]];
+  }));
   return {
     databaseUrl: required("DATABASE_URL", "postgres://user:password@localhost:5432/nomad"),
     dataDir,
@@ -202,6 +208,7 @@ export function readSettings(env: Record<string, string | undefined>): Settings 
     pruneImageLayers: pruneImageLayers(),
     githubWebUrl: githubUrl("GITHUB_WEB_URL", "https://github.com"),
     githubApiUrl: githubUrl("GITHUB_API_URL", "https://api.github.com"),
+    dnsApiUrls,
     accessLogFile: accessLogFile(),
     geoDb: optional("GEO_DB") ?? "/opt/geo/dbip-country-lite.mmdb",
     dashboardDir: optional("DASHBOARD_DIR") ?? fileURLToPath(new URL("../../../dashboard/dist/", import.meta.url)),

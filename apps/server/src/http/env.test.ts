@@ -20,6 +20,12 @@ describe("readSettings", () => {
     expect(() => readSettings({ ...base, CAMP_GITHUB_API_URL: "https://ghe.example.com/api/v3" })).toThrow(/CAMP_GITHUB_API_URL must be a full URL with no path/);
   });
 
+  it("leaves the DNS providers at their own addresses unless a test points one elsewhere", () => {
+    expect(readSettings(base).dnsApiUrls).toEqual({});
+    expect(readSettings({ ...base, CAMP_DNS_API_URL_PORKBUN: "http://10.0.0.1:4000/" }).dnsApiUrls).toEqual({ porkbun: "http://10.0.0.1:4000" });
+    expect(() => readSettings({ ...base, CAMP_DNS_API_URL_CLOUDFLARE: "nope" })).toThrow(/CAMP_DNS_API_URL_CLOUDFLARE must be a full URL/);
+  });
+
   it("accepts a public base URL with or without a trailing slash, and refuses one with a path, query or other scheme", () => {
     expect(() => readSettings({ ...base, CAMP_PUBLIC_BASE_URL: "http://203.0.113.5:8080/" })).not.toThrow();
     for (const bad of ["https://deploy.example.com/app", "https://deploy.example.com/?x=1", "https://deploy.example.com/#top", "ftp://deploy.example.com", "deploy.example.com"]) {
