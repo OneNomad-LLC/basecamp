@@ -11,6 +11,7 @@ import * as drains from "./drains.ts";
 import * as protection from "./protection.ts";
 import * as domains from "./domains.ts";
 import * as env from "./env.ts";
+import * as firewall from "./firewall.ts";
 import * as flags from "./flags.ts";
 import * as environments from "./environments.ts";
 import * as github from "./github.ts";
@@ -208,6 +209,15 @@ export const routeList = [
   drains.test,
   protection.get,
   protection.update,
+  firewall.get,
+  firewall.update,
+  firewall.rulesCreate,
+  firewall.rulesUpdate,
+  firewall.rulesDelete,
+  firewall.rulesReorder,
+  firewall.blocksCreate,
+  firewall.blocksDelete,
+  firewall.traffic,
   account.twoFactorStart,
   account.twoFactorConfirm,
   account.twoFactorDisable,

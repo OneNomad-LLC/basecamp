@@ -46,6 +46,13 @@ describe("dashboard coverage of the API (F22)", () => {
     expect(left.length).toBeLessThanOrEqual(15);
   });
 
+  it("marks a route whose screen is still to come with its task, and drops the mark once a screen calls it", () => {
+    const soon = Object.entries(coverage).filter(([, c]) => "comingIn" in c);
+    expect(soon.every(([, c]) => "comingIn" in c && /^\d+\.\d+$/.test(c.comingIn))).toBe(true);
+    const all = sources().map(read).join("\n");
+    expect(soon.map(([id]) => id).filter((id) => all.includes(`api.${id}(`))).toEqual([]);
+  });
+
   it("does not call a route it has left out", () => {
     const left = Object.entries(coverage).filter(([, c]) => "leftOut" in c).map(([id]) => id);
     const all = sources().map(read).join("\n");

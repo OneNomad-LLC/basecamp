@@ -4,10 +4,12 @@ import type { OperationId } from "@onenomad/schema/routes/registry";
 // with the screen files (under src/) that call it through the SDK, or the reason it is left out. coverage.test.ts checks it both
 // ways against the registry, and checks that each named screen makes the call.
 
-export type Coverage = { screens: string[] } | { leftOut: string } | { supersededBy: OperationId };
+export type Coverage = { screens: string[] } | { leftOut: string } | { supersededBy: OperationId } | { comingIn: string };
 const on = (...screens: string[]): Coverage => ({ screens });
 // A route the dashboard reaches through its account twin (databases and buckets belong to the account since 8.3): the twin is the one named in `screens`.
 const see = (supersededBy: OperationId): Coverage => ({ supersededBy });
+// A route whose screen is a task of its own, not built yet: the task number. The entry becomes on(...) when the task lands (coverage.test.ts fails while a screen already calls it).
+const soon = (task: string): Coverage => ({ comingIn: task });
 
 export const coverage: Record<OperationId, Coverage> = {
   accountPasswordChange: on("screens/Account.tsx"),
@@ -135,6 +137,15 @@ export const coverage: Record<OperationId, Coverage> = {
   flagsCreate: on("screens/flags-parts.tsx"),
   flagsGet: on("screens/FlagPage.tsx"),
   flagsUpdate: on("screens/FlagPage.tsx"),
+  firewallBlocksCreate: soon("10.4"),
+  firewallBlocksDelete: soon("10.4"),
+  firewallGet: soon("10.4"),
+  firewallRulesCreate: soon("10.4"),
+  firewallRulesDelete: soon("10.4"),
+  firewallRulesReorder: soon("10.4"),
+  firewallRulesUpdate: soon("10.4"),
+  firewallTraffic: soon("10.4"),
+  firewallUpdate: soon("10.4"),
   flagsArchive: on("screens/FlagPage.tsx"),
   flagsUnarchive: on("screens/FlagPage.tsx"),
   flagsEnvironmentUpdate: on("screens/FlagPage.tsx", "screens/flags-parts.tsx"),

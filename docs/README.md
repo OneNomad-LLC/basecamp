@@ -10,6 +10,7 @@ For people and for AI agents who install, use or connect to Nomad Basecamp.
 - [agents/MCP.md](agents/MCP.md): connect an agent client (Claude Code, Claude Desktop, Cursor, VS Code, Codex) over MCP, remotely or with `camp mcp`.
 - [guides/vercel.md](guides/vercel.md): move a Next.js app from Vercel.
 - [guides/flags.md](guides/flags.md): feature flags: make one, read it from a Next.js app with `@onenomad/flags`.
+- [guides/firewall.md](guides/firewall.md): a project's firewall: ordered rules, rate limits, countries, the IP block list and attack challenge mode; what each does, how to avoid locking yourself out.
 - [guides/log-drains.md](guides/log-drains.md): log drains: send runtime, build and request logs to HTTPS, Datadog, Axiom, Better Stack or syslog; verifying the signature; buffering and drops.
 - [guides/deployment-protection.md](guides/deployment-protection.md): deployment protection: ask visitors to sign in as a project member or type a shared password before previews (or previews and production) answer.
 - [guides/deployment-protection.md](guides/deployment-protection.md): deployment protection: ask visitors to sign in as a project member or type a shared password before previews (or previews and production) answer.

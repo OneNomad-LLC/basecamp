@@ -25,6 +25,9 @@ import { createProxyReadiness } from "./proxy/readiness.ts";
 import { ACCESS_LOG_IN_CADDY, ensureAccessLog, ensureBaseConfig, listRoutes, setGateSecret } from "./proxy/caddy.ts";
 import { createEdgeGate, deriveGateSecret, startGate } from "./gate/index.ts";
 import { openCountryLookup } from "./geo/country.ts";
+import { deriveFirewallSecret } from "./firewall/check.ts";
+import { startFirewallCounts } from "./firewall/counts.ts";
+import { firewall } from "./gate/firewall.ts";
 import { startCertificateSweep } from "./proxy/certs.ts";
 import { cookieSettings } from "./http/cookie.ts";
 import type { Deps } from "./http/deps.ts";
@@ -64,6 +67,7 @@ async function main() {
   const resolveHost = createHostResolver(db, { adminUrl: s.caddyAdminUrl });
   // The edge gate (10.1): Caddy asks it about requests to apps with a policy, and only answers to the secret derived from the key.
   setGateSecret(deriveGateSecret(key));
+  firewall.setSecret(deriveFirewallSecret(key)); // passes and challenge tokens (10.3) survive a restart
   let geoWarning: string | undefined;
   const gate = createEdgeGate({ db, country: openCountryLookup(s.geoDb, (m) => { geoWarning = m; }) });
   const deps: Deps = {
@@ -134,6 +138,8 @@ async function main() {
     ? startMetricsScheduler({ db, clock: deps.clock, file: s.accessLogFile, resolve: resolveHost, holder: `${hostname()}-${process.pid}`, log: app.log, onRequest: (l, t) => drains.ingestRequest(t.deploymentId, l) })
     : undefined;
   if (!metrics) app.log.info("Request metrics are off: CAMP_ACCESS_LOG_FILE is not set, or the folder for it is not there (a compose file from before request metrics).");
+  // The firewall's counts by minute, written every few seconds and kept a week (10.3, see firewall/counts.ts).
+  const firewallCounts = startFirewallCounts({ db, clock: deps.clock, log: app.log });
   // Speed Insights (9.3): the day's reports rolled into 75th percentiles every two minutes (see insights/scheduler.ts).
   const insights = startInsightsScheduler({ db, clock: deps.clock, holder: `${hostname()}-${process.pid}`, log: app.log });
   // Notifications (F24): sends what is waiting and asks the live apps' health paths once a minute (see notify/scheduler.ts).
@@ -158,6 +164,7 @@ async function main() {
       await runtimeTail.stop();
       await drains.stop();
       await insights.stop();
+      await firewallCounts.stop();
       await notify.stop();
       await closeDb(db);
       process.exit(0);

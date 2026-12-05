@@ -227,6 +227,15 @@ export const routeRoles: Record<OperationId, NeededRole | null> = {
   drainsUpdate: "admin",
   drainsDelete: "admin",
   drainsTest: "admin",
+  firewallGet: "viewer", // a project's rules and block list: members may see them, as they see its logs
+  firewallTraffic: "viewer",
+  firewallUpdate: "admin", // what keeps visitors out of the project's apps is the admins' to change (Q-27)
+  firewallRulesCreate: "admin",
+  firewallRulesUpdate: "admin",
+  firewallRulesDelete: "admin",
+  firewallRulesReorder: "admin",
+  firewallBlocksCreate: "admin",
+  firewallBlocksDelete: "admin",
   insightsOverview: null, // the endpoint filters with filterVisibleProjectIds
   insightsApp: "viewer", // an app's page speed: members see it, as they see its logs
   insightsSet: "developer", // the switch, as appsUpdate is
