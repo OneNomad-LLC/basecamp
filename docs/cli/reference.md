@@ -1071,14 +1071,23 @@ Arguments:
 Options:
 
 - `--app <app>`: app slug or id (default: the app linked to this folder)
+- `--redirect-to <name>`: redirect this name to another domain of the app instead of serving the app
+- `--status <code>`: the redirect's status: 301, 302, 307, 308 (default 308)
+- `--branch <name>`: serve this git branch's preview instead of production
+- `--www <mode>`: for an apex or its www, add the other half too: apex-to-www, www-to-apex, both
 
 ````text
 Examples:
   camp domains add shop.example.com
   camp domains add shop.example.com --app web --dry-run
+  camp domains add example.com --www apex-to-www
+  camp domains add beta.example.com --branch develop
+  camp domains add old.example.com --redirect-to example.com --status 301
 
-Adds the name to the app's production environment, as `pending`, and prints the DNS record to create at your DNS provider (an A record to the server's IPv4 address; for a subdomain on a server with a domain, a CNAME to the app's automatic address also works). Nothing is routed until `domains verify` finds the record.
+Adds the name to the app's production environment (or, with --branch, to the preview of that git branch: it shows the branch's live version, follows each deploy of it and has no route while the branch has nothing live), as `pending`, and prints the DNS record to create at your DNS provider (an A record to the server's IPv4 address; for a subdomain on a server with a domain, a CNAME to the app's automatic address also works). Nothing is routed until `domains verify` finds the record.
 A name serves one app on this server: adding one that another app has is refused (exit 11). A wildcard, an IP address and the server's own names are refused (exit 6).
+--redirect-to makes the name redirect (308 unless --status says otherwise, keeping the path and query) to another domain of the same app that serves it. The proxy answers it, the app is never reached. A domain of another app, the name itself, a redirecting domain and an unknown name are refused (exit 6).
+--www adds an apex and its www together: apex-to-www makes the apex redirect to www (Vercel's default), www-to-apex the reverse, both serves the app on both. At a terminal, adding an apex or a www alone asks which; with no terminal it adds just the name.
 Which app: --app <slug>, else the one linked to this folder by `deploy`; at a terminal, else the project's only app (it says so). With no terminal it never guesses for a change. The project comes from --project, then CAMP_PROJECT.
 Needs a project admin (or the owner) and, for a token, the `domains` scope.
 
@@ -1088,6 +1097,46 @@ Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
   5  not found
   6  validation: the request is not valid; fix the input and run it again
   11  conflict: the request clashes with the current state (already live, a newer deployment won, nothing running). Read the state, then decide; repeating it unchanged will not help
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp domains update`
+
+Change what a domain does: redirect to another domain of the app, or serve the app again
+
+Usage: `camp domains update [options] <name>`
+
+Arguments:
+
+- `<name>`: the domain
+
+Options:
+
+- `--app <app>`: app slug or id (default: the app linked to this folder)
+- `--redirect-to <name>`: redirect to this other domain of the app
+- `--serve`: stop redirecting: serve the app again
+- `--branch <name>`: serve this git branch's preview
+- `--production`: serve production again
+- `--status <code>`: the redirect's status: 301, 302, 307, 308 (a new redirect gets 308)
+
+````text
+Examples:
+  camp domains update www.example.com --redirect-to example.com
+  camp domains update www.example.com --status 301
+  camp domains update www.example.com --serve
+  camp domains update beta.example.com --branch develop
+  camp domains update beta.example.com --production
+
+--branch serves a git branch's preview (its live version, followed on every deploy of the branch; protected as a preview address) and --production goes back to production. A redirect stays in the environment of its target, so a domain others redirect to cannot move without them (exit 6).
+Makes the domain redirect to another domain of the same app (308 by default, keeping the path and query), or serve the app again with --serve. The target must serve the app: not the domain itself, not a redirecting domain, not another app's (exit 6). A domain that other domains redirect to cannot become a redirect: point them elsewhere first (exit 6). A verified domain changes at once.
+Which app: --app <slug>, else the one linked to this folder by `deploy`; at a terminal, else the project's only app (it says so). With no terminal it never guesses for a change. The project comes from --project, then CAMP_PROJECT.
+Needs a project admin (or the owner) and, for a token, the `domains` scope.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+  6  validation: the request is not valid; fix the input and run it again
 Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
 ````
 
@@ -1110,7 +1159,7 @@ Examples:
   camp domains verify shop.example.com
   camp domains verify shop.example.com --json
 
-Looks the name up from the server. If it points at the server, the domain becomes `verified`, serves the app's live version (and follows each deploy and rollback), and, on a server with a domain, gets its own certificate. If not, it stays pending and the answer says what DNS returned and what was expected: exit 0 either way, so look at `check.passed` in --json. Safe to repeat.
+Looks the name up from the server. If it points at the server, the domain becomes `verified`, serves the app's live version (and follows each deploy and rollback), and, on a server with a domain, gets its own certificate. The server also checks on its own (every minute for the first hour after a domain is added, then every 15 minutes for 14 days, then hourly; a verified domain hourly), so a pending domain verifies itself once its record is in place, and a verified one whose DNS moves shows as invalid configuration (it keeps serving) and is notified once (`domain.misconfigured`). If not, it stays pending and the answer says what DNS returned and what was expected: exit 0 either way, so look at `check.passed` in --json. Safe to repeat.
 Which app: --app <slug>, else the one linked to this folder by `deploy`; at a terminal, else the project's only app (it says so). With no terminal it never guesses for a change. The project comes from --project, then CAMP_PROJECT.
 Needs a project admin (or the owner) and, for a token, the `domains` scope.
 
@@ -1137,7 +1186,7 @@ Examples:
   camp domains ls --project shop
   camp domains list --app web --json
 
-With --app, or in a folder linked to an app, it lists that app's domains with the DNS record each needs. With neither it lists every domain on the projects you can see (--project narrows it to one): project, app, environment, DNS status, certificate state and the day it was added.
+With --app, or in a folder linked to an app, it lists that app's domains with the DNS record each needs. With neither it lists every domain on the projects you can see (--project narrows it to one): project, app, environment, DNS status, certificate state, where it redirects and the day it was added.
 Which app: --app <slug>, else the one linked to this folder by `deploy`; at a terminal, else the project's only app (it says so). With no terminal it never guesses for a change. The project comes from --project, then CAMP_PROJECT.
 Needs a project admin (or the owner) and, for a token, the `domains` scope.
 
@@ -1168,7 +1217,7 @@ Examples:
   camp domains rm shop.example.com --yes
   camp domains rm shop.example.com --dry-run
 
-Drops the route and the record of the domain. A terminal asks you to type the name; with no terminal, or with --json, it never asks and needs --yes (without it: usage error, exit 2). The certificate stays in the proxy's storage; that is harmless.
+Drops the route and the record of the domain. A terminal asks you to type the name; with no terminal, or with --json, it never asks and needs --yes (without it: usage error, exit 2). The certificate stays in the proxy's storage; that is harmless. A domain that other domains redirect to is refused with their names (exit 11): remove them, or change their redirect with `domains update`, first.
 Which app: --app <slug>, else the one linked to this folder by `deploy`; at a terminal, else the project's only app (it says so). With no terminal it never guesses for a change. The project comes from --project, then CAMP_PROJECT.
 Needs a project admin (or the owner) and, for a token, the `domains` scope.
 
@@ -1176,6 +1225,7 @@ Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
   2  usage error: unknown command, missing argument or bad flag
   4  refused: the token lacks a scope or your role does not allow it
   5  not found
+  11  conflict: the request clashes with the current state (already live, a newer deployment won, nothing running). Read the state, then decide; repeating it unchanged will not help
 Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
 ````
 
@@ -3368,7 +3418,7 @@ Options:
 - `--webhook-stdin`: read the webhook's address from standard input, so it stays out of shell history
 - `--format <format>`: slack, discord or json (default json)
 - `--email <addresses>`: email these addresses (comma separated); needs the owner's SMTP settings
-- `--events <events>`: only these events, comma separated (default all four)
+- `--events <events>`: only these events, comma separated (default all)
 
 ````text
 Examples:
@@ -3376,7 +3426,7 @@ Examples:
   printf '%s' "$URL" | camp notify channels add chat --webhook-stdin --format discord --events deploy.failed,app.down
   camp notify channels add team --email dev@example.com,ops@example.com
 
-Events: deploy.failed, app.down, cron.failed, backup.failed. `app.down` also sends the recovery message. Each channel hears about all four unless --events says otherwise.
+Events: deploy.failed, app.down, cron.failed, backup.failed, domain.misconfigured. `app.down` also sends the recovery message. Each channel hears about all four unless --events says otherwise.
 At most 20 channels per project. Email is refused (exit 11) until the owner has saved SMTP settings.
 The project comes from --project, then CAMP_PROJECT; with --platform it is the server's own channels (owner only). Needs a project admin (or the owner) and, for a token, the `deploy` scope.
 
@@ -3415,7 +3465,7 @@ Examples:
   camp notify channels update ops --events ""
   camp notify channels update ops --rename pager
 
-Events: deploy.failed, app.down, cron.failed, backup.failed. `app.down` also sends the recovery message. Each channel hears about all four unless --events says otherwise.
+Events: deploy.failed, app.down, cron.failed, backup.failed, domain.misconfigured. `app.down` also sends the recovery message. Each channel hears about all four unless --events says otherwise.
 The project comes from --project, then CAMP_PROJECT; with --platform it is the server's own channels (owner only). Needs a project admin (or the owner) and, for a token, the `deploy` scope.
 
 Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
