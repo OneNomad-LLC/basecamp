@@ -25,6 +25,14 @@ COPY packages/sdk/src packages/sdk/src
 COPY apps/dashboard apps/dashboard
 RUN pnpm --filter @onenomad/dashboard build
 
+# The country database for the edge gate (task 10.1): DB-IP Lite, CC BY 4.0 (credit in LICENSING.md and on the dashboard). Fetched here, at build time, from a pinned file and
+# checked against its SHA-256: a different file under that name fails the build (ADD --checksum), so nothing unverified reaches the image, and the running server downloads nothing.
+# To refresh it (each release): take the newest dbip-country-lite-YYYY-MM.mmdb.gz from https://db-ip.com/db/download/ip-to-country-lite, set the file name and the checksum below
+# (sha256sum of the .gz you downloaded), and build.
+FROM node:24.23.0-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f AS geo
+ADD --checksum=sha256:377db6bea7629904eace4bfc84291d1bf9008bc05c71a1b24af2ffa37b10c521 https://download.db-ip.com/free/dbip-country-lite-2026-12.mmdb.gz /geo/dbip-country-lite.mmdb.gz
+RUN gunzip /geo/dbip-country-lite.mmdb.gz
+
 FROM node:24.23.0-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
 
 RUN npm install --global --no-fund --no-audit pnpm@10.34.6 && npm cache clean --force
@@ -45,6 +53,8 @@ COPY packages/sdk/src packages/sdk/src
 COPY packages/mcp/src packages/mcp/src
 COPY apps/server/src apps/server/src
 COPY --from=dashboard /app/apps/dashboard/dist apps/dashboard/dist
+# Where CAMP_GEO_DB points by default (src/http/env.ts).
+COPY --from=geo /geo/dbip-country-lite.mmdb /opt/geo/dbip-country-lite.mmdb
 
 # camp-admin runs `node src/admin/cli.ts` in this directory (install/camp-admin).
 WORKDIR /app/apps/server

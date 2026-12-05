@@ -35,7 +35,7 @@ None of them is copyleft.
 
 ## Further dependencies of the server image (AGPL)
 
-Only the server and the dashboard use these. 146 packages: MIT (107), BSD-3-Clause (16), ISC (13), Apache-2.0 (9), Unlicense (1).
+Only the server and the dashboard use these. 149 packages: MIT (109), BSD-3-Clause (17), ISC (13), Apache-2.0 (9), Unlicense (1).
 
 None of them is copyleft.
 
@@ -125,7 +125,9 @@ None of them is copyleft.
 | light-my-request | 6.8.1 | BSD-3-Clause |
 | lodash.camelcase | 4.3.0 | MIT |
 | long | 5.3.2 | Apache-2.0 |
+| maxmind | 5.1.1 | MIT |
 | mkdirp-classic | 0.5.3 | MIT |
+| mmdb-lib | 3.0.5 | MIT |
 | ms | 2.1.3 | MIT |
 | nan | 2.30.0 | MIT |
 | on-exit-leak-free | 2.1.2 | MIT |
@@ -177,6 +179,7 @@ None of them is copyleft.
 | tar-fs | 2.1.6 | MIT |
 | tar-stream | 2.2.0 | MIT |
 | thread-stream | 4.2.1 | MIT |
+| tiny-lru | 13.1.1 | BSD-3-Clause |
 | toad-cache | 3.7.4 | MIT |
 | tweetnacl | 0.14.5 | Unlicense |
 | undici-types | 7.24.6 | MIT |

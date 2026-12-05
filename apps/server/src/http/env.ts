@@ -65,6 +65,8 @@ export interface Settings {
   accessLogFile: string | null;
   /** The built dashboard (CAMP_DASHBOARD_DIR), served at /. Default: apps/dashboard/dist beside this package. When it has no index.html, the plain pages answer instead. */
   dashboardDir: string;
+  /** The country database (CAMP_GEO_DB), baked into the image at /opt/geo (task 10.1). A missing file means no country is known, never an error. */
+  geoDb: string;
 }
 
 export class SettingsError extends Error {}
@@ -201,6 +203,7 @@ export function readSettings(env: Record<string, string | undefined>): Settings 
     githubWebUrl: githubUrl("GITHUB_WEB_URL", "https://github.com"),
     githubApiUrl: githubUrl("GITHUB_API_URL", "https://api.github.com"),
     accessLogFile: accessLogFile(),
+    geoDb: optional("GEO_DB") ?? "/opt/geo/dbip-country-lite.mmdb",
     dashboardDir: optional("DASHBOARD_DIR") ?? fileURLToPath(new URL("../../../dashboard/dist/", import.meta.url)),
   };
 }

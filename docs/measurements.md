@@ -285,3 +285,21 @@ Measured 2026-12-04 on commit `6166cb7` plus the task's code. Question: what do 
 ### Not measured
 
 A real server. Memory of the server's follower (it holds the minutes that are still open: a few hundred rows). CPU of Postgres for the inserts and the roll-up. Very high traffic: a round reads at most 100 MB (about 400,000 lines) every 2 seconds, so reading is not the limit; rotation is. Caddy keeps three old files of 50 MB (about 210,000 lines each), so a server that is down for longer than those take to fill loses the lines in between.
+
+## What a pass through the edge gate costs (task 10.1)
+
+Measured 2026-12-04 on commit `2ba7f61` plus the task's code, by the last test of `apps/server/src/proxy/caddy.gate.test.ts` (it prints the figures; run it with `--reporter=verbose` to see them). Question: how much latency does Caddy asking the server's gate add to a request that the gate lets through?
+
+### Result in short
+
+- **About 0.8 ms at the median and at the 95th percentile** (plain host: p50 1.67 ms, p95 2.08 ms; gated host: p50 2.33 ms, p95 2.64 ms; added p50 0.76, p95 0.79, mean 0.75). A host with no policy is not asked at all and pays nothing.
+- That is one extra HTTP round trip from Caddy to the server on a kept-alive connection, a header lookup in memory, and a country lookup in memory (microseconds).
+
+### Method
+
+- One real Caddy 2.11.2-alpine and one busybox `httpd` in containers; the gate is the real endpoint and dispatcher with a pass-through check, in a Node process on the host that Caddy reaches as `host.docker.internal`. Windows 11, Docker Desktop, 16 CPUs, shared with other workers.
+- 400 sequential requests per round over one kept-alive connection after 50 warm-up requests, three rounds that alternate the plain and the gated host (so a change in the machine's load falls on both); the figures are the median of the three rounds.
+
+### What this does not tell you
+
+- On Docker Desktop the gate sits across the VM's network edge, which a server's own bridge network does not have, so a real install should be at or under this. The gate's own work is only the stub checks here: protection (10.2) and the firewall (10.3) add their own in-memory work per request. Not measured under load or with many rules. A request that is not kept alive also pays Caddy's connection to the server once.

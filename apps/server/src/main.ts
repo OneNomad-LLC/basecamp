@@ -19,7 +19,9 @@ import { startNotifyScheduler } from "./notify/scheduler.ts";
 import { runWorker } from "./jobs/queue.ts";
 import { logError, reasonOf, serverLoggerOptions, type Logger } from "./logger.ts";
 import { createProxyReadiness } from "./proxy/readiness.ts";
-import { ACCESS_LOG_IN_CADDY, ensureAccessLog, ensureBaseConfig, listRoutes } from "./proxy/caddy.ts";
+import { ACCESS_LOG_IN_CADDY, ensureAccessLog, ensureBaseConfig, listRoutes, setGateSecret } from "./proxy/caddy.ts";
+import { createEdgeGate, deriveGateSecret, startGate } from "./gate/index.ts";
+import { openCountryLookup } from "./geo/country.ts";
 import { startCertificateSweep } from "./proxy/certs.ts";
 import { cookieSettings } from "./http/cookie.ts";
 import type { Deps } from "./http/deps.ts";
@@ -57,6 +59,10 @@ async function main() {
   await proxy.setUp();
 
   const resolveHost = createHostResolver(db, { adminUrl: s.caddyAdminUrl });
+  // The edge gate (10.1): Caddy asks it about requests to apps with a policy, and only answers to the secret derived from the key.
+  setGateSecret(deriveGateSecret(key));
+  let geoWarning: string | undefined;
+  const gate = createEdgeGate({ db, country: openCountryLookup(s.geoDb, (m) => { geoWarning = m; }) });
   const deps: Deps = {
     db, key, clock: () => new Date(),
     config: {
@@ -68,6 +74,7 @@ async function main() {
       version: serverVersion(),
     },
     resolveHost,
+    gate,
     healthChecks: {
       proxy: async () => {
         if (!proxy.isReady()) await proxy.setUp();
@@ -81,6 +88,9 @@ async function main() {
   deps.log = app.log;
   await loadJobFiles(fileURLToPath(new URL(".", import.meta.url)), deps);
   logRef.current = app.log;
+  if (geoWarning) app.log.warn(geoWarning);
+  // Before the worker: the routes in Caddy get the server's reserved paths (an install from before them has none) and the gate where an app has a policy. A Caddy that does not answer is not fatal; the next policy change repairs it.
+  await startGate(gate, { db, caddy: { adminUrl: s.caddyAdminUrl } }).catch((e: unknown) => app.log.warn({ reason: reasonOf(e) }, "Could not set up the edge gate on the routes in Caddy; it is tried again when a policy changes."));
   const stopSweep = s.ipTls && s.caddyHttpsUrl ? startCertificateSweep({ caddy: { adminUrl: s.caddyAdminUrl }, httpsUrl: s.caddyHttpsUrl, ip: ipAddress, trusted: s.tlsIssuer === "acme" }, () => logRef.current) : undefined;
   if (!proxy.isReady()) app.log.warn({ reason: proxy.lastReason() }, `Caddy is not reachable at ${s.caddyAdminUrl}. The server is starting anyway; health will say degraded until it answers.`);
 

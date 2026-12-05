@@ -10,9 +10,9 @@ import { seedDeployable, seedDeployment } from "../../test/deploy-seed.ts";
 import { withTestApp } from "../../test/app.ts";
 import { ensureBaseConfig, getDomainRoute, getRoute, setDomainRoute, setRoute } from "./caddy.ts";
 
-// Task 9.3 against a real Caddy: the switch puts `/_basecamp/insights/*` on every address of the app (its own and a custom domain's), the paths go to the server
-// and everything else still goes to the app, a route that is not the app's is left alone, and the switch off takes the path away again. The "server" here is a
-// stand-in that serves a file at the script's path.
+// Tasks 9.3 and 10.1 against a real Caddy: `/_basecamp/*` is reserved on every address of every app (its own and a custom domain's) whenever the server knows its own
+// address, the paths go to the server and everything else still goes to the app. Whether a feature answers there is the server's call (it says 404 while Speed
+// Insights is off: apps/server/test/insights.test.ts), so the switch no longer touches Caddy. The "server" here is a stand-in that serves a file at the script's path.
 
 const CADDY_IMAGE = "caddy:2.11.2-alpine"; // keep in step with caddy.test.ts and install/compose.yml
 const UPSTREAM_IMAGE = "busybox:1.36";
@@ -97,8 +97,8 @@ async function cleanup() {
 afterAll(cleanup);
 afterEach(() => { if (originalDial === undefined) delete process.env["CAMP_SERVER_DIAL"]; else process.env["CAMP_SERVER_DIAL"] = originalDial; });
 
-describe("the Speed Insights route on a real Caddy", () => {
-  it("is on every address of the app while the switch is on, sends only its own path to the server, and goes away with the switch", async () => {
+describe("the server's reserved paths on a real Caddy", () => {
+  it("are on every address of every app, send only /_basecamp/* to the server, and need no switch", async () => {
     process.env["CAMP_SERVER_DIAL"] = `${names.srv}:8080`;
     t.deps.config.caddyAdminUrl = adminUrl;
     await ensureBaseConfig(opts);
@@ -113,43 +113,33 @@ describe("the Speed Insights route on a real Caddy", () => {
     await setDomainRoute({ hostname: "shop.test", upstream, deploymentId: dep.id }, opts);
     await setRoute({ hostname: "other.test", upstream, deploymentId: otherDep.id }, opts);
 
-    // Off: the path belongs to the app, which has nothing there.
-    expect((await get("app.test", "/_basecamp/insights/script.js")).status).toBe(404);
-
-    const set = (enabled: boolean) => t.call(routes.insightsSet, { as: owner, params: { project: s.project.slug, app: s.app.slug }, body: { enabled } });
-    const on = await set(true);
-    expect(on.statusCode, on.body).toBe(200);
-    expect(on.json()).toMatchObject({ enabled: true });
-
-    for (const host of ["app.test", "preview.test", "shop.test"]) {
+    // With the switch never touched, and for an app that never turns it on.
+    for (const host of ["app.test", "preview.test", "shop.test", "other.test"]) {
       expect(await get(host, "/_basecamp/insights/script.js"), host).toEqual({ status: 200, body: "hello-server" });
       expect(await get(host, "/"), host).toEqual({ status: 200, body: "hello-app" }); // everything else is the app's
-      expect((await get(host, "/_basecamp/other")).status, host).toBe(404); // and so is the rest of that folder
+      expect((await get(host, "/_basecamp/other")).status, host).toBe(404); // the rest of the folder is the server's too (a 404 of its own)
     }
-    expect(await getRoute("app.test", opts)).toMatchObject({ upstream, deploymentId: dep.id, insights: true });
-    expect(await getDomainRoute("shop.test", opts)).toMatchObject({ upstream, deploymentId: dep.id, insights: true });
-    // Another app's address is not touched.
-    expect((await get("other.test", "/_basecamp/insights/script.js")).status).toBe(404);
-    expect((await getRoute("other.test", opts))!.insights).toBeUndefined();
+    expect(await getRoute("app.test", opts)).toMatchObject({ upstream, deploymentId: dep.id, server: true });
+    expect(await getDomainRoute("shop.test", opts)).toMatchObject({ upstream, deploymentId: dep.id, server: true });
 
-    // Again: nothing to change, nothing breaks.
-    expect((await set(true)).statusCode).toBe(200);
-    expect((await get("app.test", "/_basecamp/insights/script.js")).body).toBe("hello-server");
-
-    const off = await set(false);
-    expect(off.json()).toMatchObject({ enabled: false });
-    for (const host of ["app.test", "preview.test", "shop.test"]) expect((await get(host, "/_basecamp/insights/script.js")).status, host).toBe(404);
-    expect((await getRoute("app.test", opts))!.insights).toBeUndefined();
+    // The switch is the server's own setting: turning it on and off leaves Caddy as it is.
+    const before = await getRoute("app.test", opts);
+    for (const enabled of [true, false]) {
+      const res = await t.call(routes.insightsSet, { as: owner, params: { project: s.project.slug, app: s.app.slug }, body: { enabled } });
+      expect(res.statusCode, res.body).toBe(200);
+      expect(res.json()).toMatchObject({ enabled });
+      expect(await getRoute("app.test", opts)).toEqual(before);
+    }
     expect((await t.db.select().from(appTable).where(eq(appTable.id, s.app.id)))[0]!.insightsEnabled).toBe(false);
   });
 
-  it("keeps the kept previous version of a Next.js app working under the insights route", async () => {
+  it("keeps the kept previous version of a Next.js app working under the reserved paths", async () => {
     process.env["CAMP_SERVER_DIAL"] = `${names.srv}:8080`;
     await ensureBaseConfig(opts);
     const owner = await t.signedInOwner();
     const s = await seedDeployable(t.db, owner.organisationId);
     const dep = await seedDeployment(t.db, s, owner.userId, { status: "live" });
-    const route = { hostname: "skew.test", upstream: `${names.app}:8080`, deploymentId: dep.id, previous: { upstream: `${names.app}:8080`, deploymentId: dep.id, skewId: "old1" }, insights: true };
+    const route = { hostname: "skew.test", upstream: `${names.app}:8080`, deploymentId: dep.id, previous: { upstream: `${names.app}:8080`, deploymentId: dep.id, skewId: "old1" }, server: true };
     await setRoute(route, opts);
     expect(await getRoute("skew.test", opts)).toEqual(route);
     expect(await get("skew.test", "/_basecamp/insights/script.js")).toEqual({ status: 200, body: "hello-server" });
@@ -157,14 +147,15 @@ describe("the Speed Insights route on a real Caddy", () => {
     expect(await get("skew.test", "/")).toEqual({ status: 200, body: "hello-app" });
   });
 
-  it("makes no insights route when the server does not know its own address", async () => {
+  it("makes no server route, and no gate, when the server does not know its own address", async () => {
     delete process.env["CAMP_SERVER_DIAL"];
     await ensureBaseConfig(opts);
     const owner = await t.signedInOwner();
     const s = await seedDeployable(t.db, owner.organisationId);
     const dep = await seedDeployment(t.db, s, owner.userId, { status: "live" });
-    await setRoute({ hostname: "nodial.test", upstream: `${names.app}:8080`, deploymentId: dep.id, insights: true }, opts);
-    expect((await getRoute("nodial.test", opts))!.insights).toBeUndefined();
+    const upstream = `${names.app}:8080`;
+    await setRoute({ hostname: "nodial.test", upstream, deploymentId: dep.id, server: true, gate: true }, opts);
+    expect(await getRoute("nodial.test", opts)).toEqual({ hostname: "nodial.test", upstream, deploymentId: dep.id });
     expect(await get("nodial.test", "/")).toEqual({ status: 200, body: "hello-app" });
   });
 });

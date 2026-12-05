@@ -5,7 +5,6 @@ import { app } from "../db/schema.ts";
 import { visibleProjects } from "../auth/authorize.ts";
 import { recordAudit, routeAuditAction } from "../audit.ts";
 import type { Registrar } from "../http/handle.ts";
-import { syncInsightsRoutes } from "../insights/routes.ts";
 import { appInsights, overviewInsights, scriptTag } from "../insights/store.ts";
 import { selectEnvironment } from "../metrics/select.ts";
 import { findProjectAndApp } from "../projects/lookup.ts";
@@ -28,7 +27,7 @@ export default (handle: Registrar) => {
   });
 
   handle(routes.insightsSet, async (ctx) => {
-    const { db, config } = ctx.deps;
+    const { db } = ctx.deps;
     const { project: proj, app: theApp } = await findProjectAndApp(db, ctx.principal!.organisationId, ctx.params.project, ctx.params.app);
     const principal = await ctx.authorize({ organisationId: theApp.organisationId, projectId: proj.id });
     const { enabled } = ctx.body;
@@ -41,8 +40,8 @@ export default (handle: Registrar) => {
     const target = `${proj.slug}/${theApp.slug}`;
     if (ctx.dryRun) {
       return ctx.plan({
-        summary: enabled === theApp.insightsEnabled ? `Speed Insights is already ${enabled ? "on" : "off"} for ${target}; the proxy routes would be checked.` : `Would turn Speed Insights ${enabled ? "on" : "off"} for ${target}.`,
-        wouldDo: [{ action: enabled ? "route /_basecamp/insights/* on every address of the app to the server" : "remove the insights route from every address of the app", target }],
+        summary: enabled === theApp.insightsEnabled ? `Speed Insights is already ${enabled ? "on" : "off"} for ${target}.` : `Would turn Speed Insights ${enabled ? "on" : "off"} for ${target}.`,
+        wouldDo: enabled === theApp.insightsEnabled ? [] : [{ action: enabled ? "let the server take page-speed reports for the app (/_basecamp/* on every address already goes to the server)" : "refuse page-speed reports for the app", target }],
         warnings: enabled ? ["The app's pages must carry the script tag (or the @onenomad/insights component) for any report to be sent."] : [],
       });
     }
@@ -53,8 +52,6 @@ export default (handle: Registrar) => {
       }
       return updated!;
     });
-    // After the row: the intake refuses reports while the switch is off, so a failure here leaves the app safe, and running this again repairs the routes.
-    await syncInsightsRoutes(db, { adminUrl: config.caddyAdminUrl }, row);
     return { enabled: row.insightsEnabled, scriptTag: scriptTag() };
   });
 };
