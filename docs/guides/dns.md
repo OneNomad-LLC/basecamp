@@ -38,13 +38,14 @@ printf '%s\n%s' "$PORKBUN_KEY" "$PORKBUN_SECRET" | camp dns connect porkbun --pr
 
 A key alone is not enough: **each domain has its own API Access switch**, off by default. In Porkbun, go to Account, Domain Management, click Details at the far right of the domain's row, and turn on **API Access**. A domain without it is listed by Basecamp as read only, with a note saying why; turn the switch on and run `camp dns test porkbun` again.
 
-Porkbun keeps TTLs at 600 seconds or more. Basecamp raises a lower TTL to 600 and says so (for an import, in the result).
+Porkbun keeps TTLs at 600 seconds or more. Only an **import** raises a lower TTL to 600 for you, and says so in its result. `camp dns add` and `camp dns change` refuse a TTL below 600 (leave `--ttl` out to let Porkbun choose).
 
 ### Check what was reached
 
 ```sh
 camp dns connections        # each connection and its zones
-camp dns zones              # asks every provider now
+camp dns zones              # the zones each connection reached when last checked
+camp dns zones --refresh    # asks every provider now
 camp dns test droplet       # checks one token and lists its zones
 camp dns update droplet --rename main-do
 printf '%s' "$NEW_TOKEN" | camp dns update droplet --token-stdin
@@ -76,7 +77,7 @@ camp domains add www.example.com --project shop --app web
 ```
 
 - An **A record** to this server's IPv4 address is made for a name or an apex, `*` for a wildcard, and both names for `--www`.
-- **No AAAA record is made**: the server has no IPv6 address on record, and an AAAA to anywhere else would send visitors to the wrong place.
+- **A domain gets A records only, never an AAAA**: the server has no IPv6 address on record, and an AAAA to anywhere else would send visitors to the wrong place. If the name already has an AAAA record, it is reported as in the next point.
 - The domain verifies at its next check; Basecamp also checks once right after the record is made.
 - A record the zone already has with another value, or a CNAME at the name, is shown and left alone until you pass `--replace-dns-record`. `--no-dns-record` makes none.
 - Basecamp remembers which records it made. `camp domains rm` removes those, and only those (`--keep-dns-records` removes none).
@@ -105,7 +106,7 @@ For a zone you cannot reach from Basecamp, such as one at Vercel DNS, export a z
    camp dns import grvwines.com ./grvwines.com.zone --dry-run
    ```
 
-   It lists what would be added, changed (an A, AAAA or CNAME value for another) and left alone, and the lines skipped: the apex SOA and NS, and types Basecamp does not manage. A bad line refuses the whole import with its line number, and nothing is written.
+   It lists what would be added, changed (an A, AAAA or CNAME value for another) and left alone, and the lines skipped: the apex SOA and NS, and types Basecamp does not manage. A bad line refuses the whole import with its line number, and nothing is written. So does a file of more than 1,000 records: split it and import it in parts.
 3. **Apply.**
 
    ```sh
@@ -113,7 +114,7 @@ For a zone you cannot reach from Basecamp, such as one at Vercel DNS, export a z
    cat export.txt | camp dns import grvwines.com -
    ```
 
-   The records go in one by one; each result is reported, and a provider failure on one does not stop the rest (the command then exits with the operation-failed code). Running it again finds everything there and changes nothing. The zone page in the dashboard has the same as an Import panel.
+   The records go in one by one; each result is reported, and a provider failure on one does not stop the rest (the command then exits with the operation-failed code). A failure that is not the provider's (the database, say) stops the import and says how many records were already applied; run it again to finish. Running it again finds everything there and changes nothing. The zone page in the dashboard has the same as an Import panel.
 4. **Switch the nameservers** as above, once the zone looks right.
 
 ## When DNS is disconnected

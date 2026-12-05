@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { dnsMinTtl, dnsProviderNames, dnsProviders, type DnsConnection, type DnsCredentialsInput, type DnsRecord } from "@onenomad/schema/entities/dns";
+import { dnsMinTtl, dnsProviderLabel, dnsProviders, dnsRecordTypes, type DnsConnection, type DnsCredentialsInput, type DnsRecord, type DnsRecordType } from "@onenomad/schema/entities/dns";
 import type { Command } from "commander";
 import { confirmByName, needsPrompt } from "../confirm.ts";
 import { CliError, exitCodes, usageError } from "../errors.ts";
@@ -11,10 +11,9 @@ import { renderTable } from "../output.ts";
 // DNS connections (task 12.1): the account's links to DigitalOcean, Porkbun and Cloudflare, the owner's alone. A token never goes on the command line: it
 // comes from standard input or a file, as `env set` takes a value.
 
-interface Flags { provider?: string; tokenStdin?: boolean; tokenFile?: string; rename?: string; yes?: boolean }
+interface Flags { refresh?: boolean; provider?: string; tokenStdin?: boolean; tokenFile?: string; rename?: string; yes?: boolean }
 
 const who = "Needs the owner and, for a token, the `domains` scope.";
-const nameOf = (provider: string): string => dnsProviderNames[provider as keyof typeof dnsProviderNames] ?? provider;
 const zoneWord = (n: number): string => `${n} zone${n === 1 ? "" : "s"}`;
 
 async function readStdin(stream: NodeJS.ReadableStream): Promise<string> {
@@ -44,7 +43,7 @@ async function credentialsOf(ctx: Context, provider: string, opts: Flags): Promi
     if (lines.length !== 2) throw usageError(`Porkbun needs two lines: the API key, then the secret key. ${lines.length === 0 ? "Nothing was read." : `${lines.length} were read.`}`);
     return { provider: "porkbun", apiKey: lines[0]!, secretKey: lines[1]! };
   }
-  if (lines.length !== 1) throw usageError(`${nameOf(provider)} needs one token. ${lines.length === 0 ? "Nothing was read." : `${lines.length} lines were read.`}`);
+  if (lines.length !== 1) throw usageError(`${dnsProviderLabel(provider)} needs one token. ${lines.length === 0 ? "Nothing was read." : `${lines.length} lines were read.`}`);
   return { provider: provider as "digitalocean" | "cloudflare", token: lines[0]! };
 }
 
@@ -63,7 +62,7 @@ export default function register(program: Command, ctx: Context): void {
       const credentials = await credentialsOf(ctx, opts.provider!, opts);
       const res = await ctx.client().dnsConnectionsCreate({ body: { name, credentials }, dryRun: ctx.dryRun, signal: ctx.signal });
       if ("dryRun" in res) return ctx.out.plan(res);
-      ctx.out.result(res, [`Connected ${nameOf(res.provider)} as ${res.name}: ${zoneWord(res.zones.length)} (${zonesText(res)}).`, ...notes(res)].join("\n"));
+      ctx.out.result(res, [`Connected ${dnsProviderLabel(res.provider)} as ${res.name}: ${zoneWord(res.zones.length)} (${zonesText(res)}).`, ...notes(res)].join("\n"));
     });
   ctx.supportsDryRun(connect);
   helpAfter(connect, [
@@ -81,18 +80,19 @@ export default function register(program: Command, ctx: Context): void {
     .action(async () => {
       const res = await ctx.client().dnsConnectionsList({ signal: ctx.signal });
       if (res.items.length === 0) return ctx.out.result(res, `No DNS connections. Connect one: \`printf '%s' "$TOKEN" | ${nd} dns connect <name> --provider cloudflare --token-stdin\``);
-      ctx.out.result(res, renderTable(["NAME", "PROVIDER", "ZONES", "STATE"], res.items.map((c) => [c.name, nameOf(c.provider), zonesText(c), c.lastError ?? "ok"]), ctx.out.style));
+      ctx.out.result(res, renderTable(["NAME", "PROVIDER", "ZONES", "STATE"], res.items.map((c) => [c.name, dnsProviderLabel(c.provider), zonesText(c), c.lastError ?? "ok"]), ctx.out.style));
     });
   helpAfter(list, [`${nd} dns connections`, `${nd} dns connections --json`], [exitCodes.forbidden], `Tokens are never shown. STATE is the last check's failure, or ok. ${who}`);
 
-  const zones = dns.command("zones").description("List the zones of every connection, asking each provider now")
-    .action(async () => {
-      const res = await ctx.client().dnsZonesList({ signal: ctx.signal });
+  const zones = dns.command("zones").description("List the zones of every connection, as each reached them when last checked")
+    .option("--refresh", "ask every provider now and keep what it says")
+    .action(async (opts: Flags) => {
+      const res = await ctx.client().dnsZonesList({ ...(opts.refresh && { query: { refresh: true } }), signal: ctx.signal });
       const lines = res.problems.map((p) => `${p.connection}: ${p.error}`);
       if (res.items.length === 0) return ctx.out.result(res, ["No zones.", ...lines].join("\n"));
-      ctx.out.result(res, [renderTable(["ZONE", "PROVIDER", "CONNECTION", "ACCESS"], res.items.map((z) => [z.name, nameOf(z.provider), z.connection.name, z.writable ? "read and write" : "read only"]), ctx.out.style), ...lines].join("\n"));
+      ctx.out.result(res, [renderTable(["ZONE", "PROVIDER", "CONNECTION", "ACCESS"], res.items.map((z) => [z.name, dnsProviderLabel(z.provider), z.connection.name, z.writable ? "read and write" : "read only"]), ctx.out.style), ...lines].join("\n"));
     });
-  helpAfter(zones, [`${nd} dns zones`], [exitCodes.forbidden], `A connection whose provider cannot be asked is named below the table. ${who}`);
+  helpAfter(zones, [`${nd} dns zones`, `${nd} dns zones --refresh`], [exitCodes.forbidden], `The list is what each connection reached when it was last checked (connect, test, a new token, or --refresh). A connection whose last check failed or that cannot be asked is named below the table, and its zones are not listed. ${who}`);
 
   const test = dns.command("test").description("Check a connection's token with its provider now and list its zones")
     .argument("<name>", "the connection's name or id")
@@ -119,7 +119,7 @@ export default function register(program: Command, ctx: Context): void {
       const credentials = current ? await credentialsOf(ctx, current.provider, opts) : undefined;
       const res = await ctx.client().dnsConnectionsUpdate({ params: { connection: name }, body: { ...(opts.rename && { name: opts.rename }), ...(credentials && { credentials }) }, dryRun: ctx.dryRun, signal: ctx.signal });
       if ("dryRun" in res) return ctx.out.plan(res);
-      ctx.out.result(res, `${res.name}: ${nameOf(res.provider)}, ${zoneWord(res.zones.length)} (${zonesText(res)}).`);
+      ctx.out.result(res, `${res.name}: ${dnsProviderLabel(res.provider)}, ${zoneWord(res.zones.length)} (${zonesText(res)}).`);
     });
   ctx.supportsDryRun(update);
   helpAfter(update, [`${nd} dns update droplet --rename main-do`, `printf '%s' "$NEW_TOKEN" | ${nd} dns update droplet --token-stdin`],
@@ -146,10 +146,22 @@ export default function register(program: Command, ctx: Context): void {
     if (!/^\d+$/.test(v)) throw usageError(`--ttl is a number of seconds or \`auto\`, not "${v}".`);
     return Number(v);
   };
+  const typeOf = (v: string): DnsRecordType => {
+    const t = v.toUpperCase();
+    const known = dnsRecordTypes.find((x) => x === t);
+    if (!known) throw usageError(`"${v}" is not a record type.`, `Use ${dnsRecordTypes.join(", ")}.`);
+    return known;
+  };
   const priorityOf = (v: string | undefined): number | undefined => {
     if (v === undefined) return undefined;
     if (!/^\d+$/.test(v)) throw usageError(`--priority is a whole number, not "${v}".`);
     return Number(v);
+  };
+  /** The ttl and priority the caller gave, as the body has them: `auto` is null, and one left out is left out. */
+  const timing = (opts: { ttl?: string; priority?: string }): { ttl?: number | null; priority?: number } => {
+    const ttl = ttlOf(opts.ttl);
+    const priority = priorityOf(opts.priority);
+    return { ...(ttl !== undefined && { ttl }), ...(priority !== undefined && { priority }) };
   };
   const shorten = (v: string): string => (v.length > 60 ? `${v.slice(0, 59)}…` : v);
   const recordLine = (r: DnsRecord): string => `${r.type} ${r.name} -> ${shorten(r.value)}${r.priority === null ? "" : ` (priority ${r.priority})`}, TTL ${r.ttl ?? "auto"}, id ${r.id}`;
@@ -166,7 +178,7 @@ export default function register(program: Command, ctx: Context): void {
   const add = fields(dns.command("add").description("Add a DNS record to a zone")
     .argument("<zone>", "the zone's name").argument("<name>", "relative to the zone: @, www, *").argument("<type>", "A, AAAA, CNAME, MX, TXT, CAA, SRV or NS").argument("<value>", "the record's value"))
     .action(async (zone: string, name: string, type: string, value: string, opts: Flags & { ttl?: string; priority?: string }) => {
-      const res = await ctx.client().dnsRecordsAdd({ params: { zone }, body: { name, type: type.toUpperCase() as "A", value, ...(opts.ttl !== undefined && { ttl: ttlOf(opts.ttl)! }), ...(opts.priority !== undefined && { priority: priorityOf(opts.priority)! }) }, dryRun: ctx.dryRun, signal: ctx.signal });
+      const res = await ctx.client().dnsRecordsAdd({ params: { zone }, body: { name, type: typeOf(type), value, ...timing(opts) }, dryRun: ctx.dryRun, signal: ctx.signal });
       if ("dryRun" in res) return ctx.out.plan(res);
       ctx.out.result(res, `Added ${recordLine(res)}.`);
     });
@@ -178,7 +190,7 @@ export default function register(program: Command, ctx: Context): void {
     .argument("<zone>", "the zone's name").argument("<record>", "the record's id, from `dns records`")
     .option("--name <name>", "a new name").option("--type <type>", "a new type").option("--value <value>", "a new value"))
     .action(async (zone: string, record: string, opts: Flags & { ttl?: string; priority?: string; name?: string; type?: string; value?: string }) => {
-      const body = { ...(opts.name !== undefined && { name: opts.name }), ...(opts.type !== undefined && { type: opts.type.toUpperCase() as "A" }), ...(opts.value !== undefined && { value: opts.value }), ...(opts.ttl !== undefined && { ttl: ttlOf(opts.ttl)! }), ...(opts.priority !== undefined && { priority: priorityOf(opts.priority)! }) };
+      const body = { ...(opts.name !== undefined && { name: opts.name }), ...(opts.type !== undefined && { type: typeOf(opts.type) }), ...(opts.value !== undefined && { value: opts.value }), ...timing(opts) };
       if (Object.keys(body).length === 0) throw usageError("Say what to change: --name, --type, --value, --ttl or --priority.");
       const res = await ctx.client().dnsRecordsUpdate({ params: { zone, record }, body, dryRun: ctx.dryRun, signal: ctx.signal });
       if ("dryRun" in res) return ctx.out.plan(res);
@@ -197,6 +209,7 @@ export default function register(program: Command, ctx: Context): void {
       ctx.out.result(await ctx.client().dnsRecordsRemove({ params: { zone, record }, signal: ctx.signal }), `Deleted record ${record} from ${zone}.`);
     });
   ctx.supportsDryRun(remove);
+  helpAfter(remove, [`${nd} dns remove example.com 1001 --yes`, `${nd} dns remove example.com 1001 --dry-run`], [exitCodes.usage, exitCodes.forbidden, exitCodes.notFound, exitCodes.conflict], `The plan names the app domain that uses the name, if one does. The apex NS and SOA cannot be deleted. ${who}`);
 
   // Zone import (task 12.4)
   const importZone = dns.command("import").description("Import a BIND zone file (a Vercel, Cloudflare or other export) into a managed zone")
@@ -210,7 +223,7 @@ export default function register(program: Command, ctx: Context): void {
       const failed = res.results.filter((r) => !r.ok);
       ctx.out.result(res, [`Imported into ${zone}: ${res.added} added, ${res.changed} changed, ${res.left} already there, ${res.skipped.length} skipped, ${res.failed} failed.`,
         ...failed.map((r) => `Line ${r.line} (${r.type} ${r.name}) failed: ${r.error}`), ...res.skipped.map((s) => `Line ${s.line} skipped: ${s.why}`)].join("\n"));
-      if (failed.length) process.exitCode = exitCodes.operationFailed;
+      if (failed.length) throw new CliError({ code: "operation_failed", message: `${failed.length} of ${res.results.length} records were not imported.`, hint: "Fix what the provider refused and run the same import again: records already in place are left alone.", exitCode: exitCodes.operationFailed });
     });
   ctx.supportsDryRun(importZone);
   helpAfter(importZone, [`${nd} dns import example.com ./example.com.zone --dry-run`, `${nd} dns import example.com ./example.com.zone`, `cat export.txt | ${nd} dns import example.com -`],
@@ -220,5 +233,4 @@ export default function register(program: Command, ctx: Context): void {
       "Applied record by record: a provider failure on one is reported (exit code operation failed) and the rest go on. Every change is an audit event.",
       who,
     ].join("\n"));
-  helpAfter(remove, [`${nd} dns remove example.com 1001 --yes`, `${nd} dns remove example.com 1001 --dry-run`], [exitCodes.usage, exitCodes.forbidden, exitCodes.notFound, exitCodes.conflict], `The plan names the app domain that uses the name, if one does. The apex NS and SOA cannot be deleted. ${who}`);
 }

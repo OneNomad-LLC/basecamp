@@ -1,5 +1,5 @@
 import { dnsMinTtl } from "@onenomad/schema/entities/dns";
-import { absolute, arr, callProvider, caaParts, caaValue, DnsProviderError, noDot, num, obj, refusal, relative, srvParts, str, stripQuotes, type DnsAdapter, type DnsAdapterOptions, type DnsRecord, type DnsRecordInput, type DnsZoneInfo } from "./adapter.ts";
+import { absolute, arr, callProvider, MAX_RECORD_PAGES, caaParts, caaValue, DnsProviderError, hostnameTypes, noDot, num, obj, refusal, relative, srvParts, str, stripQuotes, type DnsAdapter, type DnsAdapterOptions, type DnsRecord, type DnsRecordInput, type DnsZoneInfo } from "./adapter.ts";
 
 // Cloudflare API v4 (https://developers.cloudflare.com/api/): zones and their dns_records. Bearer token. A record's name comes back fully qualified, a TTL of 1
 // means "automatic", a TXT value comes back in quotes, and SRV and CAA records are written as a `data` object. Records Basecamp creates are not proxied (an
@@ -7,7 +7,6 @@ import { absolute, arr, callProvider, caaParts, caaValue, DnsProviderError, noDo
 
 const NAME = "Cloudflare";
 const badToken = [6003, 6111, 9106, 9109];
-const hostTypes = ["CNAME", "MX", "NS"];
 
 export class CloudflareAdapter implements DnsAdapter {
   private readonly base: string;
@@ -27,7 +26,7 @@ export class CloudflareAdapter implements DnsAdapter {
 
   private async pages(path: string, per: number): Promise<unknown[]> {
     const all: unknown[] = [];
-    for (let page = 1; page < 500; page++) {
+    for (let page = 1; page < MAX_RECORD_PAGES; page++) {
       const j = await this.call("GET", `${path}${path.includes("?") ? "&" : "?"}per_page=${per}&page=${page}`);
       all.push(...arr(j.result));
       if (page >= (num(obj(j.result_info).total_pages) ?? 1)) break;
@@ -78,7 +77,7 @@ export function fromCloudflare(r: Record<string, unknown>, zone: string): DnsRec
   if (type === "SRV" && Object.keys(data).length > 0) { value = `${num(data.weight) ?? 0} ${num(data.port) ?? 0} ${noDot(str(data.target) ?? "")}`; priority = num(data.priority) ?? priority; }
   else if (type === "CAA" && Object.keys(data).length > 0) value = caaValue(num(data.flags) ?? 0, str(data.tag) ?? "issue", str(data.value) ?? "");
   else if (type === "TXT") value = stripQuotes(value);
-  else if (hostTypes.includes(type)) value = noDot(value);
+  else if (hostnameTypes.includes(type)) value = noDot(value);
   const ttl = num(r.ttl);
   return { id: String(r.id), name: relative(str(r.name) ?? zone, zone), type, value, ttl: ttl === 1 ? null : ttl, priority: type === "MX" || type === "SRV" ? (priority ?? 0) : null, proxied: typeof r.proxied === "boolean" ? r.proxied : null };
 }
@@ -98,5 +97,5 @@ export function toCloudflare(input: DnsRecordInput, zone: string): Record<string
     return { ...body, data: { flags: c.flags, tag: c.tag, value: c.value } };
   }
   if (type === "MX") return { ...body, content: noDot(input.value), priority: input.priority ?? 10 };
-  return { ...body, content: hostTypes.includes(type) ? noDot(input.value) : input.value };
+  return { ...body, content: hostnameTypes.includes(type) ? noDot(input.value) : input.value };
 }

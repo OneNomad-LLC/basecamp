@@ -72,6 +72,11 @@ export interface DnsAdapterOptions {
 export interface Call { method: string; path: string; headers: Record<string, string>; body?: unknown }
 export interface Answer { status: number; json: unknown }
 
+/** How long a provider may take to answer one call. */
+const DEFAULT_TIMEOUT_MS = 15_000;
+/** The most pages of records an adapter reads from one zone: a guard against a provider that never says it is done. */
+export const MAX_RECORD_PAGES = 500;
+
 /** One HTTP call to a provider. Never throws for an HTTP status; throws `unreachable` when there is no answer. `secrets` are cut out of anything said. */
 export async function callProvider(name: string, base: string, call: Call, secrets: string[], o: DnsAdapterOptions): Promise<Answer> {
   const clean = (s: string) => redact(s, secrets);
@@ -80,7 +85,7 @@ export async function callProvider(name: string, base: string, call: Call, secre
       method: call.method,
       headers: { accept: "application/json", ...(call.body === undefined ? {} : { "content-type": "application/json" }), ...call.headers },
       ...(call.body === undefined ? {} : { body: JSON.stringify(call.body) }),
-      signal: AbortSignal.timeout(o.timeoutMs ?? 15_000),
+      signal: AbortSignal.timeout(o.timeoutMs ?? DEFAULT_TIMEOUT_MS),
       redirect: "error",
     });
     const text = await res.text();
@@ -93,14 +98,20 @@ export async function callProvider(name: string, base: string, call: Call, secre
   }
 }
 
+/** A secret shorter than this is not cut out: it would match ordinary words. Every real token and key is far longer. */
+const MIN_REDACTED_LENGTH = 4;
+
 /** The text with every secret replaced, so a provider that echoes a header or a body back cannot put a token in a message. */
 export function redact(text: string, secrets: string[]): string {
-  return secrets.filter((s) => s.length >= 4).reduce((t, s) => t.split(s).join("[hidden]"), text);
+  return secrets.filter((s) => s.length >= MIN_REDACTED_LENGTH).reduce((t, s) => t.split(s).join("[hidden]"), text);
 }
+
+/** The most of a provider's own reason that goes into a message. */
+const MAX_REASON_LENGTH = 300;
 
 /** The answer as a refusal in words: by status first (the same on every provider), with the provider's own reason after it. */
 export function refusal(name: string, status: number, reason: string, secrets: string[]): DnsProviderError {
-  const why = redact(reason, secrets).trim().slice(0, 300) || `status ${status}`;
+  const why = redact(reason, secrets).trim().slice(0, MAX_REASON_LENGTH) || `status ${status}`;
   if (status === 401) return new DnsProviderError("bad_credentials", `${name} did not accept the token: ${why}`);
   if (status === 403) return new DnsProviderError("no_permission", `${name} does not allow this token to do that: ${why}`);
   if (status === 404) return new DnsProviderError("not_found", `${name} has no such zone or record: ${why}`);
@@ -126,6 +137,9 @@ export function relative(fullName: string, zone: string): string {
 export const absolute = (name: string, zone: string): string => (name === "@" || name === "" ? zone : `${name}.${zone}`);
 
 export const noDot = (host: string): string => host.trim().replace(/\.$/, "");
+
+/** The record types whose value is a hostname, sent without a trailing dot. DigitalOcean adds SRV on purpose (see digitalocean.ts). */
+export const hostnameTypes: readonly string[] = ["CNAME", "MX", "NS"];
 
 /** SRV value `weight port target`, and CAA value `flags tag "value"`, taken apart. Null when the value is not in that shape. */
 export const srvParts = (value: string): { weight: number; port: number; target: string } | null => {

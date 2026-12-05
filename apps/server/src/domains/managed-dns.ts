@@ -1,5 +1,5 @@
 import { and, eq, inArray } from "drizzle-orm";
-import { dnsProviderNames } from "@onenomad/schema/entities/dns";
+import { dnsProviderLabel } from "@onenomad/schema/entities/dns";
 import { isWildcard, type DomainDns, type DomainDnsOutcome, type DomainDnsRemoval } from "@onenomad/schema/entities/domain";
 import { idPrefixes, newId } from "@onenomad/schema/ids";
 import { routeAuditAction, recordAudit } from "../audit.ts";
@@ -7,7 +7,7 @@ import type { Principal } from "../auth/authorize.ts";
 import type { Db } from "../db/client.ts";
 import { dnsConnection, domainDnsRecord } from "../db/schema.ts";
 import { absolute, DnsProviderError, relative, type DnsAdapter, type DnsRecord as ProviderRecord } from "../dns/adapter.ts";
-import { adapterFor, readCredentials } from "../dns/index.ts";
+import { adapterFor, readCredentials, UnreadableCredentialsError } from "../dns/index.ts";
 import type { Config } from "../http/deps.ts";
 import { logError, type Logger } from "../logger.ts";
 
@@ -73,8 +73,8 @@ export function planRecords(wants: readonly Want[], existing: readonly ProviderR
   });
 }
 
-/** One zone's part of an add: the zone, its provider's adapter, and what is to be done there. */
-export interface ZonePlan { m: Managed; adapter: DnsAdapter | null; items: Item[]; /** The zone could not be read: no records are made there, and this is why. */ error: string | null }
+/** One zone's part of an add: the zone, its provider's adapter, and what is to be done there; or, when the zone could not be read, no records and the `error` that says why. */
+export type ZonePlan = { m: Managed; adapter: DnsAdapter; items: Item[]; error: null } | { m: Managed; adapter: null; items: []; error: string };
 
 const adapterOf = (m: Managed, env: Pick<Env, "key" | "config">): DnsAdapter => {
   const credentials = readCredentials(m.conn.credentials, env.key);
@@ -104,6 +104,10 @@ export async function planZones(env: Pick<Env, "db" | "key" | "config" | "log">,
 
 export const warningOf = (e: unknown, log: Logger | undefined): string => {
   if (e instanceof DnsProviderError) return `The DNS records were not all made: ${e.message} The domain is added; create the records it shows by hand, or add them on the DNS page.`;
+  if (e instanceof UnreadableCredentialsError) {
+    if (log) logError(log, e.cause, "domain dns credentials");
+    return `The DNS records could not be made: ${e.message} The domain is added; create the records it shows by hand.`;
+  }
   if (log) logError(log, e, "domain dns records");
   return "The DNS records could not be made. The domain is added; create the records it shows by hand, or add them on the DNS page.";
 };
@@ -111,33 +115,57 @@ export const warningOf = (e: unknown, log: Logger | undefined): string => {
 const audit = (env: Env, action: "dnsRecordsAdd" | "dnsRecordsRemove", m: Managed, detail: Record<string, unknown>) =>
   recordAudit(env.db, { by: env.by, action: routeAuditAction[action]!, target: { type: "dns_zone", id: m.zone }, organisationId: env.by.organisationId, ip: env.ip, detail: { zone: m.zone, provider: m.conn.provider, connection: m.conn.name, ...detail } });
 
+/** What a list of plans covers, each name once: the zones, or the providers. */
+const distinct = (xs: readonly string[]): string => [...new Set(xs)].join(", ");
+
 /**
- * Makes the planned records, remembering each for its domain (`ids`: hostname to domain id). A name that already has others is left and reported unless `replace`, which deletes
- * those first (each an audit event). A failure stops the records and is the outcome's `warning`.
+ * Makes the planned records, remembering each for its domain (`ids`: hostname to domain id). A name that already has others is left and reported unless `replace`. A failure stops the
+ * records and is the outcome's `warning`. The order keeps a name from ever being left bare: the new record is made and remembered first, and only then are the ones it replaces
+ * deleted (each an audit event), so a refused create leaves the old records where they were.
  */
 export async function createRecords(env: Env, plans: readonly ZonePlan[], replace: boolean, ids: ReadonlyMap<string, string>): Promise<DomainDnsOutcome> {
-  const first = plans[0]!;
-  const out: DomainDnsOutcome = { zone: first.m.zone, provider: first.m.conn.provider as DomainDnsOutcome["provider"], created: [], kept: [], replaced: [], conflicts: [], warning: null };
+  const out: DomainDnsOutcome = { zone: distinct(plans.map((p) => p.m.zone)), provider: distinct(plans.map((p) => p.m.conn.provider)), created: [], kept: [], replaced: [], conflicts: [], warning: null };
   try {
-    for (const { m, adapter, items, error } of plans) {
-      if (error) out.warning = error;
+    for (const plan of plans) {
+      if (plan.error !== null) { out.warning = plan.error; continue; }
+      const { m, adapter, items } = plan;
       for (const { want, exact, found } of items) {
         const rec = shown(want);
         if (found.length && !replace) { out.conflicts.push({ ...rec, found: found.map(text) }); continue; }
+        if (exact) out.kept.push(rec);
+        else {
+          const made = await adapter.createRecord(m.zone, { name: want.name, type: want.type, value: want.value, ttl: null });
+          try {
+            await env.db.insert(domainDnsRecord).values({ id: newId(idPrefixes.domainDnsRecord), organisationId: env.by.organisationId, domainId: ids.get(want.host)!, connectionId: m.conn.id, zone: m.zone, providerRecordId: made.id, name: want.name, type: want.type, value: want.value });
+          } catch (e) {
+            if (env.log) logError(env.log, e, "domain dns record remembering");
+            out.warning = await unmade(adapter, m, want, made);
+            return out;
+          }
+          await audit(env, "dnsRecordsAdd", m, { recordId: made.id, record: { name: want.name, type: want.type, value: want.value, ttl: null, priority: null }, domain: want.host });
+          out.created.push(rec);
+        }
         for (const f of found) {
-          await adapter!.deleteRecord(m.zone, f.id);
+          try { await adapter.deleteRecord(m.zone, f.id); }
+          catch (e) {
+            out.warning = `${want.host} has ${text(want)} now, but the record it was to replace, ${text(f)}, was not deleted${e instanceof DnsProviderError ? `: ${e.message}` : ""}. Delete it by hand at ${dnsProviderLabel(m.conn.provider)}.`;
+            if (!(e instanceof DnsProviderError) && env.log) logError(env.log, e, "domain dns record replacing");
+            return out;
+          }
           await audit(env, "dnsRecordsRemove", m, { recordId: f.id, record: { name: f.name, type: f.type, value: f.value }, domain: want.host, replacedBy: text(want) });
         }
-        if (exact) { out.kept.push(rec); continue; }
-        const made = await adapter!.createRecord(m.zone, { name: want.name, type: want.type, value: want.value, ttl: null });
-        await env.db.insert(domainDnsRecord).values({ id: newId(idPrefixes.domainDnsRecord), organisationId: env.by.organisationId, domainId: ids.get(want.host)!, connectionId: m.conn.id, zone: m.zone, providerRecordId: made.id, name: want.name, type: want.type, value: want.value });
-        await audit(env, "dnsRecordsAdd", m, { recordId: made.id, record: { name: want.name, type: want.type, value: want.value, ttl: null, priority: null }, domain: want.host });
-        out.created.push(rec);
-        if (found.length) out.replaced.push({ ...rec, was: found.map(text) });
+        if (!exact && found.length) out.replaced.push({ ...rec, was: found.map(text) });
       }
     }
   } catch (e) { out.warning = warningOf(e, env.log); }
   return out;
+}
+
+/** A record was made at the provider and Basecamp could not remember it. It is deleted again so no record is left that nothing would remove; when that fails too, the warning names it. */
+async function unmade(adapter: DnsAdapter, m: Managed, want: Want, made: ProviderRecord): Promise<string> {
+  const lead = `The record ${text(want)} for ${want.host} was made at ${dnsProviderLabel(m.conn.provider)}, but Basecamp could not remember it`;
+  try { await adapter.deleteRecord(m.zone, made.id); return `${lead}, so it was deleted again. The domain is added; create the record by hand.`; }
+  catch { return `${lead}, and it could not be deleted again. It is still there (record id ${made.id} in ${m.zone}): delete it by hand, or keep it as the domain's record.`; }
 }
 
 /** What an add would do at the providers, in words for a dry run. */
@@ -147,7 +175,7 @@ export function describeAdd(plans: readonly ZonePlan[], replace: boolean): { wou
   for (const { m, items, error } of plans) {
     if (error) warnings.push(error);
     for (const { want, exact, found } of items) {
-      const at = `${dnsProviderNames[m.conn.provider as keyof typeof dnsProviderNames]} ${m.zone}`;
+      const at = `${dnsProviderLabel(m.conn.provider)} ${m.zone}`;
       if (found.length && !replace) warnings.push(`${want.host} already has ${found.map(text).join(", ")} at ${at}: the record ${text(want)} would not be made. Replace what is there (replaceDnsRecord) to make it.`);
       else {
         for (const f of found) wouldDo.push({ action: "delete DNS record", target: want.host, detail: { zone: m.zone, record: text(f) } });
@@ -161,6 +189,9 @@ export function describeAdd(plans: readonly ZonePlan[], replace: boolean): { wou
 
 /** The records Basecamp made for a domain. */
 export const rememberedFor = (db: Db, domainId: string): Promise<Remembered[]> => db.select().from(domainDnsRecord).where(eq(domainDnsRecord.domainId, domainId));
+
+/** What removing a domain leaves when its records are not touched (the caller may not change DNS, or chose to keep them): every one, with why. */
+export const keepRecords = (rows: readonly Remembered[], why: string): DomainDnsRemoval => ({ removed: [], left: rows.map((r) => ({ name: absolute(r.name, r.zone), type: r.type, value: r.value, why })) });
 
 /**
  * Deletes the records Basecamp made for a domain, and only those: each is looked up at the provider by its id and deleted when it still is what was made. One changed since is left,
@@ -194,8 +225,8 @@ export async function removeRecords(env: Env, rows: readonly Remembered[], hostn
         done.add(r.id); // after the call: a delete that fails leaves its record in the catch below
       }
     } catch (e) {
-      const why = e instanceof DnsProviderError ? e.message : "The provider's token cannot be read.";
-      if (!(e instanceof DnsProviderError) && env.log) logError(env.log, e, "domain dns records removal");
+      const why = e instanceof DnsProviderError || e instanceof UnreadableCredentialsError ? e.message : "The DNS provider could not be asked.";
+      if (env.log && !(e instanceof DnsProviderError)) logError(env.log, e instanceof UnreadableCredentialsError ? e.cause : e, "domain dns records removal");
       for (const r of group) if (!done.has(r.id)) out.left.push({ ...named(r), why });
     }
   }

@@ -4,7 +4,7 @@ import { domainAddedSchema, domainListSchema, accountDomainListSchema, domainRem
 import { dryRunPlanSchema } from "@onenomad/schema/routes/define";
 import { routes } from "@onenomad/schema/routes/registry";
 import { eq } from "drizzle-orm";
-import { auditEvent, domain, domainDnsRecord } from "../src/db/schema.ts";
+import { auditEvent, domain, domainDnsRecord, projectMember } from "../src/db/schema.ts";
 import type { DnsRecord } from "../src/dns/adapter.ts";
 import type { Resolver } from "../src/domains/dns.ts";
 import { managedZone, nameIn, planRecords } from "../src/domains/managed-dns.ts";
@@ -28,13 +28,13 @@ const up = <T extends FakeProvider>(p: T): T => { closers.push(p); return p; };
 // DNS has not caught up when the check runs right after the records are made, so the domain stays pending and only its last check is set.
 const nothingYet: Resolver = { resolve4: async () => { throw Object.assign(new Error("no"), { code: "ENOTFOUND" }); }, resolveCname: async () => { throw Object.assign(new Error("no"), { code: "ENODATA" }); } };
 
-async function setup() {
+async function setup(refuse?: Parameters<typeof fakeDigitalOcean>[2]) {
   const digitalocean = up(await fakeDigitalOcean(DO_TOKEN, { "example.com": [
     { type: "NS", name: "@", data: "ns1.digitalocean.com.", ttl: 1800 },
     { type: "A", name: "www", data: "203.0.113.1" },
     { type: "CNAME", name: "docs", data: "example.github.io." },
     { type: "A", name: "keep", data: IP },
-  ] }));
+  ] }, refuse));
   const porkbun = up(await fakePorkbun(PB, { "closed.org": { apiAccess: false, records: [] } }));
   t.deps.config.dnsApiUrls = { digitalocean: digitalocean.url, porkbun: porkbun.url };
   t.deps.resolver = nothingYet;
@@ -45,7 +45,7 @@ async function setup() {
     dnsConnectionSchema.parse(res.json());
   }
   const s = await seedDeployable(t.db, owner.organisationId);
-  return { owner, digitalocean, porkbun, params: { project: s.project.slug, app: s.app.slug } };
+  return { owner, digitalocean, porkbun, s, params: { project: s.project.slug, app: s.app.slug } };
 }
 
 type Params = { project: string; app: string };
@@ -150,6 +150,16 @@ describe("adding a domain in a managed zone", () => {
     expect(actions.sort()).toEqual(["dns.record_add", "dns.record_remove"]);
   });
 
+  it("leaves the old records where they were when the provider refuses the new one", async () => {
+    const { owner, digitalocean, params } = await setup((b) => (b.type === "A" ? "That address is blocked." : null));
+    const before = JSON.stringify(doRecords(digitalocean));
+    const res = await added(owner, params, { hostname: "docs.example.com", replaceDnsRecord: true });
+    expect(res.dnsRecords).toMatchObject({ created: [], replaced: [], warning: expect.stringContaining("That address is blocked.") });
+    expect(JSON.stringify(doRecords(digitalocean))).toBe(before);
+    expect(await t.db.select().from(domainDnsRecord)).toHaveLength(0);
+    expect((await t.db.select().from(auditEvent)).filter((e) => e.action.startsWith("dns.record_"))).toHaveLength(0);
+  });
+
   it("keeps a record that is already right, and removing the domain does not remove it", async () => {
     const { owner, digitalocean, params } = await setup();
     const res = await added(owner, params, { hostname: "keep.example.com" });
@@ -222,7 +232,22 @@ describe("removing a domain", () => {
     const { owner, digitalocean, params } = await setup();
     await added(owner, params, { hostname: "shop.example.com" });
     const res = domainRemovedSchema.parse((await remove(owner, params, "shop.example.com", { dnsRecords: false })).json());
-    expect(res.dns).toBeNull();
+    expect(res.dns).toEqual({ removed: [], left: [{ name: "shop.example.com", type: "A", value: IP, why: expect.stringContaining("asked to keep") }] });
+    expect(doRecords(digitalocean).some((r) => r.name === "shop")).toBe(true);
+  });
+
+  it("removes the domain for a non-owner, leaves the records and lists them with why, in the plan and in the answer", async () => {
+    const { owner, digitalocean, s, params } = await setup();
+    await added(owner, params, { hostname: "shop.example.com" });
+    const admin = await t.signedIn({ organisationId: owner.organisationId, isOwner: false });
+    await t.db.insert(projectMember).values({ organisationId: owner.organisationId, projectId: s.project.id, userId: admin.userId, role: "admin" });
+    const why = "only the account owner changes DNS records; remove them by hand or ask the owner";
+    const dry = dryRunPlanSchema.parse((await remove(admin, params, "shop.example.com", { dryRun: true })).json());
+    expect(dry.warnings.join(" ")).toContain(`A shop.example.com -> ${IP} stays at the provider: ${why}`);
+    const res = await remove(admin, params, "shop.example.com");
+    expect(res.statusCode, res.body).toBe(200);
+    expect(domainRemovedSchema.parse(res.json()).dns).toEqual({ removed: [], left: [{ name: "shop.example.com", type: "A", value: IP, why }] });
+    expect(await t.db.select().from(domain)).toHaveLength(0);
     expect(doRecords(digitalocean).some((r) => r.name === "shop")).toBe(true);
   });
 

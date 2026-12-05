@@ -1,4 +1,4 @@
-import { dnsCredentialsInputSchema, dnsProviderNames, dnsRecordFields, importDnsZoneInputSchema, type DnsConnection, type DnsRecord } from "@onenomad/schema/entities/dns";
+import { dnsCredentialsInputSchema, dnsProviderLabel, dnsRecordFields, importDnsZoneInputSchema, type DnsConnection, type DnsRecord } from "@onenomad/schema/entities/dns";
 import { z } from "zod";
 import { tool, written, read, dry, plural, dropUndefined, type ToolDef } from "./kit.ts";
 
@@ -9,9 +9,8 @@ const credentials = dnsCredentialsInputSchema.describe("`provider` and its secre
 const zone = z.string().min(1).describe("The zone's name, for example `example.com`, from list_dns_zones.");
 const recordFields = { ...dnsRecordFields, ttl: dnsRecordFields.ttl.optional(), priority: dnsRecordFields.priority.optional() };
 const recordLine = (r: DnsRecord): string => `${r.type} ${r.name} -> ${r.value}${r.priority === null ? "" : ` (priority ${r.priority})`}, TTL ${r.ttl ?? "auto"}, id ${r.id}`;
-const nameOf = (p: string): string => dnsProviderNames[p as keyof typeof dnsProviderNames] ?? p;
 const zonesText = (c: Pick<DnsConnection, "zones">): string => (c.zones.length ? c.zones.map((z) => (z.writable ? z.name : `${z.name} (read-only)`)).join(", ") : "no zones");
-const line = (c: DnsConnection): string => `${c.name} -> ${nameOf(c.provider)}; ${zonesText(c)}; ${c.lastError ? `failing: ${c.lastError}` : "ok"}`;
+const line = (c: DnsConnection): string => `${c.name} -> ${dnsProviderLabel(c.provider)}; ${zonesText(c)}; ${c.lastError ? `failing: ${c.lastError}` : "ok"}`;
 
 export const dnsTools: ToolDef[] = [
   tool({
@@ -42,9 +41,10 @@ export const dnsTools: ToolDef[] = [
     run: async (a, { client, signal }) => written(await client.dnsConnectionsTest({ params: { connection: a.connection }, dryRun: dry(a), signal }), (r) => (r.ok ? `${a.connection} works: ${zonesText(r)}.` : `${a.connection} did not pass: ${r.error}`)),
   }),
   tool({
-    name: "list_dns_zones", title: "List the DNS zones", ops: ["dnsZonesList"], input: z.object({}),
-    description: "The zones of every connection with their provider, asking each provider now. A connection whose provider cannot be asked is in `problems`. Needs the `domains` scope and the owner. Returns `{ items, problems }`.",
-    run: async (_a, { client, signal }) => { const l = await client.dnsZonesList({ signal }); return read(l, `${plural(l.items.length, "zone")}${l.items.map((z) => `\n${z.name} (${nameOf(z.provider)}, ${z.connection.name}${z.writable ? "" : ", read-only"})`).join("")}${l.problems.map((p) => `\n${p.connection}: ${p.error}`).join("")}`); },
+    name: "list_dns_zones", title: "List the DNS zones", ops: ["dnsZonesList"],
+    input: z.object({ refresh: z.boolean().optional().describe("Ask every provider now and keep what it says. Default false: the zones each connection reached when it was last checked (connecting, test_dns_connection, replacing the token).") }),
+    description: "The zones of every connection with their provider, as each reached them when it was last checked; with `refresh: true`, asking each provider now. A connection whose last check failed, or that cannot be asked, is in `problems` and its zones are not listed. Needs the `domains` scope and the owner. Returns `{ items, problems }`.",
+    run: async (a, { client, signal }) => { const l = await client.dnsZonesList({ ...(a.refresh && { query: { refresh: true } }), signal }); return read(l, `${plural(l.items.length, "zone")}${l.items.map((z) => `\n${z.name} (${dnsProviderLabel(z.provider)}, ${z.connection.name}${z.writable ? "" : ", read-only"})`).join("")}${l.problems.map((p) => `\n${p.connection}: ${p.error}`).join("")}`); },
   }),
   // Records (task 12.2)
   tool({

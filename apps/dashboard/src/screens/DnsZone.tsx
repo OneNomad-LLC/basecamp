@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { dnsMinTtl, dnsProviderNames, dnsRecordTypes, type DnsRecord } from "@onenomad/schema/entities/dns";
+import { dnsMinTtl, dnsProviderLabel, dnsRecordTypes, type DnsProvider, type DnsRecord } from "@onenomad/schema/entities/dns";
 import { api, problemOf, useLoad, type Problem } from "../api.ts";
 import { Link } from "../router.tsx";
 import { Shell } from "../shell.tsx";
@@ -103,7 +103,7 @@ export function DnsZone({ zone }: { zone: string }) {
   /** The zone file's text once chosen: its plan is shown, then Apply. */
   const [review, setReview] = useState<string | null>(null);
   const info = list.data?.zone;
-  const minTtl = info ? dnsMinTtl[info.provider as keyof typeof dnsMinTtl] ?? 60 : 60;
+  const minTtl = info ? dnsMinTtl[info.provider as DnsProvider] ?? 60 : 60;
 
   return (
     <Shell nav="DNS" title={zone}>
@@ -111,7 +111,7 @@ export function DnsZone({ zone }: { zone: string }) {
         <div>
           <Link className="ulink" to="/dns"><Icon name="arrow-left" className="icon-sm" /> DNS</Link>
           <h1 className="h1 mono">{zone}</h1>
-          <p className="lede">{info ? `At ${dnsProviderNames[info.provider as keyof typeof dnsProviderNames] ?? info.provider}, through ${info.connection.name}. ` : ""}Changes are applied at the provider at once.</p>
+          <p className="lede">{info ? `At ${dnsProviderLabel(info.provider)}, through ${info.connection.name}. ` : ""}Changes are applied at the provider at once.</p>
         </div>
         <div className="btn-row">
           <button className="btn" type="button" onClick={() => setImporting(true)} disabled={!info?.writable}><Icon name="upload" />Import</button>

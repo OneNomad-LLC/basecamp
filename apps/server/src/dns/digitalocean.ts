@@ -1,12 +1,13 @@
 import { dnsMinTtl } from "@onenomad/schema/entities/dns";
-import { absolute, arr, callProvider, caaParts, caaValue, DnsProviderError, noDot, num, obj, refusal, relative, srvParts, str, type DnsAdapter, type DnsAdapterOptions, type DnsRecord, type DnsRecordInput, type DnsZoneInfo } from "./adapter.ts";
+import { absolute, arr, callProvider, MAX_RECORD_PAGES, caaParts, caaValue, DnsProviderError, hostnameTypes, noDot, num, obj, refusal, relative, srvParts, str, type DnsAdapter, type DnsAdapterOptions, type DnsRecord, type DnsRecordInput, type DnsZoneInfo } from "./adapter.ts";
 
 // DigitalOcean API v2, domains (https://docs.digitalocean.com/reference/api/digitalocean/#tag/Domains and Domain Records). Bearer token. A record's name is
 // relative (`@` for the apex), a hostname in `data` is relative to the zone unless it ends in a dot, and an SRV record has its priority, weight and port beside `data`.
 
 const NAME = "DigitalOcean";
 const PAGE = 200;
-const hostTypes = ["CNAME", "MX", "NS", "SRV"];
+// Unlike the other providers, DigitalOcean also wants an SRV target as a hostname with the dot.
+const hostTypes = [...hostnameTypes, "SRV"];
 
 export class DigitalOceanAdapter implements DnsAdapter {
   private readonly base: string;
@@ -22,7 +23,7 @@ export class DigitalOceanAdapter implements DnsAdapter {
 
   private async pages(path: string, key: string): Promise<unknown[]> {
     const all: unknown[] = [];
-    for (let page = 1; page < 500; page++) {
+    for (let page = 1; page < MAX_RECORD_PAGES; page++) {
       const json = obj(await this.call("GET", `${path}${path.includes("?") ? "&" : "?"}per_page=${PAGE}&page=${page}`));
       all.push(...arr(json[key]));
       if (!obj(obj(json.links).pages).next) break;

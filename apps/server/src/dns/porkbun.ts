@@ -1,5 +1,5 @@
 import { dnsMinTtl } from "@onenomad/schema/entities/dns";
-import { arr, callProvider, DnsProviderError, noDot, num, obj, refusal, relative, srvParts, str, type DnsAdapter, type DnsAdapterOptions, type DnsRecord, type DnsRecordInput, type DnsZoneInfo } from "./adapter.ts";
+import { arr, callProvider, DnsProviderError, hostnameTypes, noDot, num, obj, refusal, relative, srvParts, str, type DnsAdapter, type DnsAdapterOptions, type DnsRecord, type DnsRecordInput, type DnsZoneInfo } from "./adapter.ts";
 
 // Porkbun API v3 (https://porkbun.com/api/json/v3/documentation). Every call is a POST whose JSON body carries `apikey` and `secretapikey`. A record's name comes
 // back fully qualified, a TTL and a priority come back as text, and the lowest TTL is 600 seconds. A domain can be used through the API only when API access is
@@ -7,8 +7,9 @@ import { arr, callProvider, DnsProviderError, noDot, num, obj, refusal, relative
 
 const NAME = "Porkbun";
 const CHUNK = 1000;
+/** The most domains read from one account: a guard against a provider that never says it is done. */
+const MAX_DOMAINS = 100_000;
 const ACCESS_OFF = "API access is off for this domain at Porkbun. Open the domain's Details there and switch on API Access, then check the connection again.";
-const hostTypes = ["CNAME", "MX", "NS"];
 
 export class PorkbunAdapter implements DnsAdapter {
   private readonly base: string;
@@ -42,7 +43,7 @@ export class PorkbunAdapter implements DnsAdapter {
 
   private async domains(extra: Record<string, unknown>): Promise<string[]> {
     const names: string[] = [];
-    for (let start = 0; start < 100_000; start += CHUNK) {
+    for (let start = 0; start < MAX_DOMAINS; start += CHUNK) {
       const page = arr((await this.call("/domain/listAll", { start, ...extra })).domains);
       for (const d of page) { const n = str(obj(d).domain); if (n) names.push(n.toLowerCase()); }
       if (page.length < CHUNK) break;
@@ -83,7 +84,7 @@ export class PorkbunAdapter implements DnsAdapter {
 export function fromPorkbun(r: Record<string, unknown>, zone: string): DnsRecord {
   const type = (str(r.type) ?? "").toUpperCase();
   let value = str(r.content) ?? "";
-  if (hostTypes.includes(type)) value = noDot(value);
+  if (hostnameTypes.includes(type)) value = noDot(value);
   else if (type === "SRV") { const s = srvParts(value); if (s) value = `${s.weight} ${s.port} ${s.target}`; }
   return { id: String(r.id), name: relative(str(r.name) ?? zone, zone), type, value, ttl: num(r.ttl), priority: type === "MX" || type === "SRV" ? (num(r.prio) ?? 0) : null, proxied: null };
 }
@@ -91,5 +92,5 @@ export function fromPorkbun(r: Record<string, unknown>, zone: string): DnsRecord
 export function toPorkbun(input: DnsRecordInput): Record<string, unknown> {
   if (input.ttl != null && input.ttl < dnsMinTtl.porkbun) throw new DnsProviderError("ttl_too_low", `${NAME} does not accept a TTL below ${dnsMinTtl.porkbun} seconds (10 minutes).`);
   const type = input.type.toUpperCase();
-  return { name: input.name === "@" ? "" : input.name, type, content: hostTypes.includes(type) ? noDot(input.value) : input.value, ...(input.ttl != null && { ttl: input.ttl }), ...(input.priority != null && { prio: input.priority }) };
+  return { name: input.name === "@" ? "" : input.name, type, content: hostnameTypes.includes(type) ? noDot(input.value) : input.value, ...(input.ttl != null && { ttl: input.ttl }), ...(input.priority != null && { prio: input.priority }) };
 }
