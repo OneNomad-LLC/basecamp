@@ -1,4 +1,4 @@
-import { defaultRedirectStatus, domainPairs, domainProblem, isWildcard, redirectStatuses, wildcardNote, wwwPair, type Domain } from "@onenomad/schema/entities/domain";
+import { defaultRedirectStatus, domainPairs, domainProblem, isWildcard, redirectStatuses, wildcardNote, wwwPair, type Domain, type DomainDnsOutcome, type DomainDnsRemoval } from "@onenomad/schema/entities/domain";
 import type { Command } from "commander";
 import { askLine, canPrompt, confirmByName, needsPrompt } from "../confirm.ts";
 import { exitCodes, usageError } from "../errors.ts";
@@ -19,6 +19,9 @@ interface Flags {
   serve?: boolean;
   branch?: string;
   production?: boolean;
+  dnsRecord?: boolean;
+  replaceDnsRecord?: boolean;
+  keepDnsRecords?: boolean;
 }
 
 const targetHelp = [
@@ -86,6 +89,25 @@ async function askPair(ctx: Context, hostname: string): Promise<(typeof domainPa
   return domainPairs.find((p) => p === answer);
 }
 
+const recordLine = (r: { name: string; type: string; value: string }) => `${r.type} ${r.name} -> ${r.value}`;
+
+/** What adding the domain did at the DNS provider, one line a record (nothing when the zone is not managed here). */
+function dnsOutcomeLines(o: DomainDnsOutcome | null): string[] {
+  if (!o) return [];
+  return [
+    ...o.created.map((r) => `Created ${recordLine(r)} at your DNS provider (zone ${o.zone}).${o.replaced.some((x) => x.name === r.name) ? ` It replaced ${o.replaced.find((x) => x.name === r.name)!.was.join(", ")}.` : ""}`),
+    ...o.kept.map((r) => `Kept ${recordLine(r)}: the zone already has it. Removing the domain will not remove it.`),
+    ...o.conflicts.map((r) => `Did not create ${recordLine(r)}: ${r.name} already has ${r.found.join(", ")}. Change it with \`${nd} dns change\`, or remove this domain and add it again with --replace-dns-record.`),
+    ...(o.warning ? [`Warning: ${o.warning}`] : []),
+  ];
+}
+
+/** What removing the domain did to the records Basecamp made for it. */
+function dnsRemovalLines(o: DomainDnsRemoval | null): string[] {
+  if (!o) return [];
+  return [...o.removed.map((r) => `Deleted ${recordLine(r)} at your DNS provider.`), ...o.left.map((r) => `Left ${recordLine(r)} at your DNS provider: ${r.why}`)];
+}
+
 const indent = (s: string) => s.split("\n").map((l) => `  ${l}`).join("\n");
 
 export default function register(program: Command, ctx: Context): void {
@@ -98,6 +120,9 @@ export default function register(program: Command, ctx: Context): void {
     .option("--status <code>", `the redirect's status: ${redirectStatuses.join(", ")} (default ${defaultRedirectStatus})`)
     .option("--branch <name>", "serve this git branch's preview instead of production")
     .option("--www <mode>", `for an apex or its www, add the other half too: ${domainPairs.join(", ")}`)
+    .option("--dns-record", "create the DNS record at the provider (the default when the name's zone is managed in Basecamp)")
+    .option("--no-dns-record", "do not create the DNS record")
+    .option("--replace-dns-record", "replace what the name already has at the provider (another A or AAAA, a CNAME) instead of leaving it")
     .action(async (raw: string, opts: Flags) => {
       const hostname = nameArg(raw);
       const redirectStatus = statusFlag(opts.status);
@@ -108,12 +133,16 @@ export default function register(program: Command, ctx: Context): void {
       if (pair && !wwwPair(hostname)) throw usageError(`${hostname} has no www pair, so nothing was sent.`, "--www is for an apex (example.com) or its www (www.example.com).");
       const { project, app } = await resolveAppOrOnly(ctx, opts.app, { guess: canPrompt(ctx) });
       if (!pair && !redirectTo && !ctx.dryRun && wwwPair(hostname) && canPrompt(ctx)) pair = await askPair(ctx, hostname);
-      const body = { hostname, ...(redirectTo && { redirectTo }), ...(redirectStatus && { redirectStatus }), ...(opts.branch !== undefined && { branch: branchFlag(opts.branch) }), ...(pair && { pair }) };
+      const body = { hostname, ...(redirectTo && { redirectTo }), ...(redirectStatus && { redirectStatus }), ...(opts.branch !== undefined && { branch: branchFlag(opts.branch) }), ...(pair && { pair }),
+        ...(opts.dnsRecord !== undefined && { dnsRecord: opts.dnsRecord }), ...(opts.replaceDnsRecord && { replaceDnsRecord: true }) };
       const res = await ctx.client().domainsAdd({ params: { project, app }, body, dryRun: ctx.dryRun, signal: ctx.signal });
       if ("dryRun" in res) return ctx.out.plan(res);
       const { companion } = res;
-      const lines = [`Added ${res.hostname} (${res.status})${redirectSentence(res)}.`, recordText(res, ctx)];
-      if (companion) lines.push(`Added ${companion.hostname} (${companion.status})${redirectSentence(companion)}.`, recordText(companion, ctx));
+      // The instructions are for a record nobody made: one Basecamp created, or found right, needs none.
+      const done = (d: Domain) => !!res.dnsRecords && [...res.dnsRecords.created, ...res.dnsRecords.kept].some((r) => r.name === d.hostname);
+      const lines = [`Added ${res.hostname} (${res.status})${redirectSentence(res)}.`, ...(done(res) ? [] : [recordText(res, ctx)])];
+      if (companion) lines.push(`Added ${companion.hostname} (${companion.status})${redirectSentence(companion)}.`, ...(done(companion) ? [] : [recordText(companion, ctx)]));
+      lines.push(...dnsOutcomeLines(res.dnsRecords));
       if (isWildcard(hostname)) lines.push(wildcardNote(hostname));
       if (res.warning) lines.push(`Warning: ${res.warning}`);
       lines.push(`Then run: \`${nd} domains verify ${res.hostname}\`${companion ? ` and \`${nd} domains verify ${companion.hostname}\`` : ""}`);
@@ -132,6 +161,7 @@ export default function register(program: Command, ctx: Context): void {
       "A name serves one app on this server: adding one that another app has is refused (exit 11). An IP address and the server's own names (and a wildcard that would cover them) are refused (exit 6).",
       "A wildcard such as \"*.example.com\" (quote it, so the shell leaves the star alone) serves the app on every name one label below example.com. It needs a wildcard DNS record (`*` at the DNS provider), each name gets a certificate on its first visit, and a domain added on its own wins over it. A wildcard can redirect (--redirect-to) but cannot be a redirect target, and has no www pair.",
       `--redirect-to makes the name redirect (${defaultRedirectStatus} unless --status says otherwise, keeping the path and query) to another domain of the same app that serves it. The proxy answers it, the app is never reached. A domain of another app, the name itself, a redirecting domain and an unknown name are refused (exit 6).`,
+      "When the name's zone is managed in Basecamp (a DNS connection holds it, `dns connect`), the DNS record is created at the provider as well: A to this server's IPv4 address, `*` for a wildcard, both names for --www. A record the zone already has with the right value is kept and left out when the domain is removed; one with another value, or a CNAME at the name, is reported and left unless --replace-dns-record. --no-dns-record skips it. If the provider refuses, the domain is still added and the answer says so. Only the account owner changes DNS records.",
       "--www adds an apex and its www together: apex-to-www makes the apex redirect to www (Vercel's default), www-to-apex the reverse, both serves the app on both. At a terminal, adding an apex or a www alone asks which; with no terminal it adds just the name.",
       targetHelp,
     ].join("\n"),
@@ -226,17 +256,19 @@ export default function register(program: Command, ctx: Context): void {
   const rm = target(domains.command("rm").description("Remove a custom domain: it stops answering at once"))
     .argument("<name>", "the domain")
     .option("--yes", "do not ask first (a terminal asks you to type the name; with no terminal it never asks)")
+    .option("--keep-dns-records", "leave the DNS records Basecamp made for the domain at the provider")
     .action(async (raw: string, opts: Flags) => {
       const hostname = nameArg(raw);
       const { project, app } = await resolveAppOrOnly(ctx, opts.app, { guess: canPrompt(ctx) });
       const params = { project, app, domain: hostname };
+      const query = opts.keepDnsRecords ? { dnsRecords: false } : {};
       const client = ctx.client();
-      if (ctx.dryRun) return ctx.out.plan(await client.domainsRemove({ params, dryRun: true, signal: ctx.signal }));
+      if (ctx.dryRun) return ctx.out.plan(await client.domainsRemove({ params, query, dryRun: true, signal: ctx.signal }));
       if (needsPrompt(ctx, { yes: opts.yes, what: `the domain ${hostname}`, command: `domains rm ${hostname}` })) {
         await confirmByName(ctx, { prompt: `Remove the domain ${hostname}? It stops answering at once. Type its name to confirm:`, accept: [hostname] });
       }
-      const res = await client.domainsRemove({ params, signal: ctx.signal });
-      ctx.out.result({ ...res, hostname }, `Removed ${hostname}. The app's automatic address is not affected.`);
+      const res = await client.domainsRemove({ params, query, signal: ctx.signal });
+      ctx.out.result({ ...res, hostname }, [`Removed ${hostname}. The app's automatic address is not affected.`, ...dnsRemovalLines(res.dns)].join("\n"));
     });
   ctx.supportsDryRun(rm);
   helpAfter(
@@ -244,7 +276,7 @@ export default function register(program: Command, ctx: Context): void {
     [`${nd} domains rm shop.example.com`, `${nd} domains rm shop.example.com --yes`, `${nd} domains rm shop.example.com --dry-run`],
     [exitCodes.usage, exitCodes.forbidden, exitCodes.notFound, exitCodes.conflict],
     [
-      "Drops the route and the record of the domain. A terminal asks you to type the name; with no terminal, or with --json, it never asks and needs --yes (without it: usage error, exit 2). The certificate stays in the proxy's storage; that is harmless. A domain that other domains redirect to is refused with their names (exit 11): remove them, or change their redirect with `domains update`, first.",
+      "Drops the route and the record of the domain. A terminal asks you to type the name; with no terminal, or with --json, it never asks and needs --yes (without it: usage error, exit 2). The DNS records Basecamp made for it at the provider (when its zone is managed here) are deleted too, and no others; one changed at the provider since is left, with a note. --keep-dns-records leaves them all. The certificate stays in the proxy's storage; that is harmless. A domain that other domains redirect to is refused with their names (exit 11): remove them, or change their redirect with `domains update`, first.",
       targetHelp,
     ].join("\n"),
   );

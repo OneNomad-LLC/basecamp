@@ -1075,6 +1075,9 @@ Options:
 - `--status <code>`: the redirect's status: 301, 302, 307, 308 (default 308)
 - `--branch <name>`: serve this git branch's preview instead of production
 - `--www <mode>`: for an apex or its www, add the other half too: apex-to-www, www-to-apex, both
+- `--dns-record`: create the DNS record at the provider (the default when the name's zone is managed in Basecamp)
+- `--no-dns-record`: do not create the DNS record
+- `--replace-dns-record`: replace what the name already has at the provider (another A or AAAA, a CNAME) instead of leaving it
 
 ````text
 Examples:
@@ -1090,6 +1093,7 @@ For an app imported from GitHub, a --branch the repository does not have (and wi
 A name serves one app on this server: adding one that another app has is refused (exit 11). An IP address and the server's own names (and a wildcard that would cover them) are refused (exit 6).
 A wildcard such as "*.example.com" (quote it, so the shell leaves the star alone) serves the app on every name one label below example.com. It needs a wildcard DNS record (`*` at the DNS provider), each name gets a certificate on its first visit, and a domain added on its own wins over it. A wildcard can redirect (--redirect-to) but cannot be a redirect target, and has no www pair.
 --redirect-to makes the name redirect (308 unless --status says otherwise, keeping the path and query) to another domain of the same app that serves it. The proxy answers it, the app is never reached. A domain of another app, the name itself, a redirecting domain and an unknown name are refused (exit 6).
+When the name's zone is managed in Basecamp (a DNS connection holds it, `dns connect`), the DNS record is created at the provider as well: A to this server's IPv4 address, `*` for a wildcard, both names for --www. A record the zone already has with the right value is kept and left out when the domain is removed; one with another value, or a CNAME at the name, is reported and left unless --replace-dns-record. --no-dns-record skips it. If the provider refuses, the domain is still added and the answer says so. Only the account owner changes DNS records.
 --www adds an apex and its www together: apex-to-www makes the apex redirect to www (Vercel's default), www-to-apex the reverse, both serves the app on both. At a terminal, adding an apex or a www alone asks which; with no terminal it adds just the name.
 Which app: --app <slug>, else the one linked to this folder by `deploy`; at a terminal, else the project's only app (it says so). With no terminal it never guesses for a change. The project comes from --project, then CAMP_PROJECT.
 Needs a project admin (or the owner) and, for a token, the `domains` scope.
@@ -1213,6 +1217,7 @@ Options:
 
 - `--app <app>`: app slug or id (default: the app linked to this folder)
 - `--yes`: do not ask first (a terminal asks you to type the name; with no terminal it never asks)
+- `--keep-dns-records`: leave the DNS records Basecamp made for the domain at the provider
 
 ````text
 Examples:
@@ -1220,7 +1225,7 @@ Examples:
   camp domains rm shop.example.com --yes
   camp domains rm shop.example.com --dry-run
 
-Drops the route and the record of the domain. A terminal asks you to type the name; with no terminal, or with --json, it never asks and needs --yes (without it: usage error, exit 2). The certificate stays in the proxy's storage; that is harmless. A domain that other domains redirect to is refused with their names (exit 11): remove them, or change their redirect with `domains update`, first.
+Drops the route and the record of the domain. A terminal asks you to type the name; with no terminal, or with --json, it never asks and needs --yes (without it: usage error, exit 2). The DNS records Basecamp made for it at the provider (when its zone is managed here) are deleted too, and no others; one changed at the provider since is left, with a note. --keep-dns-records leaves them all. The certificate stays in the proxy's storage; that is harmless. A domain that other domains redirect to is refused with their names (exit 11): remove them, or change their redirect with `domains update`, first.
 Which app: --app <slug>, else the one linked to this folder by `deploy`; at a terminal, else the project's only app (it says so). With no terminal it never guesses for a change. The project comes from --project, then CAMP_PROJECT.
 Needs a project admin (or the owner) and, for a token, the `domains` scope.
 

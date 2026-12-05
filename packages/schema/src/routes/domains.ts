@@ -1,7 +1,6 @@
 import { z } from "zod";
-import { accountDomainListSchema, addDomainInputSchema, domainAddedSchema, domainChangedSchema, domainListSchema, domainVerifiedSchema, updateDomainInputSchema } from "../entities/domain.ts";
-import { idPrefixes } from "../ids.ts";
-import { access, defineRoute, deleted } from "./define.ts";
+import { accountDomainListSchema, addDomainInputSchema, domainAddedSchema, domainChangedSchema, domainListSchema, domainRemovedSchema, domainVerifiedSchema, updateDomainInputSchema } from "../entities/domain.ts";
+import { access, defineRoute, queryBoolean } from "./define.ts";
 import { appParams } from "./apps.ts";
 
 export const domainParams = appParams.extend({ domain: z.string().min(1).max(300).describe("The domain name, for example shop.example.com (its id also works).") });
@@ -32,7 +31,7 @@ export const add = defineRoute({
   operationId: "domainsAdd",
   method: "POST",
   path: base,
-  summary: "Add a custom domain to an app's production environment. It starts `pending`: the answer holds the DNS record to create. A name belongs to one app. With `redirectTo` it redirects to another domain of the app instead of serving it; with `pair` the apex and its www are added together, one redirecting to the other. Needs a project admin and the `domains` scope.",
+  summary: "Add a custom domain to an app's production environment. It starts `pending`: the answer holds the DNS record to create. A name belongs to one app. When the name's zone is managed in Basecamp the DNS record is created at the provider too (`dnsRecord`; the answer's `dnsRecords` says what happened, and a provider failure is a warning, not a failure of the add). With `redirectTo` it redirects to another domain of the app instead of serving it; with `pair` the apex and its www are added together, one redirecting to the other. Needs a project admin and the `domains` scope.",
   access: access.scope("domains"),
   params: appParams,
   body: addDomainInputSchema,
@@ -67,9 +66,10 @@ export const remove = defineRoute({
   operationId: "domainsRemove",
   method: "DELETE",
   path: `${base}/{domain}`,
-  summary: "Remove a custom domain: it stops answering at once. The app's automatic address is not affected. A domain that other domains redirect to is refused, naming them.",
+  summary: "Remove a custom domain: it stops answering at once. The app's automatic address is not affected. A domain that other domains redirect to is refused, naming them. The DNS records Basecamp made for it at the provider are deleted too (`dnsRecords=false` keeps them); one changed at the provider since is left, with a note.",
   access: access.scope("domains"),
   params: domainParams,
-  response: deleted(idPrefixes.domain, "DeletedDomain"),
+  query: z.object({ dnsRecords: queryBoolean("Also delete the DNS records Basecamp made for the domain (default true). Records it did not make are never deleted.").optional() }),
+  response: domainRemovedSchema,
   errors: ["conflict"],
 });

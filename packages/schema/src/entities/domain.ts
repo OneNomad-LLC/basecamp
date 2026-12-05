@@ -2,6 +2,7 @@ import { z } from "zod";
 import { idPrefixes } from "../ids.ts";
 import { openEnum } from "../open-enum.ts";
 import { idSchema, timestamp } from "./common.ts";
+import { dnsProviders } from "./dns.ts";
 import { branchNameSchema } from "./environment.ts";
 
 export const domainStatuses = ["pending", "verified"] as const;
@@ -126,6 +127,43 @@ export type DomainLastCheck = z.infer<typeof domainLastCheckSchema>;
 const lastCheck = domainLastCheckSchema.nullable().describe("The last DNS check of this name, by the server or by hand. Null before the first.");
 const misconfiguredSince = timestamp.nullable().describe("When it went wrong, UTC with milliseconds. Set when the domain is verified but its DNS no longer points at this server (\"Invalid configuration\"): it keeps serving from its route, and the owner is notified once. Null when it is right, and while it is pending.");
 
+/** A DNS record of a domain, as DNS shows it: the whole name (`www.example.com`, `*.example.com`), not the zone-relative one. */
+export const domainDnsRecordSchema = z.object({
+  name: z.string().describe("The whole name the record is at, for example www.example.com."),
+  type: z.string(),
+  value: z.string(),
+}).meta({ id: "DomainDnsRecord" });
+
+/** Where a domain's DNS is managed: its zone is one of a DNS connection, so Basecamp can create its record (task 12.3). */
+export const domainDnsSchema = z.object({
+  zone: z.string().describe("The managed zone the name is in: the longest one that matches."),
+  provider: openEnum(dnsProviders),
+  connection: z.string().describe("The name of the DNS connection."),
+  records: z.number().int().describe("How many records Basecamp made for this domain. Removing the domain offers to remove these, and never any other."),
+}).meta({ id: "DomainDns" });
+export type DomainDns = z.infer<typeof domainDnsSchema>;
+
+const dns = domainDnsSchema.nullable().describe("Set when the name's zone is managed in Basecamp (a DNS connection holds it): the zone, the provider and how many records Basecamp made for the domain. Null otherwise.");
+
+/** What adding a domain did, or would do, at the zone's provider. */
+export const domainDnsOutcomeSchema = z.object({
+  zone: z.string(),
+  provider: openEnum(dnsProviders),
+  created: z.array(domainDnsRecordSchema).describe("Records made at the provider and remembered for these domains."),
+  kept: z.array(domainDnsRecordSchema).describe("Records the zone already had with the right value: left alone and not remembered, so removing the domain does not remove them."),
+  replaced: z.array(domainDnsRecordSchema.extend({ was: z.array(z.string()).describe("What was at the name, for example `A 198.51.100.4`; deleted for it.") })).describe("Records that were there with another value and were replaced because `replaceDnsRecord` was set."),
+  conflicts: z.array(domainDnsRecordSchema.extend({ found: z.array(z.string()).describe("What is at the name, for example `CNAME example.github.io`.") })).describe("Records not made because the name already has others; each is the record that was wanted. Set `replaceDnsRecord` to replace what is there."),
+  warning: z.string().nullable().describe("Why records were not made, or not all of them: the provider refused, or only the account owner may change DNS. The domain is added all the same."),
+}).meta({ id: "DomainDnsOutcome" });
+export type DomainDnsOutcome = z.infer<typeof domainDnsOutcomeSchema>;
+
+/** What removing a domain did, or would do, to the records Basecamp made for it. */
+export const domainDnsRemovalSchema = z.object({
+  removed: z.array(domainDnsRecordSchema).describe("Records deleted at the provider."),
+  left: z.array(domainDnsRecordSchema.extend({ why: z.string() })).describe("Records Basecamp made and left: changed at the provider since, or the provider could not be reached."),
+}).meta({ id: "DomainDnsRemoval" });
+export type DomainDnsRemoval = z.infer<typeof domainDnsRemovalSchema>;
+
 export const domainSchema = z.object({
   id: idSchema(idPrefixes.domain),
   appId: idSchema(idPrefixes.app),
@@ -138,6 +176,7 @@ export const domainSchema = z.object({
   redirect: domainRedirectSchema.nullable().describe("Null when the domain serves the app; otherwise where every request to it is sent, by the proxy, without reaching the app."),
   check: lastCheck,
   misconfiguredSince,
+  dns,
   verifiedAt: timestamp.nullable(),
   createdAt: timestamp,
 }).meta({ id: "Domain" });
@@ -149,6 +188,7 @@ const branchWarning = z.string().nullable().describe("A note when the domain is 
 export const domainAddedSchema = domainSchema.extend({
   companion: domainSchema.nullable().describe("With `pair`: the other half of the www pair, added in the same call. Null otherwise."),
   warning: branchWarning,
+  dnsRecords: domainDnsOutcomeSchema.nullable().describe("What happened at the DNS provider when the name's zone is managed here and records were asked for; null when it is not, or `dnsRecord` was false."),
 }).meta({ id: "DomainAdded" });
 export type DomainAdded = z.infer<typeof domainAddedSchema>;
 
@@ -174,6 +214,7 @@ export const accountDomainSchema = z.object({
   url: z.string(),
   check: lastCheck,
   misconfiguredSince,
+  dns,
   verifiedAt: timestamp.nullable(),
   createdAt: timestamp,
 }).meta({ id: "AccountDomain" });
@@ -181,11 +222,17 @@ export type AccountDomain = z.infer<typeof accountDomainSchema>;
 
 export const accountDomainListSchema = z.object({ items: z.array(accountDomainSchema) }).meta({ id: "AccountDomainList" });
 
+export const addDomainDnsFields = {
+  dnsRecord: z.boolean().optional().describe("Create the DNS record at the provider when the name's zone is managed in Basecamp (a DNS connection holds it): A to this server for a name or an apex, `*` for a wildcard, both names for a www pair. Default true there, and nothing otherwise. A record the zone already has with the right value is kept; one with another value (or a CNAME at the name) is reported and left unless `replaceDnsRecord` is set. Only the account owner changes DNS."),
+  replaceDnsRecord: z.boolean().optional().describe("Replace what the name already has at the provider (another A or AAAA, a CNAME) with the record this domain needs. Default false: those are reported in `dnsRecords.conflicts` and left."),
+};
+
 export const addDomainInputSchema = z.object({
   hostname: hostnameSchema.describe("The name to serve the app on, for example shop.example.com, or a wildcard such as *.example.com (every name one label below example.com: it needs a wildcard DNS record, each name gets a certificate on its first visit, and a domain added on its own wins over it). Lowercase ASCII; no IP address. A wildcard can redirect but cannot be redirected to, and has no www pair."),
   redirectTo: hostnameSchema.optional().describe("Redirect this name to another domain of the app instead of serving the app. That domain must already be added and serve the app (not itself redirect)."),
   redirectStatus: redirectStatusSchema.optional().describe(`The redirect's HTTP status (default ${defaultRedirectStatus}). Only with redirectTo, or a pair that redirects.`),
   branch: branchNameSchema.nullable().optional().describe("Serve this git branch's preview instead of production (null or omitted: production). Both halves of a pair get it. A redirect must be in the same environment as its target. For an app from GitHub, a branch the repository does not have (and with no preview yet) is added anyway: the answer's `warning` says so."),
+  ...addDomainDnsFields,
   pair: z.enum(domainPairs).optional().describe("For an apex (example.com) or its www: add the other half too, in the same call. `apex-to-www` makes the apex redirect to www (Vercel's default), `www-to-apex` the reverse, `both` serves the app on both. Not with redirectTo."),
 }).meta({ id: "AddDomainInput" });
 
@@ -207,3 +254,11 @@ export const domainVerifiedSchema = z.object({
   check: domainCheckSchema,
 }).meta({ id: "DomainVerification" });
 export type DomainVerification = z.infer<typeof domainVerifiedSchema>;
+
+/** The answer to removing a domain. */
+export const domainRemovedSchema = z.object({
+  id: idSchema(idPrefixes.domain),
+  deleted: z.literal(true),
+  dns: domainDnsRemovalSchema.nullable().describe("What happened to the records Basecamp made for the domain; null when it made none, or `dnsRecords` was false."),
+}).meta({ id: "DeletedDomain" });
+export type DomainRemoved = z.infer<typeof domainRemovedSchema>;

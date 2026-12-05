@@ -1,15 +1,17 @@
 import { and, asc, eq, inArray, or } from "drizzle-orm";
+import type { DomainDnsOutcome } from "@onenomad/schema/entities/domain";
 import { branchProblem, defaultRedirectStatus, isWildcard, redirectProblem, redirectsHere, wildcardNote, wildcardOf, wwwPair } from "@onenomad/schema/entities/domain";
 import { ApiException, apiError } from "@onenomad/schema/errors";
 import { idPrefixes, newId } from "@onenomad/schema/ids";
 import type { RouteBody } from "@onenomad/schema/routes/define";
 import { routes } from "@onenomad/schema/routes/registry";
 import { recordAudit, routeAuditAction } from "../audit.ts";
-import { filterVisibleProjectIds, loadMemberProjectIds } from "../auth/authorize.ts";
+import { denialToError, filterVisibleProjectIds, loadMemberProjectIds, type Principal } from "../auth/authorize.ts";
 import type { Db } from "../db/client.ts";
 import { app as appTable, domain, environment, project as projectTable } from "../db/schema.ts";
 import { githubSourceOf, hasBranch } from "../github/source.ts";
 import { publicCheck, runDomainCheck } from "../domains/checker.ts";
+import { createRecords, describeAdd, dnsViews, planZones, removeRecords, rememberedFor, type Env as DnsEnv } from "../domains/managed-dns.ts";
 import { syncDomainRoutes } from "../domains/routes.ts";
 import { checkOf, dnsTargets, redirectOf, toDomain } from "../domains/view.ts";
 import { urlFor } from "../projects/address.ts";
@@ -61,6 +63,21 @@ const taken = () => new ApiException(apiError("conflict", { reason: "domain_take
 
 
 const bodyProblem = (path: string, message: string) => validationFailed([{ in: "body", path, message }]);
+
+/**
+ * What DNS work a call may do (task 12.3). Records are the account's DNS, which only the owner changes (the DNS routes say owner): an owner gets them by default, anyone else gets
+ * none, and asking for them outright (`wanted` true) is refused before anything is written. Nothing to do when the caller asked for none.
+ */
+function dnsEnv(deps: Deps, principal: Principal, ip: string | null, wanted: boolean | undefined): DnsEnv | null {
+  if (wanted === false) return null;
+  if (!principal.isOwner) {
+    if (wanted) throw new ApiException(denialToError({ code: "forbidden", needs: "owner" }));
+    return null;
+  }
+  return { db: deps.db, key: deps.key, config: deps.config, by: principal, ip, log: deps.log };
+}
+
+const viewOf = async (db: Db, organisationId: string, row: { id: string; hostname: string }) => (await dnsViews(db, organisationId, [row])).get(row.id) ?? null;
 
 type Sibling = { hostname: string; redirectTo: string | null; branch: string | null };
 const siblingsOf = (db: Db, appId: string): Promise<Sibling[]> => db.select({ hostname: domain.hostname, redirectTo: domain.redirectTo, branch: domain.branch }).from(domain).where(eq(domain.appId, appId));
@@ -160,6 +177,7 @@ export default (handle: Registrar) => {
     const rows = await db.select({ d: domain, p: projectTable, a: appTable }).from(domain)
       .innerJoin(appTable, eq(appTable.id, domain.appId)).innerJoin(projectTable, eq(projectTable.id, appTable.projectId))
       .where(inArray(appTable.projectId, ids)).orderBy(asc(domain.hostname));
+    const views = await dnsViews(db, orgId, rows.map((r) => r.d));
     return {
       items: rows.map(({ d, p, a }) => {
         const url = urlFor(config, d.hostname);
@@ -167,7 +185,7 @@ export default (handle: Registrar) => {
           id: d.id as `dom_${string}`, hostname: d.hostname,
           project: { id: p.id as `prj_${string}`, slug: p.slug, name: p.name }, app: { id: a.id as `app_${string}`, slug: a.slug, name: a.name },
           environment: d.branch === null ? "production" as const : "preview" as const, branch: d.branch, status: d.status, redirect: redirectOf(d),
-          check: checkOf(d), misconfiguredSince: d.misconfiguredSince?.toISOString() ?? null, certificate: d.status !== "verified" ? "pending" as const : url.startsWith("https:") ? "managed" as const : "none" as const,
+          check: checkOf(d), misconfiguredSince: d.misconfiguredSince?.toISOString() ?? null, dns: views.get(d.id) ?? null, certificate: d.status !== "verified" ? "pending" as const : url.startsWith("https:") ? "managed" as const : "none" as const,
           url, verifiedAt: d.verifiedAt?.toISOString() ?? null, createdAt: d.createdAt.toISOString(),
         };
       }),
@@ -180,7 +198,8 @@ export default (handle: Registrar) => {
     const rows = await db.select().from(domain).where(eq(domain.appId, app.id)).orderBy(asc(domain.hostname));
     if (rows.length === 0) return { items: [] };
     const targets = await dnsTargets(db, config, app);
-    return { items: rows.map((r) => toDomain(r, targets, config)) };
+    const views = await dnsViews(db, app.organisationId, rows);
+    return { items: rows.map((r) => toDomain(r, targets, config, views.get(r.id) ?? null)) };
   });
 
   handle(routes.domainsAdd, async (ctx) => {
@@ -190,22 +209,28 @@ export default (handle: Registrar) => {
     const targets = await dnsTargets(db, config, app);
     const where = `${proj.slug}/${app.slug}`;
     const status = (to: string | null) => redirectStatusOf(to, ctx.body.redirectStatus);
-    const shown = (name: string, to: string | null) => toDomain({ id: "", organisationId: app.organisationId, appId: app.id, hostname: name, status: "pending", redirectTo: to, redirectStatus: status(to), branch, lastCheckedAt: null, lastCheckPassed: null, lastCheckFound: [], lastCheckMessage: null, misconfiguredSince: null, verifiedAt: null, createdAt: clock() }, targets, config);
+    const shown = (name: string, to: string | null) => toDomain({ id: "", organisationId: app.organisationId, appId: app.id, hostname: name, status: "pending", redirectTo: to, redirectStatus: status(to), branch, lastCheckedAt: null, lastCheckPassed: null, lastCheckFound: [], lastCheckMessage: null, misconfiguredSince: null, verifiedAt: null, createdAt: clock() }, targets, config, null);
     const note = await branchNote(ctx.deps, app, branch);
+    // The records are read from the provider before anything is written, so a dry run and the add see the same zone; a zone that cannot be read comes back as a warning, not a refusal.
+    const dnsFor = dnsEnv(ctx.deps, principal, ctx.ip, ctx.body.dnsRecord);
+    const plans = dnsFor ? await planZones(dnsFor, app.organisationId, added.map((a) => a.hostname), targets.serverIp) : [];
+    const replace = ctx.body.replaceDnsRecord ?? false;
 
     if (ctx.dryRun) {
+      const dnsPlan = describeAdd(plans, replace);
       return ctx.plan({
         summary: `Would add ${added.map((a) => a.hostname).join(" and ")} to ${where}.`,
-        wouldDo: added.map(({ hostname, redirectTo: to }) => {
+        wouldDo: [...added.map(({ hostname, redirectTo: to }) => {
           const preview = shown(hostname, to);
           return { action: "add domain", target: `${where} ${hostname}`, detail: { environment: environmentOf(branch), record: `${preview.record.type} ${preview.record.name} ${preview.record.value}`, ...(preview.alternative ? { alternative: `${preview.alternative.type} ${preview.alternative.name} ${preview.alternative.value}` } : {}), ...(to ? { redirect: `${status(to)} to ${to}` } : {}) } };
-        }),
+        }), ...dnsPlan.wouldDo],
         warnings: [
           "Each stays pending until its DNS record exists and the domain is verified.",
           ...added.filter((a) => isWildcard(a.hostname)).map((a) => wildcardNote(a.hostname)),
           ...added.filter((a) => a.redirectTo).map((a) => `${a.hostname} sends its visitors to ${a.redirectTo}, which must be verified too before they arrive.`),
           ...(branch === null ? [] : [previewNote(branch)]),
           ...(note ? [note] : []),
+          ...dnsPlan.warnings,
         ],
       });
     }
@@ -224,8 +249,19 @@ export default (handle: Registrar) => {
       }
       return inserted;
     });
-    const [first, second] = rows;
-    return { ...toDomain(first!, targets, config), companion: second ? toDomain(second, targets, config) : null, warning: note };
+    // The domain is added and committed; its records come second, so a provider's refusal is a warning on a successful add. When a record exists (made now, or right already) the domain
+    // is checked at once: it verifies now if DNS has caught up, and otherwise at the checker's next pass (a minute apart for the first hour).
+    let dnsRecords: DomainDnsOutcome | null = null;
+    let current = rows;
+    if (dnsFor && plans.length) {
+      dnsRecords = await createRecords(dnsFor, plans, replace, new Map(rows.map((r) => [r.hostname, r.id])));
+      if (dnsRecords.created.length || dnsRecords.kept.length) {
+        current = await Promise.all(rows.map((r) => runDomainCheck({ db, config, clock, resolver: ctx.deps.resolver, log: ctx.deps.log }, { row: r, theApp: app, proj }, { by: principal, ip: ctx.ip, manual: false }).then((c) => c.row, () => r)));
+      }
+    }
+    const views = await dnsViews(db, app.organisationId, current);
+    const [first, second] = current;
+    return { ...toDomain(first!, targets, config, views.get(first!.id) ?? null), companion: second ? toDomain(second, targets, config, views.get(second.id) ?? null) : null, warning: note, dnsRecords };
   });
 
   handle(routes.domainsUpdate, async (ctx) => {
@@ -259,7 +295,7 @@ export default (handle: Registrar) => {
       if (branch !== row.branch) await refreshProtection(db, proj.id, ctx.deps.log); // a branch domain is a preview address, a production one is not (Q-27)
       await syncDomainRoutes(db, { adminUrl: config.caddyAdminUrl }, { appId: app.id });
     }
-    return { ...toDomain(updated, await dnsTargets(db, config, app), config), warning: note };
+    return { ...toDomain(updated, await dnsTargets(db, config, app), config, await viewOf(db, app.organisationId, updated)), warning: note };
   });
 
   handle(routes.domainsVerify, async (ctx) => {
@@ -281,13 +317,14 @@ export default (handle: Registrar) => {
 
     // The same check the server makes on its own in the background (domains/checker.ts); here it is audited as done by the caller.
     const { row: after, check, targets } = await runDomainCheck({ db, config, clock, resolver, log: ctx.deps.log }, { row, theApp: app, proj }, { by: principal, ip: ctx.ip, manual: true });
-    if (!check.passed) return { domain: toDomain(after, targets, config), check: publicCheck(check) };
+    const dns = await viewOf(db, app.organisationId, after);
+    if (!check.passed) return { domain: toDomain(after, targets, config, dns), check: publicCheck(check) };
     const secure = !!(config.appsDomain || config.ipTls);
     const note = isWildcard(row.hostname)
       ? `Every name one label below it now serves the app${secure ? ", each getting a certificate from Let's Encrypt on its first visit (the first visit to a new name waits a moment)" : " over plain http, as this server has no domain"}; a domain added on its own wins over it.`
       : secure ? "A certificate is requested from Let's Encrypt for this name; the first visits may wait a moment for it."
       : "This server has no domain, so the name is served over plain http.";
-    return { domain: toDomain(after, targets, config), check: { ...publicCheck(check), message: `${check.message} ${note}` } };
+    return { domain: toDomain(after, targets, config, dns), check: { ...publicCheck(check), message: `${check.message} ${note}` } };
   });
 
   handle(routes.domainsRemove, async (ctx) => {
@@ -303,8 +340,18 @@ export default (handle: Registrar) => {
         hint: `Remove ${behind.length === 1 ? "that domain" : "those domains"} first, or change where ${behind.length === 1 ? "it" : "they"} redirect${behind.length === 1 ? "s" : ""} with the domains update command.`,
       }));
     }
+    // The records Basecamp made for it, and only those (default on). A dry run reads the provider to say which would go and which would stay.
+    const made = await rememberedFor(db, row.id);
+    const dnsFor = made.length ? dnsEnv(ctx.deps, principal, ctx.ip, ctx.query.dnsRecords) : null;
     if (ctx.dryRun) {
-      return ctx.plan({ summary: `Would remove the domain ${row.hostname} from ${proj.slug}/${app.slug}.`, wouldDo: [{ action: "remove domain", target: where }], warnings: ["It stops answering at once. Its certificate stays in the proxy's storage."] });
+      const dns = dnsFor ? await removeRecords(dnsFor, made, row.hostname, true) : null;
+      return ctx.plan({
+        summary: `Would remove the domain ${row.hostname} from ${proj.slug}/${app.slug}${dns?.removed.length ? ` and ${dns.removed.length === 1 ? "its DNS record" : `its ${dns.removed.length} DNS records`}` : ""}.`,
+        wouldDo: [{ action: "remove domain", target: where }, ...(dns?.removed ?? []).map((r) => ({ action: "delete DNS record", target: r.name, detail: { record: `${r.type} ${r.value}` } }))],
+        warnings: ["It stops answering at once. Its certificate stays in the proxy's storage.",
+          ...(dns?.left ?? []).map((r) => `${r.type} ${r.name} -> ${r.value} stays at the provider: ${r.why}`),
+          ...(made.length && !dnsFor ? [`The ${made.length === 1 ? "DNS record" : `${made.length} DNS records`} Basecamp made for it stay${made.length === 1 ? "s" : ""} at the provider.`] : [])],
+      });
     }
     // The route first: it is repeatable, so a proxy that cannot be reached leaves the domain exactly as it was.
     if (row.status === "verified") await removeDomainRoute(row.hostname, { adminUrl: config.caddyAdminUrl });
@@ -320,6 +367,8 @@ export default (handle: Registrar) => {
       const rest = (await db.select({ hostname: domain.hostname }).from(domain).where(eq(domain.status, "verified"))).map((r) => r.hostname).filter(isWildcard);
       await setWildcardCertificates(rest, { adminUrl: config.caddyAdminUrl });
     }
-    return { id: row.id as `dom_${string}`, deleted: true as const };
+    // The records go after the domain, so a proxy that cannot be reached fails before anything at the provider is touched; a provider that cannot be reached leaves them, with the reason.
+    const dns = dnsFor ? await removeRecords(dnsFor, made, row.hostname, false) : null;
+    return { id: row.id as `dom_${string}`, deleted: true as const, dns };
   });
 };

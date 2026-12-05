@@ -1,0 +1,203 @@
+import { and, eq, inArray } from "drizzle-orm";
+import { dnsProviderNames } from "@onenomad/schema/entities/dns";
+import { isWildcard, type DomainDns, type DomainDnsOutcome, type DomainDnsRemoval } from "@onenomad/schema/entities/domain";
+import { idPrefixes, newId } from "@onenomad/schema/ids";
+import { routeAuditAction, recordAudit } from "../audit.ts";
+import type { Principal } from "../auth/authorize.ts";
+import type { Db } from "../db/client.ts";
+import { dnsConnection, domainDnsRecord } from "../db/schema.ts";
+import { absolute, DnsProviderError, relative, type DnsAdapter, type DnsRecord as ProviderRecord } from "../dns/adapter.ts";
+import { adapterFor, readCredentials } from "../dns/index.ts";
+import type { Config } from "../http/deps.ts";
+import { logError, type Logger } from "../logger.ts";
+
+// Domains that get their own DNS records (task 12.3). When a domain's zone is one a DNS connection holds, adding the domain also makes its record at the provider (A to this server;
+// the server has no IPv6 address on record, so no AAAA), Basecamp remembers which records it made (domain_dns_record), and removing the domain removes those and never others.
+//
+// The order, so a provider's refusal never leaves a domain half added: the domain is added and committed first, then its records are tried one at a time. A failure stops the
+// records and comes back as `warning` on a successful add; the domain stays and keeps its "create this record" instructions. Removing goes the other way: the domain is removed
+// first (it is the caller's point, and a proxy that cannot be reached fails before anything at the provider is touched), then the records; a failure there leaves them with a note.
+
+type Conn = typeof dnsConnection.$inferSelect;
+type Remembered = typeof domainDnsRecord.$inferSelect;
+
+export interface Managed { conn: Conn; zone: string }
+export interface Env { db: Db; key: Buffer; config: Pick<Config, "dnsApiUrls">; by: Principal; ip: string | null; log?: Logger | undefined }
+
+/** The record a domain needs: its name in the zone and where it is whole. */
+export interface Want { host: string; name: string; type: "A"; value: string }
+/** What the zone holds at a wanted name that matters: `exact` is the record already right, `found` is every other A, AAAA or CNAME there. */
+export interface Item { want: Want; exact: boolean; found: ProviderRecord[] }
+
+/** The writable zone that holds the name, the longest match (a zone of its own for a sub-domain beats the parent's). A wildcard is in the zone of the name under its star. */
+export function managedZone(conns: readonly Conn[], hostname: string): Managed | null {
+  const base = isWildcard(hostname) ? hostname.slice(2) : hostname;
+  let best: Managed | null = null;
+  for (const conn of conns) {
+    for (const z of conn.zones) {
+      if (z.writable && (base === z.name || base.endsWith(`.${z.name}`)) && (!best || z.name.length > best.zone.length)) best = { conn, zone: z.name };
+    }
+  }
+  return best;
+}
+
+/** The zone-relative name of a domain: `@`, `www`, `shop.eu`, and `*` or `*.eu` for a wildcard. */
+export const nameIn = (hostname: string, zone: string): string =>
+  isWildcard(hostname) ? (hostname.slice(2) === zone ? "*" : `*.${relative(hostname.slice(2), zone)}`) : relative(hostname, zone);
+
+const shown = (w: Want) => ({ name: w.host, type: w.type, value: w.value });
+const text = (r: Pick<ProviderRecord, "type" | "value">) => `${r.type} ${r.value}`;
+
+export const connectionsOf = (db: Db, organisationId: string): Promise<Conn[]> => db.select().from(dnsConnection).where(eq(dnsConnection.organisationId, organisationId));
+
+/** For each domain whose zone is managed: the zone, the provider and how many records Basecamp made for it. Domains outside a managed zone are not in the map. */
+export async function dnsViews(db: Db, organisationId: string, domains: readonly { id: string; hostname: string }[]): Promise<Map<string, DomainDns>> {
+  const out = new Map<string, DomainDns>();
+  if (domains.length === 0) return out;
+  const conns = await connectionsOf(db, organisationId);
+  if (conns.length === 0) return out;
+  const made = await db.select({ domainId: domainDnsRecord.domainId }).from(domainDnsRecord).where(inArray(domainDnsRecord.domainId, domains.map((d) => d.id)));
+  for (const d of domains) {
+    const m = managedZone(conns, d.hostname);
+    if (m) out.set(d.id, { zone: m.zone, provider: m.conn.provider as DomainDns["provider"], connection: m.conn.name, records: made.filter((r) => r.domainId === d.id).length });
+  }
+  return out;
+}
+
+/** What the zone holds, set against what the domains need. Pure. */
+export function planRecords(wants: readonly Want[], existing: readonly ProviderRecord[]): Item[] {
+  return wants.map((want) => {
+    const here = existing.filter((r) => r.name === want.name && ["A", "AAAA", "CNAME"].includes(r.type));
+    const exact = here.find((r) => r.type === "A" && r.value === want.value);
+    return { want, exact: !!exact, found: here.filter((r) => r !== exact) };
+  });
+}
+
+/** One zone's part of an add: the zone, its provider's adapter, and what is to be done there. */
+export interface ZonePlan { m: Managed; adapter: DnsAdapter | null; items: Item[]; /** The zone could not be read: no records are made there, and this is why. */ error: string | null }
+
+const adapterOf = (m: Managed, env: Pick<Env, "key" | "config">): DnsAdapter => {
+  const credentials = readCredentials(m.conn.credentials, env.key);
+  return adapterFor(credentials, { baseUrl: env.config.dnsApiUrls?.[credentials.provider] });
+};
+
+/** The records the names need, planned zone by zone; a name no managed zone holds has no plan. A zone that cannot be read is planned with its `error`, not thrown: the domain is added anyway. */
+export async function planZones(env: Pick<Env, "db" | "key" | "config" | "log">, organisationId: string, hostnames: readonly string[], serverIp: string): Promise<ZonePlan[]> {
+  const conns = await connectionsOf(env.db, organisationId);
+  const by = new Map<string, { m: Managed; wants: Want[] }>();
+  for (const host of hostnames) {
+    const m = managedZone(conns, host);
+    if (!m) continue;
+    const g = by.get(`${m.conn.id}/${m.zone}`) ?? { m, wants: [] };
+    g.wants.push({ host, name: nameIn(host, m.zone), type: "A", value: serverIp });
+    by.set(`${m.conn.id}/${m.zone}`, g);
+  }
+  const plans: ZonePlan[] = [];
+  for (const { m, wants } of by.values()) {
+    try {
+      const adapter = adapterOf(m, env);
+      plans.push({ m, adapter, items: planRecords(wants, await adapter.listRecords(m.zone)), error: null });
+    } catch (e) { plans.push({ m, adapter: null, items: [], error: warningOf(e, env.log) }); }
+  }
+  return plans;
+}
+
+export const warningOf = (e: unknown, log: Logger | undefined): string => {
+  if (e instanceof DnsProviderError) return `The DNS records were not all made: ${e.message} The domain is added; create the records it shows by hand, or add them on the DNS page.`;
+  if (log) logError(log, e, "domain dns records");
+  return "The DNS records could not be made. The domain is added; create the records it shows by hand, or add them on the DNS page.";
+};
+
+const audit = (env: Env, action: "dnsRecordsAdd" | "dnsRecordsRemove", m: Managed, detail: Record<string, unknown>) =>
+  recordAudit(env.db, { by: env.by, action: routeAuditAction[action]!, target: { type: "dns_zone", id: m.zone }, organisationId: env.by.organisationId, ip: env.ip, detail: { zone: m.zone, provider: m.conn.provider, connection: m.conn.name, ...detail } });
+
+/**
+ * Makes the planned records, remembering each for its domain (`ids`: hostname to domain id). A name that already has others is left and reported unless `replace`, which deletes
+ * those first (each an audit event). A failure stops the records and is the outcome's `warning`.
+ */
+export async function createRecords(env: Env, plans: readonly ZonePlan[], replace: boolean, ids: ReadonlyMap<string, string>): Promise<DomainDnsOutcome> {
+  const first = plans[0]!;
+  const out: DomainDnsOutcome = { zone: first.m.zone, provider: first.m.conn.provider as DomainDnsOutcome["provider"], created: [], kept: [], replaced: [], conflicts: [], warning: null };
+  try {
+    for (const { m, adapter, items, error } of plans) {
+      if (error) out.warning = error;
+      for (const { want, exact, found } of items) {
+        const rec = shown(want);
+        if (found.length && !replace) { out.conflicts.push({ ...rec, found: found.map(text) }); continue; }
+        for (const f of found) {
+          await adapter!.deleteRecord(m.zone, f.id);
+          await audit(env, "dnsRecordsRemove", m, { recordId: f.id, record: { name: f.name, type: f.type, value: f.value }, domain: want.host, replacedBy: text(want) });
+        }
+        if (exact) { out.kept.push(rec); continue; }
+        const made = await adapter!.createRecord(m.zone, { name: want.name, type: want.type, value: want.value, ttl: null });
+        await env.db.insert(domainDnsRecord).values({ id: newId(idPrefixes.domainDnsRecord), organisationId: env.by.organisationId, domainId: ids.get(want.host)!, connectionId: m.conn.id, zone: m.zone, providerRecordId: made.id, name: want.name, type: want.type, value: want.value });
+        await audit(env, "dnsRecordsAdd", m, { recordId: made.id, record: { name: want.name, type: want.type, value: want.value, ttl: null, priority: null }, domain: want.host });
+        out.created.push(rec);
+        if (found.length) out.replaced.push({ ...rec, was: found.map(text) });
+      }
+    }
+  } catch (e) { out.warning = warningOf(e, env.log); }
+  return out;
+}
+
+/** What an add would do at the providers, in words for a dry run. */
+export function describeAdd(plans: readonly ZonePlan[], replace: boolean): { wouldDo: { action: string; target: string; detail?: Record<string, string> }[]; warnings: string[] } {
+  const wouldDo: { action: string; target: string; detail?: Record<string, string> }[] = [];
+  const warnings: string[] = [];
+  for (const { m, items, error } of plans) {
+    if (error) warnings.push(error);
+    for (const { want, exact, found } of items) {
+      const at = `${dnsProviderNames[m.conn.provider as keyof typeof dnsProviderNames]} ${m.zone}`;
+      if (found.length && !replace) warnings.push(`${want.host} already has ${found.map(text).join(", ")} at ${at}: the record ${text(want)} would not be made. Replace what is there (replaceDnsRecord) to make it.`);
+      else {
+        for (const f of found) wouldDo.push({ action: "delete DNS record", target: want.host, detail: { zone: m.zone, record: text(f) } });
+        if (exact) warnings.push(`${want.host} already has ${text(want)} at ${at}: it is kept, and removing the domain will not remove it.`);
+        else wouldDo.push({ action: "create DNS record", target: want.host, detail: { zone: m.zone, provider: m.conn.provider, record: text(want) } });
+      }
+    }
+  }
+  return { wouldDo, warnings };
+}
+
+/** The records Basecamp made for a domain. */
+export const rememberedFor = (db: Db, domainId: string): Promise<Remembered[]> => db.select().from(domainDnsRecord).where(eq(domainDnsRecord.domainId, domainId));
+
+/**
+ * Deletes the records Basecamp made for a domain, and only those: each is looked up at the provider by its id and deleted when it still is what was made. One changed since is left,
+ * with what it is now. With `dryRun` nothing is deleted. A provider that cannot be read leaves its records, with the reason.
+ */
+export async function removeRecords(env: Env, rows: readonly Remembered[], hostname: string, dryRun: boolean): Promise<DomainDnsRemoval> {
+  const out: DomainDnsRemoval = { removed: [], left: [] };
+  const groups = new Map<string, Remembered[]>();
+  for (const r of rows) groups.set(`${r.connectionId}/${r.zone}`, [...(groups.get(`${r.connectionId}/${r.zone}`) ?? []), r]);
+  for (const group of groups.values()) {
+    const sample = group[0]!;
+    const done = new Set<string>();
+    const named = (r: Remembered) => ({ name: absolute(r.name, r.zone), type: r.type, value: r.value });
+    try {
+      const [conn] = await env.db.select().from(dnsConnection).where(and(eq(dnsConnection.id, sample.connectionId), eq(dnsConnection.organisationId, env.by.organisationId)));
+      if (!conn) throw new DnsProviderError("not_found", "The DNS connection is gone.");
+      const m: Managed = { conn, zone: sample.zone };
+      const adapter = adapterOf(m, env);
+      const now = await adapter.listRecords(m.zone);
+      for (const r of group) {
+        const at = now.find((x) => x.id === r.providerRecordId);
+        if (!at) out.left.push({ ...named(r), why: "It is no longer at the provider." });
+        else if (at.name !== r.name || at.type !== r.type || at.value !== r.value) out.left.push({ ...named(r), why: `It was changed at the provider since: it is now ${text(at)}.` });
+        else {
+          if (!dryRun) {
+            await adapter.deleteRecord(m.zone, r.providerRecordId);
+            await audit(env, "dnsRecordsRemove", m, { recordId: r.providerRecordId, record: { name: r.name, type: r.type, value: r.value }, domain: hostname });
+          }
+          out.removed.push(named(r));
+        }
+        done.add(r.id); // after the call: a delete that fails leaves its record in the catch below
+      }
+    } catch (e) {
+      const why = e instanceof DnsProviderError ? e.message : "The provider's token cannot be read.";
+      if (!(e instanceof DnsProviderError) && env.log) logError(env.log, e, "domain dns records removal");
+      for (const r of group) if (!done.has(r.id)) out.left.push({ ...named(r), why });
+    }
+  }
+  return out;
+}
