@@ -15,6 +15,7 @@ import { deleteLogs } from "../logs/store.ts";
 import { reasonOf } from "../logger.ts";
 import { autoAddress, bareHost } from "../proxy/address.ts";
 import { listRoutes, removeRoute } from "../proxy/caddy.ts";
+import { syncDomainRoutes } from "../domains/routes.ts";
 import { stopInFlightWork } from "./teardown.ts";
 import { environmentUrl, urlFor } from "./address.ts";
 import { isUniqueViolation } from "./slug.ts";
@@ -150,5 +151,7 @@ export async function removePreviewEnvironment(deps: RemovePreviewDeps, theApp: 
     }
     await tx.delete(environment).where(eq(environment.id, env.id));
   });
+  // The branch's domains have nothing to route to now. After the rows, so the sync sees the preview gone.
+  await syncDomainRoutes(db, caddy, { appId: theApp.id });
 }
 

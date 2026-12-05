@@ -124,6 +124,26 @@ describe("which addresses are protected", () => {
     expect([...(await loadHostPolicies(t.db)).keys()].sort()).toEqual([x.preview, x.prod, "shop.example.com"].sort());
   });
 
+  it("treats a domain set to a branch as a preview address (11.2): protected in `previews`, and sent to sign in; production's domain only in `all`", async () => {
+    const x = await seed();
+    const row = (hostname: string, branch: string | null) => ({ id: newId(idPrefixes.domain), organisationId: x.owner.organisationId, appId: x.s.app.id, hostname, status: "verified" as const, branch });
+    await t.db.insert(domain).values([row("shop.example.com", null), row("beta.example.com", "feat")]);
+    await t.db.update(project).set({ protectionMode: "previews" });
+    gateOn();
+    await reload();
+    const policies = await loadHostPolicies(t.db);
+    expect([...policies.keys()].sort()).toEqual([x.preview, "beta.example.com"].sort());
+    expect(policies.get("beta.example.com")?.scope).toBe("preview");
+    expect(ask("shop.example.com")).toEqual({ pass: true });
+    expect(ask("beta.example.com")).toMatchObject({ pass: false, status: 302 });
+    await t.db.update(project).set({ protectionMode: "all" });
+    const all = await loadHostPolicies(t.db);
+    expect(all.get("shop.example.com")?.scope).toBe("production");
+    expect(all.get("beta.example.com")?.scope).toBe("preview");
+    await t.db.update(project).set({ protectionMode: "off" });
+    expect([...(await loadHostPolicies(t.db)).keys()]).toEqual([]);
+  });
+
   it("reports the apps that have a protected address, so only they are gated", async () => {
     const x = await seed();
     expect(await reload()).toEqual(new Set());

@@ -275,6 +275,8 @@ export const domain = pgTable("domain", {
   // shown and sent; the API keeps it a domain of the same app that serves it (no chains), and refuses to remove one that others redirect to.
   redirectTo: text("redirect_to"),
   redirectStatus: integer("redirect_status"),
+  // The git branch whose preview the domain serves (Vercel's Git branch setting); null serves production. A redirect shares its target's branch.
+  branch: text("branch"),
   createdAt: createdAt(),
 }, (t) => [
   uniqueIndex("domain_hostname_uq").on(t.hostname),

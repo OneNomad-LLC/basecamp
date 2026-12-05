@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addDomainInputSchema, domainProblem, hostnameSchema, redirectProblem, wwwPair } from "@onenomad/schema/entities/domain";
+import { addDomainInputSchema, branchProblem, domainProblem, hostnameSchema, redirectProblem, wwwPair } from "@onenomad/schema/entities/domain";
 
 describe("a custom domain's name", () => {
   it.each(["shop.example.com", "a.b.c.example.co.uk", "xn--bcher-kva.example", "my-shop.example.com", "1.example.com"])("accepts %s", (name) => {
@@ -33,26 +33,47 @@ describe("a custom domain's name", () => {
 
 describe("where a domain may redirect", () => {
   const rows = [
-    { hostname: "example.com", redirectTo: null },
-    { hostname: "www.example.com", redirectTo: "example.com" },
-    { hostname: "old.example.com", redirectTo: "www.example.com" },
-    { hostname: "docs.example.com", redirectTo: null },
+    { hostname: "example.com", redirectTo: null, branch: null },
+    { hostname: "www.example.com", redirectTo: "example.com", branch: null },
+    { hostname: "old.example.com", redirectTo: "www.example.com", branch: null },
+    { hostname: "docs.example.com", redirectTo: null, branch: null },
   ];
 
   it("accepts a domain of the app that serves it", () => {
-    expect(redirectProblem(rows, "docs.example.com", "example.com")).toBeNull();
-    expect(redirectProblem(rows, "new.example.com", "docs.example.com")).toBeNull(); // a name not added yet (adding with a redirect)
+    expect(redirectProblem(rows, "docs.example.com", "example.com", null)).toBeNull();
+    expect(redirectProblem(rows, "new.example.com", "docs.example.com", null)).toBeNull(); // a name not added yet (adding with a redirect)
   });
 
   it("refuses itself, a redirecting domain (no chains), and an unknown name or another app's, alike", () => {
-    expect(redirectProblem(rows, "docs.example.com", "docs.example.com")).toMatch(/itself/);
-    expect(redirectProblem(rows, "docs.example.com", "www.example.com")).toMatch(/redirects to example\.com itself/);
-    expect(redirectProblem(rows, "docs.example.com", "elsewhere.test")).toMatch(/not a domain of this app/);
+    expect(redirectProblem(rows, "docs.example.com", "docs.example.com", null)).toMatch(/itself/);
+    expect(redirectProblem(rows, "docs.example.com", "www.example.com", null)).toMatch(/redirects to example\.com itself/);
+    expect(redirectProblem(rows, "docs.example.com", "elsewhere.test", null)).toMatch(/not a domain of this app/);
   });
 
   it("refuses to turn a domain others redirect to into a redirect, naming them", () => {
-    expect(redirectProblem(rows, "example.com", "docs.example.com")).toMatch(/www\.example\.com redirects to example\.com/);
-    expect(redirectProblem([...rows, { hostname: "a.example.com", redirectTo: "example.com" }], "example.com", "docs.example.com")).toMatch(/a\.example\.com, www\.example\.com redirect to/);
+    expect(redirectProblem(rows, "example.com", "docs.example.com", null)).toMatch(/www\.example\.com redirects to example\.com/);
+    expect(redirectProblem([...rows, { hostname: "a.example.com", redirectTo: "example.com", branch: null }], "example.com", "docs.example.com", null)).toMatch(/a\.example\.com, www\.example\.com redirect to/);
+  });
+});
+
+describe("a redirect stays inside one environment", () => {
+  const rows = [
+    { hostname: "beta.example.com", redirectTo: null, branch: "develop" },
+    { hostname: "www.beta.example.com", redirectTo: "beta.example.com", branch: "develop" },
+    { hostname: "example.com", redirectTo: null, branch: null },
+  ];
+
+  it("refuses a target of another environment, both ways", () => {
+    expect(redirectProblem(rows, "old.example.com", "beta.example.com", null)).toMatch(/the develop preview and old\.example\.com for production/);
+    expect(redirectProblem(rows, "old.example.com", "example.com", "develop")).toMatch(/production and old\.example\.com for the develop preview/);
+  });
+  it("accepts a target of the same branch", () => {
+    expect(redirectProblem(rows, "old.example.com", "beta.example.com", "develop")).toBeNull();
+  });
+  it("refuses moving a domain away from the domains that redirect to it", () => {
+    expect(branchProblem(rows, "beta.example.com", null)).toMatch(/www\.beta\.example\.com redirects to beta\.example\.com/);
+    expect(branchProblem(rows, "beta.example.com", "develop")).toBeNull();
+    expect(branchProblem(rows, "example.com", "main")).toBeNull();
   });
 });
 

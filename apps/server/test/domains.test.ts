@@ -7,7 +7,11 @@ import { accountDomainListSchema, domainAddedSchema, domainListSchema, domainSch
 import type { ProjectRole } from "@onenomad/schema/entities/project-role";
 import { dryRunPlanSchema } from "@onenomad/schema/routes/define";
 import { routes } from "@onenomad/schema/routes/registry";
-import { auditEvent, domain, projectMember, server } from "../src/db/schema.ts";
+import { auditEvent, deployment, domain, environment, project, projectMember, server } from "../src/db/schema.ts";
+import { idPrefixes, newId } from "@onenomad/schema/ids";
+import { syncDomainRoutes } from "../src/domains/routes.ts";
+import { loadHostPolicies } from "../src/gate/protection.ts";
+import { removePreviewEnvironment } from "../src/projects/previews.ts";
 import type { Resolver } from "../src/domains/dns.ts";
 import { containerName } from "../src/deploy/names.ts";
 import { docker } from "../src/docker/client.ts";
@@ -488,6 +492,140 @@ describe("redirect domains", () => {
     await add(owner, "www.example.com");
     expect((await update(await member("developer"), "www.example.com", { redirectTo: "example.com" })).statusCode).toBe(403);
     expect((await update(await member("admin"), "www.example.com", { redirectTo: "example.com" })).statusCode).toBe(200);
+  });
+});
+
+// Domains for a git branch (task 11.2).
+describe("domains for a git branch", () => {
+  const addBody = (as: Credentials, body: Record<string, unknown>, query: { dryRun?: boolean } = {}) => t.call(routes.domainsAdd, { as, params, body: body as never, query });
+  const update = (as: Credentials, name: string, body: Record<string, unknown>, query: { dryRun?: boolean } = {}) => t.call(routes.domainsUpdate, { as, params: { ...params, domain: name }, body: body as never, query });
+  const problem = (res: { json: () => unknown }) => JSON.stringify(res.json());
+  const branchOf = async (as: Credentials, name: string) => domainListSchema.parse((await list(as)).json()).items.find((d) => d.hostname === name)!.branch;
+  const previewEnv = async (s: Awaited<ReturnType<typeof seed>>["s"], branch: string) =>
+    (await t.db.insert(environment).values({ id: newId(idPrefixes.environment), organisationId: s.app.organisationId, appId: s.app.id, kind: "preview", branch }).returning())[0]!;
+  const sync = () => syncDomainRoutes(t.db, { adminUrl });
+  const serves = async (host: string, body: string) => {
+    for (let i = 0; i < 25; i++) { if ((await get(host).catch(() => null))?.body === body) return; await sleep(200); }
+    expect(await get(host)).toMatchObject({ body });
+  };
+  const web = (id: string, word: string) => runContainer(containerName(id), `mkdir /www && echo ${word} > /www/index.html && exec httpd -f -p 3000 -h /www`);
+
+  it("serves the branch's live version, moves with the branch's next deploy, and has no route while the branch has nothing live", async () => {
+    const { owner, s } = await seed();
+    const prod = await seedDeployment(t.db, s, owner.userId, { status: "live", image: "x" });
+    await web(prod.id, "PROD");
+    const env = await previewEnv(s, "develop");
+    const v1 = await seedDeployment(t.db, { ...s, env }, owner.userId, { status: "live", image: "x", index: 1 });
+    await web(v1.id, "V1");
+
+    expect((await add(owner, "example.com")).statusCode).toBe(201);
+    const res = await addBody(owner, { hostname: "beta.example.com", branch: "develop" });
+    expect(res.statusCode, res.body).toBe(201);
+    expect(domainSchema.parse(res.json())).toMatchObject({ hostname: "beta.example.com", branch: "develop", redirect: null });
+    for (const name of ["example.com", "beta.example.com"]) { dnsA[name] = [SERVER_IP]; await verify(owner, name); }
+    await serves("example.com", "PROD");
+    await serves("beta.example.com", "V1");
+    expect(await getDomainRoute("beta.example.com", { adminUrl })).toMatchObject({ deploymentId: v1.id });
+
+    // The branch deploys again: the next deploy's sync (the deploy job runs it after every switch) moves the domain, and production's stays.
+    await t.db.update(deployment).set({ status: "superseded" }).where(eq(deployment.id, v1.id));
+    const v2 = await seedDeployment(t.db, { ...s, env }, owner.userId, { status: "live", image: "x", index: 2 });
+    await web(v2.id, "V2");
+    await sync();
+    await serves("beta.example.com", "V2");
+    expect(await get("example.com")).toEqual({ status: 200, body: "PROD" });
+
+    // Removing the branch's preview leaves the domain with no route; production is untouched.
+    await removePreviewEnvironment({ db: t.db, config: t.deps.config }, s.app, env);
+    expect(await getDomainRoute("beta.example.com", { adminUrl })).toBeNull();
+    expect(await get("beta.example.com")).not.toMatchObject({ body: "V2" });
+    expect(await get("example.com")).toEqual({ status: 200, body: "PROD" });
+  }, 90_000);
+
+  it("a branch with nothing live has no route, and gets one when the branch goes live", async () => {
+    const { owner, s } = await seed();
+    const env = await previewEnv(s, "develop");
+    await addBody(owner, { hostname: "beta.example.com", branch: "develop" });
+    dnsA["beta.example.com"] = [SERVER_IP];
+    await verify(owner, "beta.example.com");
+    expect(await getDomainRoute("beta.example.com", { adminUrl })).toBeNull();
+    // Production being live does not answer for it.
+    const prod = await seedDeployment(t.db, s, owner.userId, { status: "live", image: "x" });
+    await web(prod.id, "PROD");
+    await sync();
+    expect(await getDomainRoute("beta.example.com", { adminUrl })).toBeNull();
+    const dep = await seedDeployment(t.db, { ...s, env }, owner.userId, { status: "live", image: "x", index: 1 });
+    await web(dep.id, "BETA");
+    await sync();
+    await serves("beta.example.com", "BETA");
+  }, 60_000);
+
+  it("is chosen when adding and by update, shown by the lists, audited, and production again with null", async () => {
+    const { owner } = await seed();
+    expect(domainSchema.parse((await add(owner, "shop.example.com")).json()).branch).toBeNull();
+    const up = await update(owner, "shop.example.com", { branch: "feat/x" });
+    expect(up.statusCode, up.body).toBe(200);
+    expect(domainSchema.parse(up.json()).branch).toBe("feat/x");
+    expect(await branchOf(owner, "shop.example.com")).toBe("feat/x");
+    const all = accountDomainListSchema.parse((await t.call(routes.domainsListAll, { as: owner, query: {} })).json()).items;
+    expect(all[0]).toMatchObject({ hostname: "shop.example.com", environment: "preview", branch: "feat/x" });
+    const plan = dryRunPlanSchema.parse((await update(owner, "shop.example.com", { branch: null }, { dryRun: true })).json());
+    expect(plan.wouldDo[0]).toMatchObject({ detail: { environment: "production" } });
+    expect(await branchOf(owner, "shop.example.com")).toBe("feat/x"); // a dry run writes nothing
+    await update(owner, "shop.example.com", { branch: null });
+    expect(await branchOf(owner, "shop.example.com")).toBeNull();
+    expect((await update(owner, "shop.example.com", { branch: "" })).statusCode).toBe(400);
+    expect(await actions()).toEqual(["domain.add", "domain.update", "domain.update"]);
+    const audit = await t.db.select({ detail: auditEvent.detail }).from(auditEvent).where(eq(auditEvent.action, "domain.update"));
+    expect(audit.map((a) => (a.detail as { branch: string | null }).branch).sort()).toEqual(["feat/x", null]);
+  });
+
+  it("gives both halves of a pair the branch, and a redirect takes its target's environment unless it says another", async () => {
+    const { owner } = await seed();
+    const pair = domainAddedSchema.parse((await addBody(owner, { hostname: "example.com", pair: "apex-to-www", branch: "develop" })).json());
+    expect([pair.branch, pair.companion?.branch]).toEqual(["develop", "develop"]);
+    await add(owner, "other.example.com");
+    const inherited = await addBody(owner, { hostname: "old.example.com", redirectTo: "www.example.com" });
+    expect(domainSchema.parse(inherited.json())).toMatchObject({ branch: "develop", redirect: { to: "www.example.com" } });
+    const apart = await addBody(owner, { hostname: "gone.example.com", redirectTo: "www.example.com", branch: null });
+    expect(apart.statusCode, apart.body).toBe(400);
+    expect(problem(apart)).toMatch(/the develop preview and gone\.example\.com for production/);
+  });
+
+  it("keeps a redirect and its target in one environment, both ways", async () => {
+    const { owner } = await seed();
+    await add(owner, "example.com");
+    await addBody(owner, { hostname: "www.example.com", redirectTo: "example.com" });
+    await addBody(owner, { hostname: "beta.example.com", branch: "develop" });
+    // The target cannot leave the redirect behind; a redirect cannot point across environments; moving both works.
+    const moved = await update(owner, "example.com", { branch: "develop" });
+    expect(moved.statusCode, moved.body).toBe(400);
+    expect(problem(moved)).toMatch(/www\.example\.com redirects to example\.com, and a redirect stays inside one environment/);
+    const across = await update(owner, "www.example.com", { redirectTo: "beta.example.com", branch: null });
+    expect(across.statusCode, across.body).toBe(400);
+    expect(problem(across)).toMatch(/for the develop preview|the develop preview and www\.example\.com for production/);
+    expect((await update(owner, "www.example.com", { branch: "develop" })).statusCode).toBe(400); // still redirects to a production domain
+    expect((await update(owner, "www.example.com", { redirectTo: "beta.example.com" })).statusCode).toBe(200); // takes the target's environment
+    expect(await branchOf(owner, "www.example.com")).toBe("develop");
+    expect((await update(owner, "example.com", { branch: "feat" })).statusCode).toBe(200); // nobody redirects here now
+  });
+
+  it("a branch domain is a preview address to protection: changing it refreshes the gate's policy", async () => {
+    const { owner, s } = await seed();
+    await t.db.update(project).set({ protectionMode: "previews" }).where(eq(project.id, s.project.id));
+    await add(owner, "shop.example.com");
+    dnsA["shop.example.com"] = [SERVER_IP];
+    await verify(owner, "shop.example.com");
+    expect((await loadHostPolicies(t.db)).has("shop.example.com")).toBe(false);
+    await update(owner, "shop.example.com", { branch: "develop" });
+    expect((await loadHostPolicies(t.db)).get("shop.example.com")?.scope).toBe("preview");
+  });
+
+  it("changing a domain's branch needs a project admin", async () => {
+    const { owner, member } = await seed();
+    await add(owner, "shop.example.com");
+    expect((await update(await member("developer"), "shop.example.com", { branch: "develop" })).statusCode).toBe(403);
+    expect((await update(await member("admin"), "shop.example.com", { branch: "develop" })).statusCode).toBe(200);
   });
 });
 
