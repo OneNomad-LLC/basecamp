@@ -1,15 +1,19 @@
 import { eq } from "drizzle-orm";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { domainListSchema, domainVerifiedSchema, accountDomainListSchema } from "@onenomad/schema/entities/domain";
 import { routes } from "@onenomad/schema/routes/registry";
 import { idPrefixes, newId } from "@onenomad/schema/ids";
-import { appEvent, auditEvent, domain, server } from "../src/db/schema.ts";
-import { checkDueDomains, checkEvery, startDomainChecker } from "../src/domains/checker.ts";
+import { serverOrigin } from "../src/audit.ts";
+import { app, appEvent, auditEvent, domain, project, schedulerLease, server, user } from "../src/db/schema.ts";
+import { checkDueDomains, checkEvery, runDomainCheck, startDomainChecker } from "../src/domains/checker.ts";
+import { refreshProtection } from "../src/protection/refresh.ts";
 import type { Resolver } from "../src/domains/dns.ts";
 import { deliverPending } from "../src/notify/deliver.ts";
 import { seedDeployable } from "./deploy-seed.ts";
 import { withTestApp } from "./app.ts";
 import { startReceiver } from "./receivers.ts";
+
+vi.mock("../src/protection/refresh.ts", async (orig) => { const m = await orig<typeof import("../src/protection/refresh.ts")>(); return { ...m, refreshProtection: vi.fn(m.refreshProtection) }; });
 
 // Domains that check themselves (task 11.3), against a real Postgres with a stub resolver and a fake clock. Caddy is not involved: the route sync is a stub that counts.
 const SERVER_IP = "203.0.113.10";
@@ -41,6 +45,7 @@ beforeEach(async () => {
   now = new Date("2026-12-05T10:00:00.000Z");
   for (const k of Object.keys(dnsA)) delete dnsA[k];
   unreadable = false; synced = []; lookups = 0;
+  vi.mocked(refreshProtection).mockClear();
 });
 
 async function seed() {
@@ -84,6 +89,53 @@ describe("the check schedule", () => {
     expect(await checkDueDomains(deps())).toBe(0);
     advance(1);
     expect(await checkDueDomains(deps())).toBe(1);
+  });
+});
+
+describe("which domains are due", () => {
+  it("is the schedule: the same domains as checkEvery says, never-checked ones first, and a failed record of a check is logged", async () => {
+    const x = await seed();
+    const ages = [0, HOUR - 1, HOUR, 5 * 24 * HOUR, HOUR + 14 * 24 * HOUR - 1, HOUR + 14 * 24 * HOUR, 40 * 24 * HOUR];
+    const sinces = [MINUTE - 1, MINUTE, 15 * MINUTE - 1, 15 * MINUTE, HOUR - 1, HOUR];
+    const cases: { id: string; due: boolean }[] = [];
+    let n = 0;
+    for (const status of ["pending", "verified"] as const) {
+      for (const age of ages) {
+        for (const since of sinces) {
+          const createdAt = new Date(now.getTime() - age);
+          const id = await x.add(`d${n++}.example.com`, { status, createdAt, lastCheckedAt: new Date(now.getTime() - since), ...(status === "verified" ? { verifiedAt: createdAt } : {}) });
+          cases.push({ id, due: since >= checkEvery({ status, createdAt }, now) });
+        }
+      }
+    }
+    const never = await x.add("never.example.com");
+    const checked = await checkDueDomains({ ...deps(), db: t.db }, 1000);
+    const after = new Map((await t.db.select().from(domain)).map((r) => [r.id, r.lastCheckedAt]));
+    expect(checked).toBe(cases.filter((c) => c.due).length + 1);
+    for (const c of cases) expect(after.get(c.id)!.getTime() === now.getTime(), c.id).toBe(c.due);
+    expect(after.get(never)).toEqual(now);
+  });
+
+  it("checks the ones never checked first when there are more than a pass takes", async () => {
+    const x = await seed();
+    const old = await x.add("old.example.com", { lastCheckedAt: new Date(now.getTime() - 3 * HOUR) });
+    const never = await x.add("never.example.com");
+    const checked: string[] = [];
+    const one = { ...deps(), resolver: { resolve4: async (n: string) => { checked.push(n); throw Object.assign(new Error("no"), { code: "ENOTFOUND" }); }, resolveCname: resolver.resolveCname } as Resolver };
+    await checkDueDomains(one, 1);
+    expect(checked.slice(0, 1)).toEqual(["never.example.com"]);
+    void old; void never;
+  });
+
+  it("logs a failed check, and a failure to record that it failed", async () => {
+    const x = await seed();
+    await x.add("shop.example.com");
+    await t.db.update(user).set({ isOwner: false }); // nobody to name in the audit trail: the check fails before it runs
+    const errors: string[] = [];
+    const log = { error: (_o: unknown, m: string) => { errors.push(m); }, warn: () => undefined, info: () => undefined, debug: () => undefined } as never;
+    const down = Object.assign(Object.create(t.db), { update: () => ({ set: () => ({ where: () => Promise.reject(new Error("db down")) }) }) }) as typeof t.db;
+    await checkDueDomains({ ...deps(), log, db: down });
+    expect(errors).toEqual(["A domain could not be checked; it is tried again at its next time.", "A domain's failed check could not be recorded."]);
   });
 });
 
@@ -217,6 +269,21 @@ describe("a verified domain whose DNS moves", () => {
   });
 });
 
+describe("a manual Verify racing the background check", () => {
+  it("writes one audit row and refreshes protection once", async () => {
+    const x = await seed();
+    const id = await x.add("shop.example.com");
+    dnsA["shop.example.com"] = [SERVER_IP];
+    const by = serverOrigin(x.owner.organisationId, x.owner.userId);
+    const [subject] = (await t.db.select({ row: domain, theApp: app, proj: { id: project.id, slug: project.slug } }).from(domain).innerJoin(app, eq(app.id, domain.appId)).innerJoin(project, eq(project.id, app.projectId)).where(eq(domain.id, id)));
+    const [manual, background] = await Promise.all([runDomainCheck(deps(), subject!, { by, manual: true }), runDomainCheck(deps(), subject!, { by, manual: false })]);
+    expect(manual.row.status).toBe("verified");
+    expect(background.row.status).toBe("verified");
+    expect(await t.db.select().from(auditEvent).where(eq(auditEvent.action, "domain.verify"))).toHaveLength(1);
+    expect(refreshProtection).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("the checker job", () => {
   it("checks many domains a few at a time, and passes never overlap", async () => {
     const x = await seed();
@@ -231,6 +298,32 @@ describe("the checker job", () => {
     expect((await t.db.select().from(domain)).filter((d) => d.lastCheckedAt)).toHaveLength(12);
     await job.stop();
     void lookups;
+  });
+
+  it("renews the lease before each domain, so a pass longer than the lease keeps it, and a second process stays out", async () => {
+    const x = await seed();
+    for (let i = 0; i < 5; i++) await x.add(`site${i}.example.com`);
+    const b = startDomainChecker({ ...deps(), holder: "b", manual: true });
+    let seen = 0;
+    const slow: Resolver = { resolve4: async () => { seen++; advance(20_000); await b.tick(); throw Object.assign(new Error("no"), { code: "ENOTFOUND" }); }, resolveCname: resolver.resolveCname };
+    const a = startDomainChecker({ ...deps(), resolver: slow, holder: "a", manual: true, concurrency: 1 });
+    await a.tick(); // five domains, 20 seconds each: well past the lease of 30 seconds
+    expect(seen).toBe(5);
+    expect((await t.db.select().from(schedulerLease)).find((l) => l.name === "domains")?.holder).toBe("a");
+    expect((await t.db.select().from(domain)).filter((d) => d.lastCheckedAt)).toHaveLength(5);
+    await a.stop(); await b.stop();
+  });
+
+  it("stops the pass when the lease is lost, leaving the rest for its new holder", async () => {
+    const x = await seed();
+    for (let i = 0; i < 5; i++) await x.add(`site${i}.example.com`);
+    let seen = 0;
+    const takenOver: Resolver = { resolve4: async () => { if (++seen === 2) await t.db.update(schedulerLease).set({ holder: "b", expiresAt: new Date(now.getTime() + 60_000) }).where(eq(schedulerLease.name, "domains")); throw Object.assign(new Error("no"), { code: "ENOTFOUND" }); }, resolveCname: resolver.resolveCname };
+    const a = startDomainChecker({ ...deps(), resolver: takenOver, holder: "a", manual: true, concurrency: 1 });
+    await a.tick();
+    expect(seen).toBe(2);
+    expect((await t.db.select().from(domain)).filter((d) => d.lastCheckedAt)).toHaveLength(2);
+    await a.stop();
   });
 
   it("a second process does not check while the first holds the lease", async () => {

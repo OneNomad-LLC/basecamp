@@ -1,6 +1,8 @@
 import { DrizzleQueryError } from "drizzle-orm/errors";
+import type { FastifyRequest } from "fastify";
 import { ApiException } from "@onenomad/schema/errors";
 import { DockerError } from "./docker/errors.ts";
+import { ASK_PATH } from "./proxy/caddy.ts";
 
 /**
  * What background work needs from the server's logger. Fastify's own logger (`app.log`, pino) satisfies it, and main.ts
@@ -85,6 +87,10 @@ export function warnLimited(log: Pick<Logger, "warn"> | undefined, key: string, 
 export const serverLoggerOptions = (level: string) => ({
   level,
   serializers: {
+    // Fastify's own request fields, except that the ask endpoint's URL is logged without its query: the query carries the secret Caddy proves itself with.
+    req: (r: FastifyRequest) => ({
+      method: r.method, url: r.url.split("?")[0] === ASK_PATH ? ASK_PATH : r.url, version: r.headers["accept-version"]?.toString(), host: r.host, remoteAddress: r.ip, remotePort: r.socket?.remotePort,
+    }),
     err: (e: unknown) => {
       const f = errorFields(e);
       return { type: f.type ?? "unknown", message: f.message ?? f.reason, stack: f.frames ?? "", reason: f.reason };

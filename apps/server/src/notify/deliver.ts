@@ -1,5 +1,5 @@
 import { and, asc, eq, inArray, isNull, lte, notExists, sql } from "drizzle-orm";
-import { notificationLimits } from "@onenomad/schema/entities/notification";
+import { notificationEvents, notificationLimits } from "@onenomad/schema/entities/notification";
 import { idPrefixes, newId } from "@onenomad/schema/ids";
 import { decrypt } from "../crypto.ts";
 import type { Db } from "../db/client.ts";
@@ -34,7 +34,7 @@ const BATCH = 50;
 
 /** The channel switch an event type goes through: a recovery follows its outage's switch. */
 export const switchOf = (type: string): string => (type === "app.recovered" ? "app.down" : type === "domain.recovered" ? "domain.misconfigured" : type);
-const KNOWN = ["deploy.failed", "app.down", "app.recovered", "cron.failed", "backup.failed", "domain.misconfigured", "domain.recovered"];
+const KNOWN: readonly string[] = [...notificationEvents, "app.recovered", "domain.recovered"];
 
 interface ChannelConfig { url?: string; to?: string[] }
 export const readConfig = (row: Pick<ChannelRow, "config">, key: Buffer): ChannelConfig => JSON.parse(decrypt(row.config, key)) as ChannelConfig;
