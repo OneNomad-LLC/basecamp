@@ -1,5 +1,6 @@
 import type { MetricsOverview, MetricsPoint, MetricsSeries } from "@onenomad/schema/entities/metrics";
 import type { HostUsage, UsagePoint, UsageSeries } from "@onenomad/schema/entities/usage";
+import type { Analytics } from "@onenomad/schema/entities/analytics";
 import type { Insights } from "@onenomad/schema/entities/insights";
 import { vitals, type Vital } from "@onenomad/schema/insights/score";
 import { bytes } from "./data.ts";
@@ -206,5 +207,26 @@ export function insightsCharts(i: Pick<Insights, "from" | "to" | "days">): Chart
   return [
     { id: "score", title: "Real Experience Score", times, daily: true, yMax: 100, format: (n) => String(Math.round(n)), lines: [{ name: "Score", values: days.map((d) => d?.score ?? null) }] },
     ...vitals.map((v): ChartSpec => ({ id: v, title: vitalName[v], times, daily: true, format: (n) => formatVital(v, n), lines: [{ name: `${vitalName[v]}, 75th percentile`, values: days.map((d) => d?.[v] ?? null) }] })),
+  ];
+}
+
+// ---- Web Analytics (10.7): visitors, page views and bounce rate over time, with the same plot() and SVG.
+
+type AnalyticsPoint = Analytics["series"][number];
+const HOUR = 3_600_000;
+/** Every day (or, for `1d`, every hour of that day) from `from`, with 0 where the server left a quiet one out, so a quiet day is a dip and not a bridge. Bounce rate is null with no visitors. */
+export function analyticsCharts(a: Pick<Analytics, "from" | "to" | "granularity" | "series">): ChartSpec[] {
+  const hourly = a.granularity === "hour";
+  const start = Date.parse(hourly ? `${a.from}T00:00Z` : a.from);
+  const end = hourly ? start + DAY - HOUR : Date.parse(a.to);
+  const have = new Map(a.series.map((p) => [Date.parse(p.at), p]));
+  const times: number[] = [];
+  const pts: (AnalyticsPoint | undefined)[] = [];
+  for (let at = start; at <= end; at += hourly ? HOUR : DAY) { times.push(at); pts.push(have.get(at)); }
+  const daily = !hourly;
+  return [
+    { id: "visitors", title: "Visitors", times, daily, format: formatCount, lines: [{ name: "Visitors", values: pts.map((p) => p?.visitors ?? 0) }] },
+    { id: "page-views", title: "Page views", times, daily, format: formatCount, lines: [{ name: "Page views", values: pts.map((p) => p?.pageViews ?? 0) }] },
+    { id: "bounce-rate", title: "Bounce rate", times, daily, yMax: 100, format: formatPercent, lines: [{ name: "Bounce rate", values: pts.map((p) => (p?.bounceRate == null ? null : p.bounceRate * 100)) }] },
   ];
 }

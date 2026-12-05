@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { HostUsage, UsagePoint, UsageSeries } from "@onenomad/schema/entities/usage";
 import type { MetricsPoint } from "@onenomad/schema/entities/metrics";
-import { appCharts, fillDays, fillSteps, formatVital, insightsCharts, formatCount, formatMs, formatRate, metricsCharts, overviewCharts, formatPercent, geometry, hostCharts, niceBytes, niceMax, plot, summarise, tableOf, thin, type ChartSpec } from "./chart.ts";
+import { analyticsCharts, appCharts, fillDays, fillSteps, formatVital, insightsCharts, formatCount, formatMs, formatRate, metricsCharts, overviewCharts, formatPercent, geometry, hostCharts, niceBytes, niceMax, plot, summarise, tableOf, thin, type ChartSpec } from "./chart.ts";
 
 const MIN = 60_000;
 const T0 = Date.UTC(2026, 5, 10, 12, 0);
@@ -181,5 +181,22 @@ describe("speed insights", () => {
 
   it("words a vital in its own unit", () => {
     expect([formatVital("lcp", 2100), formatVital("inp", 340), formatVital("cls", 0.0456)]).toEqual(["2.1 s", "340 ms", "0.046"]);
+  });
+});
+
+describe("analyticsCharts", () => {
+  const a = { from: "2026-06-08", to: "2026-06-10", granularity: "day" as const, series: [{ at: "2026-06-08", visitors: 4, pageViews: 9, bounceRate: 0.25 }, { at: "2026-06-10", visitors: 2, pageViews: 2, bounceRate: 1 }] };
+  it("has a point for every day, 0 for a quiet one, and no bounce rate where nobody came", () => {
+    const [visitors, views, bounce] = analyticsCharts(a);
+    expect(visitors!.lines[0]!.values).toEqual([4, 0, 2]);
+    expect(views!.lines[0]!.values).toEqual([9, 0, 2]);
+    expect(bounce!.lines[0]!.values).toEqual([25, null, 100]);
+    expect(visitors!.times).toEqual([Date.UTC(2026, 5, 8), Date.UTC(2026, 5, 9), Date.UTC(2026, 5, 10)]);
+  });
+  it("has 24 hours for a day by hour", () => {
+    const [visitors] = analyticsCharts({ from: "2026-06-10", to: "2026-06-10", granularity: "hour", series: [{ at: "2026-06-10T14:00Z", visitors: 3, pageViews: 3, bounceRate: 0 }] });
+    expect(visitors!.lines[0]!.values).toHaveLength(24);
+    expect(visitors!.lines[0]!.values[14]).toBe(3);
+    expect(visitors!.daily).toBe(false);
   });
 });
