@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
+import { cronLimits } from "@onenomad/schema/entities/cron";
 import { idPrefixes, newId } from "@onenomad/schema/ids";
 import { seedOrganisation, seedProject, seedServer, seedUser, withTestDb } from "../../test/db.ts";
 import { app, cronJob, cronSecret, environment } from "../db/schema.ts";
@@ -96,6 +97,15 @@ describe("syncVercelCrons", () => {
     expect(shape(rows)).toEqual([["/api/a", "0 5 * * *", "vercel.json", "UTC"], ["/api/b", "*/15 * * * *", "vercel.json", "UTC"]]);
     expect(rows[0]!.nextRunAt!.toISOString()).toBe("2026-12-04T05:00:00.000Z");
     expect(rows[0]!.enabled).toBe(true);
+  });
+
+  it("a new job gets the 300 s ceiling, and a timeout a person set survives a later deploy, even when the schedule changes", async () => {
+    const a = await seedApp();
+    await syncVercelCrons(t.db, a, [{ path: "/api/a", schedule: "0 5 * * *" }, { path: "/api/b", schedule: "@daily" }], now);
+    expect((await jobs(a.appId)).map((j) => j.timeoutSeconds)).toEqual([cronLimits.timeoutMaxSeconds, cronLimits.timeoutMaxSeconds]);
+    await t.db.update(cronJob).set({ timeoutSeconds: 120 }).where(eq(cronJob.appId, a.appId));
+    await syncVercelCrons(t.db, a, [{ path: "/api/a", schedule: "0 5 * * *" }, { path: "/api/b", schedule: "@hourly" }], later);
+    expect((await jobs(a.appId)).map((j) => j.timeoutSeconds)).toEqual([120, 120]);
   });
 
   it("a second deploy with one cron removed and one changed: the changed job keeps its id, the removed one goes, an api job is untouched", async () => {

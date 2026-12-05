@@ -67,7 +67,7 @@ interface Target { appId: string; organisationId: string; actorType: "user" | "t
 
 /**
  * Brings the app's `source: "vercel.json"` jobs in line with `crons`: a job with the same path and schedule stays as it is (a person may have
- * turned it off); a job left over whose path is still listed gets the new schedule; new entries become jobs; jobs no longer listed are removed.
+ * turned it off); a job left over whose path is still listed gets the new schedule; new entries become jobs with Vercel's 300 s ceiling (set on insert only, so a timeout a person changed is never overwritten); jobs no longer listed are removed.
  * Jobs from the API are never read or touched. Returns what to say in the deployment log.
  */
 export async function syncVercelCrons(db: DbOrTx, target: Target, crons: readonly VercelCron[], now: Date): Promise<string[]> {
@@ -102,7 +102,7 @@ export async function syncVercelCrons(db: DbOrTx, target: Target, crons: readonl
       }
       await tx.insert(cronJob).values({
         id: newId(idPrefixes.cronJob), organisationId: target.organisationId, appId: target.appId, schedule: c.schedule, timeZone: "UTC", path: c.path, enabled: true,
-        source: "vercel.json", timeoutSeconds: cronLimits.timeoutDefaultSeconds, nextRunAt: nextRun(c.schedule, "UTC", now), createdAt: now, updatedAt: now,
+        source: "vercel.json", timeoutSeconds: cronLimits.timeoutMaxSeconds, nextRunAt: nextRun(c.schedule, "UTC", now), createdAt: now, updatedAt: now,
         actorType: target.actorType, actorUserId: target.actorUserId, actorTokenId: target.actorTokenId,
       });
       total++;
