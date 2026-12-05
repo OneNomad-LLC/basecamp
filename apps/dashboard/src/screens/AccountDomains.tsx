@@ -8,8 +8,7 @@ import { projectFilter } from "../project-filter.ts";
 import { useLocation } from "../router.tsx";
 import { Dialog, Icon, Menu, ProblemNote, Skeleton, toast } from "../ui.tsx";
 import { AccountPage } from "./AccountPage.tsx";
-import { AddDomainDialog, DomainStatus, EditRedirectDialog } from "./AppDomains.tsx";
-import { PlanDialog } from "./parts.tsx";
+import { AddDomainDialog, DomainStatus, EditRedirectDialog, RemoveDomainDialog } from "./AppDomains.tsx";
 
 // S10, account level: every domain on the projects the caller can see. A domain still belongs to one app, so adding one
 // asks for the project and app first, then goes through the same dialog and routes as the app's Domains page.
@@ -77,12 +76,7 @@ export function AccountDomains() {
       {picking && <PickAppDialog initialProject={slug} onClose={() => setPicking(false)} onPicked={(project, app) => { setPicking(false); setTarget({ project, app }); }} />}
       {target && <AddDomainDialog project={target.project} app={target.app} onClose={() => { setTarget(null); list.reload(); }} onAdded={list.reload} />}
       {editing && <EditRedirectDialog {...at(editing)} domain={editing} onClose={() => setEditing(null)} onSaved={list.reload} />}
-      {removing && (
-        <PlanDialog title="Remove Domain" danger submitLabel="Remove Domain" busyLabel="Removing…" onClose={() => setRemoving(null)}
-          lede={<><span className="mono">{removing.hostname}</span> stops answering at once. The app's automatic address is not affected.</>}
-          plan={(signal) => api.domainsRemove({ params: { ...at(removing), domain: removing.id }, dryRun: true, signal })}
-          run={async () => { await api.domainsRemove({ params: { ...at(removing), domain: removing.id } }); toast(`${removing.hostname} is removed.`); setRemoving(null); list.reload(); }} />
-      )}
+      {removing && <RemoveDomainDialog {...at(removing)} domain={removing} onClose={() => setRemoving(null)} onRemoved={() => { setRemoving(null); list.reload(); }} />}
       {(list.error ?? problem) && <ProblemNote problem={(list.error ?? problem)!} className="mb-4" />}
       {!list.data ? list.loading && <Skeleton rows={3} /> : list.data.items.length === 0 ? (
         <div className="empty">No custom domains{slug ? <> for <span className="mono">{slug}</span></> : ""} yet. Add one to serve an app on your own name.</div>
@@ -99,7 +93,7 @@ export function AccountDomains() {
               <div className="list-row list-head" style={{ gridTemplateColumns: "minmax(0, 1.4fr) minmax(0, 1fr) 140px 150px 90px 28px" }}><span>Domain</span><span>Project / App</span><span>Environment</span><span>DNS / Certificate</span><span>Added</span><span /></div>
               {items.map((d) => (
                 <div className="list-row" key={d.id} style={{ gridTemplateColumns: "minmax(0, 1.4fr) minmax(0, 1fr) 140px 150px 90px 28px" }}>
-                  <span><span className="mono">{d.hostname}</span>{d.redirect && <span className="help"> Redirects to <span className="mono">{d.redirect.to}</span> ({d.redirect.status})</span>}{d.misconfiguredSince && <span className="help"><br />DNS no longer points here; it keeps serving. {d.check?.message}</span>}</span>
+                  <span><span className="mono">{d.hostname}</span>{d.redirect && <span className="help"> Redirects to <span className="mono">{d.redirect.to}</span> ({d.redirect.status})</span>}{d.dns && <span className="help"><br />DNS managed here ({d.dns.zone})</span>}{d.misconfiguredSince && <span className="help"><br />DNS no longer points here; it keeps serving. {d.check?.message}</span>}</span>
                   <span>{d.project.name} / {d.app.name}</span>
                   <span>{d.branch ? <>Preview of <span className="mono">{d.branch}</span></> : "Production"}</span>
                   <span><DomainStatus d={d} /><span className="help"> {certificateLabel[d.certificate]}</span></span>

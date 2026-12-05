@@ -82,7 +82,7 @@ export const coverage: Record<OperationId, Coverage> = {
   dnsConnectionsList: on("screens/DnsSettings.tsx", "shell.tsx"),
   dnsConnectionsTest: on("screens/DnsSettings.tsx"),
   dnsConnectionsUpdate: on("screens/DnsSettings.tsx"),
-  dnsZonesList: on("screens/Dns.tsx"),
+  dnsZonesList: on("screens/Dns.tsx", "screens/AppDomains.tsx"),
   dnsRecordsList: on("screens/DnsZone.tsx"),
   dnsRecordsAdd: on("screens/DnsZone.tsx"),
   dnsRecordsUpdate: on("screens/DnsZone.tsx"),

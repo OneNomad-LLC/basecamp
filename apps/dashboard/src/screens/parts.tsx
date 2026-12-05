@@ -294,11 +294,13 @@ export function LogView({ lines, state, problem, label }: LogState & { label: st
  * at the dry run (a rollback with no usable target, a redeploy whose source is gone) shows as the API words it. With
  * `confirmName` the person types that name first, for changes that cannot be undone.
  */
-export function PlanDialog({ title, lede, plan, run, submitLabel, busyLabel, danger = false, confirmName, onClose }: {
+export function PlanDialog({ title, lede, plan, run, submitLabel, busyLabel, danger = false, confirmName, deps = [], onClose }: {
   title: string; lede: ReactNode; plan: (signal: AbortSignal) => Promise<DryRunPlan>; run: () => Promise<void>;
+  /** What the plan depends on: it is asked for again when one of these changes. */
+  deps?: unknown[];
   submitLabel: string; busyLabel: string; danger?: boolean; confirmName?: string; onClose: () => void;
 }) {
-  const loaded = useLoad(plan, []);
+  const loaded = useLoad(plan, deps);
   const [busy, setBusy] = useState(false);
   const [typed, setTyped] = useState("");
   const [problem, setProblem] = useState<Problem>();

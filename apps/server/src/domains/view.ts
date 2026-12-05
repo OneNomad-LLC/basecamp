@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import { ApiException, apiError } from "@onenomad/schema/errors";
-import { defaultRedirectStatus, type Domain, type DnsRecord } from "@onenomad/schema/entities/domain";
+import { defaultRedirectStatus, type Domain, type DomainDns, type DnsRecord } from "@onenomad/schema/entities/domain";
 import { isIPv4 } from "node:net";
 import type { DbOrTx } from "../db/client.ts";
 import { domain, environment, server } from "../db/schema.ts";
@@ -50,11 +50,11 @@ export const redirectOf = (row: Pick<Row, "redirectTo" | "redirectStatus">): Dom
 export const checkOf = (row: Pick<Row, "lastCheckedAt" | "lastCheckPassed" | "lastCheckFound" | "lastCheckMessage">): Domain["check"] =>
   row.lastCheckedAt ? { at: row.lastCheckedAt.toISOString(), passed: row.lastCheckPassed ?? false, found: row.lastCheckFound, message: row.lastCheckMessage ?? "" } : null;
 
-export function toDomain(row: Row, targets: DnsTargets, config: Pick<Deps["config"], "appsDomain" | "ipTls">): Domain {
+export function toDomain(row: Row, targets: DnsTargets, config: Pick<Deps["config"], "appsDomain" | "ipTls">, dns: DomainDns | null): Domain {
   const record: DnsRecord = { type: "A", name: row.hostname, value: targets.serverIp };
   const alternative: DnsRecord | null = targets.automaticAddress && isSubdomain(row.hostname) ? { type: "CNAME", name: row.hostname, value: targets.automaticAddress } : null;
   return {
     id: row.id as Domain["id"], appId: row.appId as Domain["appId"], hostname: row.hostname, status: row.status, record, alternative, branch: row.branch,
-    redirect: redirectOf(row), check: checkOf(row), misconfiguredSince: row.misconfiguredSince?.toISOString() ?? null, url: urlFor(config, row.hostname), verifiedAt: row.verifiedAt?.toISOString() ?? null, createdAt: row.createdAt.toISOString(),
+    redirect: redirectOf(row), check: checkOf(row), misconfiguredSince: row.misconfiguredSince?.toISOString() ?? null, dns, url: urlFor(config, row.hostname), verifiedAt: row.verifiedAt?.toISOString() ?? null, createdAt: row.createdAt.toISOString(),
   };
 }

@@ -991,6 +991,22 @@ export const dnsConnection = pgTable("dns_connection", {
   updatedAt: timestamp("updated_at", { withTimezone: true, precision: 3 }).notNull().defaultNow(),
 }, (t) => [uniqueIndex("dns_connection_name_uq").on(t.organisationId, t.name)]);
 
+// The provider records Basecamp made for a domain (task 12.3), so removing the domain removes those and never others. `provider_record_id` is the provider's own id; `name`, `type` and
+// `value` are what was made, compared with what the provider holds at removal: a record changed since is left. Both parents cascade: a domain that is gone has nothing to remove,
+// and a disconnected provider cannot be asked (its records stay where they are, as 12.1 says).
+export const domainDnsRecord = pgTable("domain_dns_record", {
+  id: text("id").primaryKey(),
+  organisationId: orgId(),
+  domainId: text("domain_id").notNull().references(() => domain.id, { onDelete: "cascade" }),
+  connectionId: text("connection_id").notNull().references(() => dnsConnection.id, { onDelete: "cascade" }),
+  zone: text("zone").notNull(),
+  providerRecordId: text("provider_record_id").notNull(),
+  name: text("name").notNull(), // relative to the zone: `@`, `www`, `*`
+  type: text("type").notNull(),
+  value: text("value").notNull(),
+  createdAt: createdAt(),
+}, (t) => [index("domain_dns_record_domain_idx").on(t.domainId)]);
+
 // A project's firewall (task 10.3, Q-27). Rules run in `position` order (1 first; kept gap-free by the API). `conditions` and `rate_limit` are the shapes of
 // @onenomad/schema/entities/firewall. The block list is checked before the rules; `firewall_setting` holds attack challenge mode.
 export const firewallRule = pgTable("firewall_rule", {

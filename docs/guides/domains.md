@@ -77,6 +77,17 @@ Quote the star so the shell leaves it alone. Then:
 - **A rate limit protects the authority's limits** (Let's Encrypt allows 50 certificates a week for one registered domain). A wildcard is allowed 10 new names an hour and 40 a week; a name asked for beyond that gets no certificate until the oldest request falls out of the window, so a flood of random names cannot use up the limit. A name that was already allowed within the window is not counted again when the proxy asks about it again, and names that already have a certificate are not affected. The limit is per wildcard only: the proxy's question carries nothing but the name (no visitor address), so there is no limit per source address. The counts are kept in memory, so a restart of the server starts them again.
 - A wildcard can redirect (`--redirect-to`) but cannot be a redirect target, and has no www pair.
 
+## Domains in a zone managed here
+
+When the name's zone is one a DNS connection holds (`camp dns connect`), adding the domain makes its record at the provider too, so there is nothing to create by hand: an A record to this server for a name or an apex, `*` for a wildcard, both names for `--www`. The app's and the account's Domains pages say which domains have their DNS managed here. Only the account owner changes DNS; for anyone else adding a domain works as before.
+
+- The domain is added first and its records second. If the provider refuses, the domain is still added, the answer carries a warning, and the record to create by hand is shown as usual.
+- A record the zone already has with the right value is kept and is not removed with the domain. One with another value (another A or AAAA, or a CNAME at the name) is reported and left; `--replace-dns-record` (API `replaceDnsRecord`, MCP `replace_dns_record`) replaces it. `--no-dns-record` (`dnsRecord: false`, `dns_record: false`) makes no record.
+- The server has no IPv6 address on record, so no AAAA record is made.
+- Right after the records are made the server checks the domain once, so it verifies at once if DNS has already caught up, and otherwise at its next check.
+- Basecamp remembers the records it made. `camp domains rm` deletes those and no others; one changed at the provider since is left with a note. `--keep-dns-records` (`dnsRecords=false`, `dns_records: false`) leaves them all.
+- `--dry-run` shows the records that would be created, replaced or removed.
+
 ## The automatic checks
 
 The server checks every domain's DNS on its own; you do not have to press Verify.

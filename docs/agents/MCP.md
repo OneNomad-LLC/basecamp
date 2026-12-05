@@ -107,10 +107,10 @@ There are 137 tools, and `deploy_folder` as the 138th in local mode; they are th
 | `detach_bucket` | `deploy` | delete the app's access key and its variables; the objects stay |
 | `delete_bucket` | `delete` | delete a bucket and every object in it |
 | `update_bucket` | `deploy` | make a bucket public or private, or change its size limit. Owner only |
-| `add_domain` | `domains` | add a custom domain to an app: serving it, or redirecting to another domain of the app; with `pair`, an apex and its www together |
+| `add_domain` | `domains` | add a custom domain to an app: serving it, or redirecting to another domain of the app; with `pair`, an apex and its www together; in a zone managed here (`dns_record`, default on) its A record is made at the provider too |
 | `update_domain` | `domains` | make a domain redirect to another domain of the app, or serve the app again |
 | `verify_domain` | `domains` | check a custom domain's DNS record |
-| `remove_domain` | `domains` | remove a custom domain |
+| `remove_domain` | `domains` | remove a custom domain, and the DNS records Basecamp made for it (`dns_records`, default on) |
 | `list_audit_events` | `audit:read` | who did what, to what, when |
 | `set_member_role` | `members:manage` | change a member's role on a project. An admin may set developer or viewer; anything involving admin is the owner's |
 | `remove_member` | `members:manage` | take a person out of a project; their login and other projects are untouched |
