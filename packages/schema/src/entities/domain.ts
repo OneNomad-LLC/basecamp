@@ -2,6 +2,7 @@ import { z } from "zod";
 import { idPrefixes } from "../ids.ts";
 import { openEnum } from "../open-enum.ts";
 import { idSchema, timestamp } from "./common.ts";
+import { branchNameSchema } from "./environment.ts";
 
 export const domainStatuses = ["pending", "verified"] as const;
 
@@ -47,24 +48,35 @@ export const domainRedirectSchema = z.object({
 }).meta({ id: "DomainRedirect" });
 export type DomainRedirect = z.infer<typeof domainRedirectSchema>;
 
-/** What an app's domains look like to the redirect rules: its name and where it redirects to (null: it serves the app). */
-export interface DomainRedirectRow { hostname: string; redirectTo: string | null }
+/** What an app's domains look like to the redirect rules: its name, where it redirects to (null: it serves the app) and the branch it is for (null: production). */
+export interface DomainRedirectRow { hostname: string; redirectTo: string | null; branch: string | null }
+
+const environmentName = (branch: string | null): string => (branch === null ? "production" : `the ${branch} preview`);
 
 /** The domains that redirect to `hostname`. */
 export const redirectsHere = (rows: readonly DomainRedirectRow[], hostname: string): string[] => rows.filter((r) => r.redirectTo === hostname).map((r) => r.hostname).sort();
 
 /**
- * Why `self` cannot redirect to `to`, or null when it can. `rows` are all the domains of the one app. A redirect points at a domain of the same app that
- * serves it, so there are no chains and no loops; another app's domain and an unknown name get the same answer, which tells nothing about other apps.
+ * Why `self` cannot redirect to `to`, or null when it can. `rows` are all the domains of the one app; `branch` is the branch `self` is for (null: production).
+ * A redirect points at a domain of the same app that serves it, so there are no chains and no loops, and at one of the same environment (a visitor is not sent from
+ * one environment's address to another's); another app's domain and an unknown name get the same answer, which tells nothing about other apps.
  */
-export function redirectProblem(rows: readonly DomainRedirectRow[], self: string, to: string): string | null {
+export function redirectProblem(rows: readonly DomainRedirectRow[], self: string, to: string, branch: string | null): string | null {
   if (to === self) return `${self} cannot redirect to itself.`;
   const target = rows.find((r) => r.hostname === to);
   if (!target) return `${to} is not a domain of this app. A domain redirects to another domain of the same app: add it first.`;
   if (target.redirectTo) return `${to} redirects to ${target.redirectTo} itself. Redirect to the domain that serves the app, so a visitor is sent once.`;
+  if (target.branch !== branch) return `${to} is for ${environmentName(target.branch)} and ${self} for ${environmentName(branch)}. A redirect stays inside one environment: give both the same branch.`;
   const behind = redirectsHere(rows, self);
   if (behind.length) return `${behind.join(", ")} redirect${behind.length === 1 ? "s" : ""} to ${self}, so it must keep serving the app. Point ${behind.length === 1 ? "it" : "them"} elsewhere first.`;
   return null;
+}
+
+/** Why `self` cannot be moved to `branch` (null: production): the domains that redirect to it would be left in another environment. Null when it can. */
+export function branchProblem(rows: readonly DomainRedirectRow[], self: string, branch: string | null): string | null {
+  const apart = rows.filter((r) => r.redirectTo === self && r.branch !== branch).map((r) => r.hostname).sort();
+  const s = apart.length === 1;
+  return apart.length ? `${apart.join(", ")} redirect${s ? "s" : ""} to ${self}, and a redirect stays inside one environment. Move ${s ? "it" : "them"} to ${environmentName(branch)} first, or point ${s ? "it" : "them"} elsewhere.` : null;
 }
 
 export const domainPairs = ["apex-to-www", "www-to-apex", "both"] as const;
@@ -95,6 +107,7 @@ export const domainSchema = z.object({
   record: dnsRecordSchema.describe("The DNS record to create at your DNS provider: an A record to the server's IPv4 address."),
   alternative: dnsRecordSchema.nullable().describe("Where the name is a subdomain and the server has a domain: a CNAME to the app's automatic address, which also works and follows the server if its address changes. Null otherwise."),
   url: z.string().describe("Where the app answers once verified: https when the server is in domain mode (a certificate is requested on its own), plain http when it is not."),
+  branch: z.string().nullable().describe("The git branch whose preview this domain serves (Vercel's Git branch setting): it routes to that branch's live deployment, follows each new deploy of the branch, and has no route while the branch has nothing live. Null: it serves production."),
   redirect: domainRedirectSchema.nullable().describe("Null when the domain serves the app; otherwise where every request to it is sent, by the proxy, without reaching the app."),
   verifiedAt: timestamp.nullable(),
   createdAt: timestamp,
@@ -117,7 +130,8 @@ export const accountDomainSchema = z.object({
   hostname: z.string(),
   project: z.object({ id: idSchema(idPrefixes.project), slug: z.string(), name: z.string() }),
   app: z.object({ id: idSchema(idPrefixes.app), slug: z.string(), name: z.string() }),
-  environment: z.literal("production").describe("A custom domain always serves the app's production environment."),
+  environment: z.enum(["production", "preview"]).describe("`production`, or `preview` for a domain set to a git branch (see `branch`)."),
+  branch: z.string().nullable().describe("The branch whose preview the domain serves; null for production."),
   status: openEnum(domainStatuses).describe("The DNS state: `pending` until the name points at this server, then `verified`."),
   redirect: domainRedirectSchema.nullable().describe("Null when the domain serves the app; otherwise where it sends visitors."),
   certificate: z.enum(domainCertificates).describe("`pending` until the domain is verified; `managed` once it is, when the server gets certificates on its own (a domain, or an IP address with TLS); `none` when the server serves plain http."),
@@ -133,12 +147,14 @@ export const addDomainInputSchema = z.object({
   hostname: hostnameSchema.describe("The name to serve the app on, for example shop.example.com. Lowercase ASCII; no wildcard, no IP address."),
   redirectTo: hostnameSchema.optional().describe("Redirect this name to another domain of the app instead of serving the app. That domain must already be added and serve the app (not itself redirect)."),
   redirectStatus: redirectStatusSchema.optional().describe(`The redirect's HTTP status (default ${defaultRedirectStatus}). Only with redirectTo, or a pair that redirects.`),
+  branch: branchNameSchema.nullable().optional().describe("Serve this git branch's preview instead of production (null or omitted: production). Both halves of a pair get it. A redirect must be in the same environment as its target."),
   pair: z.enum(domainPairs).optional().describe("For an apex (example.com) or its www: add the other half too, in the same call. `apex-to-www` makes the apex redirect to www (Vercel's default), `www-to-apex` the reverse, `both` serves the app on both. Not with redirectTo."),
 }).meta({ id: "AddDomainInput" });
 
 export const updateDomainInputSchema = z.object({
   redirectTo: hostnameSchema.nullable().optional().describe("Redirect to this other domain of the app, or null to serve the app again. Omit to keep the current one."),
   redirectStatus: redirectStatusSchema.optional().describe("The redirect's HTTP status. Omit to keep it (a new redirect gets 308)."),
+  branch: branchNameSchema.nullable().optional().describe("Serve this git branch's preview, or null for production. Omit to keep the current one."),
 }).meta({ id: "UpdateDomainInput" });
 
 export const domainCheckSchema = z.object({

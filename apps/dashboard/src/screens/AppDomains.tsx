@@ -5,7 +5,7 @@ import { api, problemOf, useLoad, type Problem } from "../api.ts";
 import { ago } from "../format.ts";
 import { Shell } from "../shell.tsx";
 import { CopyButton, Dialog, Icon, Menu, ProblemNote, Skeleton, Status, toast } from "../ui.tsx";
-import { PlanDialog, useAppScope } from "./parts.tsx";
+import { PlanDialog, useAppScope, useEnvironments } from "./parts.tsx";
 
 // S10. An app's custom domains: each starts pending with the DNS record to create, and is verified from the server. A miss is
 // not an error (the API answers 200 with what DNS returned and what was wanted): it is shown under the domain. Adding,
@@ -57,11 +57,35 @@ function TargetSelect({ id, targets, value, onChange }: { id: string; targets: s
   );
 }
 
+/**
+ * The environment a domain serves: production, or one branch's preview (Vercel's Git branch setting). The branches are the app's repository's and the previews it
+ * already has; a branch with no live deployment leaves the domain without a route until one is deployed.
+ */
+function BranchSelect({ id, project, app, value, onChange }: { id: string; project: string; app: string; value: string; onChange: (branch: string) => void }) {
+  const scope = useAppScope(project, app);
+  const source = scope.data?.app.source;
+  const repo = useLoad((signal) => (source?.type === "github" ? api.githubBranches({ query: { repository: source.repo, installation: source.installationId, limit: 100 }, signal }) : Promise.resolve(null)), [source?.type === "github" ? source.repo : null]);
+  const previews = useEnvironments(project, app);
+  const production = source?.type === "github" ? source.branch : null;
+  const names = [...new Set([...(repo.data?.items.map((b) => b.name) ?? []), ...(previews.data?.flatMap((e) => (e.kind === "preview" && e.branch ? [e.branch] : [])) ?? []), ...(value ? [value] : [])])].filter((b) => b !== production).sort();
+  return (
+    <div className="field">
+      <label className="label" htmlFor={id}>Environment</label>
+      <div className="select"><select id={id} value={value} onChange={(e) => onChange(e.target.value)}>
+        <option value="">Production{production ? ` (${production})` : ""}</option>
+        {names.map((b) => <option key={b} value={b}>Preview of {b}</option>)}
+      </select></div>
+      <span className="help">A branch's domain shows that branch's live version, follows each deploy of it, and is protected as a preview address. It has no route while the branch has nothing live.</span>
+    </div>
+  );
+}
+
 export function AddDomainDialog({ project, app, onClose, onAdded }: { project: string; app: string; onClose: () => void; onAdded: () => void }) {
   const [host, setHost] = useState("");
   const [redirects, setRedirects] = useState(false);
   const [to, setTo] = useState("");
   const [status, setStatus] = useState<Status>(defaultRedirectStatus);
+  const [branch, setBranch] = useState("");
   // Vercel's default for an apex and its www: the apex redirects to www.
   const [pair, setPair] = useState<"none" | (typeof domainPairs)[number]>("apex-to-www");
   const [busy, setBusy] = useState(false);
@@ -80,7 +104,7 @@ export function AddDomainDialog({ project, app, onClose, onAdded }: { project: s
     setBusy(true);
     setProblem(undefined);
     const redirect = redirects ? { redirectTo: to, redirectStatus: status } : pairRedirects ? { redirectStatus: status } : {};
-    try { setAdded(await api.domainsAdd({ params: { project, app }, body: { hostname: host, ...redirect, ...(offerPair && pair !== "none" && { pair }) } })); onAdded(); } catch (e) { setProblem(problemOf(e)); }
+    try { setAdded(await api.domainsAdd({ params: { project, app }, body: { hostname: host, ...redirect, ...(!redirects && branch && { branch }), ...(offerPair && pair !== "none" && { pair }) } })); onAdded(); } catch (e) { setProblem(problemOf(e)); }
     setBusy(false);
   };
   if (added) {
@@ -118,7 +142,7 @@ export function AddDomainDialog({ project, app, onClose, onAdded }: { project: s
           </select></div>
         </div>
       )}
-      {redirects && <TargetSelect id="domain-to" targets={targets} value={to} onChange={setTo} />}
+      {redirects ? <TargetSelect id="domain-to" targets={targets} value={to} onChange={setTo} /> : <BranchSelect id="domain-branch" project={project} app={app} value={branch} onChange={setBranch} />}
       {offerPair && names && (
         <div className="field">
           <label className="label" htmlFor="domain-pair">Also add {names.added === "apex" ? names.www : names.apex}</label>
@@ -137,30 +161,31 @@ export function AddDomainDialog({ project, app, onClose, onAdded }: { project: s
   );
 }
 
-/** Change what a domain does: serve the app, or redirect to another domain of the same app. */
-export function EditRedirectDialog({ project, app, domain, onClose, onSaved }: { project: string; app: string; domain: { id: string; hostname: string; redirect: Domain["redirect"] }; onClose: () => void; onSaved: () => void }) {
+/** Change what a domain does: serve the app (production or a branch's preview), or redirect to another domain of the same app. */
+export function EditRedirectDialog({ project, app, domain, onClose, onSaved }: { project: string; app: string; domain: { id: string; hostname: string; redirect: Domain["redirect"]; branch: string | null }; onClose: () => void; onSaved: () => void }) {
+  const [branch, setBranch] = useState(domain.branch ?? "");
   const [redirects, setRedirects] = useState(!!domain.redirect);
   const [to, setTo] = useState(domain.redirect?.to ?? "");
   const [status, setStatus] = useState<Status>(domain.redirect?.status ?? defaultRedirectStatus);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<Problem>();
   const all = useLoad((signal) => api.domainsList({ params: { project, app }, signal }), [project, app]);
-  const rows = all.data?.items.map((d) => ({ hostname: d.hostname, redirectTo: d.redirect?.to ?? null })) ?? [];
+  const rows = all.data?.items.map((d) => ({ hostname: d.hostname, redirectTo: d.redirect?.to ?? null, branch: d.branch })) ?? [];
   const behind = redirectsHere(rows, domain.hostname);
   const targets = (all.data?.items ?? []).filter((d) => !d.redirect && d.hostname !== domain.hostname).map((d) => d.hostname);
   const save = async () => {
     setBusy(true);
     setProblem(undefined);
     try {
-      await api.domainsUpdate({ params: { project, app, domain: domain.id }, body: redirects ? { redirectTo: to, redirectStatus: status } : { redirectTo: null } });
-      toast(redirects ? `${domain.hostname} now redirects to ${to}.` : `${domain.hostname} serves the app.`);
+      await api.domainsUpdate({ params: { project, app, domain: domain.id }, body: redirects ? { redirectTo: to, redirectStatus: status } : { redirectTo: null, branch: branch || null } });
+      toast(redirects ? `${domain.hostname} now redirects to ${to}.` : branch ? `${domain.hostname} serves the ${branch} preview.` : `${domain.hostname} serves the app.`);
       onSaved();
       onClose();
     } catch (e) { setProblem(problemOf(e)); setBusy(false); }
   };
   const ready = !busy && !!all.data && (!redirects || !!to);
   return (
-    <Dialog title="Edit Redirect" onClose={onClose} onSubmit={() => { if (ready) void save(); }}
+    <Dialog title="Edit Domain" onClose={onClose} onSubmit={() => { if (ready) void save(); }}
       lede={<><span className="mono">{domain.hostname}</span> either serves the app or sends its visitors to another domain of it. A verified domain changes at once.</>}
       foot={<><button className="btn" type="button" onClick={onClose}>Cancel</button><button className="btn btn-primary" type="submit" disabled={!ready}>{busy ? "Saving…" : "Save"}</button></>}>
       {all.error && <ProblemNote problem={all.error} />}
@@ -172,7 +197,7 @@ export function EditRedirectDialog({ project, app, domain, onClose, onSaved }: {
         </select></div>
         {behind.length > 0 && !redirects && <span className="help"><span className="mono">{behind.join(", ")}</span> redirect{behind.length === 1 ? "s" : ""} here, so this one keeps serving the app. Point {behind.length === 1 ? "it" : "them"} elsewhere first.</span>}
       </div>
-      {redirects && <TargetSelect id="redirect-to" targets={targets} value={to} onChange={setTo} />}
+      {redirects ? <TargetSelect id="redirect-to" targets={targets} value={to} onChange={setTo} /> : <BranchSelect id="redirect-branch" project={project} app={app} value={branch} onChange={setBranch} />}
       {redirects && <StatusSelect id="redirect-status" value={status} onChange={setStatus} />}
       {problem && <ProblemNote problem={problem} />}
     </Dialog>
@@ -186,11 +211,11 @@ function DomainCard({ d, onVerify, onEdit, onRemove, check, verifying }: { d: Do
   return (
     <section className="card" aria-label={d.hostname}>
       <div className="card-head">
-        <h2 className="card-title"><span className="mono">{d.hostname}</span><Status status={d.status} /></h2>
+        <h2 className="card-title"><span className="mono">{d.hostname}</span><Status status={d.status} />{d.branch && <span className="help">Preview of <span className="mono">{d.branch}</span></span>}</h2>
         <div className="card-actions">
           {pending && <button className="btn" type="button" onClick={onVerify} disabled={verifying}><Icon name="refresh-cw" />{verifying ? "Checking…" : "Verify"}</button>}
           {!pending && <a className="btn" href={d.url} target="_blank" rel="noreferrer">Visit<Icon name="arrow-up-right" className="icon-sm" /></a>}
-          <Menu label={`Actions for ${d.hostname}`} items={[{ label: "Edit Redirect", icon: "link", onSelect: onEdit }, { label: "Remove", icon: "trash-2", onSelect: onRemove, danger: true }]} />
+          <Menu label={`Actions for ${d.hostname}`} items={[{ label: "Edit", icon: "link", onSelect: onEdit }, { label: "Remove", icon: "trash-2", onSelect: onRemove, danger: true }]} />
         </div>
       </div>
       <div className="card-body stack-4">
@@ -211,7 +236,7 @@ function DomainCard({ d, onVerify, onEdit, onRemove, check, verifying }: { d: Do
             )}
           </>
         ) : (
-          <div className="fg-2">{d.redirect ? "Answers at" : "Serves the app's live version at"} <a className="ulink" href={d.url} target="_blank" rel="noreferrer">{d.url}</a>. Verified {d.verifiedAt ? ago(d.verifiedAt).toLowerCase() : ""}.</div>
+          <div className="fg-2">{d.redirect ? "Answers at" : d.branch ? `Serves the live version of the ${d.branch} branch at` : "Serves the app's live version at"} <a className="ulink" href={d.url} target="_blank" rel="noreferrer">{d.url}</a>. Verified {d.verifiedAt ? ago(d.verifiedAt).toLowerCase() : ""}.</div>
         )}
       </div>
     </section>

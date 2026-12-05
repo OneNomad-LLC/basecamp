@@ -34,7 +34,7 @@ export const policyOf = (host: string): HostPolicy | undefined => hosts.get(host
 
 /**
  * Every protected host: for each project with protection on, the address of each of its preview environments, and (for `all`) of its production environments and its
- * verified custom domains. An environment whose address cannot be made (the server's address is a name) has none to protect.
+ * verified custom domains (a domain set to a branch counts as a preview address). An environment whose address cannot be made (the server's address is a name) has none to protect.
  */
 export async function loadHostPolicies(db: DbOrTx): Promise<Map<string, HostPolicy>> {
   const out = new Map<string, HostPolicy>();
@@ -50,10 +50,14 @@ export async function loadHostPolicies(db: DbOrTx): Promise<Map<string, HostPoli
       if (!(e instanceof ServerAddressError)) throw e;
     }
   }
-  const domains = await db.select({ hostname: domain.hostname, projectSlug: project.slug, ...cols }).from(domain)
+  const domains = await db.select({ hostname: domain.hostname, branch: domain.branch, projectSlug: project.slug, ...cols }).from(domain)
     .innerJoin(app, eq(app.id, domain.appId)).innerJoin(project, eq(project.id, app.projectId))
-    .where(and(eq(project.protectionMode, "all"), eq(domain.status, "verified")));
-  for (const r of domains) out.set(r.hostname.toLowerCase(), { organisationId: r.organisationId, projectId: r.projectId, projectSlug: r.projectSlug, appId: r.appId, scope: "production", method: r.method, passwordHash: r.hash });
+    .where(and(ne(project.protectionMode, "off"), eq(domain.status, "verified")));
+  for (const r of domains) {
+    // A domain set to a branch is a preview address (protected in `previews` and `all`); one without is production's (`all` only).
+    if (r.branch === null && r.mode !== "all") continue;
+    out.set(r.hostname.toLowerCase(), { organisationId: r.organisationId, projectId: r.projectId, projectSlug: r.projectSlug, appId: r.appId, scope: r.branch === null ? "production" : "preview", method: r.method, passwordHash: r.hash });
+  }
   return out;
 }
 

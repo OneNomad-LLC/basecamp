@@ -17,6 +17,8 @@ interface Flags {
   status?: string;
   www?: string;
   serve?: boolean;
+  branch?: string;
+  production?: boolean;
 }
 
 const targetHelp = [
@@ -50,10 +52,19 @@ function statusFlag(raw: string | undefined): (typeof redirectStatuses)[number] 
   return status;
 }
 
+/** The environment a domain serves, for a table cell. */
+const envCell = (branch: string | null): string => (branch === null ? "production" : `preview:${branch}`);
+
+/** `--branch`, checked here so an empty name fails before anything is sent. */
+function branchFlag(raw: string): string {
+  if (!raw.trim()) throw usageError("--branch needs a branch name, so nothing was sent.", `Give the branch as git shows it, for example \`${nd} domains add beta.example.com --branch develop\`.`);
+  return raw;
+}
+
 /** A redirect, for a table cell. */
 const redirectCell = (r: Domain["redirect"]): string => (r ? `${r.status} -> ${r.to}` : "-");
 
-const redirectSentence = (d: Domain): string => (d.redirect ? `, redirecting to ${d.redirect.to} with ${d.redirect.status}` : "");
+const redirectSentence = (d: Domain): string => (d.branch ? `, for the ${d.branch} preview` : "") + (d.redirect ? `, redirecting to ${d.redirect.to} with ${d.redirect.status}` : "");
 
 /** Which half redirects, asked at a terminal when an apex or a www is added alone. Enter (or anything else) adds the name alone. */
 async function askPair(ctx: Context, hostname: string): Promise<(typeof domainPairs)[number] | undefined> {
@@ -75,6 +86,7 @@ export default function register(program: Command, ctx: Context): void {
     .argument("<name>", "the domain, for example shop.example.com")
     .option("--redirect-to <name>", "redirect this name to another domain of the app instead of serving the app")
     .option("--status <code>", `the redirect's status: ${redirectStatuses.join(", ")} (default ${defaultRedirectStatus})`)
+    .option("--branch <name>", "serve this git branch's preview instead of production")
     .option("--www <mode>", `for an apex or its www, add the other half too: ${domainPairs.join(", ")}`)
     .action(async (raw: string, opts: Flags) => {
       const hostname = nameArg(raw);
@@ -86,7 +98,7 @@ export default function register(program: Command, ctx: Context): void {
       if (pair && !wwwPair(hostname)) throw usageError(`${hostname} has no www pair, so nothing was sent.`, "--www is for an apex (example.com) or its www (www.example.com).");
       const { project, app } = await resolveAppOrOnly(ctx, opts.app, { guess: canPrompt(ctx) });
       if (!pair && !redirectTo && !ctx.dryRun && wwwPair(hostname) && canPrompt(ctx)) pair = await askPair(ctx, hostname);
-      const body = { hostname, ...(redirectTo && { redirectTo }), ...(redirectStatus && { redirectStatus }), ...(pair && { pair }) };
+      const body = { hostname, ...(redirectTo && { redirectTo }), ...(redirectStatus && { redirectStatus }), ...(opts.branch !== undefined && { branch: branchFlag(opts.branch) }), ...(pair && { pair }) };
       const res = await ctx.client().domainsAdd({ params: { project, app }, body, dryRun: ctx.dryRun, signal: ctx.signal });
       if ("dryRun" in res) return ctx.out.plan(res);
       const { companion } = res;
@@ -100,10 +112,10 @@ export default function register(program: Command, ctx: Context): void {
   ctx.supportsDryRun(add);
   helpAfter(
     add,
-    [`${nd} domains add shop.example.com`, `${nd} domains add shop.example.com --app web --dry-run`, `${nd} domains add example.com --www apex-to-www`, `${nd} domains add old.example.com --redirect-to example.com --status 301`],
+    [`${nd} domains add shop.example.com`, `${nd} domains add shop.example.com --app web --dry-run`, `${nd} domains add example.com --www apex-to-www`, `${nd} domains add beta.example.com --branch develop`, `${nd} domains add old.example.com --redirect-to example.com --status 301`],
     [exitCodes.usage, exitCodes.forbidden, exitCodes.notFound, exitCodes.validation, exitCodes.conflict],
     [
-      "Adds the name to the app's production environment, as `pending`, and prints the DNS record to create at your DNS provider (an A record to the server's IPv4 address; for a subdomain on a server with a domain, a CNAME to the app's automatic address also works). Nothing is routed until `domains verify` finds the record.",
+      "Adds the name to the app's production environment (or, with --branch, to the preview of that git branch: it shows the branch's live version, follows each deploy of it and has no route while the branch has nothing live), as `pending`, and prints the DNS record to create at your DNS provider (an A record to the server's IPv4 address; for a subdomain on a server with a domain, a CNAME to the app's automatic address also works). Nothing is routed until `domains verify` finds the record.",
       "A name serves one app on this server: adding one that another app has is refused (exit 11). A wildcard, an IP address and the server's own names are refused (exit 6).",
       `--redirect-to makes the name redirect (${defaultRedirectStatus} unless --status says otherwise, keeping the path and query) to another domain of the same app that serves it. The proxy answers it, the app is never reached. A domain of another app, the name itself, a redirecting domain and an unknown name are refused (exit 6).`,
       "--www adds an apex and its www together: apex-to-www makes the apex redirect to www (Vercel's default), www-to-apex the reverse, both serves the app on both. At a terminal, adding an apex or a www alone asks which; with no terminal it adds just the name.",
@@ -115,24 +127,28 @@ export default function register(program: Command, ctx: Context): void {
     .argument("<name>", "the domain")
     .option("--redirect-to <name>", "redirect to this other domain of the app")
     .option("--serve", "stop redirecting: serve the app again")
+    .option("--branch <name>", "serve this git branch's preview")
+    .option("--production", "serve production again")
     .option("--status <code>", `the redirect's status: ${redirectStatuses.join(", ")} (a new redirect gets ${defaultRedirectStatus})`)
     .action(async (raw: string, opts: Flags) => {
       const hostname = nameArg(raw);
       const redirectStatus = statusFlag(opts.status);
+      if (opts.branch !== undefined && opts.production) throw usageError("--branch and --production cannot be used together, so nothing was sent.", "--branch picks a git branch's preview; --production goes back to production.");
       if (opts.serve && (opts.redirectTo !== undefined || redirectStatus)) throw usageError("--serve cannot be used with --redirect-to or --status, so nothing was sent.", "--serve stops the redirect; --redirect-to and --status change it.");
-      if (!opts.serve && opts.redirectTo === undefined && !redirectStatus) throw usageError("Nothing to change, so nothing was sent.", `Give --redirect-to <name>, --status <code> or --serve, for example \`${nd} domains update www.example.com --redirect-to example.com\`.`);
+      if (!opts.serve && opts.redirectTo === undefined && !redirectStatus && opts.branch === undefined && !opts.production) throw usageError("Nothing to change, so nothing was sent.", `Give --redirect-to <name>, --status <code>, --serve, --branch <name> or --production, for example \`${nd} domains update www.example.com --redirect-to example.com\`.`);
       const { project, app } = await resolveAppOrOnly(ctx, opts.app, { guess: canPrompt(ctx) });
-      const body = { ...(opts.serve && { redirectTo: null }), ...(opts.redirectTo !== undefined && { redirectTo: nameArg(opts.redirectTo) }), ...(redirectStatus && { redirectStatus }) };
+      const body = { ...(opts.serve && { redirectTo: null }), ...(opts.redirectTo !== undefined && { redirectTo: nameArg(opts.redirectTo) }), ...(redirectStatus && { redirectStatus }), ...(opts.production && { branch: null }), ...(opts.branch !== undefined && { branch: branchFlag(opts.branch) }) };
       const res = await ctx.client().domainsUpdate({ params: { project, app, domain: hostname }, body, dryRun: ctx.dryRun, signal: ctx.signal });
       if ("dryRun" in res) return ctx.out.plan(res);
-      ctx.out.result(res, res.redirect ? `${res.hostname} now redirects to ${res.redirect.to} with ${res.redirect.status}.` : `${res.hostname} serves the app.`);
+      ctx.out.result(res, res.redirect ? `${res.hostname} now redirects to ${res.redirect.to} with ${res.redirect.status}.` : res.branch ? `${res.hostname} serves the ${res.branch} preview.` : `${res.hostname} serves the app.`);
     });
   ctx.supportsDryRun(update);
   helpAfter(
     update,
-    [`${nd} domains update www.example.com --redirect-to example.com`, `${nd} domains update www.example.com --status 301`, `${nd} domains update www.example.com --serve`],
+    [`${nd} domains update www.example.com --redirect-to example.com`, `${nd} domains update www.example.com --status 301`, `${nd} domains update www.example.com --serve`, `${nd} domains update beta.example.com --branch develop`, `${nd} domains update beta.example.com --production`],
     [exitCodes.usage, exitCodes.forbidden, exitCodes.notFound, exitCodes.validation],
     [
+      "--branch serves a git branch's preview (its live version, followed on every deploy of the branch; protected as a preview address) and --production goes back to production. A redirect stays in the environment of its target, so a domain others redirect to cannot move without them (exit 6).",
       `Makes the domain redirect to another domain of the same app (${defaultRedirectStatus} by default, keeping the path and query), or serve the app again with --serve. The target must serve the app: not the domain itself, not a redirecting domain, not another app's (exit 6). A domain that other domains redirect to cannot become a redirect: point them elsewhere first (exit 6). A verified domain changes at once.`,
       targetHelp,
     ].join("\n"),
@@ -178,7 +194,7 @@ export default function register(program: Command, ctx: Context): void {
         // No app named and none linked to this folder: every domain the caller can see (one project's with --project).
         const res = await ctx.client().domainsListAll({ ...(ctx.config.project && { query: { project: ctx.config.project } }), signal: ctx.signal });
         if (res.items.length === 0) return ctx.out.result(res, `No custom domains. Add one: \`${nd} domains add shop.example.com --app <app>\``);
-        const table = renderTable(["NAME", "PROJECT", "APP", "ENV", "DNS", "CERTIFICATE", "REDIRECT", "ADDED"], res.items.map((d) => [d.hostname, d.project.slug, d.app.slug, d.environment, d.status, d.certificate, redirectCell(d.redirect), d.createdAt.slice(0, 10)]), ctx.out.style);
+        const table = renderTable(["NAME", "PROJECT", "APP", "ENV", "DNS", "CERTIFICATE", "REDIRECT", "ADDED"], res.items.map((d) => [d.hostname, d.project.slug, d.app.slug, envCell(d.branch), d.status, d.certificate, redirectCell(d.redirect), d.createdAt.slice(0, 10)]), ctx.out.style);
         const pending = res.items.filter((d) => d.status !== "verified").length;
         return ctx.out.result(res, pending ? `${table}\n${pending} not verified yet: run \`${nd} domains verify <name> --project <project> --app <app>\`.` : table);
       }
@@ -186,7 +202,7 @@ export default function register(program: Command, ctx: Context): void {
       const res = await ctx.client().domainsList({ params: { project, app }, signal: ctx.signal });
       if (res.items.length === 0) return ctx.out.result(res, `No custom domains. Add one: \`${nd} domains add shop.example.com\``);
       const pending = res.items.filter((d) => d.status !== "verified");
-      const table = renderTable(["NAME", "STATUS", "RECORD", "REDIRECT", "URL"], res.items.map((d) => [d.hostname, d.status, `${d.record.type} ${d.record.value}`, redirectCell(d.redirect), d.url]), ctx.out.style);
+      const table = renderTable(["NAME", "ENV", "STATUS", "RECORD", "REDIRECT", "URL"], res.items.map((d) => [d.hostname, envCell(d.branch), d.status, `${d.record.type} ${d.record.value}`, redirectCell(d.redirect), d.url]), ctx.out.style);
       ctx.out.result(res, pending.length ? `${table}\n${pending.length} not verified yet: create the record shown, then run \`${nd} domains verify <name>\`.` : table);
     });
   helpAfter(list, [`${nd} domains list`, `${nd} domains ls --project shop`, `${nd} domains list --app web --json`], [exitCodes.forbidden, exitCodes.notFound],

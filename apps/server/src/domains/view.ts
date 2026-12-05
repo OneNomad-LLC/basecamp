@@ -50,7 +50,7 @@ export function toDomain(row: Row, targets: DnsTargets, config: Pick<Deps["confi
   const record: DnsRecord = { type: "A", name: row.hostname, value: targets.serverIp };
   const alternative: DnsRecord | null = targets.automaticAddress && isSubdomain(row.hostname) ? { type: "CNAME", name: row.hostname, value: targets.automaticAddress } : null;
   return {
-    id: row.id as Domain["id"], appId: row.appId as Domain["appId"], hostname: row.hostname, status: row.status, record, alternative,
+    id: row.id as Domain["id"], appId: row.appId as Domain["appId"], hostname: row.hostname, status: row.status, record, alternative, branch: row.branch,
     redirect: redirectOf(row), url: urlFor(config, row.hostname), verifiedAt: row.verifiedAt?.toISOString() ?? null, createdAt: row.createdAt.toISOString(),
   };
 }

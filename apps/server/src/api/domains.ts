@@ -1,5 +1,5 @@
 import { and, asc, eq, inArray, or } from "drizzle-orm";
-import { defaultRedirectStatus, redirectProblem, redirectsHere, wwwPair } from "@onenomad/schema/entities/domain";
+import { branchProblem, defaultRedirectStatus, redirectProblem, redirectsHere, wwwPair } from "@onenomad/schema/entities/domain";
 import { ApiException, apiError } from "@onenomad/schema/errors";
 import { idPrefixes, newId } from "@onenomad/schema/ids";
 import { routes } from "@onenomad/schema/routes/registry";
@@ -73,7 +73,7 @@ export default (handle: Registrar) => {
         return {
           id: d.id as `dom_${string}`, hostname: d.hostname,
           project: { id: p.id as `prj_${string}`, slug: p.slug, name: p.name }, app: { id: a.id as `app_${string}`, slug: a.slug, name: a.name },
-          environment: "production" as const, status: d.status, redirect: redirectOf(d),
+          environment: d.branch === null ? "production" as const : "preview" as const, branch: d.branch, status: d.status, redirect: redirectOf(d),
           certificate: d.status !== "verified" ? "pending" as const : url.startsWith("https:") ? "managed" as const : "none" as const,
           url, verifiedAt: d.verifiedAt?.toISOString() ?? null, createdAt: d.createdAt.toISOString(),
         };
@@ -111,7 +111,9 @@ export default (handle: Registrar) => {
 
     // What is added: the name, and with a pair its other half. Each is `[hostname, where it redirects to or null]`.
     const added: [string, string | null][] = [[hostname, ctx.body.redirectTo ?? null]];
-    const siblings = await db.select({ hostname: domain.hostname, redirectTo: domain.redirectTo }).from(domain).where(eq(domain.appId, app.id));
+    const siblings = await db.select({ hostname: domain.hostname, redirectTo: domain.redirectTo, branch: domain.branch }).from(domain).where(eq(domain.appId, app.id));
+    // A redirect given no branch takes its target's: it stays in the target's environment.
+    const branch = ctx.body.branch !== undefined ? ctx.body.branch : siblings.find((r) => r.hostname === ctx.body.redirectTo)?.branch ?? null;
     if (pair) {
       if (!names) throw bodyProblem("pair", "A pair is an apex (example.com) and its www: give one of the two.");
       if (ctx.body.redirectTo) throw bodyProblem("redirectTo", "A pair decides which half redirects: leave redirectTo out.");
@@ -123,7 +125,7 @@ export default (handle: Registrar) => {
       added[0]![1] = redirects[hostname]!;
       added.push([otherName, redirects[otherName]!]);
     } else if (ctx.body.redirectTo) {
-      const problem = redirectProblem(siblings, hostname, ctx.body.redirectTo);
+      const problem = redirectProblem(siblings, hostname, ctx.body.redirectTo, branch);
       if (problem) throw bodyProblem("redirectTo", problem);
     }
     if (redirectStatus && !added.some(([, to]) => to)) throw bodyProblem("redirectStatus", "A status is for a redirect: give redirectTo, or a pair that redirects.");
@@ -131,28 +133,28 @@ export default (handle: Registrar) => {
     const targets = await dnsTargets(db, config, app);
     const where = `${proj.slug}/${app.slug}`;
     const status = (to: string | null) => (to ? redirectStatus ?? defaultRedirectStatus : null);
-    const shown = (name: string, to: string | null) => toDomain({ id: "", organisationId: app.organisationId, appId: app.id, hostname: name, status: "pending", redirectTo: to, redirectStatus: status(to), verifiedAt: null, createdAt: clock() }, targets, config);
+    const shown = (name: string, to: string | null) => toDomain({ id: "", organisationId: app.organisationId, appId: app.id, hostname: name, status: "pending", redirectTo: to, redirectStatus: status(to), branch, verifiedAt: null, createdAt: clock() }, targets, config);
 
     if (ctx.dryRun) {
       return ctx.plan({
         summary: `Would add ${added.map(([n]) => n).join(" and ")} to ${where}.`,
         wouldDo: added.map(([name, to]) => {
           const preview = shown(name, to);
-          return { action: "add domain", target: `${where} ${name}`, detail: { record: `${preview.record.type} ${preview.record.name} ${preview.record.value}`, ...(preview.alternative ? { alternative: `${preview.alternative.type} ${preview.alternative.name} ${preview.alternative.value}` } : {}), ...(to ? { redirect: `${status(to)} to ${to}` } : {}) } };
+          return { action: "add domain", target: `${where} ${name}`, detail: { environment: branch === null ? "production" : `preview of ${branch}`, record: `${preview.record.type} ${preview.record.name} ${preview.record.value}`, ...(preview.alternative ? { alternative: `${preview.alternative.type} ${preview.alternative.name} ${preview.alternative.value}` } : {}), ...(to ? { redirect: `${status(to)} to ${to}` } : {}) } };
         }),
-        warnings: ["Each stays pending until its DNS record exists and the domain is verified.", ...added.filter(([, to]) => to).map(([name, to]) => `${name} sends its visitors to ${to}, which must be verified too before they arrive.`)],
+        warnings: ["Each stays pending until its DNS record exists and the domain is verified.", ...added.filter(([, to]) => to).map(([name, to]) => `${name} sends its visitors to ${to}, which must be verified too before they arrive.`), ...(branch === null ? [] : [`It serves the ${branch} preview: it has no route while that branch has nothing live, and it is protected as a preview address.`])],
       });
     }
 
     const rows = await db.transaction(async (tx) => {
       const inserted = [];
       for (const [name, to] of added) {
-        const [created] = await tx.insert(domain).values({ id: newId(idPrefixes.domain), organisationId: app.organisationId, appId: app.id, hostname: name, redirectTo: to, redirectStatus: status(to), createdAt: clock() })
+        const [created] = await tx.insert(domain).values({ id: newId(idPrefixes.domain), organisationId: app.organisationId, appId: app.id, hostname: name, redirectTo: to, redirectStatus: status(to), branch, createdAt: clock() })
           .onConflictDoNothing({ target: domain.hostname }).returning();
         if (!created) throw taken(); // another request added the same name between the check above and here
         await recordAudit(tx, {
           by: principal, action: routeAuditAction.domainsAdd!, target: { type: "domain", id: created.id }, organisationId: app.organisationId, projectId: proj.id, ip: ctx.ip,
-          detail: { hostname: name, app: app.slug, project: proj.slug, ...(to ? { redirectTo: to, redirectStatus: status(to) } : {}) },
+          detail: { hostname: name, app: app.slug, project: proj.slug, branch, ...(to ? { redirectTo: to, redirectStatus: status(to) } : {}) },
         });
         inserted.push(created);
       }
@@ -166,21 +168,26 @@ export default (handle: Registrar) => {
     const { proj, app, principal } = await open(ctx);
     const row = await findDomain(ctx, app.id);
     const bodyProblem = (path: string, message: string) => validationFailed([{ in: "body", path, message }]);
-    const { redirectTo: asked, redirectStatus: askedStatus } = ctx.body;
-    if (asked === undefined && askedStatus === undefined) throw bodyProblem("redirectTo", "Say what to change: redirectTo (a domain, or null to serve the app again) or redirectStatus.");
+    const { redirectTo: asked, redirectStatus: askedStatus, branch: askedBranch } = ctx.body;
+    if (asked === undefined && askedStatus === undefined && askedBranch === undefined) throw bodyProblem("redirectTo", "Say what to change: redirectTo (a domain, or null to serve the app again), redirectStatus or branch.");
     const to = asked === undefined ? row.redirectTo : asked;
     if (!to && askedStatus !== undefined) throw bodyProblem("redirectStatus", "A status is for a redirect: give redirectTo too.");
+    const siblings = await db.select({ hostname: domain.hostname, redirectTo: domain.redirectTo, branch: domain.branch }).from(domain).where(eq(domain.appId, app.id));
+    // A new redirect given no branch takes its target's, as when adding.
+    const branch = askedBranch !== undefined ? askedBranch : typeof asked === "string" ? siblings.find((r) => r.hostname === asked)?.branch ?? null : row.branch;
     if (to) {
-      const problem = redirectProblem(await db.select({ hostname: domain.hostname, redirectTo: domain.redirectTo }).from(domain).where(eq(domain.appId, app.id)), row.hostname, to);
+      const problem = redirectProblem(siblings, row.hostname, to, branch);
       if (problem) throw bodyProblem("redirectTo", problem);
     }
+    const apart = branchProblem(siblings, row.hostname, branch);
+    if (apart) throw bodyProblem("branch", apart);
     const status = to ? askedStatus ?? row.redirectStatus ?? defaultRedirectStatus : null;
     const where = `${proj.slug}/${app.slug} ${row.hostname}`;
     if (ctx.dryRun) {
       return ctx.plan({
-        summary: to ? `Would make ${row.hostname} redirect to ${to} with ${status}.` : `Would make ${row.hostname} serve ${proj.slug}/${app.slug} again.`,
+        summary: to ? `Would make ${row.hostname} redirect to ${to} with ${status}.` : `Would make ${row.hostname} serve ${branch === null ? `${proj.slug}/${app.slug}` : `the ${branch} preview of ${proj.slug}/${app.slug}`}.`,
         wouldDo: [
-          { action: "update domain", target: where, detail: to ? { redirect: `${status} to ${to}` } : { redirect: "none" } },
+          { action: "update domain", target: where, detail: { ...(to ? { redirect: `${status} to ${to}` } : { redirect: "none" }), environment: branch === null ? "production" : `preview of ${branch}` } },
           ...(row.status === "verified" ? [{ action: "route domain", target: where }] : []),
         ],
         warnings: row.status === "verified" ? [] : ["It is not verified yet, so the change shows once it is."],
@@ -188,15 +195,18 @@ export default (handle: Registrar) => {
     }
 
     const updated = await db.transaction(async (tx) => {
-      const [changed] = await tx.update(domain).set({ redirectTo: to, redirectStatus: status }).where(eq(domain.id, row.id)).returning();
+      const [changed] = await tx.update(domain).set({ redirectTo: to, redirectStatus: status, branch }).where(eq(domain.id, row.id)).returning();
       await recordAudit(tx, {
         by: principal, action: routeAuditAction.domainsUpdate!, target: { type: "domain", id: row.id }, organisationId: app.organisationId, projectId: proj.id, ip: ctx.ip,
-        detail: { hostname: row.hostname, app: app.slug, project: proj.slug, redirectTo: to, redirectStatus: status },
+        detail: { hostname: row.hostname, app: app.slug, project: proj.slug, redirectTo: to, redirectStatus: status, branch },
       });
       return changed!;
     });
     // After the row, as in verify: if Caddy cannot be reached the call fails, the change stays, and the next sync (a deploy, a verify, a start) puts the route right.
-    if (row.status === "verified") await syncDomainRoutes(db, { adminUrl: config.caddyAdminUrl }, { appId: app.id });
+    if (row.status === "verified") {
+      if (branch !== row.branch) await refreshProtection(db, proj.id, ctx.deps.log); // a branch domain is a preview address, a production one is not (Q-27)
+      await syncDomainRoutes(db, { adminUrl: config.caddyAdminUrl }, { appId: app.id });
+    }
     return toDomain(updated, await dnsTargets(db, config, app), config);
   });
 
@@ -244,7 +254,7 @@ export default (handle: Registrar) => {
     const row = await findDomain(ctx, app.id);
     const where = `${proj.slug}/${app.slug} ${row.hostname}`;
     // Checked before a dry run too: the plan must not promise what the call would refuse.
-    const behind = redirectsHere(await db.select({ hostname: domain.hostname, redirectTo: domain.redirectTo }).from(domain).where(eq(domain.appId, app.id)), row.hostname);
+    const behind = redirectsHere(await db.select({ hostname: domain.hostname, redirectTo: domain.redirectTo, branch: domain.branch }).from(domain).where(eq(domain.appId, app.id)), row.hostname);
     if (behind.length) {
       throw new ApiException(apiError("conflict", { reason: "domain_redirect_target", redirectedFrom: behind }, {
         message: `${behind.join(", ")} redirect${behind.length === 1 ? "s" : ""} to ${row.hostname}, so it cannot be removed.`,
