@@ -19,7 +19,7 @@ const appId = newId(idPrefixes.app);
 const domainOf = (over: Record<string, unknown> = {}) => ({
   id: newId(idPrefixes.domain), appId, hostname: "shop.example.com", status: "pending",
   record: { type: "A", name: "shop.example.com", value: "203.0.113.10" }, alternative: null,
-  url: "http://shop.example.com", branch: null, redirect: null, companion: null, verifiedAt: null, createdAt: stamp, ...over,
+  url: "http://shop.example.com", branch: null, redirect: null, check: null, misconfiguredSince: null, companion: null, verifiedAt: null, createdAt: stamp, ...over,
 });
 const cname = { type: "CNAME", name: "shop.example.com", value: "web-site.apps.example.net" };
 const plan = { dryRun: true, summary: "Would add shop.example.com.", wouldDo: [{ action: "add domain", target: "site/web shop.example.com" }], warnings: [] };
@@ -229,15 +229,15 @@ describe("domains list", () => {
   it("lists name, status, record and address, and says which are not verified", async () => {
     const s = await fake(() => [200, { items: [domainOf({ status: "verified", url: "https://shop.example.com" }), domainOf({ hostname: "b.example.com", record: { type: "A", name: "b.example.com", value: "203.0.113.10" } })] }]);
     const r = await s.cli(["domains", "list", "--app", "web"]);
-    expect(r.stdout.split("\n")[0]).toMatch(/^NAME\s+ENV\s+STATUS\s+RECORD\s+REDIRECT\s+URL$/);
-    expect(r.stdout).toMatch(/shop\.example\.com\s+production\s+verified\s+A 203\.0\.113\.10\s+-\s+https:\/\/shop\.example\.com/);
+    expect(r.stdout.split("\n")[0]).toMatch(/^NAME\s+ENV\s+STATUS\s+LAST CHECK\s+RECORD\s+REDIRECT\s+URL$/);
+    expect(r.stdout).toMatch(/shop\.example\.com\s+production\s+verified\s+-\s+A 203\.0\.113\.10\s+-\s+https:\/\/shop\.example\.com/);
     expect(r.stdout).toContain("1 not verified yet");
     expect(s.calls[0]).toMatchObject({ method: "GET", path: base });
   });
 
   it("shows where a domain redirects", async () => {
     const s = await fake(() => [200, { items: [domainOf({ hostname: "www.example.com", redirect: { to: "example.com", status: 301 } })] }]);
-    expect((await s.cli(["domains", "list", "--app", "web"])).stdout).toMatch(/www\.example\.com\s+production\s+pending\s+A 203\.0\.113\.10\s+301 -> example\.com/);
+    expect((await s.cli(["domains", "list", "--app", "web"])).stdout).toMatch(/www\.example\.com\s+production\s+pending\s+-\s+A 203\.0\.113\.10\s+301 -> example\.com/);
   });
 
   it("says how to add the first one", async () => {
@@ -279,11 +279,14 @@ describe("domains rm", () => {
 
 describe("domains list across projects", () => {
   it("with no app lists every domain on the projects you can see, narrowed by --project, one row each", async () => {
-    const item = { id: newId(idPrefixes.domain), hostname: "shop.example.com", project: { id: newId(idPrefixes.project), slug: "site", name: "Site" }, app: { id: appId, slug: "web", name: "Web" }, environment: "production", branch: null, status: "pending", certificate: "pending", redirect: { to: "example.com", status: 308 }, url: "http://shop.example.com", verifiedAt: null, createdAt: stamp };
-    const s = await fake(() => [200, { items: [item] }]);
+    const item = { id: newId(idPrefixes.domain), hostname: "shop.example.com", project: { id: newId(idPrefixes.project), slug: "site", name: "Site" }, app: { id: appId, slug: "web", name: "Web" }, environment: "production", branch: null, status: "pending", certificate: "pending", redirect: { to: "example.com", status: 308 }, url: "http://shop.example.com", check: null, misconfiguredSince: null, verifiedAt: null, createdAt: stamp };
+    const moved = { ...item, hostname: "old.example.com", status: "verified", certificate: "managed", redirect: null, misconfiguredSince: stamp, check: { at: "2026-01-02T03:04:05.000Z", passed: false, found: ["A 198.51.100.7"], message: "old.example.com points to 198.51.100.7, not to this server (203.0.113.10)." } };
+    const s = await fake(() => [200, { items: [item, moved] }]);
     const r = await s.cli(["domains", "ls"]);
-    expect(r.stdout.split("\n")[0]).toMatch(/^NAME\s+PROJECT\s+APP\s+ENV\s+DNS\s+CERTIFICATE\s+REDIRECT\s+ADDED$/);
-    expect(r.stdout).toMatch(/shop\.example\.com\s+site\s+web\s+production\s+pending\s+pending\s+308 -> example\.com\s+2026-01-01/);
+    expect(r.stdout.split("\n")[0]).toMatch(/^NAME\s+PROJECT\s+APP\s+ENV\s+DNS\s+LAST CHECK\s+CERTIFICATE\s+REDIRECT\s+ADDED$/);
+    expect(r.stdout).toMatch(/shop\.example\.com\s+site\s+web\s+production\s+pending\s+-\s+pending\s+308 -> example\.com\s+2026-01-01/);
+    expect(r.stdout).toMatch(/old\.example\.com\s+site\s+web\s+production\s+invalid configuration\s+2026-01-02 03:04 not pointing here/);
+    expect(r.stdout).toContain("Invalid configuration: old.example.com keeps serving, but old.example.com points to 198.51.100.7, not to this server (203.0.113.10).");
     expect(s.calls[0]).toMatchObject({ method: "GET", path: "/v1/domains" });
     expect(s.calls[0]!.query.get("project")).toBe("site"); // the fake always passes --project site
   });

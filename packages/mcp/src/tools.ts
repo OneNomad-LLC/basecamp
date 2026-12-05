@@ -2,6 +2,7 @@ import type { Deployment } from "@onenomad/schema/entities/deployment";
 import { deploymentStatuses } from "@onenomad/schema/entities/deployment";
 import { domainPairs, redirectStatuses } from "@onenomad/schema/entities/domain";
 import { idSchema } from "@onenomad/schema/entities/common";
+import { notificationEvents } from "@onenomad/schema/entities/notification";
 import { environmentKinds } from "@onenomad/schema/entities/environment";
 import { idPrefixes } from "@onenomad/schema/ids";
 import { type DryRunPlan } from "@onenomad/schema/routes/define";
@@ -280,18 +281,18 @@ export function createTools(opts: McpOptions = {}): ToolDef[] {
     // ---- Domains
     tool({
       name: "list_domains", title: "List domains", ops: ["domainsList"], input: z.object({ project, app }),
-      description: "List an app's custom domains, each with its status (`pending` or `verified`), the DNS record to create and, `branch` (the git branch whose preview it serves; null for production) and, for a domain that redirects instead of serving the app, `redirect` (where to, and the HTTP status).",
+      description: "List an app's custom domains, each with its status (`pending` or `verified`), the DNS record to create, `check` (the last DNS check by the server, which checks on its own: when, whether it passed, what DNS answered and, when wrong, the record to fix), `misconfiguredSince` (set when a verified domain's DNS no longer points at the server: `Invalid configuration`; it keeps serving) and, `branch` (the git branch whose preview it serves; null for production) and, for a domain that redirects instead of serving the app, `redirect` (where to, and the HTTP status).",
       run: async (a, { client, signal }) => {
         const l = await client.domainsList({ params: { project: a.project, app: a.app }, signal });
-        return read(l, `${plural(l.items.length, "domain")}${l.items.length ? `: ${l.items.map((d) => `${d.hostname} (${d.status}${d.branch ? `, preview of ${d.branch}` : ""}${d.redirect ? `, redirects to ${d.redirect.to}` : ""})`).join(", ")}` : ""}.`);
+        return read(l, `${plural(l.items.length, "domain")}${l.items.length ? `: ${l.items.map((d) => `${d.hostname} (${d.misconfiguredSince ? "verified, invalid configuration: DNS no longer points here" : d.status}${d.branch ? `, preview of ${d.branch}` : ""}${d.redirect ? `, redirects to ${d.redirect.to}` : ""})`).join(", ")}` : ""}.`);
       },
     }),
     tool({
       name: "list_all_domains", title: "List domains across projects", ops: ["domainsListAll"], input: z.object({ project: project.optional() }),
-      description: "List the custom domains of every project the caller can see (or of one project), each with its project, app, environment, DNS status (`pending` or `verified`), certificate state, where it redirects (null when it serves the app) and when it was added. Use list_domains for one app's DNS records.",
+      description: "List the custom domains of every project the caller can see (or of one project), each with its project, app, environment, DNS status (`pending` or `verified`), certificate state, the last DNS `check`, `misconfiguredSince` (`Invalid configuration`: verified, but DNS no longer points at the server), where it redirects (null when it serves the app) and when it was added. Use list_domains for one app's DNS records.",
       run: async (a, { client, signal }) => {
         const l = await client.domainsListAll({ ...(a.project && { query: { project: a.project } }), signal });
-        return read(l, `${plural(l.items.length, "domain")}${l.items.length ? `: ${l.items.map((d) => `${d.hostname} (${d.project.slug}/${d.app.slug}, ${d.status}${d.branch ? `, preview of ${d.branch}` : ""}${d.redirect ? `, redirects to ${d.redirect.to}` : ""})`).join(", ")}` : ""}.`);
+        return read(l, `${plural(l.items.length, "domain")}${l.items.length ? `: ${l.items.map((d) => `${d.hostname} (${d.project.slug}/${d.app.slug}, ${d.misconfiguredSince ? "verified, invalid configuration: DNS no longer points here" : d.status}${d.branch ? `, preview of ${d.branch}` : ""}${d.redirect ? `, redirects to ${d.redirect.to}` : ""})`).join(", ")}` : ""}.`);
       },
     }),
     tool({
@@ -323,7 +324,7 @@ export function createTools(opts: McpOptions = {}): ToolDef[] {
     }),
     tool({
       name: "verify_domain", title: "Verify a custom domain", ops: ["domainsVerify"], idempotent: true, input: z.object({ project, app, domain: z.string().min(1).describe("The domain name, or its id.") }),
-      description: "Check from the server that the domain's DNS points at it. On a pass the domain becomes `verified`, serves the live version and gets a certificate; on a miss it stays `pending` and `check` says what DNS returned and what was expected (DNS can take minutes to spread). Safe to repeat. Needs the `domains` scope.",
+      description: "Check from the server that the domain's DNS points at it. The server also checks on its own (every minute for the first hour, then every 15 minutes for 14 days, then hourly; verified domains hourly), so a pending domain verifies itself once its record is in place; this checks now. On a pass the domain becomes `verified`, serves the live version and gets a certificate; on a miss it stays `pending` and `check` says what DNS returned and what was expected (DNS can take minutes to spread). Safe to repeat. Needs the `domains` scope.",
       run: async (a, { client, signal }) => written(await client.domainsVerify({ params: { project: a.project, app: a.app, domain: a.domain }, dryRun: dry(a), signal }), (r) => `${r.domain.hostname} is ${r.domain.status}. ${r.check.message}`),
     }),
     tool({
@@ -386,7 +387,7 @@ ${r.startedAt} ${r.outcome}${r.statusCode ? ` ${r.statusCode}` : ""}${r.duration
     ...flagTools,
     tool({
       name: "list_notification_channels", title: "List notification channels", ops: ["notificationsList"], input: z.object({ project }),
-      description: "List a project's notification channels (webhooks and email): what each is, where it goes (a webhook's address is masked, never shown) and which of `deploy.failed`, `app.down` (also sends the recovery), `cron.failed` and `backup.failed` it hears about. Needs the `deploy` scope and a project admin (or the owner) behind the token. Returns `{ items }`.",
+      description: "List a project's notification channels (webhooks and email): what each is, where it goes (a webhook's address is masked, never shown) and which of `deploy.failed`, `app.down` (also sends the recovery), `cron.failed`, `backup.failed` and `domain.misconfigured` (also sends the recovery) it hears about. Needs the `deploy` scope and a project admin (or the owner) behind the token. Returns `{ items }`.",
       run: async (a, { client, signal }) => {
         const l = await client.notificationsList({ params: { project: a.project }, signal });
         return read(l, `${plural(l.items.length, "channel")}${l.items.map((c) => `\n${c.name} ${c.kind}${c.format ? ` (${c.format})` : ""} -> ${c.kind === "email" ? c.to.join(", ") : c.url}: ${c.events.join(", ") || "silenced"}`).join("")}`);
@@ -401,7 +402,7 @@ ${r.startedAt} ${r.outcome}${r.statusCode ? ` ${r.statusCode}` : ""}${r.duration
         url: z.string().optional().describe("A webhook's address (it carries a token and is never shown again). Required for `webhook`."),
         format: z.enum(["slack", "discord", "json"]).optional().describe("A webhook's message format. Default `json`."),
         to: z.array(z.string()).optional().describe("An email channel's recipients. Required for `email`; the owner must have saved SMTP settings."),
-        events: z.array(z.enum(["deploy.failed", "app.down", "cron.failed", "backup.failed"])).optional().describe("The events it hears about. Default: all four."),
+        events: z.array(z.enum(notificationEvents)).optional().describe("The events it hears about. Default: all of them."),
       }),
       description: "Add a channel that hears about the project's deploy failures, apps going down and recovering, cron failures and backup failures. A webhook posts a Slack, Discord or plain JSON message; email needs the owner's SMTP settings (otherwise `conflict`, reason `smtp_not_configured`). Run test_notification_channel afterwards. At most 20 per project. Needs the `deploy` scope and a project admin. Use `dry_run: true` to check the input first.",
       run: async (a, { client, signal }) => written(await client.notificationsCreate({ params: { project: a.project }, body: dropUndefined({ name: a.name, kind: a.kind, url: a.url, format: a.format, to: a.to, events: a.events }), dryRun: dry(a), signal }),

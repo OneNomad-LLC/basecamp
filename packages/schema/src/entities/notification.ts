@@ -7,8 +7,8 @@ import { idSchema, timestamp } from "./common.ts";
 // A project's admins manage the project's channels; the owner manages the server's channels (platform events such as a platform backup
 // failure) and the SMTP settings that email channels send through. A webhook's address carries a token, so it is write-only: shown masked.
 
-/** `app.down` also covers its recovery: one switch, two messages (down, then recovered). */
-export const notificationEvents = ["deploy.failed", "app.down", "cron.failed", "backup.failed"] as const;
+/** `app.down` also covers its recovery, and `domain.misconfigured` its own (`domain.recovered`): one switch, two messages. */
+export const notificationEvents = ["deploy.failed", "app.down", "cron.failed", "backup.failed", "domain.misconfigured"] as const;
 export const notificationKinds = ["webhook", "email"] as const;
 export const webhookFormats = ["slack", "discord", "json"] as const;
 export const smtpTlsModes = ["none", "starttls", "tls"] as const;
@@ -25,7 +25,7 @@ export const channelSchema = z.object({
   format: openEnum(webhookFormats).nullable().describe("A webhook's message format; null for email."),
   url: z.string().nullable().describe("A webhook's address with the path and query hidden (it carries a token): `https://hooks.slack.com/…a1b2`. Null for email."),
   to: z.array(z.string()).describe("An email channel's recipients; empty for a webhook."),
-  events: z.array(openEnum(notificationEvents)).describe("The events it hears about. Defaults to all four."),
+  events: z.array(openEnum(notificationEvents)).describe("The events it hears about. Defaults to all of them."),
   createdAt: timestamp,
   updatedAt: timestamp,
 }).meta({ id: "NotificationChannel" });
@@ -68,7 +68,7 @@ export const deliverySchema = z.object({
   channelId: idSchema(idPrefixes.notificationTarget),
   channelName: z.string(),
   eventId: idSchema(idPrefixes.event),
-  event: openEnum([...notificationEvents, "app.recovered"] as const),
+  event: openEnum([...notificationEvents, "app.recovered", "domain.recovered"] as const),
   status: openEnum(deliveryStatuses),
   attempts: z.number().int(),
   lastError: z.string().nullable(),

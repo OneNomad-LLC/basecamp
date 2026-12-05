@@ -2,7 +2,7 @@
 // Every message names the project, the app, what happened, when, and links to the dashboard page about it. Nothing secret is in an event's
 // detail (the writers see to that), so nothing here needs to hide anything.
 
-export type EventType = "deploy.failed" | "app.down" | "app.recovered" | "cron.failed" | "backup.failed" | "test";
+export type EventType = "deploy.failed" | "app.down" | "app.recovered" | "cron.failed" | "backup.failed" | "domain.misconfigured" | "domain.recovered" | "test";
 
 /** An `app_event` row with the names a message needs. */
 export interface EventView {
@@ -44,6 +44,7 @@ export function linkFor(e: EventView): string {
     case "deploy.failed": return app ? `${app}/deployments/${str(e.detail.deploymentId)}` : e.baseUrl;
     case "cron.failed": return app ? `${app}/cron` : e.baseUrl;
     case "app.down": case "app.recovered": return app ?? e.baseUrl;
+    case "domain.misconfigured": case "domain.recovered": return app ? `${app}/domains` : e.baseUrl;
     case "backup.failed": return `${e.baseUrl}/settings`;
     default: return e.project ? `${e.baseUrl}/projects/${e.project.slug}/settings` : `${e.baseUrl}/settings`;
   }
@@ -64,6 +65,11 @@ export function describe(e: EventView): Message {
       return { ...base, tone: "bad", title: `App down: ${appName}`, text: `${where} has not answered its health check for ${str(d.failures) || "several"} checks in a row. The live version is not serving.` };
     case "app.recovered":
       return { ...base, tone: "good", title: `App recovered: ${appName}`, text: `${where} answers its health check again${d.downMs ? ` after ${duration(Number(d.downMs))} down` : ""}.` };
+    case "domain.misconfigured":
+      return { ...base, tone: "bad", title: `Invalid configuration: ${str(d.hostname)}`, text: `${where}: the domain ${str(d.hostname)} no longer points at this server, but it keeps serving the app until its route changes. ${str(d.message)}`.trim(),
+        fields: [...base.fields, { label: "Domain", value: str(d.hostname) }, ...(Array.isArray(d.found) && d.found.length ? [{ label: "DNS answered", value: d.found.map(str).join(", ") }] : []), ...(d.record ? [{ label: "Record to fix", value: str(d.record) }] : [])] };
+    case "domain.recovered":
+      return { ...base, tone: "good", title: `Domain recovered: ${str(d.hostname)}`, text: `${where}: the domain ${str(d.hostname)} points at this server again${d.downMs ? ` after ${duration(Number(d.downMs))}` : ""}.`, fields: [...base.fields, { label: "Domain", value: str(d.hostname) }] };
     case "cron.failed":
       return { ...base, tone: "bad", title: `Cron failed: ${str(d.path) || appName}`, text: `${where}: the cron job ${str(d.path)} (${str(d.schedule)}) ${d.outcome === "timed_out" ? "timed out" : "failed"}${d.statusCode ? ` with status ${str(d.statusCode)}` : ""}.${d.error ? ` ${str(d.error)}` : ""}`.trim() };
     case "backup.failed":

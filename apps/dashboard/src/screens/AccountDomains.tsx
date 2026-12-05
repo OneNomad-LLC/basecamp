@@ -5,9 +5,9 @@ import { api, problemOf, useLoad, type Problem } from "../api.ts";
 import { ago } from "../format.ts";
 import { projectFilter } from "../project-filter.ts";
 import { useLocation } from "../router.tsx";
-import { Dialog, Icon, Menu, ProblemNote, Skeleton, Status, toast } from "../ui.tsx";
+import { Dialog, Icon, Menu, ProblemNote, Skeleton, toast } from "../ui.tsx";
 import { AccountPage } from "./AccountPage.tsx";
-import { AddDomainDialog, EditRedirectDialog } from "./AppDomains.tsx";
+import { AddDomainDialog, DomainStatus, EditRedirectDialog } from "./AppDomains.tsx";
 import { PlanDialog } from "./parts.tsx";
 
 // S10, account level: every domain on the projects the caller can see. A domain still belongs to one app, so adding one
@@ -98,13 +98,13 @@ export function AccountDomains() {
               <div className="list-row list-head" style={{ gridTemplateColumns: "minmax(0, 1.4fr) minmax(0, 1fr) 140px 150px 90px 28px" }}><span>Domain</span><span>Project / App</span><span>Environment</span><span>DNS / Certificate</span><span>Added</span><span /></div>
               {items.map((d) => (
                 <div className="list-row" key={d.id} style={{ gridTemplateColumns: "minmax(0, 1.4fr) minmax(0, 1fr) 140px 150px 90px 28px" }}>
-                  <span><span className="mono">{d.hostname}</span>{d.redirect && <span className="help"> Redirects to <span className="mono">{d.redirect.to}</span> ({d.redirect.status})</span>}</span>
+                  <span><span className="mono">{d.hostname}</span>{d.redirect && <span className="help"> Redirects to <span className="mono">{d.redirect.to}</span> ({d.redirect.status})</span>}{d.misconfiguredSince && <span className="help"><br />DNS no longer points here; it keeps serving. {d.check?.message}</span>}</span>
                   <span>{d.project.name} / {d.app.name}</span>
                   <span>{d.branch ? <>Preview of <span className="mono">{d.branch}</span></> : "Production"}</span>
-                  <span><Status status={d.status} /><span className="help"> {certificateLabel[d.certificate]}</span></span>
+                  <span><DomainStatus d={d} /><span className="help"> {certificateLabel[d.certificate]}</span></span>
                   <span className="fg-2">{ago(d.createdAt)}</span>
                   <Menu label={`Actions for ${d.hostname}`} items={[
-                    ...(d.status !== "verified" ? [{ label: verifying === d.id ? "Checking…" : "Verify", icon: "refresh-cw" as const, onSelect: () => void verify(d) }] : [{ label: "Visit", icon: "arrow-up-right" as const, onSelect: () => { window.open(d.url, "_blank", "noreferrer"); } }]),
+                    ...(d.status !== "verified" || d.misconfiguredSince ? [{ label: verifying === d.id ? "Checking…" : "Verify", icon: "refresh-cw" as const, onSelect: () => void verify(d) }] : [{ label: "Visit", icon: "arrow-up-right" as const, onSelect: () => { window.open(d.url, "_blank", "noreferrer"); } }]),
                     { label: "Edit", icon: "link" as const, onSelect: () => setEditing(d) },
                     { label: "Remove", icon: "trash-2" as const, onSelect: () => setRemoving(d), danger: true },
                   ]} />

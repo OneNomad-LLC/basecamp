@@ -15,6 +15,8 @@ export interface DomainCheck {
   expected: string;
   found: string[];
   message: string;
+  /** The answer could not be read (a timeout, a broken resolver), which says nothing about where the name points: the background checker leaves a domain's state alone. */
+  unreadable?: true;
 }
 
 const NONE = new Set(["ENODATA", "ENOTFOUND", "NXDOMAIN"]);
@@ -41,7 +43,7 @@ export async function checkDomain(r: Resolver, hostname: string, want: { serverI
   let name = hostname;
   for (let hop = 0; hop < MAX_HOPS; hop++) {
     const a = await lookup(() => r.resolve4(name));
-    if ("failed" in a) return { passed: false, expected, found, message: `DNS could not be read for ${name} (${a.failed}). Try again in a minute.` };
+    if ("failed" in a) return { passed: false, unreadable: true, expected, found, message: `DNS could not be read for ${name} (${a.failed}). Try again in a minute.` };
     if (a.values.length > 0) {
       found.push(...a.values.map((v) => `A ${v}`));
       const passed = a.values.includes(want.serverIp);
@@ -53,7 +55,7 @@ export async function checkDomain(r: Resolver, hostname: string, want: { serverI
       };
     }
     const c = await lookup(() => r.resolveCname(name));
-    if ("failed" in c) return { passed: false, expected, found, message: `DNS could not be read for ${name} (${c.failed}). Try again in a minute.` };
+    if ("failed" in c) return { passed: false, unreadable: true, expected, found, message: `DNS could not be read for ${name} (${c.failed}). Try again in a minute.` };
     const next = c.values[0]?.toLowerCase().replace(/\.$/, "");
     if (!next) break;
     found.push(`CNAME ${next}`);

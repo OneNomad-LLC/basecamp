@@ -62,7 +62,7 @@ export default function register(program: Command, ctx: Context): void {
     .option("--webhook-stdin", "read the webhook's address from standard input, so it stays out of shell history")
     .option("--format <format>", "slack, discord or json (default json)")
     .option("--email <addresses>", "email these addresses (comma separated); needs the owner's SMTP settings")
-    .option("--events <events>", "only these events, comma separated (default all four)")
+    .option("--events <events>", "only these events, comma separated (default all)")
     .action(async (name: string, opts: Flags) => {
       const url = opts.webhookStdin ? await readStdin(ctx.io.stdin) : opts.webhook;
       if (opts.webhookStdin && !url) throw usageError("Nothing was read from standard input for the webhook's address.", "Pipe it in: `printf '%s' \"$URL\" | camp notify channels add ops --webhook-stdin`.");
