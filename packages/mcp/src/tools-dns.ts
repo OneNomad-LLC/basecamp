@@ -1,4 +1,4 @@
-import { dnsCredentialsInputSchema, dnsProviderNames, type DnsConnection } from "@onenomad/schema/entities/dns";
+import { dnsCredentialsInputSchema, dnsProviderNames, dnsRecordFields, type DnsConnection, type DnsRecord } from "@onenomad/schema/entities/dns";
 import { z } from "zod";
 import { tool, written, read, dry, plural, dropUndefined, type ToolDef } from "./kit.ts";
 
@@ -6,6 +6,9 @@ import { tool, written, read, dry, plural, dropUndefined, type ToolDef } from ".
 const connection = z.string().min(1).describe("The connection's name or id (`dns_...`), from list_dns_connections.");
 const credentials = dnsCredentialsInputSchema.describe("`provider` and its secret: `digitalocean` or `cloudflare` with `token`; `porkbun` with `apiKey` and `secretKey` (API Access must also be switched on for each domain at Porkbun, or the domain is listed read-only). The secret is stored encrypted and never shown again, so do not repeat it in a reply.");
 
+const zone = z.string().min(1).describe("The zone's name, for example `example.com`, from list_dns_zones.");
+const recordFields = { ...dnsRecordFields, ttl: dnsRecordFields.ttl.optional(), priority: dnsRecordFields.priority.optional() };
+const recordLine = (r: DnsRecord): string => `${r.type} ${r.name} -> ${r.value}${r.priority === null ? "" : ` (priority ${r.priority})`}, TTL ${r.ttl ?? "auto"}, id ${r.id}`;
 const nameOf = (p: string): string => dnsProviderNames[p as keyof typeof dnsProviderNames] ?? p;
 const zonesText = (c: Pick<DnsConnection, "zones">): string => (c.zones.length ? c.zones.map((z) => (z.writable ? z.name : `${z.name} (read-only)`)).join(", ") : "no zones");
 const line = (c: DnsConnection): string => `${c.name} -> ${nameOf(c.provider)}; ${zonesText(c)}; ${c.lastError ? `failing: ${c.lastError}` : "ok"}`;
@@ -42,5 +45,27 @@ export const dnsTools: ToolDef[] = [
     name: "list_dns_zones", title: "List the DNS zones", ops: ["dnsZonesList"], input: z.object({}),
     description: "The zones of every connection with their provider, asking each provider now. A connection whose provider cannot be asked is in `problems`. Needs the `domains` scope and the owner. Returns `{ items, problems }`.",
     run: async (_a, { client, signal }) => { const l = await client.dnsZonesList({ signal }); return read(l, `${plural(l.items.length, "zone")}${l.items.map((z) => `\n${z.name} (${nameOf(z.provider)}, ${z.connection.name}${z.writable ? "" : ", read-only"})`).join("")}${l.problems.map((p) => `\n${p.connection}: ${p.error}`).join("")}`); },
+  }),
+  // Records (task 12.2)
+  tool({
+    name: "list_dns_records", title: "List a DNS zone's records", ops: ["dnsRecordsList"], input: z.object({ zone }),
+    description: "A zone's records, read from the provider now: id, name (relative to the zone, `@` for the apex), type, value, TTL, priority, and `usedBy`, the app domain Basecamp serves on that name. `editable: false` records (the apex NS, SOA, types other than A, AAAA, CNAME, MX, TXT, CAA, SRV, NS) are shown and cannot be changed. Needs the `domains` scope and the owner. Returns `{ zone, items }`.",
+    run: async (a, { client, signal }) => { const l = await client.dnsRecordsList({ params: { zone: a.zone }, signal }); return read(l, `${plural(l.items.length, "record")} in ${l.zone.name}${l.zone.writable ? "" : " (read-only)"}${l.items.map((r) => `\n${recordLine(r)}${r.usedBy ? ` [used by ${r.usedBy.app.name}]` : ""}${r.editable ? "" : " [read-only]"}`).join("")}`); },
+  }),
+  tool({
+    name: "add_dns_record", title: "Add a DNS record", ops: ["dnsRecordsAdd"], input: z.object({ zone, ...recordFields }),
+    description: "Add a record to a managed zone, applied at the provider at once. The value is checked first and nothing is sent when it is wrong: an IP for A and AAAA, a hostname for CNAME, MX and NS, no CNAME beside other records of the same name, no record at a name that has a CNAME, the provider's lowest TTL. Needs the `domains` scope and the owner. Call with `dry_run: true` first.",
+    run: async (a, { client, signal }) => written(await client.dnsRecordsAdd({ params: { zone: a.zone }, body: dropUndefined({ name: a.name, type: a.type, value: a.value, ttl: a.ttl, priority: a.priority }), dryRun: dry(a), signal }), (r) => `Added ${recordLine(r)} to ${a.zone}.`),
+  }),
+  tool({
+    name: "update_dns_record", title: "Change a DNS record", ops: ["dnsRecordsUpdate"], idempotent: true,
+    input: z.object({ zone, record: z.string().min(1).describe("The record's id, from list_dns_records."), name: recordFields.name.optional(), type: recordFields.type.optional(), value: recordFields.value.optional(), ttl: recordFields.ttl, priority: recordFields.priority }),
+    description: "Change a record of a managed zone; fields left out keep their value. Checked like add_dns_record, and applied at the provider at once. The apex NS and SOA cannot be changed. The plan warns when the name is an address of an app. Needs the `domains` scope and the owner. Call with `dry_run: true` first.",
+    run: async (a, { client, signal }) => written(await client.dnsRecordsUpdate({ params: { zone: a.zone, record: a.record }, body: dropUndefined({ name: a.name, type: a.type, value: a.value, ttl: a.ttl, priority: a.priority }), dryRun: dry(a), signal }), (r) => `Changed to ${recordLine(r)} in ${a.zone}.`),
+  }),
+  tool({
+    name: "delete_dns_record", title: "Delete a DNS record", ops: ["dnsRecordsRemove"], destructive: true, idempotent: true, input: z.object({ zone, record: z.string().min(1).describe("The record's id, from list_dns_records.") }),
+    description: "Delete a record at the provider at once. The apex NS and SOA cannot be deleted. The plan warns when the name is an address of an app. Needs the `domains` scope and the owner. Call with `dry_run: true` first.",
+    run: async (a, { client, signal }) => written(await client.dnsRecordsRemove({ params: { zone: a.zone, record: a.record }, dryRun: dry(a), signal }), () => `Deleted record ${a.record} from ${a.zone}.`),
   }),
 ];

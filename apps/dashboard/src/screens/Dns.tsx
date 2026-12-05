@@ -4,7 +4,7 @@ import { Link } from "../router.tsx";
 import { Shell } from "../shell.tsx";
 import { Icon, ProblemNote, Skeleton } from "../ui.tsx";
 
-// DNS: the zones of every connected provider, with whose they are. The zone pages (records) come with task 12.2.
+// DNS: the zones of every connected provider, with whose they are. A zone opens its records (DnsZone.tsx).
 
 export function Dns() {
   const zones = useLoad((signal) => api.dnsZonesList({ signal }), []);
@@ -23,7 +23,7 @@ export function Dns() {
           <div className="list-row list-head" style={{ gridTemplateColumns: "minmax(0, 1.4fr) minmax(0, 0.8fr) minmax(0, 0.8fr) minmax(0, 1.6fr)" }}><span>Zone</span><span>Provider</span><span>Connection</span><span>Access</span></div>
           {zones.data.items.map((z) => (
             <div className="list-row" key={z.name} style={{ gridTemplateColumns: "minmax(0, 1.4fr) minmax(0, 0.8fr) minmax(0, 0.8fr) minmax(0, 1.6fr)" }}>
-              <span className="mono">{z.name}</span>
+              <Link className="mono ulink" to={`/dns/${z.name}`}>{z.name}</Link>
               <span>{dnsProviderNames[z.provider as keyof typeof dnsProviderNames] ?? z.provider}</span>
               <span className="fg-2">{z.connection.name}</span>
               {z.writable ? <span className="fg-2">Read and write</span> : <span className="row gap-2"><Icon name="circle-alert" className="icon-sm" /><span>{z.note ?? "Read only"}</span></span>}

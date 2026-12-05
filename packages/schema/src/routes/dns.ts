@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { createDnsConnectionInputSchema, dnsConnectionListSchema, dnsConnectionSchema, dnsConnectionTestSchema, dnsZoneListSchema, updateDnsConnectionInputSchema } from "../entities/dns.ts";
+import { createDnsConnectionInputSchema, createDnsRecordInputSchema, dnsConnectionListSchema, dnsConnectionSchema, dnsConnectionTestSchema, dnsRecordDeletedSchema, dnsRecordListSchema, dnsRecordSchema, dnsZoneListSchema, updateDnsConnectionInputSchema, updateDnsRecordInputSchema } from "../entities/dns.ts";
 import { idPrefixes } from "../ids.ts";
 import { access, defineRoute, deleted } from "./define.ts";
 
@@ -31,4 +31,25 @@ export const connectionsTest = defineRoute({
 export const zonesList = defineRoute({
   operationId: "dnsZonesList", method: "GET", path: "/v1/dns/zones", access: access.scope("domains"), response: dnsZoneListSchema,
   summary: `List the zones of every connection, asking each provider now. A connection whose provider cannot be asked is named in \`problems\`. ${who}`,
+});
+
+export const dnsZoneParams = z.object({ zone: z.string().min(1).max(255).describe("The zone's name, for example `example.com`, from the zone list.") });
+export const dnsRecordParams = dnsZoneParams.extend({ record: z.string().min(1).max(200).describe("The record's id, from the record list.") });
+const changes = "Checked here first (an IP for A and AAAA, a hostname for CNAME, MX and NS, no CNAME beside another record of its name, the provider's lowest TTL), then applied at the provider at once.";
+
+export const recordsList = defineRoute({
+  operationId: "dnsRecordsList", method: "GET", path: "/v1/dns/zones/{zone}/records", access: access.scope("domains"), params: dnsZoneParams, response: dnsRecordListSchema,
+  summary: `List a zone's records, read from the provider now: name, type, value, TTL, priority and the app domain that uses the name. The apex NS, SOA and types other than A, AAAA, CNAME, MX, TXT, CAA, SRV and NS are shown and cannot be changed. ${who}`,
+});
+export const recordsAdd = defineRoute({
+  operationId: "dnsRecordsAdd", method: "POST", path: "/v1/dns/zones/{zone}/records", access: access.scope("domains"), params: dnsZoneParams, body: createDnsRecordInputSchema, successStatus: 201, response: dnsRecordSchema, errors: ["conflict"],
+  summary: `Add a record to a zone. ${changes} ${who}`,
+});
+export const recordsUpdate = defineRoute({
+  operationId: "dnsRecordsUpdate", method: "PATCH", path: "/v1/dns/zones/{zone}/records/{record}", access: access.scope("domains"), params: dnsRecordParams, body: updateDnsRecordInputSchema, response: dnsRecordSchema, errors: ["conflict"],
+  summary: `Change a record; fields left out keep their value. ${changes} ${who}`,
+});
+export const recordsRemove = defineRoute({
+  operationId: "dnsRecordsRemove", method: "DELETE", path: "/v1/dns/zones/{zone}/records/{record}", access: access.scope("domains"), params: dnsRecordParams, response: dnsRecordDeletedSchema, errors: ["conflict"],
+  summary: `Delete a record at the provider. The plan names the app domain that uses the name, if one does. ${who}`,
 });

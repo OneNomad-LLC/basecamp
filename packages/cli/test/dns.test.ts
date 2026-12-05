@@ -136,3 +136,49 @@ describe("dns connections, zones, test, update and disconnect", () => {
     expect(s.calls[1]!.query.get("dryRun")).toBe("true");
   });
 });
+
+const zone = { name: "example.com", provider: "digitalocean", connection: { id: dns, name: "droplet" }, writable: true, note: null };
+const rec = (over: Record<string, unknown> = {}) => ({ id: "1001", name: "www", type: "A", value: "203.0.113.10", ttl: 300, priority: null, proxied: null, editable: true, readOnlyReason: null, usedBy: null, ...over });
+
+describe("dns records", () => {
+  it("lists a zone's records with the app that uses a name and which are read only", async () => {
+    const s = await fake(() => [200, { zone, items: [rec({ usedBy: { hostname: "www.example.com", project: { slug: "p", name: "Shop" }, app: { slug: "web", name: "Web" } } }), rec({ id: "7", name: "@", type: "NS", value: "ns1.example.net", editable: false, readOnlyReason: "x" })] }]);
+    const r = await s.cli(["dns", "records", "example.com"]);
+    expect(r.code, r.stderr).toBe(0);
+    expect(s.calls[0]).toMatchObject({ method: "GET", path: "/v1/dns/zones/example.com/records" });
+    expect(r.stdout).toContain("Web (Shop)");
+    expect(r.stdout).toContain("read only");
+    expect(r.stdout).toContain("203.0.113.10");
+  });
+
+  it("adds, changes and removes a record, sends the flags as numbers, and plans with --dry-run", async () => {
+    const s = await fake((c) => (c.method === "DELETE" ? [200, { id: "1001", deleted: true }] : [c.method === "POST" ? 201 : 200, rec({ type: "MX", priority: 10 })]));
+    const added = await s.cli(["dns", "add", "example.com", "@", "mx", "mail.example.com", "--priority", "10", "--ttl", "3600"]);
+    expect(added.code, added.stderr).toBe(0);
+    expect(s.calls[0]).toMatchObject({ method: "POST", path: "/v1/dns/zones/example.com/records", body: { name: "@", type: "MX", value: "mail.example.com", priority: 10, ttl: 3600 } });
+    expect(added.stdout).toContain("Added MX www -> 203.0.113.10 (priority 10)");
+    const changed = await s.cli(["dns", "change", "example.com", "1001", "--value", "mail2.example.com", "--ttl", "auto"]);
+    expect(changed.code, changed.stderr).toBe(0);
+    expect(s.calls[1]).toMatchObject({ method: "PATCH", path: "/v1/dns/zones/example.com/records/1001", body: { value: "mail2.example.com", ttl: null } });
+    const removed = await s.cli(["dns", "remove", "example.com", "1001", "--yes"]);
+    expect(removed.code, removed.stderr).toBe(0);
+    expect(s.calls[2]).toMatchObject({ method: "DELETE", path: "/v1/dns/zones/example.com/records/1001" });
+
+    const dry = await fake(() => [200, plan]);
+    for (const argv of [["dns", "add", "example.com", "x", "A", "203.0.113.1", "--dry-run"], ["dns", "change", "example.com", "1", "--ttl", "60", "--dry-run"], ["dns", "remove", "example.com", "1", "--dry-run"]]) {
+      expect((await dry.cli(argv)).code, argv.join(" ")).toBe(0);
+    }
+    expect(dry.calls.map((c) => c.query.get("dryRun"))).toEqual(["true", "true", "true"]);
+  });
+
+  it("refuses a bad --ttl, --priority or an empty change before asking the server, and shows the server's refusal", async () => {
+    const s = await fake(() => [409, { code: "conflict", message: "www.example.com already has A records, and a CNAME cannot sit beside other records.", hint: "Nothing was sent to the provider.", status: 409, detail: { reason: "dns_record_clash" } }]);
+    for (const argv of [["dns", "add", "example.com", "x", "A", "203.0.113.1", "--ttl", "soon"], ["dns", "add", "example.com", "x", "MX", "m.example.com", "--priority", "-1"], ["dns", "change", "example.com", "1"]]) {
+      expect((await s.cli(argv)).code, argv.join(" ")).toBe(2);
+    }
+    expect(s.calls).toHaveLength(0);
+    const r = await s.cli(["dns", "add", "example.com", "www", "CNAME", "other.example.net"]);
+    expect(r.code).toBe(11);
+    expect(r.stderr).toContain("a CNAME cannot sit beside other records");
+  });
+});

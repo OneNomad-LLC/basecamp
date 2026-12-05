@@ -234,6 +234,10 @@ export const routeRoles: Record<OperationId, NeededRole | null> = {
   dnsConnectionsDelete: "owner",
   dnsConnectionsTest: "owner",
   dnsZonesList: "owner",
+  dnsRecordsList: "owner",
+  dnsRecordsAdd: "owner",
+  dnsRecordsUpdate: "owner",
+  dnsRecordsRemove: "owner",
   firewallGet: "viewer", // a project's rules and block list: members may see them, as they see its logs
   firewallTraffic: "viewer",
   firewallUpdate: "admin", // what keeps visitors out of the project's apps is the admins' to change (Q-27)

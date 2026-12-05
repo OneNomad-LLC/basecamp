@@ -33,6 +33,7 @@ const StorePage = lazy(() => import("./screens/StoreRoute.tsx").then((m) => ({ d
 const StoreRedirect = lazy(() => import("./screens/StoreRoute.tsx").then((m) => ({ default: m.StoreRedirect })));
 const AccountVariables = lazy(() => import("./screens/AccountVariables.tsx").then((m) => ({ default: m.AccountVariables })));
 const Dns = lazy(() => import("./screens/Dns.tsx").then((m) => ({ default: m.Dns })));
+const DnsZone = lazy(() => import("./screens/DnsZone.tsx").then((m) => ({ default: m.DnsZone })));
 const LogDrains = lazy(() => import("./screens/LogDrains.tsx").then((m) => ({ default: m.LogDrains })));
 const AccountDomains = lazy(() => import("./screens/AccountDomains.tsx").then((m) => ({ default: m.AccountDomains })));
 const AccountStorage = lazy(() => import("./screens/AccountStorage.tsx").then((m) => ({ default: m.AccountStorage })));
@@ -58,6 +59,7 @@ function Screen({ path }: { path: string }) {
   if (path === "/domains") return <AccountDomains />;
   if (path === "/log-drains") return <LogDrains />;
   if (path === "/dns") return <Dns />;
+  if ((m = match("/dns/:zone", path))) return <DnsZone key={m.zone} zone={m.zone!} />;
   if (path === "/storage") return <AccountStorage />;
   if ((m = match("/storage/:store", path))) return <StorePage key={m.store} storeRef={m.store!} />;
   if (path === "/flags") return <AccountFlags />;

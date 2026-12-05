@@ -1,0 +1,140 @@
+import { and, eq, inArray } from "drizzle-orm";
+import { dnsProviderNames, type createDnsRecordInputSchema, type DnsRecord, type DnsZone, type updateDnsRecordInputSchema } from "@onenomad/schema/entities/dns";
+import type { ConflictReason } from "@onenomad/schema/error-details";
+import { ApiException, apiError } from "@onenomad/schema/errors";
+import { routes } from "@onenomad/schema/routes/registry";
+import type { z } from "zod";
+import { recordAudit, routeAuditAction } from "../audit.ts";
+import { app, dnsConnection, domain, project } from "../db/schema.ts";
+import { DnsProviderError, absolute, type DnsAdapter, type DnsRecord as ProviderRecord } from "../dns/adapter.ts";
+import { adapterFor, readCredentials } from "../dns/index.ts";
+import { checkRecord, readOnlyReason, type Checked } from "../dns/validate.ts";
+import type { Ctx as HandleCtx, Registrar } from "../http/handle.ts";
+import type { AnyRoute } from "@onenomad/schema/routes/registry";
+
+// DNS records (task 12.2): a managed zone's records are read from the provider every time and written to it at once; Basecamp keeps none. Every value is checked
+// (dns/validate.ts) before the provider is called, and every change is an audit event with the record's name, type and value, which are public DNS data (never a token).
+
+type Ctx = Pick<HandleCtx<AnyRoute>, "deps" | "principal" | "authorize">;
+type Create = z.infer<typeof createDnsRecordInputSchema>;
+type Update = z.infer<typeof updateDnsRecordInputSchema>;
+
+const conflict = (reason: ConflictReason, message: string, hint: string) => new ApiException(apiError("conflict", { reason }, { message, hint }));
+const invalid = (issues: { path: string; message: string }[]) =>
+  new ApiException(apiError("validation_failed", { reason: "invalid_request", issues: issues.map((i) => ({ in: "body" as const, ...i })) }, { message: issues.map((i) => i.message).join(" "), hint: "Nothing was sent to the provider. Fix the value and try again." }));
+/** The provider said no: its reason is the message (the adapters keep tokens out of it). A zone or record that is not there is a 404. */
+const viaProvider = async <T>(call: () => Promise<T>): Promise<T> => {
+  try { return await call(); } catch (e) {
+    if (!(e instanceof DnsProviderError)) throw e;
+    if (e.reason === "not_found") throw new ApiException(apiError("not_found"));
+    throw new ApiException(apiError("validation_failed", { reason: "invalid_request", issues: [{ in: "body", path: "provider", message: e.message }] }, { message: e.message, hint: "Nothing was changed at the provider. Check the token's rights and the value, then try again." }));
+  }
+};
+
+const label = (zone: string, name: string): string => absolute(name, zone);
+const shown = (v: string): string => (v.length > 200 ? `${v.slice(0, 200)}…` : v);
+
+async function open(ctx: Ctx, rawZone: string, forChange: boolean): Promise<{ zone: DnsZone; adapter: DnsAdapter; provider: keyof typeof dnsProviderNames; connection: string }> {
+  const p = ctx.principal!;
+  await ctx.authorize({ organisationId: p.organisationId, projectId: null });
+  const name = rawZone.trim().toLowerCase().replace(/\.$/, "");
+  const rows = await ctx.deps.db.select().from(dnsConnection).where(eq(dnsConnection.organisationId, p.organisationId));
+  const row = rows.find((r) => r.zones.some((z) => z.name === name));
+  const info = row?.zones.find((z) => z.name === name);
+  if (!row || !info) throw new ApiException(apiError("not_found"));
+  if (forChange && !info.writable) throw conflict("dns_zone_read_only", `${name} can be read but not changed: ${info.note ?? "the provider does not let this token change it."}`, "Nothing was sent to the provider.");
+  let credentials;
+  try { credentials = readCredentials(row.credentials, ctx.deps.key); } catch { throw invalid([{ path: "credentials", message: "The stored token cannot be read, because the install's key was replaced. Replace the token in Settings." }]); }
+  return { zone: { name, provider: row.provider, connection: { id: row.id as DnsZone["connection"]["id"], name: row.name }, writable: info.writable, note: info.note }, adapter: adapterFor(credentials, { baseUrl: ctx.deps.config.dnsApiUrls?.[credentials.provider] }), provider: credentials.provider, connection: row.name };
+}
+
+/** The app domains that serve these record names, by hostname. */
+async function usersOf(ctx: Ctx, zone: string, names: string[]): Promise<Map<string, NonNullable<DnsRecord["usedBy"]>>> {
+  if (names.length === 0) return new Map();
+  const rows = await ctx.deps.db.select({ hostname: domain.hostname, p: project, a: app }).from(domain)
+    .innerJoin(app, eq(app.id, domain.appId)).innerJoin(project, eq(project.id, app.projectId))
+    .where(and(eq(domain.organisationId, ctx.principal!.organisationId), inArray(domain.hostname, [...new Set(names.map((n) => label(zone, n)))])));
+  return new Map(rows.map((r) => [r.hostname, { hostname: r.hostname, project: { slug: r.p.slug, name: r.p.name }, app: { slug: r.a.slug, name: r.a.name } }]));
+}
+
+const present = (r: ProviderRecord, zone: DnsZone, users: Map<string, NonNullable<DnsRecord["usedBy"]>>): DnsRecord => {
+  const why = readOnlyReason(r) ?? (zone.writable ? null : `${zone.name} is read only for this token.`);
+  return { id: r.id, name: r.name, type: r.type, value: r.value, ttl: r.ttl, priority: r.priority, proxied: r.proxied, editable: why === null, readOnlyReason: why, usedBy: users.get(label(zone.name, r.name)) ?? null };
+};
+
+const target = (zone: string) => ({ type: "dns_zone", id: zone });
+const summaryOf = (r: Checked) => ({ name: r.name, type: r.type, value: shown(r.value), ttl: r.ttl, priority: r.priority });
+
+export default (handle: Registrar) => {
+  const ready = (zone: string, provider: keyof typeof dnsProviderNames, input: Create | Checked, others: readonly ProviderRecord[]): Checked => {
+    const { record, issues, clash } = checkRecord(zone, provider, input as Create, others);
+    if (issues.length) throw invalid(issues);
+    if (clash) throw conflict("dns_record_clash", clash, "Nothing was sent to the provider.");
+    return record;
+  };
+  const readOnly = (r: ProviderRecord) => {
+    const why = readOnlyReason(r);
+    if (why) throw conflict("dns_record_read_only", why, "Nothing was sent to the provider.");
+  };
+  const find = (records: readonly ProviderRecord[], id: string): ProviderRecord => {
+    const r = records.find((x) => x.id === id);
+    if (!r) throw new ApiException(apiError("not_found"));
+    return r;
+  };
+
+  handle(routes.dnsRecordsList, async (ctx) => {
+    const z = await open(ctx, ctx.params.zone, false);
+    const records = await viaProvider(() => z.adapter.listRecords(z.zone.name));
+    const users = await usersOf(ctx, z.zone.name, records.map((r) => r.name));
+    const rank = (r: ProviderRecord) => (r.name === "@" ? 0 : 1);
+    const items = records.map((r) => present(r, z.zone, users)).sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name) || a.type.localeCompare(b.type) || a.value.localeCompare(b.value));
+    return { zone: z.zone, items };
+  });
+
+  handle(routes.dnsRecordsAdd, async (ctx) => {
+    const z = await open(ctx, ctx.params.zone, true);
+    const existing = await viaProvider(() => z.adapter.listRecords(z.zone.name));
+    const record = ready(z.zone.name, z.provider, ctx.body as Create, existing);
+    if (record.type === "NS" && record.name === "@") readOnly({ ...record, id: "", proxied: null });
+    const users = await usersOf(ctx, z.zone.name, [record.name]);
+    const detail = { zone: z.zone.name, provider: z.provider, connection: z.connection, record: summaryOf(record) };
+    if (ctx.dryRun) return ctx.plan({ summary: `Would add ${record.type} ${label(z.zone.name, record.name)} -> ${shown(record.value)} at ${dnsProviderNames[z.provider]}.`, wouldDo: [{ action: "add DNS record", target: label(z.zone.name, record.name), detail }], warnings: [] });
+    const made = await viaProvider(() => z.adapter.createRecord(z.zone.name, record));
+    const p = ctx.principal!;
+    await recordAudit(ctx.deps.db, { by: p, action: routeAuditAction.dnsRecordsAdd!, target: target(z.zone.name), organisationId: p.organisationId, ip: ctx.ip, detail: { ...detail, recordId: made.id } });
+    return present(made, z.zone, users);
+  });
+
+  handle(routes.dnsRecordsUpdate, async (ctx) => {
+    const z = await open(ctx, ctx.params.zone, true);
+    const existing = await viaProvider(() => z.adapter.listRecords(z.zone.name));
+    const cur = find(existing, ctx.params.record);
+    readOnly(cur);
+    const b = ctx.body as Update;
+    const retyped = b.type !== undefined && b.type !== cur.type;
+    const merged = { name: b.name ?? cur.name, type: b.type ?? cur.type, value: b.value ?? cur.value, ttl: b.ttl !== undefined ? b.ttl : cur.ttl, priority: b.priority !== undefined ? b.priority : retyped ? null : cur.priority };
+    const record = ready(z.zone.name, z.provider, merged as Create, existing.filter((r) => r.id !== cur.id));
+    if (record.type === "NS" && record.name === "@") readOnly({ ...record, id: "", proxied: null });
+    const users = await usersOf(ctx, z.zone.name, [cur.name, record.name]);
+    const detail = { zone: z.zone.name, provider: z.provider, connection: z.connection, recordId: cur.id, before: summaryOf({ ...cur, ttl: cur.ttl, priority: cur.priority }), record: summaryOf(record) };
+    const warnings = [cur.name, record.name].flatMap((n) => { const u = users.get(label(z.zone.name, n)); return u ? [`${u.hostname} is an address of the app ${u.app.name} in ${u.project.name}; changing the record can take the app's address away.`] : []; });
+    if (ctx.dryRun) return ctx.plan({ summary: `Would change ${cur.type} ${label(z.zone.name, cur.name)} at ${dnsProviderNames[z.provider]} to ${record.type} ${label(z.zone.name, record.name)} -> ${shown(record.value)}.`, wouldDo: [{ action: "change DNS record", target: label(z.zone.name, cur.name), detail }], warnings: [...new Set(warnings)] });
+    const made = await viaProvider(() => z.adapter.updateRecord(z.zone.name, cur.id, record));
+    const p = ctx.principal!;
+    await recordAudit(ctx.deps.db, { by: p, action: routeAuditAction.dnsRecordsUpdate!, target: target(z.zone.name), organisationId: p.organisationId, ip: ctx.ip, detail });
+    return present(made, z.zone, users);
+  });
+
+  handle(routes.dnsRecordsRemove, async (ctx) => {
+    const z = await open(ctx, ctx.params.zone, true);
+    const cur = find(await viaProvider(() => z.adapter.listRecords(z.zone.name)), ctx.params.record);
+    readOnly(cur);
+    const u = (await usersOf(ctx, z.zone.name, [cur.name])).get(label(z.zone.name, cur.name));
+    const detail = { zone: z.zone.name, provider: z.provider, connection: z.connection, recordId: cur.id, record: summaryOf(cur as Checked) };
+    if (ctx.dryRun) return ctx.plan({ summary: `Would delete ${cur.type} ${label(z.zone.name, cur.name)} -> ${shown(cur.value)} at ${dnsProviderNames[z.provider]}.`, wouldDo: [{ action: "delete DNS record", target: label(z.zone.name, cur.name), detail }], warnings: u ? [`${u.hostname} is an address of the app ${u.app.name} in ${u.project.name}; deleting the record can take the app's address away.`] : [] });
+    await viaProvider(() => z.adapter.deleteRecord(z.zone.name, cur.id));
+    const p = ctx.principal!;
+    await recordAudit(ctx.deps.db, { by: p, action: routeAuditAction.dnsRecordsRemove!, target: target(z.zone.name), organisationId: p.organisationId, ip: ctx.ip, detail });
+    return { id: cur.id, deleted: true as const };
+  });
+};

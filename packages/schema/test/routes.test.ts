@@ -114,7 +114,7 @@ describe("route registry", () => {
         "membersList", "membersRemove", "membersSet", "usersList", "usersRemove", "usersTwoFactorReset",
         "accountPasswordChange", "accountSessionsList", "accountSessionsRevokeOthers", "accountTwoFactorStart", "accountTwoFactorConfirm", "accountTwoFactorDisable", "accountTwoFactorRecoveryCodes",
         "usageApp", "usageHost", "usageProject", "metricsApp", "metricsOverview", "insightsApp", "insightsOverview", "insightsSet", "analyticsApp", "analyticsOverview", "analyticsSet",
-        "drainsCreate", "drainsDelete", "drainsList", "drainsTest", "drainsUpdate", "dnsConnectionsCreate", "dnsConnectionsDelete", "dnsConnectionsList", "dnsConnectionsTest", "dnsConnectionsUpdate", "dnsZonesList", "protectionGet", "protectionSet",
+        "drainsCreate", "drainsDelete", "drainsList", "drainsTest", "drainsUpdate", "dnsConnectionsCreate", "dnsConnectionsDelete", "dnsConnectionsList", "dnsConnectionsTest", "dnsConnectionsUpdate", "dnsZonesList", "dnsRecordsAdd", "dnsRecordsList", "dnsRecordsRemove", "dnsRecordsUpdate", "protectionGet", "protectionSet",
         "firewallBlocksCreate", "firewallBlocksDelete", "firewallGet", "firewallRulesCreate", "firewallRulesDelete", "firewallRulesReorder", "firewallRulesUpdate", "firewallTraffic", "firewallUpdate",
         "rolloutsAbort", "rolloutsHold", "rolloutsList", "rolloutsPromote", "rolloutsResume", "rolloutsSettingsGet", "rolloutsSettingsUpdate",
         "uploadsCreate",
@@ -157,7 +157,7 @@ describe("one naming scheme", () => {
   it("names path parameters after the thing they name: project, app, deployment, token, kind, key (never ...Id)", () => {
     const seen = new Set<string>();
     for (const r of routeList) for (const name of Object.keys(r.params.shape)) seen.add(name);
-    expect([...seen].sort()).toEqual(["app", "backup", "block", "bucket", "channel", "connection", "deployment", "domain", "drain", "environment", "flag", "invite", "job", "key", "kind", "project", "rollout", "rule", "service", "token", "user"]);
+    expect([...seen].sort()).toEqual(["app", "backup", "block", "bucket", "channel", "connection", "deployment", "domain", "drain", "environment", "flag", "invite", "job", "key", "kind", "project", "record", "rollout", "rule", "service", "token", "user", "zone"]);
     for (const r of routeList) for (const m of r.path.matchAll(/{(w+)}/g)) expect(Object.keys(r.params.shape), r.operationId).toContain(m[1]);
   });
 

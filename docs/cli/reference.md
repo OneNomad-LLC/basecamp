@@ -3980,6 +3980,129 @@ Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
 Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
 ````
 
+#### `camp dns records`
+
+List a zone's DNS records, read from the provider now
+
+Usage: `camp dns records [options] <zone>`
+
+Arguments:
+
+- `<zone>`: the zone's name, for example example.com (see `dns zones`)
+
+````text
+Examples:
+  camp dns records example.com
+  camp dns records example.com --json
+
+USED BY is the app domain Basecamp serves on that name. The apex NS, SOA and types other than A, AAAA, CNAME, MX, TXT, CAA, SRV and NS are read only. Needs the owner and, for a token, the `domains` scope.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp dns add`
+
+Add a DNS record to a zone
+
+Usage: `camp dns add [options] <zone> <name> <type> <value>`
+
+Arguments:
+
+- `<zone>`: the zone's name
+- `<name>`: relative to the zone: @, www, *
+- `<type>`: A, AAAA, CNAME, MX, TXT, CAA, SRV or NS
+- `<value>`: the record's value
+
+Options:
+
+- `--ttl <seconds>`: seconds, or `auto` to let the provider choose
+- `--priority <n>`: MX and SRV only
+
+````text
+Examples:
+  camp dns add example.com www A 203.0.113.10
+  camp dns add example.com @ MX mail.example.com --priority 10 --ttl 3600
+  camp dns add example.com _dmarc TXT "v=DMARC1; p=none" --dry-run
+
+Name is relative to the zone: `@` for the apex, `www`, `*`. A hostname value has no trailing dot. The value is checked here first and then applied at the provider at once. A CNAME cannot sit beside another record of its name. Needs the owner and, for a token, the `domains` scope.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+  6  validation: the request is not valid; fix the input and run it again
+  11  conflict: the request clashes with the current state (already live, a newer deployment won, nothing running). Read the state, then decide; repeating it unchanged will not help
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp dns change`
+
+Change a DNS record (fields left out keep their value)
+
+Usage: `camp dns change [options] <zone> <record>`
+
+Arguments:
+
+- `<zone>`: the zone's name
+- `<record>`: the record's id, from `dns records`
+
+Options:
+
+- `--name <name>`: a new name
+- `--type <type>`: a new type
+- `--value <value>`: a new value
+- `--ttl <seconds>`: seconds, or `auto` to let the provider choose
+- `--priority <n>`: MX and SRV only
+
+````text
+Examples:
+  camp dns change example.com 1001 --value 203.0.113.11
+  camp dns change example.com 1001 --ttl 300 --dry-run
+
+Name is relative to the zone: `@` for the apex, `www`, `*`. A hostname value has no trailing dot. The value is checked here first and then applied at the provider at once. The apex NS and SOA cannot be changed. Needs the owner and, for a token, the `domains` scope.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+  6  validation: the request is not valid; fix the input and run it again
+  11  conflict: the request clashes with the current state (already live, a newer deployment won, nothing running). Read the state, then decide; repeating it unchanged will not help
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp dns remove`
+
+Delete a DNS record at the provider
+
+Usage: `camp dns remove [options] <zone> <record>`
+
+Arguments:
+
+- `<zone>`: the zone's name
+- `<record>`: the record's id, from `dns records`
+
+Options:
+
+- `--yes`: do not ask first (with no terminal it never asks)
+
+````text
+Examples:
+  camp dns remove example.com 1001 --yes
+  camp dns remove example.com 1001 --dry-run
+
+The plan names the app domain that uses the name, if one does. The apex NS and SOA cannot be deleted. Needs the owner and, for a token, the `domains` scope.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+  11  conflict: the request clashes with the current state (already live, a newer deployment won, nothing running). Read the state, then decide; repeating it unchanged will not help
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
 ## Operations
 
 ### `camp usage`

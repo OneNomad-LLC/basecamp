@@ -275,6 +275,25 @@ describe("calls", () => {
     expect(seen[5]).toMatchObject({ method: "DELETE", path: "/v1/dns/connections/pb" });
   });
 
+  it("the DNS record tools list with the app that uses a name, send each change (dry_run on all), and plan", async () => {
+    const dns = newId(idPrefixes.dnsConnection);
+    const zone = { name: "example.com", provider: "digitalocean", connection: { id: dns, name: "droplet" }, writable: true, note: null };
+    const rec = { id: "1001", name: "www", type: "A", value: "203.0.113.10", ttl: 300, priority: null, proxied: null, editable: true, readOnlyReason: null, usedBy: { hostname: "www.example.com", project: { slug: "p", name: "Shop" }, app: { slug: "web", name: "Web" } } };
+    const { client, seen } = stub((s) => (s.method === "GET" ? [200, { zone, items: [rec, { ...rec, id: "7", name: "@", type: "NS", usedBy: null, editable: false, readOnlyReason: "x" }] }] : s.method === "DELETE" ? [200, { id: "1001", deleted: true }] : [s.method === "POST" ? 201 : 200, rec]));
+    const mcp = await connect(client);
+    const listed = text(await mcp.callTool({ name: "list_dns_records", arguments: { zone: "example.com" } }));
+    expect(seen[0]).toMatchObject({ method: "GET", path: "/v1/dns/zones/example.com/records" });
+    expect(listed).toContain("A www -> 203.0.113.10, TTL 300, id 1001 [used by Web]");
+    expect(listed).toContain("[read-only]");
+    await mcp.callTool({ name: "add_dns_record", arguments: { zone: "example.com", name: "www", type: "A", value: "203.0.113.10", ttl: 300, dry_run: true } });
+    expect(seen[1]).toMatchObject({ method: "POST", path: "/v1/dns/zones/example.com/records", body: { name: "www", type: "A", value: "203.0.113.10", ttl: 300 } });
+    expect(seen[1]!.query.get("dryRun")).toBe("true");
+    await mcp.callTool({ name: "update_dns_record", arguments: { zone: "example.com", record: "1001", value: "203.0.113.11", ttl: null } });
+    expect(seen[2]).toMatchObject({ method: "PATCH", path: "/v1/dns/zones/example.com/records/1001", body: { value: "203.0.113.11", ttl: null } });
+    expect(text(await mcp.callTool({ name: "delete_dns_record", arguments: { zone: "example.com", record: "1001" } }))).toContain("Deleted record 1001 from example.com");
+    expect(seen[3]).toMatchObject({ method: "DELETE", path: "/v1/dns/zones/example.com/records/1001" });
+  });
+
   it("the firewall tools read the rules, send each change (dry_run on the changing ones), and plan with dry_run", async () => {
     const fwr = newId(idPrefixes.firewallRule);
     const rule = { id: fwr, name: "block DE", enabled: true, position: 1, action: "deny", conditions: [{ field: "country", op: "is", values: ["DE"] }], rateLimit: null, createdAt: T, updatedAt: T };
