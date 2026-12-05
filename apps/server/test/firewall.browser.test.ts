@@ -42,7 +42,8 @@ async function startProxy(serverUrl: string): Promise<void> {
     const url = req.url ?? "/";
     if (url.startsWith("/_basecamp/")) return forward(req, res, url, { ...req.headers, host: appHost }, req.method ?? "GET", true);
     forward(req, res, GATE_PATH, {
-      [GATE_HEADERS.secret]: deriveGateSecret(t.deps.key), [GATE_HEADERS.clientIp]: "203.0.113.7", [GATE_HEADERS.host]: appHost, [GATE_HEADERS.method]: req.method ?? "GET",
+      // The visitor's own address, as Caddy would send it: the pass cookie is bound to it, and the challenge's verify reaches the server from the same address.
+      [GATE_HEADERS.secret]: deriveGateSecret(t.deps.key), [GATE_HEADERS.clientIp]: req.socket.remoteAddress ?? "127.0.0.1", [GATE_HEADERS.host]: appHost, [GATE_HEADERS.method]: req.method ?? "GET",
       [GATE_HEADERS.uri]: url, [GATE_HEADERS.scheme]: "http", "user-agent": req.headers["user-agent"], cookie: req.headers.cookie,
     }, "GET");
   });
