@@ -12,7 +12,7 @@ export const dashboardCspFrom = (pageCsp: string) =>
   `${pageCsp.replace("img-src 'self'", "img-src 'self' data: https://github.com https://avatars.githubusercontent.com")}; font-src 'self'`;
 
 /** Paths the dashboard answers in the browser (apps/dashboard/src/main.tsx); everything else is the server's. */
-export const spaPaths = ["/variables", "/domains", "/storage", "/storage/*", "/flags", "/observability", "/speed-insights", "/analytics", "/log-drains", "/dns", "/tokens", "/activity", "/projects", "/projects/*", "/settings", "/account", "/account/*", "/new", "/new/*"];
+export const spaPaths = ["/variables", "/domains", "/storage", "/storage/*", "/flags", "/observability", "/speed-insights", "/analytics", "/log-drains", "/dns", "/dns/*", "/tokens", "/activity", "/projects", "/projects/*", "/settings", "/account", "/account/*", "/new", "/new/*"];
 
 const types: Record<string, string> = {
   ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".woff2": "font/woff2", ".svg": "image/svg+xml", ".png": "image/png",

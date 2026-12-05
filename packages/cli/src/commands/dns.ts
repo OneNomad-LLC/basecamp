@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { dnsMinTtl, dnsProviderNames, dnsProviders, type DnsConnection, type DnsCredentialsInput } from "@onenomad/schema/entities/dns";
+import { dnsMinTtl, dnsProviderNames, dnsProviders, type DnsConnection, type DnsCredentialsInput, type DnsRecord } from "@onenomad/schema/entities/dns";
 import type { Command } from "commander";
 import { confirmByName, needsPrompt } from "../confirm.ts";
 import { CliError, exitCodes, usageError } from "../errors.ts";
@@ -135,4 +135,67 @@ export default function register(program: Command, ctx: Context): void {
     });
   ctx.supportsDryRun(disconnect);
   helpAfter(disconnect, [`${nd} dns disconnect droplet --yes`, `${nd} dns disconnect droplet --dry-run`], [exitCodes.usage, exitCodes.forbidden, exitCodes.notFound], `Basecamp changes nothing at the provider. ${who}`);
+
+  // Records (task 12.2). `update` is the connection's, so a record is changed with `change`.
+  const fields = (c: Command): Command => c
+    .option("--ttl <seconds>", "seconds, or `auto` to let the provider choose")
+    .option("--priority <n>", "MX and SRV only");
+  const ttlOf = (v: string | undefined): number | null | undefined => {
+    if (v === undefined) return undefined;
+    if (v === "auto") return null;
+    if (!/^\d+$/.test(v)) throw usageError(`--ttl is a number of seconds or \`auto\`, not "${v}".`);
+    return Number(v);
+  };
+  const priorityOf = (v: string | undefined): number | undefined => {
+    if (v === undefined) return undefined;
+    if (!/^\d+$/.test(v)) throw usageError(`--priority is a whole number, not "${v}".`);
+    return Number(v);
+  };
+  const shorten = (v: string): string => (v.length > 60 ? `${v.slice(0, 59)}…` : v);
+  const recordLine = (r: DnsRecord): string => `${r.type} ${r.name} -> ${shorten(r.value)}${r.priority === null ? "" : ` (priority ${r.priority})`}, TTL ${r.ttl ?? "auto"}, id ${r.id}`;
+  const recordFlags = "Name is relative to the zone: `@` for the apex, `www`, `*`. A hostname value has no trailing dot. The value is checked here first and then applied at the provider at once.";
+
+  const records = dns.command("records").description("List a zone's DNS records, read from the provider now")
+    .argument("<zone>", "the zone's name, for example example.com (see `dns zones`)")
+    .action(async (zone: string) => {
+      const res = await ctx.client().dnsRecordsList({ params: { zone }, signal: ctx.signal });
+      ctx.out.result(res, [renderTable(["ID", "NAME", "TYPE", "VALUE", "TTL", "PRIO", "USED BY", "EDIT"], res.items.map((r) => [r.id, r.name, r.type, shorten(r.value), r.ttl === null ? "auto" : String(r.ttl), r.priority === null ? "" : String(r.priority), r.usedBy ? `${r.usedBy.app.name} (${r.usedBy.project.name})` : "", r.editable ? "yes" : "read only"]), ctx.out.style), ...(res.zone.writable ? [] : [`${zone} is read only: ${res.zone.note ?? "the provider does not let this token change it."}`])].join("\n"));
+    });
+  helpAfter(records, [`${nd} dns records example.com`, `${nd} dns records example.com --json`], [exitCodes.forbidden, exitCodes.notFound], `USED BY is the app domain Basecamp serves on that name. The apex NS, SOA and types other than A, AAAA, CNAME, MX, TXT, CAA, SRV and NS are read only. ${who}`);
+
+  const add = fields(dns.command("add").description("Add a DNS record to a zone")
+    .argument("<zone>", "the zone's name").argument("<name>", "relative to the zone: @, www, *").argument("<type>", "A, AAAA, CNAME, MX, TXT, CAA, SRV or NS").argument("<value>", "the record's value"))
+    .action(async (zone: string, name: string, type: string, value: string, opts: Flags & { ttl?: string; priority?: string }) => {
+      const res = await ctx.client().dnsRecordsAdd({ params: { zone }, body: { name, type: type.toUpperCase() as "A", value, ...(opts.ttl !== undefined && { ttl: ttlOf(opts.ttl)! }), ...(opts.priority !== undefined && { priority: priorityOf(opts.priority)! }) }, dryRun: ctx.dryRun, signal: ctx.signal });
+      if ("dryRun" in res) return ctx.out.plan(res);
+      ctx.out.result(res, `Added ${recordLine(res)}.`);
+    });
+  ctx.supportsDryRun(add);
+  helpAfter(add, [`${nd} dns add example.com www A 203.0.113.10`, `${nd} dns add example.com @ MX mail.example.com --priority 10 --ttl 3600`, `${nd} dns add example.com _dmarc TXT "v=DMARC1; p=none" --dry-run`],
+    [exitCodes.usage, exitCodes.forbidden, exitCodes.notFound, exitCodes.validation, exitCodes.conflict], `${recordFlags} A CNAME cannot sit beside another record of its name. ${who}`);
+
+  const change = fields(dns.command("change").description("Change a DNS record (fields left out keep their value)")
+    .argument("<zone>", "the zone's name").argument("<record>", "the record's id, from `dns records`")
+    .option("--name <name>", "a new name").option("--type <type>", "a new type").option("--value <value>", "a new value"))
+    .action(async (zone: string, record: string, opts: Flags & { ttl?: string; priority?: string; name?: string; type?: string; value?: string }) => {
+      const body = { ...(opts.name !== undefined && { name: opts.name }), ...(opts.type !== undefined && { type: opts.type.toUpperCase() as "A" }), ...(opts.value !== undefined && { value: opts.value }), ...(opts.ttl !== undefined && { ttl: ttlOf(opts.ttl)! }), ...(opts.priority !== undefined && { priority: priorityOf(opts.priority)! }) };
+      if (Object.keys(body).length === 0) throw usageError("Say what to change: --name, --type, --value, --ttl or --priority.");
+      const res = await ctx.client().dnsRecordsUpdate({ params: { zone, record }, body, dryRun: ctx.dryRun, signal: ctx.signal });
+      if ("dryRun" in res) return ctx.out.plan(res);
+      ctx.out.result(res, `Changed to ${recordLine(res)}.`);
+    });
+  ctx.supportsDryRun(change);
+  helpAfter(change, [`${nd} dns change example.com 1001 --value 203.0.113.11`, `${nd} dns change example.com 1001 --ttl 300 --dry-run`],
+    [exitCodes.usage, exitCodes.forbidden, exitCodes.notFound, exitCodes.validation, exitCodes.conflict], `${recordFlags} The apex NS and SOA cannot be changed. ${who}`);
+
+  const remove = dns.command("remove").description("Delete a DNS record at the provider")
+    .argument("<zone>", "the zone's name").argument("<record>", "the record's id, from `dns records`")
+    .option("--yes", "do not ask first (with no terminal it never asks)")
+    .action(async (zone: string, record: string, opts: Flags) => {
+      if (ctx.dryRun) return ctx.out.plan(await ctx.client().dnsRecordsRemove({ params: { zone, record }, dryRun: true, signal: ctx.signal }));
+      if (needsPrompt(ctx, { yes: opts.yes, what: `the DNS record ${record} of ${zone}`, command: `dns remove ${zone} ${record}` })) await confirmByName(ctx, { prompt: `Delete record ${record} of ${zone}? Type the zone's name to confirm:`, accept: [zone] });
+      ctx.out.result(await ctx.client().dnsRecordsRemove({ params: { zone, record }, signal: ctx.signal }), `Deleted record ${record} from ${zone}.`);
+    });
+  ctx.supportsDryRun(remove);
+  helpAfter(remove, [`${nd} dns remove example.com 1001 --yes`, `${nd} dns remove example.com 1001 --dry-run`], [exitCodes.usage, exitCodes.forbidden, exitCodes.notFound, exitCodes.conflict], `The plan names the app domain that uses the name, if one does. The apex NS and SOA cannot be deleted. ${who}`);
 }

@@ -78,3 +78,38 @@ export const dnsZoneListSchema = z.object({
   items: z.array(dnsZoneSchema).describe("Every zone of every connection, by name."),
   problems: z.array(z.object({ connection: z.string(), error: z.string() })).describe("Connections whose provider could not be asked (a revoked token, the provider down): their zones are missing from `items`."),
 }).meta({ id: "DnsZoneList" });
+
+// DNS records (task 12.2): the records of a managed zone, read from and written to the provider at once. Nothing is kept in Basecamp.
+export const dnsRecordFields = {
+  name: z.string().trim().min(1).max(255).describe("The name relative to the zone: `@` for the apex, `www`, `_sip._tcp`, `*`. Never the full name, never a trailing dot."),
+  type: z.enum(dnsRecordTypes).describe(`One of ${dnsRecordTypes.join(", ")}. The apex's NS records, SOA and any other type cannot be changed from here.`),
+  value: z.string().trim().min(1).max(2000).describe("The record's value: an IP address for A and AAAA; a hostname without a trailing dot for CNAME, NS and the mail host of an MX; the text for TXT (no quotes); `weight port target` for SRV; `flags tag \"value\"` for CAA."),
+  ttl: z.number().int().min(1).max(2147483647).nullable().describe(`Seconds. Null or omitted lets the provider choose. The providers' lowest: ${Object.entries(dnsMinTtl).map(([p, s]) => `${dnsProviderNames[p as keyof typeof dnsMinTtl]} ${s}`).join(", ")}.`),
+  priority: z.number().int().min(0).max(65535).nullable().describe("MX and SRV only (MX defaults to 10, SRV to 0); null for the other types."),
+};
+export const createDnsRecordInputSchema = z.object({
+  ...dnsRecordFields, ttl: dnsRecordFields.ttl.optional(), priority: dnsRecordFields.priority.optional(),
+}).meta({ id: "CreateDnsRecordInput" });
+export const updateDnsRecordInputSchema = z.object({
+  name: dnsRecordFields.name.optional(), type: dnsRecordFields.type.optional(), value: dnsRecordFields.value.optional(),
+  ttl: dnsRecordFields.ttl.optional(), priority: dnsRecordFields.priority.optional(),
+}).meta({ id: "UpdateDnsRecordInput" });
+
+export const dnsRecordSchema = z.object({
+  id: z.string().describe("The provider's own id for the record."),
+  name: z.string().describe("Relative to the zone: `@` for the apex."),
+  type: z.string().describe("Any type the zone holds; only those in `dnsRecordTypes` are editable."),
+  value: z.string(),
+  ttl: z.number().int().nullable().describe("Seconds; null when the provider chooses."),
+  priority: z.number().int().nullable(),
+  proxied: z.boolean().nullable().describe("Cloudflare only: its proxy answers for the name. Shown, never set from here."),
+  editable: z.boolean(),
+  readOnlyReason: z.string().nullable().describe("Why it cannot be changed from here; null when it can."),
+  usedBy: z.object({
+    hostname: z.string(), project: z.object({ slug: z.string(), name: z.string() }), app: z.object({ slug: z.string(), name: z.string() }),
+  }).nullable().describe("The app domain Basecamp serves on this name, if there is one."),
+}).meta({ id: "DnsRecord" });
+export type DnsRecord = z.infer<typeof dnsRecordSchema>;
+
+export const dnsRecordListSchema = z.object({ zone: dnsZoneSchema, items: z.array(dnsRecordSchema).describe("The apex first, then by name and type.") }).meta({ id: "DnsRecordList" });
+export const dnsRecordDeletedSchema = z.object({ id: z.string(), deleted: z.literal(true) }).meta({ id: "DeletedDnsRecord" });
