@@ -1,6 +1,6 @@
 import { useState } from "react";
-import type { Domain, DnsRecord } from "@onenomad/schema/entities/domain";
-import { domainProblem } from "@onenomad/schema/entities/domain";
+import type { Domain, DomainAdded, DnsRecord } from "@onenomad/schema/entities/domain";
+import { defaultRedirectStatus, domainPairs, domainProblem, redirectsHere, redirectStatuses, wwwPair } from "@onenomad/schema/entities/domain";
 import { api, problemOf, useLoad, type Problem } from "../api.ts";
 import { ago } from "../format.ts";
 import { Shell } from "../shell.tsx";
@@ -24,37 +24,156 @@ function Dns({ record, alternative }: { record: DnsRecord; alternative: DnsRecor
   return <div className="stack-4">{row(record, 0)}{alternative && <><div className="help">Or, for a subdomain, point it at the app's automatic address, which follows the server if its address changes:</div>{row(alternative, 1)}</>}</div>;
 }
 
+type Status = (typeof redirectStatuses)[number];
+const statusLabel: Record<Status, string> = { 301: "301 Moved permanently", 302: "302 Found (temporary)", 307: "307 Temporary, keeps the method", 308: "308 Permanent, keeps the method" };
+
+/** Where a domain that redirects sends its visitors, in words: `308 to example.com`. */
+export const redirectText = (r: NonNullable<Domain["redirect"]>) => `${r.status} to ${r.to}`;
+
+/** The status choice of a redirect, shared by the add and edit dialogs. */
+function StatusSelect({ id, value, onChange }: { id: string; value: Status; onChange: (status: Status) => void }) {
+  return (
+    <div className="field">
+      <label className="label" htmlFor={id}>Redirect status</label>
+      <div className="select"><select id={id} value={value} onChange={(e) => onChange(redirectStatuses.find((s) => String(s) === e.target.value)!)}>
+        {redirectStatuses.map((s) => <option key={s} value={s}>{statusLabel[s]}</option>)}
+      </select></div>
+      <span className="help">The path and query go along with the visitor.</span>
+    </div>
+  );
+}
+
+/** The domain a redirect points at: one of the app's domains that serves the app. */
+function TargetSelect({ id, targets, value, onChange }: { id: string; targets: string[]; value: string; onChange: (to: string) => void }) {
+  return (
+    <div className="field">
+      <label className="label" htmlFor={id}>Redirect to</label>
+      <div className="select"><select id={id} value={value} onChange={(e) => onChange(e.target.value)}>
+        <option value="">Choose a domain</option>
+        {targets.map((t) => <option key={t} value={t}>{t}</option>)}
+      </select></div>
+      <span className="help">Another domain of this app that serves it. Add that one first if it is not listed.</span>
+    </div>
+  );
+}
+
 export function AddDomainDialog({ project, app, onClose, onAdded }: { project: string; app: string; onClose: () => void; onAdded: () => void }) {
   const [host, setHost] = useState("");
+  const [redirects, setRedirects] = useState(false);
+  const [to, setTo] = useState("");
+  const [status, setStatus] = useState<Status>(defaultRedirectStatus);
+  // Vercel's default for an apex and its www: the apex redirects to www.
+  const [pair, setPair] = useState<"none" | (typeof domainPairs)[number]>("apex-to-www");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<Problem>();
-  const [added, setAdded] = useState<Domain>();
+  const [added, setAdded] = useState<DomainAdded>();
+  const existing = useLoad((signal) => api.domainsList({ params: { project, app }, signal }), [project, app]);
   const typed = host.trim().toLowerCase().replace(/\.$/, "");
   const local = typed ? domainProblem(typed) : null;
+  const names = typed && !local ? wwwPair(typed) : null;
+  const have = new Set(existing.data?.items.map((d) => d.hostname));
+  const targets = (existing.data?.items ?? []).filter((d) => !d.redirect).map((d) => d.hostname);
+  // The other half is offered only while it is free: one already added is changed from its own menu.
+  const offerPair = !!names && !redirects && !have.has(names.added === "apex" ? names.www : names.apex);
+  const pairRedirects = offerPair && (pair === "apex-to-www" || pair === "www-to-apex");
   const add = async () => {
     setBusy(true);
     setProblem(undefined);
-    try { setAdded(await api.domainsAdd({ params: { project, app }, body: { hostname: host } })); onAdded(); } catch (e) { setProblem(problemOf(e)); }
+    const redirect = redirects ? { redirectTo: to, redirectStatus: status } : pairRedirects ? { redirectStatus: status } : {};
+    try { setAdded(await api.domainsAdd({ params: { project, app }, body: { hostname: host, ...redirect, ...(offerPair && pair !== "none" && { pair }) } })); onAdded(); } catch (e) { setProblem(problemOf(e)); }
     setBusy(false);
   };
   if (added) {
+    const both = [added, ...(added.companion ? [added.companion] : [])];
     return (
       <Dialog title="Create the DNS Record" wide onClose={onClose} onSubmit={onClose}
-        lede={<><span className="mono">{added.hostname}</span> is added but pending. Create this record at your DNS provider, then choose Verify. DNS changes can take a while to spread.</>}
+        lede={<>{both.map((d, i) => <span key={d.id}>{i > 0 && " and "}<span className="mono">{d.hostname}</span></span>)} {both.length > 1 ? "are" : "is"} added but pending. Create {both.length > 1 ? "these records" : "this record"} at your DNS provider, then choose Verify. DNS changes can take a while to spread.</>}
         foot={<><span /><button className="btn btn-primary" type="submit">Done</button></>}>
-        <Dns record={added.record} alternative={added.alternative} />
+        {both.map((d) => (
+          <div className="stack-4" key={d.id}>
+            {both.length > 1 && <div className="medium"><span className="mono">{d.hostname}</span>{d.redirect ? ` redirects to ${d.redirect.to}` : " serves the app"}</div>}
+            {both.length === 1 && d.redirect && <div className="well-note well-note-solo"><Icon name="info" className="icon-sm" />Visitors of {d.hostname} are sent to {d.redirect.to} with a {d.redirect.status}. {d.redirect.to} must be verified too before they arrive.</div>}
+            <Dns record={d.record} alternative={d.alternative} />
+          </div>
+        ))}
       </Dialog>
     );
   }
+  const ready = !busy && !!typed && !local && (!redirects || !!to);
   return (
-    <Dialog title="Add Domain" onClose={onClose} onSubmit={() => { if (!busy && typed && !local) void add(); }}
-      lede="The app answers on this name as well as its automatic address. You will point the name at this server next."
-      foot={<><button className="btn" type="button" onClick={onClose}>Cancel</button><button className="btn btn-primary" type="submit" disabled={busy || !typed || !!local}>{busy ? "Adding…" : "Add Domain"}</button></>}>
+    <Dialog title="Add Domain" onClose={onClose} onSubmit={() => { if (ready) void add(); }}
+      lede="The app answers on this name as well as its automatic address, or the name sends its visitors to another of the app's domains. You will point the name at this server next."
+      foot={<><button className="btn" type="button" onClick={onClose}>Cancel</button><button className="btn btn-primary" type="submit" disabled={!ready}>{busy ? "Adding…" : "Add Domain"}</button></>}>
       <div className="field">
         <label className="label" htmlFor="domain-host">Domain name</label>
         <input className="input mono" id="domain-host" autoComplete="off" spellCheck={false} placeholder="shop.example.com" value={host} onChange={(e) => setHost(e.target.value)} aria-invalid={!!local || undefined} aria-describedby={local ? "domain-host-error" : undefined} />
         {local ? <span className="field-error" id="domain-host-error">{local}</span> : <span className="help">A full name such as <span className="mono">shop.example.com</span>. No wildcard and no IP address.</span>}
       </div>
+      {targets.length > 0 && (
+        <div className="field">
+          <label className="label" htmlFor="domain-does">What it does</label>
+          <div className="select"><select id="domain-does" value={redirects ? "redirect" : "serve"} onChange={(e) => setRedirects(e.target.value === "redirect")}>
+            <option value="serve">Serves the app</option>
+            <option value="redirect">Redirects to another domain of this app</option>
+          </select></div>
+        </div>
+      )}
+      {redirects && <TargetSelect id="domain-to" targets={targets} value={to} onChange={setTo} />}
+      {offerPair && names && (
+        <div className="field">
+          <label className="label" htmlFor="domain-pair">Also add {names.added === "apex" ? names.www : names.apex}</label>
+          <div className="select"><select id="domain-pair" value={pair} onChange={(e) => setPair(e.target.value as typeof pair)}>
+            <option value="apex-to-www">Yes, {names.apex} redirects to {names.www}</option>
+            <option value="www-to-apex">Yes, {names.www} redirects to {names.apex}</option>
+            <option value="both">Yes, the app answers on both</option>
+            <option value="none">No, only {typed}</option>
+          </select></div>
+          <span className="help">Visitors who type either name then reach the app. Each name gets its own DNS record.</span>
+        </div>
+      )}
+      {(redirects || pairRedirects) && <StatusSelect id="domain-status" value={status} onChange={setStatus} />}
+      {problem && <ProblemNote problem={problem} />}
+    </Dialog>
+  );
+}
+
+/** Change what a domain does: serve the app, or redirect to another domain of the same app. */
+export function EditRedirectDialog({ project, app, domain, onClose, onSaved }: { project: string; app: string; domain: { id: string; hostname: string; redirect: Domain["redirect"] }; onClose: () => void; onSaved: () => void }) {
+  const [redirects, setRedirects] = useState(!!domain.redirect);
+  const [to, setTo] = useState(domain.redirect?.to ?? "");
+  const [status, setStatus] = useState<Status>(domain.redirect?.status ?? defaultRedirectStatus);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<Problem>();
+  const all = useLoad((signal) => api.domainsList({ params: { project, app }, signal }), [project, app]);
+  const rows = all.data?.items.map((d) => ({ hostname: d.hostname, redirectTo: d.redirect?.to ?? null })) ?? [];
+  const behind = redirectsHere(rows, domain.hostname);
+  const targets = (all.data?.items ?? []).filter((d) => !d.redirect && d.hostname !== domain.hostname).map((d) => d.hostname);
+  const save = async () => {
+    setBusy(true);
+    setProblem(undefined);
+    try {
+      await api.domainsUpdate({ params: { project, app, domain: domain.id }, body: redirects ? { redirectTo: to, redirectStatus: status } : { redirectTo: null } });
+      toast(redirects ? `${domain.hostname} now redirects to ${to}.` : `${domain.hostname} serves the app.`);
+      onSaved();
+      onClose();
+    } catch (e) { setProblem(problemOf(e)); setBusy(false); }
+  };
+  const ready = !busy && !!all.data && (!redirects || !!to);
+  return (
+    <Dialog title="Edit Redirect" onClose={onClose} onSubmit={() => { if (ready) void save(); }}
+      lede={<><span className="mono">{domain.hostname}</span> either serves the app or sends its visitors to another domain of it. A verified domain changes at once.</>}
+      foot={<><button className="btn" type="button" onClick={onClose}>Cancel</button><button className="btn btn-primary" type="submit" disabled={!ready}>{busy ? "Saving…" : "Save"}</button></>}>
+      {all.error && <ProblemNote problem={all.error} />}
+      <div className="field">
+        <label className="label" htmlFor="redirect-does">What it does</label>
+        <div className="select"><select id="redirect-does" value={redirects ? "redirect" : "serve"} onChange={(e) => setRedirects(e.target.value === "redirect")} disabled={behind.length > 0 && !redirects}>
+          <option value="serve">Serves the app</option>
+          <option value="redirect">Redirects to another domain of this app</option>
+        </select></div>
+        {behind.length > 0 && !redirects && <span className="help"><span className="mono">{behind.join(", ")}</span> redirect{behind.length === 1 ? "s" : ""} here, so this one keeps serving the app. Point {behind.length === 1 ? "it" : "them"} elsewhere first.</span>}
+      </div>
+      {redirects && <TargetSelect id="redirect-to" targets={targets} value={to} onChange={setTo} />}
+      {redirects && <StatusSelect id="redirect-status" value={status} onChange={setStatus} />}
       {problem && <ProblemNote problem={problem} />}
     </Dialog>
   );
@@ -62,7 +181,7 @@ export function AddDomainDialog({ project, app, onClose, onAdded }: { project: s
 
 interface Check { expected: string; found: string[]; message: string }
 
-function DomainCard({ d, onVerify, onRemove, check, verifying }: { d: Domain; onVerify: () => void; onRemove: () => void; check?: Check; verifying: boolean }) {
+function DomainCard({ d, onVerify, onEdit, onRemove, check, verifying }: { d: Domain; onVerify: () => void; onEdit: () => void; onRemove: () => void; check?: Check; verifying: boolean }) {
   const pending = d.status !== "verified";
   return (
     <section className="card" aria-label={d.hostname}>
@@ -71,10 +190,11 @@ function DomainCard({ d, onVerify, onRemove, check, verifying }: { d: Domain; on
         <div className="card-actions">
           {pending && <button className="btn" type="button" onClick={onVerify} disabled={verifying}><Icon name="refresh-cw" />{verifying ? "Checking…" : "Verify"}</button>}
           {!pending && <a className="btn" href={d.url} target="_blank" rel="noreferrer">Visit<Icon name="arrow-up-right" className="icon-sm" /></a>}
-          <Menu label={`Actions for ${d.hostname}`} items={[{ label: "Remove", icon: "trash-2", onSelect: onRemove, danger: true }]} />
+          <Menu label={`Actions for ${d.hostname}`} items={[{ label: "Edit Redirect", icon: "link", onSelect: onEdit }, { label: "Remove", icon: "trash-2", onSelect: onRemove, danger: true }]} />
         </div>
       </div>
       <div className="card-body stack-4">
+        {d.redirect && <div className="fg-2">Redirects to <span className="mono">{d.redirect.to}</span> with a {d.redirect.status}, to the same path and query. The app is not reached.</div>}
         {pending ? (
           <>
             <div className="fg-2">Create this record at your DNS provider, then choose Verify.</div>
@@ -91,7 +211,7 @@ function DomainCard({ d, onVerify, onRemove, check, verifying }: { d: Domain; on
             )}
           </>
         ) : (
-          <div className="fg-2">Serves the app's live version at <a className="ulink" href={d.url} target="_blank" rel="noreferrer">{d.url}</a>. Verified {d.verifiedAt ? ago(d.verifiedAt).toLowerCase() : ""}.</div>
+          <div className="fg-2">{d.redirect ? "Answers at" : "Serves the app's live version at"} <a className="ulink" href={d.url} target="_blank" rel="noreferrer">{d.url}</a>. Verified {d.verifiedAt ? ago(d.verifiedAt).toLowerCase() : ""}.</div>
         )}
       </div>
     </section>
@@ -102,6 +222,7 @@ export function AppDomains({ projectRef, appRef }: { projectRef: string; appRef:
   const scope = useAppScope(projectRef, appRef);
   const list = useLoad((signal) => api.domainsList({ params: { project: projectRef, app: appRef }, signal }), [projectRef, appRef]);
   const [adding, setAdding] = useState(false);
+  const [editing, setEditing] = useState<Domain | null>(null);
   const [removing, setRemoving] = useState<Domain | null>(null);
   const [checks, setChecks] = useState<Record<string, Check>>({});
   const [verifying, setVerifying] = useState<string | null>(null);
@@ -124,6 +245,7 @@ export function AppDomains({ projectRef, appRef }: { projectRef: string; appRef:
   return (
     <Shell nav="Domains" project={project} app={app} title="Domains">
       {adding && <AddDomainDialog project={projectRef} app={appRef} onClose={() => { setAdding(false); list.reload(); }} onAdded={list.reload} />}
+      {editing && <EditRedirectDialog project={projectRef} app={appRef} domain={editing} onClose={() => setEditing(null)} onSaved={list.reload} />}
       {removing && (
         <PlanDialog title="Remove Domain" danger submitLabel="Remove Domain" busyLabel="Removing…" onClose={() => setRemoving(null)}
           lede={<><span className="mono">{removing.hostname}</span> stops answering at once. The app's automatic address is not affected.</>}
@@ -139,7 +261,7 @@ export function AppDomains({ projectRef, appRef }: { projectRef: string; appRef:
         <div className="empty">No custom domains. The app answers only at {app?.url ? <a className="ulink" href={app.url} target="_blank" rel="noreferrer">{new URL(app.url).host}</a> : "its automatic address once it is live"}.</div>
       ) : (
         <div className="stack-4">
-          {list.data.items.map((d) => <DomainCard key={d.id} d={d} check={checks[d.id]} verifying={verifying === d.id} onVerify={() => void verify(d)} onRemove={() => setRemoving(d)} />)}
+          {list.data.items.map((d) => <DomainCard key={d.id} d={d} check={checks[d.id]} verifying={verifying === d.id} onVerify={() => void verify(d)} onEdit={() => setEditing(d)} onRemove={() => setRemoving(d)} />)}
         </div>
       )}
     </Shell>

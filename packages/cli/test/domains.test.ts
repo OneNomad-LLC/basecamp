@@ -1,3 +1,4 @@
+import { PassThrough } from "node:stream";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { apiError } from "@onenomad/schema/errors";
 import { brand } from "@onenomad/schema/brand";
@@ -18,7 +19,7 @@ const appId = newId(idPrefixes.app);
 const domainOf = (over: Record<string, unknown> = {}) => ({
   id: newId(idPrefixes.domain), appId, hostname: "shop.example.com", status: "pending",
   record: { type: "A", name: "shop.example.com", value: "203.0.113.10" }, alternative: null,
-  url: "http://shop.example.com", verifiedAt: null, createdAt: stamp, ...over,
+  url: "http://shop.example.com", redirect: null, companion: null, verifiedAt: null, createdAt: stamp, ...over,
 });
 const cname = { type: "CNAME", name: "shop.example.com", value: "web-site.apps.example.net" };
 const plan = { dryRun: true, summary: "Would add shop.example.com.", wouldDo: [{ action: "add domain", target: "site/web shop.example.com" }], warnings: [] };
@@ -37,8 +38,8 @@ async function fake(handler: (c: Call) => [number, unknown]) {
     sendJson(res, status, body);
   });
   closers.push(s.close);
-  const cli = (argv: string[], options: { tty?: boolean } = {}) =>
-    runCli(["--project", "site", ...argv], { env: { CAMP_SERVER: s.url, CAMP_TOKEN: TOKEN }, ...(options.tty !== undefined && { tty: options.tty }) });
+  const cli = (argv: string[], options: { tty?: boolean; stdin?: PassThrough } = {}) =>
+    runCli(["--project", "site", ...argv], { env: { CAMP_SERVER: s.url, CAMP_TOKEN: TOKEN }, ...(options.tty !== undefined && { tty: options.tty }), ...(options.stdin && { stdin: options.stdin }) });
   return { cli, calls };
 }
 
@@ -93,6 +94,78 @@ describe("domains add", () => {
   });
 });
 
+describe("domains add with a redirect or the www pair", () => {
+  const www = domainOf({ hostname: "www.example.com", record: { type: "A", name: "www.example.com", value: "203.0.113.10" }, redirect: { to: "example.com", status: 301 } });
+
+  it("--redirect-to and --status are sent, and the answer says where it redirects", async () => {
+    const s = await fake(() => [201, www]);
+    const r = await s.cli(["domains", "add", "WWW.example.com", "--redirect-to", "Example.com", "--status", "301", "--app", "web"]);
+    expect(r.code, r.stderr).toBe(0);
+    expect(s.calls[0]).toMatchObject({ body: { hostname: "www.example.com", redirectTo: "example.com", redirectStatus: 301 } });
+    expect(r.stdout).toContain("Added www.example.com (pending), redirecting to example.com with 301.");
+  });
+
+  it("--www adds both halves in one call and shows both records", async () => {
+    const apex = domainOf({ hostname: "example.com", record: { type: "A", name: "example.com", value: "203.0.113.10" }, redirect: { to: "www.example.com", status: 308 }, companion: domainOf({ hostname: "www.example.com", record: { type: "A", name: "www.example.com", value: "203.0.113.10" } }) });
+    const s = await fake(() => [201, apex]);
+    const r = await s.cli(["domains", "add", "example.com", "--www", "apex-to-www", "--app", "web"]);
+    expect(r.code, r.stderr).toBe(0);
+    expect(s.calls[0]).toMatchObject({ body: { hostname: "example.com", pair: "apex-to-www" } });
+    expect(r.stdout).toContain("Added example.com (pending), redirecting to www.example.com with 308.");
+    expect(r.stdout).toContain("Added www.example.com (pending).");
+    expect(r.stdout).toContain(`${nd} domains verify example.com\` and \`${nd} domains verify www.example.com`);
+  });
+
+  it("alone, an apex says its www is not added; at a terminal it asks which half redirects", async () => {
+    const s = await fake(() => [201, domainOf({ hostname: "example.com" })]);
+    expect((await s.cli(["domains", "add", "example.com", "--app", "web"])).stdout).toContain("--www apex-to-www");
+    expect(s.calls[0]!.body).toEqual({ hostname: "example.com" });
+    const stdin = Object.assign(new PassThrough(), { isTTY: true });
+    stdin.end("www-to-apex\n");
+    const asked = await s.cli(["domains", "add", "example.com", "--app", "web"], { tty: true, stdin });
+    expect(asked.code, asked.stderr).toBe(0);
+    expect(s.calls[1]!.body).toEqual({ hostname: "example.com", pair: "www-to-apex" });
+  });
+
+  it("refuses a bad status, a bad mode, both flags together and a name with no www pair, before sending", async () => {
+    const s = await fake(() => [201, www]);
+    for (const argv of [["--redirect-to", "example.com", "--status", "302x"], ["--www", "sideways"], ["--www", "both", "--redirect-to", "example.com"], ["--www", "both"]]) {
+      const r = await s.cli(["domains", "add", argv.includes("--redirect-to") && !argv.includes("--www") ? "www.example.com" : "shop.example.com", ...argv, "--app", "web"]);
+      expect(r.code, argv.join(" ")).toBe(2);
+    }
+    expect(s.calls).toHaveLength(0);
+  });
+});
+
+describe("domains update", () => {
+  it("sends the redirect and prints it; --serve sends null and says it serves the app", async () => {
+    const s = await fake((c) => [200, domainOf({ hostname: "www.example.com", redirect: (c.body as { redirectTo: string | null }).redirectTo ? { to: "example.com", status: 308 } : null })]);
+    const r = await s.cli(["domains", "update", "www.example.com", "--redirect-to", "example.com", "--app", "web"]);
+    expect(r.code, r.stderr).toBe(0);
+    expect(s.calls[0]).toMatchObject({ method: "PATCH", path: `${base}/www.example.com`, body: { redirectTo: "example.com" } });
+    expect(r.stdout).toContain("www.example.com now redirects to example.com with 308.");
+    const back = await s.cli(["domains", "update", "www.example.com", "--serve", "--app", "web"]);
+    expect(s.calls[1]!.body).toEqual({ redirectTo: null });
+    expect(back.stdout).toContain("www.example.com serves the app.");
+    await s.cli(["domains", "update", "www.example.com", "--status", "307", "--app", "web"]);
+    expect(s.calls[2]!.body).toEqual({ redirectStatus: 307 });
+  });
+
+  it("with nothing to change, or --serve together with a redirect, sends nothing", async () => {
+    const s = await fake(() => [200, domainOf()]);
+    expect((await s.cli(["domains", "update", "www.example.com", "--app", "web"])).code).toBe(2);
+    expect((await s.cli(["domains", "update", "www.example.com", "--serve", "--redirect-to", "example.com", "--app", "web"])).code).toBe(2);
+    expect(s.calls).toHaveLength(0);
+  });
+
+  it("--dry-run shows the plan, and a refused target is exit 6", async () => {
+    const s = await fake((c) => (c.query.get("dryRun") ? [200, { ...plan, summary: "Would make www.example.com redirect to example.com with 308." }] : [400, apiError("validation_failed", { reason: "invalid_request", issues: [{ in: "body", path: "redirectTo", message: "x" }] })]));
+    const d = await s.cli(["domains", "update", "www.example.com", "--redirect-to", "example.com", "--app", "web", "--dry-run"]);
+    expect(d.stdout).toContain("Would make www.example.com redirect");
+    expect((await s.cli(["domains", "update", "www.example.com", "--redirect-to", "example.com", "--app", "web"])).code).toBe(6);
+  });
+});
+
 describe("domains verify", () => {
   it("on a pass says it is verified and where it answers", async () => {
     const s = await fake(() => [200, { domain: domainOf({ status: "verified", url: "https://shop.example.com" }), check: { passed: true, expected: "x", found: ["A 203.0.113.10"], message: "shop.example.com points at this server." } }]);
@@ -127,10 +200,15 @@ describe("domains list", () => {
   it("lists name, status, record and address, and says which are not verified", async () => {
     const s = await fake(() => [200, { items: [domainOf({ status: "verified", url: "https://shop.example.com" }), domainOf({ hostname: "b.example.com", record: { type: "A", name: "b.example.com", value: "203.0.113.10" } })] }]);
     const r = await s.cli(["domains", "list", "--app", "web"]);
-    expect(r.stdout.split("\n")[0]).toMatch(/^NAME\s+STATUS\s+RECORD\s+URL$/);
-    expect(r.stdout).toMatch(/shop\.example\.com\s+verified\s+A 203\.0\.113\.10\s+https:\/\/shop\.example\.com/);
+    expect(r.stdout.split("\n")[0]).toMatch(/^NAME\s+STATUS\s+RECORD\s+REDIRECT\s+URL$/);
+    expect(r.stdout).toMatch(/shop\.example\.com\s+verified\s+A 203\.0\.113\.10\s+-\s+https:\/\/shop\.example\.com/);
     expect(r.stdout).toContain("1 not verified yet");
     expect(s.calls[0]).toMatchObject({ method: "GET", path: base });
+  });
+
+  it("shows where a domain redirects", async () => {
+    const s = await fake(() => [200, { items: [domainOf({ hostname: "www.example.com", redirect: { to: "example.com", status: 301 } })] }]);
+    expect((await s.cli(["domains", "list", "--app", "web"])).stdout).toMatch(/www\.example\.com\s+pending\s+A 203\.0\.113\.10\s+301 -> example\.com/);
   });
 
   it("says how to add the first one", async () => {
@@ -172,11 +250,11 @@ describe("domains rm", () => {
 
 describe("domains list across projects", () => {
   it("with no app lists every domain on the projects you can see, narrowed by --project, one row each", async () => {
-    const item = { id: newId(idPrefixes.domain), hostname: "shop.example.com", project: { id: newId(idPrefixes.project), slug: "site", name: "Site" }, app: { id: appId, slug: "web", name: "Web" }, environment: "production", status: "pending", certificate: "pending", url: "http://shop.example.com", verifiedAt: null, createdAt: stamp };
+    const item = { id: newId(idPrefixes.domain), hostname: "shop.example.com", project: { id: newId(idPrefixes.project), slug: "site", name: "Site" }, app: { id: appId, slug: "web", name: "Web" }, environment: "production", status: "pending", certificate: "pending", redirect: { to: "example.com", status: 308 }, url: "http://shop.example.com", verifiedAt: null, createdAt: stamp };
     const s = await fake(() => [200, { items: [item] }]);
     const r = await s.cli(["domains", "ls"]);
-    expect(r.stdout.split("\n")[0]).toMatch(/^NAME\s+PROJECT\s+APP\s+ENV\s+DNS\s+CERTIFICATE\s+ADDED$/);
-    expect(r.stdout).toMatch(/shop\.example\.com\s+site\s+web\s+production\s+pending\s+pending\s+2026-01-01/);
+    expect(r.stdout.split("\n")[0]).toMatch(/^NAME\s+PROJECT\s+APP\s+ENV\s+DNS\s+CERTIFICATE\s+REDIRECT\s+ADDED$/);
+    expect(r.stdout).toMatch(/shop\.example\.com\s+site\s+web\s+production\s+pending\s+pending\s+308 -> example\.com\s+2026-01-01/);
     expect(s.calls[0]).toMatchObject({ method: "GET", path: "/v1/domains" });
     expect(s.calls[0]!.query.get("project")).toBe("site"); // the fake always passes --project site
   });

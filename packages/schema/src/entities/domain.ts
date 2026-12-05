@@ -35,6 +35,51 @@ export const hostnameSchema = z
     if (problem) ctx.addIssue({ code: "custom", message: problem });
   });
 
+/** The statuses a redirect can answer with: the permanent and temporary pairs, each with and without keeping the request's method. */
+export const redirectStatuses = [301, 302, 307, 308] as const;
+export const defaultRedirectStatus = 308;
+const redirectStatusSchema = z.literal([...redirectStatuses]);
+
+/** Where a domain that does not serve the app sends its visitors: another domain of the same app, with the path and query kept. */
+export const domainRedirectSchema = z.object({
+  to: z.string().describe("The domain visitors are sent to: another domain of this app that serves it."),
+  status: redirectStatusSchema.describe("The HTTP status of the redirect: 301 or 308 are permanent, 302 or 307 temporary; 307 and 308 keep the request's method."),
+}).meta({ id: "DomainRedirect" });
+export type DomainRedirect = z.infer<typeof domainRedirectSchema>;
+
+/** What an app's domains look like to the redirect rules: its name and where it redirects to (null: it serves the app). */
+export interface DomainRedirectRow { hostname: string; redirectTo: string | null }
+
+/** The domains that redirect to `hostname`. */
+export const redirectsHere = (rows: readonly DomainRedirectRow[], hostname: string): string[] => rows.filter((r) => r.redirectTo === hostname).map((r) => r.hostname).sort();
+
+/**
+ * Why `self` cannot redirect to `to`, or null when it can. `rows` are all the domains of the one app. A redirect points at a domain of the same app that
+ * serves it, so there are no chains and no loops; another app's domain and an unknown name get the same answer, which tells nothing about other apps.
+ */
+export function redirectProblem(rows: readonly DomainRedirectRow[], self: string, to: string): string | null {
+  if (to === self) return `${self} cannot redirect to itself.`;
+  const target = rows.find((r) => r.hostname === to);
+  if (!target) return `${to} is not a domain of this app. A domain redirects to another domain of the same app: add it first.`;
+  if (target.redirectTo) return `${to} redirects to ${target.redirectTo} itself. Redirect to the domain that serves the app, so a visitor is sent once.`;
+  const behind = redirectsHere(rows, self);
+  if (behind.length) return `${behind.join(", ")} redirect${behind.length === 1 ? "s" : ""} to ${self}, so it must keep serving the app. Point ${behind.length === 1 ? "it" : "them"} elsewhere first.`;
+  return null;
+}
+
+export const domainPairs = ["apex-to-www", "www-to-apex", "both"] as const;
+
+/**
+ * The other half of a name's www pair: `example.com` and `www.example.com`. Null for any other name.
+ * shortcut: an apex is a name of two labels, since there is no public-suffix list here, so shop.co.uk is not offered its www (www.shop.co.uk is offered its apex). Upgrade if that matters.
+ */
+export function wwwPair(hostname: string): { apex: string; www: string; added: "apex" | "www" } | null {
+  const labels = hostname.split(".");
+  if (labels[0] === "www" && labels.length > 2) return { apex: labels.slice(1).join("."), www: hostname, added: "www" };
+  if (labels.length === 2) return { apex: hostname, www: `www.${hostname}`, added: "apex" };
+  return null;
+}
+
 export const dnsRecordSchema = z.object({
   type: z.enum(["A", "CNAME"]),
   name: z.string().describe("The name the record is created for."),
@@ -50,10 +95,17 @@ export const domainSchema = z.object({
   record: dnsRecordSchema.describe("The DNS record to create at your DNS provider: an A record to the server's IPv4 address."),
   alternative: dnsRecordSchema.nullable().describe("Where the name is a subdomain and the server has a domain: a CNAME to the app's automatic address, which also works and follows the server if its address changes. Null otherwise."),
   url: z.string().describe("Where the app answers once verified: https when the server is in domain mode (a certificate is requested on its own), plain http when it is not."),
+  redirect: domainRedirectSchema.nullable().describe("Null when the domain serves the app; otherwise where every request to it is sent, by the proxy, without reaching the app."),
   verifiedAt: timestamp.nullable(),
   createdAt: timestamp,
 }).meta({ id: "Domain" });
 export type Domain = z.infer<typeof domainSchema>;
+
+/** The answer to adding a domain: the domain, and with a www pair the other half of it. */
+export const domainAddedSchema = domainSchema.extend({
+  companion: domainSchema.nullable().describe("With `pair`: the other half of the www pair, added in the same call. Null otherwise."),
+}).meta({ id: "DomainAdded" });
+export type DomainAdded = z.infer<typeof domainAddedSchema>;
 
 export const domainListSchema = z.object({ items: z.array(domainSchema) }).meta({ id: "DomainList" });
 
@@ -67,6 +119,7 @@ export const accountDomainSchema = z.object({
   app: z.object({ id: idSchema(idPrefixes.app), slug: z.string(), name: z.string() }),
   environment: z.literal("production").describe("A custom domain always serves the app's production environment."),
   status: openEnum(domainStatuses).describe("The DNS state: `pending` until the name points at this server, then `verified`."),
+  redirect: domainRedirectSchema.nullable().describe("Null when the domain serves the app; otherwise where it sends visitors."),
   certificate: z.enum(domainCertificates).describe("`pending` until the domain is verified; `managed` once it is, when the server gets certificates on its own (a domain, or an IP address with TLS); `none` when the server serves plain http."),
   url: z.string(),
   verifiedAt: timestamp.nullable(),
@@ -78,7 +131,15 @@ export const accountDomainListSchema = z.object({ items: z.array(accountDomainSc
 
 export const addDomainInputSchema = z.object({
   hostname: hostnameSchema.describe("The name to serve the app on, for example shop.example.com. Lowercase ASCII; no wildcard, no IP address."),
+  redirectTo: hostnameSchema.optional().describe("Redirect this name to another domain of the app instead of serving the app. That domain must already be added and serve the app (not itself redirect)."),
+  redirectStatus: redirectStatusSchema.optional().describe(`The redirect's HTTP status (default ${defaultRedirectStatus}). Only with redirectTo, or a pair that redirects.`),
+  pair: z.enum(domainPairs).optional().describe("For an apex (example.com) or its www: add the other half too, in the same call. `apex-to-www` makes the apex redirect to www (Vercel's default), `www-to-apex` the reverse, `both` serves the app on both. Not with redirectTo."),
 }).meta({ id: "AddDomainInput" });
+
+export const updateDomainInputSchema = z.object({
+  redirectTo: hostnameSchema.nullable().optional().describe("Redirect to this other domain of the app, or null to serve the app again. Omit to keep the current one."),
+  redirectStatus: redirectStatusSchema.optional().describe("The redirect's HTTP status. Omit to keep it (a new redirect gets 308)."),
+}).meta({ id: "UpdateDomainInput" });
 
 export const domainCheckSchema = z.object({
   passed: z.boolean(),

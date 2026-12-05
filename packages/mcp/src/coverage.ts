@@ -52,6 +52,7 @@ export const coverage: Record<OperationId, Coverage> = {
   domainsList: by("list_domains"),
   domainsListAll: by("list_all_domains"),
   domainsRemove: by("remove_domain"),
+  domainsUpdate: by("update_domain"),
   domainsVerify: by("verify_domain"),
   envDelete: by("delete_env_var"),
   envList: by("list_env_vars"),

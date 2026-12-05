@@ -271,6 +271,10 @@ export const domain = pgTable("domain", {
   hostname: text("hostname").notNull(), // lowercase ASCII, as the schema package's hostnameSchema makes it
   status: text("status").$type<"pending" | "verified">().notNull().default("pending"),
   verifiedAt: timestamp("verified_at", { withTimezone: true, precision: 3 }),
+  // A domain either serves the app or redirects to another domain of the same app (null: it serves). The target is a hostname, not an id, as it is
+  // shown and sent; the API keeps it a domain of the same app that serves it (no chains), and refuses to remove one that others redirect to.
+  redirectTo: text("redirect_to"),
+  redirectStatus: integer("redirect_status"),
   createdAt: createdAt(),
 }, (t) => [
   uniqueIndex("domain_hostname_uq").on(t.hostname),

@@ -28,7 +28,7 @@ What was run, in this file: the tools, the scopes and the failure the story in s
 
 ## 1. What the server offers
 
-There are 136 tools, and `deploy_folder` as the 137th in local mode; they are the same for every client. Each is one or two calls of the same API that `camp` and the dashboard use, so the same rules apply to them: the token's scopes, its project list, and the person's role. A tool that the token's scopes do not allow answers with an error, not silence: `isError` with the code `missing_scope`, the scope's name, and a hint. `whoami` shows the scopes of the token you are using: call it first.
+There are 137 tools, and `deploy_folder` as the 138th in local mode; they are the same for every client. Each is one or two calls of the same API that `camp` and the dashboard use, so the same rules apply to them: the token's scopes, its project list, and the person's role. A tool that the token's scopes do not allow answers with an error, not silence: `isError` with the code `missing_scope`, the scope's name, and a hint. `whoami` shows the scopes of the token you are using: call it first.
 
 | Tool | Scope | What it does |
 |---|---|---|
@@ -107,7 +107,8 @@ There are 136 tools, and `deploy_folder` as the 137th in local mode; they are th
 | `detach_bucket` | `deploy` | delete the app's access key and its variables; the objects stay |
 | `delete_bucket` | `delete` | delete a bucket and every object in it |
 | `update_bucket` | `deploy` | make a bucket public or private, or change its size limit. Owner only |
-| `add_domain` | `domains` | add a custom domain to an app |
+| `add_domain` | `domains` | add a custom domain to an app: serving it, or redirecting to another domain of the app; with `pair`, an apex and its www together |
+| `update_domain` | `domains` | make a domain redirect to another domain of the app, or serve the app again |
 | `verify_domain` | `domains` | check a custom domain's DNS record |
 | `remove_domain` | `domains` | remove a custom domain |
 | `list_audit_events` | `audit:read` | who did what, to what, when |

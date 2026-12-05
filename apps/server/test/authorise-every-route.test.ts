@@ -64,6 +64,7 @@ const requests: Partial<Record<keyof typeof routes, (x: Seeded) => Req>> = {
   envDelete: (x) => ({ params: { ...appParams(x), kind: "production", key: "A" } }),
   domainsList: (x) => ({ params: appParams(x) }),
   domainsAdd: (x) => ({ params: appParams(x), body: { hostname: "shop.example.com" } }),
+  domainsUpdate: (x) => ({ params: { ...appParams(x), domain: "shop.example.com" }, body: { redirectTo: null } }),
   domainsVerify: (x) => ({ params: { ...appParams(x), domain: "shop.example.com" } }),
   domainsRemove: (x) => ({ params: { ...appParams(x), domain: "shop.example.com" } }),
   environmentsList: (x) => ({ params: appParams(x) }),

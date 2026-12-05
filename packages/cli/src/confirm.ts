@@ -21,9 +21,9 @@ export function needsPrompt(ctx: Context, options: { yes: boolean | undefined; w
   );
 }
 
-/** Ask for the name to be typed back. Throws a usage error when it does not match, and nothing is deleted. */
-export async function confirmByName(ctx: Context, options: { prompt: string; accept: readonly string[]; unchanged?: string }): Promise<void> {
-  ctx.io.stderr.write(`${options.prompt} `);
+/** Asks one question on stderr and returns the line typed ("" when the input ends or Ctrl-C is pressed). Call only when `canPrompt`. */
+export async function askLine(ctx: Context, prompt: string): Promise<string> {
+  ctx.io.stderr.write(`${prompt} `);
   const rl = createInterface({ input: ctx.io.stdin, terminal: false });
   const answer = await new Promise<string>((resolve) => {
     rl.once("line", resolve);
@@ -34,7 +34,12 @@ export async function confirmByName(ctx: Context, options: { prompt: string; acc
     else ctx.signal.addEventListener("abort", () => rl.close(), { once: true });
   });
   rl.close();
-  if (!options.accept.includes(answer.trim())) {
+  return answer.trim();
+}
+
+/** Ask for the name to be typed back. Throws a usage error when it does not match, and nothing is deleted. */
+export async function confirmByName(ctx: Context, options: { prompt: string; accept: readonly string[]; unchanged?: string }): Promise<void> {
+  if (!options.accept.includes(await askLine(ctx, options.prompt))) {
     throw usageError(`What you typed does not match, so ${options.unchanged ?? "nothing was deleted"}.`, `Run the command again and type ${options.accept.map((a) => `"${a}"`).join(" or ")} exactly, or pass --yes.`);
   }
 }

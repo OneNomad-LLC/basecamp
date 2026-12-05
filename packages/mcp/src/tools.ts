@@ -1,5 +1,6 @@
 import type { Deployment } from "@onenomad/schema/entities/deployment";
 import { deploymentStatuses } from "@onenomad/schema/entities/deployment";
+import { domainPairs, redirectStatuses } from "@onenomad/schema/entities/domain";
 import { idSchema } from "@onenomad/schema/entities/common";
 import { environmentKinds } from "@onenomad/schema/entities/environment";
 import { idPrefixes } from "@onenomad/schema/ids";
@@ -279,25 +280,44 @@ export function createTools(opts: McpOptions = {}): ToolDef[] {
     // ---- Domains
     tool({
       name: "list_domains", title: "List domains", ops: ["domainsList"], input: z.object({ project, app }),
-      description: "List an app's custom domains, each with its status (`pending` or `verified`) and the DNS record to create.",
+      description: "List an app's custom domains, each with its status (`pending` or `verified`), the DNS record to create and, for a domain that redirects instead of serving the app, `redirect` (where to, and the HTTP status).",
       run: async (a, { client, signal }) => {
         const l = await client.domainsList({ params: { project: a.project, app: a.app }, signal });
-        return read(l, `${plural(l.items.length, "domain")}${l.items.length ? `: ${l.items.map((d) => `${d.hostname} (${d.status})`).join(", ")}` : ""}.`);
+        return read(l, `${plural(l.items.length, "domain")}${l.items.length ? `: ${l.items.map((d) => `${d.hostname} (${d.status}${d.redirect ? `, redirects to ${d.redirect.to}` : ""})`).join(", ")}` : ""}.`);
       },
     }),
     tool({
       name: "list_all_domains", title: "List domains across projects", ops: ["domainsListAll"], input: z.object({ project: project.optional() }),
-      description: "List the custom domains of every project the caller can see (or of one project), each with its project, app, environment, DNS status (`pending` or `verified`), certificate state and when it was added. Use list_domains for one app's DNS records.",
+      description: "List the custom domains of every project the caller can see (or of one project), each with its project, app, environment, DNS status (`pending` or `verified`), certificate state, where it redirects (null when it serves the app) and when it was added. Use list_domains for one app's DNS records.",
       run: async (a, { client, signal }) => {
         const l = await client.domainsListAll({ ...(a.project && { query: { project: a.project } }), signal });
-        return read(l, `${plural(l.items.length, "domain")}${l.items.length ? `: ${l.items.map((d) => `${d.hostname} (${d.project.slug}/${d.app.slug}, ${d.status})`).join(", ")}` : ""}.`);
+        return read(l, `${plural(l.items.length, "domain")}${l.items.length ? `: ${l.items.map((d) => `${d.hostname} (${d.project.slug}/${d.app.slug}, ${d.status}${d.redirect ? `, redirects to ${d.redirect.to}` : ""})`).join(", ")}` : ""}.`);
       },
     }),
     tool({
-      name: "add_domain", title: "Add a custom domain", ops: ["domainsAdd"], input: z.object({ project, app, hostname: z.string().min(1).describe("For example shop.example.com: lowercase, no wildcard, no IP address.") }),
-      description: "Add a custom domain to an app's production environment. It starts `pending`. The answer holds the DNS `record` to create at the DNS provider (and, for a subdomain, an `alternative` CNAME); after it exists, call verify_domain. Needs the `domains` scope and a project admin. A name that belongs to another app answers `conflict`.",
-      run: async (a, { client, signal }) => written(await client.domainsAdd({ params: { project: a.project, app: a.app }, body: { hostname: a.hostname }, dryRun: dry(a), signal }),
-        (d) => `Added ${d.hostname} (${d.status}). Create this DNS record: ${d.record.type} ${d.record.name} -> ${d.record.value}${d.alternative ? `. Or: ${d.alternative.type} ${d.alternative.name} -> ${d.alternative.value}` : ""}. Then call verify_domain.`),
+      name: "add_domain", title: "Add a custom domain", ops: ["domainsAdd"], input: z.object({
+        project, app, hostname: z.string().min(1).describe("For example shop.example.com: lowercase, no wildcard, no IP address."),
+        redirect_to: z.string().min(1).optional().describe("Make the name redirect to this other domain of the app (it must already be added and serve the app) instead of serving the app."),
+        redirect_status: z.literal([...redirectStatuses]).optional().describe("The redirect's HTTP status (default 308). Only with redirect_to or a pair that redirects."),
+        pair: z.enum(domainPairs).optional().describe("For an apex (example.com) or its www: add the other half too, in the same call. `apex-to-www` makes the apex redirect to www (the usual choice), `www-to-apex` the reverse, `both` serves the app on both. Not with redirect_to."),
+      }),
+      description: "Add a custom domain to an app's production environment. It starts `pending`. The answer holds the DNS `record` to create at the DNS provider (and, for a subdomain, an `alternative` CNAME), and with `pair` the same for the other half as `companion`; after the records exist, call verify_domain for each. A domain either serves the app or, with redirect_to, redirects to another domain of the same app (path and query kept, answered by the proxy). Needs the `domains` scope and a project admin. A name that belongs to another app answers `conflict`.",
+      run: async (a, { client, signal }) => written(await client.domainsAdd({
+        params: { project: a.project, app: a.app }, dryRun: dry(a), signal,
+        body: { hostname: a.hostname, ...(a.redirect_to && { redirectTo: a.redirect_to }), ...(a.redirect_status && { redirectStatus: a.redirect_status }), ...(a.pair && { pair: a.pair }) },
+      }), (d) => [d, ...(d.companion ? [d.companion] : [])].map((x) => `Added ${x.hostname} (${x.status})${x.redirect ? `, redirecting to ${x.redirect.to} with ${x.redirect.status}` : ""}. Create this DNS record: ${x.record.type} ${x.record.name} -> ${x.record.value}${x.alternative ? `. Or: ${x.alternative.type} ${x.alternative.name} -> ${x.alternative.value}` : ""}.`).join(" ") + " Then call verify_domain."),
+    }),
+    tool({
+      name: "update_domain", title: "Change what a custom domain does", ops: ["domainsUpdate"], idempotent: true, input: z.object({
+        project, app, domain: z.string().min(1).describe("The domain name, or its id."),
+        redirect_to: z.string().min(1).nullable().optional().describe("Redirect to this other domain of the app, or null to serve the app again. Omit to keep what it does now."),
+        redirect_status: z.literal([...redirectStatuses]).optional().describe("The redirect's HTTP status (a new redirect gets 308). Omit to keep it."),
+      }),
+      description: "Make a domain redirect to another domain of the same app (301, 302, 307 or 308; the path and query are kept; the proxy answers, the app is not reached), or serve the app again with redirect_to null. The target must serve the app: not itself, not a redirecting domain, not another app's. A domain that others redirect to cannot become a redirect. A verified domain changes at once. Needs the `domains` scope and a project admin. Call with `dry_run: true` first.",
+      run: async (a, { client, signal }) => written(await client.domainsUpdate({
+        params: { project: a.project, app: a.app, domain: a.domain }, dryRun: dry(a), signal,
+        body: { ...(a.redirect_to !== undefined && { redirectTo: a.redirect_to }), ...(a.redirect_status && { redirectStatus: a.redirect_status }) },
+      }), (d) => d.redirect ? `${d.hostname} now redirects to ${d.redirect.to} with ${d.redirect.status}.` : `${d.hostname} serves the app.`),
     }),
     tool({
       name: "verify_domain", title: "Verify a custom domain", ops: ["domainsVerify"], idempotent: true, input: z.object({ project, app, domain: z.string().min(1).describe("The domain name, or its id.") }),
