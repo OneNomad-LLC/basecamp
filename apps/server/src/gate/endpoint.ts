@@ -2,7 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import { GATE_HEADERS, GATE_PATH } from "../proxy/caddy.ts";
 import type { Gate } from "./gate.ts";
-import { deriveGateSecret } from "./index.ts";
+import { deriveGateSecret, isOpenProbe, PROBE_HEADER } from "./index.ts";
 
 // What Caddy asks before serving a request to an app with a policy (see `gateHandler` in proxy/caddy.ts). It answers 204 for a pass; for anything else the status, headers and
 // body are the visitor's answer, which Caddy sends as they are. It is not part of the API contract: it belongs to the reserved folder of the app's address. Because
@@ -24,6 +24,7 @@ export function registerGateEndpoint(server: FastifyInstance, deps: { key: Buffe
     const url = one(h[GATE_HEADERS.uri]);
     // Caddy always sets these. Without them the question is not one, and the answer must not be a pass.
     if (!clientIp || !host || !url) return reply.code(400).send({ error: "bad_gate_request" });
+    if (isOpenProbe(host, one(h[PROBE_HEADER]))) return reply.code(204).send();
 
     const result = await deps.gate.decide({
       clientIp, host, url, path: url.split("?")[0]!, method: one(h[GATE_HEADERS.method]) || "GET", scheme: one(h[GATE_HEADERS.scheme]) || "http", userAgent: one(h["user-agent"]),

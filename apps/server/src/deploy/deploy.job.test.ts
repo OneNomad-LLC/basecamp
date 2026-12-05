@@ -28,6 +28,12 @@ import { wasLive } from "./retention.ts";
 import { DockerError } from "../docker/errors.ts";
 import { routeHostname } from "../proxy/address.ts";
 import { containerName } from "./names.ts";
+import cookie from "@fastify/cookie";
+import Fastify, { type FastifyInstance } from "fastify";
+import { registerGateEndpoint } from "../gate/endpoint.ts";
+import type { Gate } from "../gate/gate.ts";
+import { deriveGateSecret, startGate } from "../gate/index.ts";
+import { setGateSecret } from "../proxy/caddy.ts";
 import registerDeployJob, { DeployFailedError, defaultReach, expireKeptVersions, recoverInterruptedWork, runDeploy, type DeployContext } from "./deploy.job.ts";
 
 // Lets a test stop a deploy at a named point until it says go: "runContainer" (before the new container exists) or "setRoute" (the switch).
@@ -245,7 +251,7 @@ beforeAll(async () => {
     const config = JSON.stringify({ admin: { listen: "0.0.0.0:2019", origins: [`127.0.0.1:${adminPort}`] } });
     await rawRun(caddyName, CADDY_IMAGE, `echo '${config}' > /c.json && exec caddy run --config /c.json`, {
       ExposedPorts: { "2019/tcp": {}, "80/tcp": {}, "443/tcp": {} },
-      HostConfig: { PortBindings: { "2019/tcp": [{ HostIp: "127.0.0.1", HostPort: String(adminPort) }], "80/tcp": [{ HostIp: "127.0.0.1", HostPort: String(httpPort) }], "443/tcp": [{ HostIp: "127.0.0.1", HostPort: String(httpsPort) }] } },
+      HostConfig: { ExtraHosts: ["host.docker.internal:host-gateway"], PortBindings: { "2019/tcp": [{ HostIp: "127.0.0.1", HostPort: String(adminPort) }], "80/tcp": [{ HostIp: "127.0.0.1", HostPort: String(httpPort) }], "443/tcp": [{ HostIp: "127.0.0.1", HostPort: String(httpsPort) }] } },
     });
     await until(() => fetch(`${adminUrl}/config/`, { headers: { origin: adminUrl } }).then((r) => r.ok).catch(() => false), "Caddy");
     await ensureBaseConfig({ adminUrl });
@@ -605,6 +611,53 @@ describe("vercel.json crons (5.5)", () => {
     await run(s, first);
     expect((await row(first)).status).toBe("live");
     expect(await jobsOf(s.appId)).toEqual(["vercel.json /kept @daily UTC"]);
+  }, 120_000);
+});
+
+// Task 10.1: every route the switch writes carries the gate and the server's paths when the app has an edge policy, the rolling release's split included, and the switch's
+// own probe through the proxy still reaches the new version when the policy turns every visitor away. The gate is the real endpoint on this machine (Caddy reaches it as
+// host.docker.internal) with a gate of the test's own that denies everything.
+describe("a deploy of an app with an edge policy (task 10.1)", () => {
+  const key = randomBytes(32);
+  const gated = new Set<string>();
+  const denyAll: Gate = { decide: async () => ({ pass: false, status: 403, body: "denied" }), load: async () => undefined, gatedApps: () => gated, version: () => 0 };
+  const originalDial = process.env["CAMP_SERVER_DIAL"];
+  let gateServer: FastifyInstance | undefined;
+
+  beforeAll(async () => {
+    const port = await freePort();
+    gateServer = Fastify();
+    await gateServer.register(cookie);
+    registerGateEndpoint(gateServer, { key, gate: denyAll });
+    await gateServer.listen({ port, host: "0.0.0.0" });
+    process.env["CAMP_SERVER_DIAL"] = `host.docker.internal:${port}`;
+    setGateSecret(deriveGateSecret(key));
+    await startGate(denyAll, { db: t.db, caddy: { adminUrl } });
+  });
+  afterAll(async () => {
+    setGateSecret(undefined);
+    if (originalDial === undefined) delete process.env["CAMP_SERVER_DIAL"]; else process.env["CAMP_SERVER_DIAL"] = originalDial;
+    await gateServer?.close();
+  });
+
+  it("goes live with the gate and the server's paths on the route, and keeps them on a rolling release's split", async () => {
+    const s = await seedApp();
+    gated.add(s.appId);
+    const first = await seedDeployment(s, images.a);
+    await run(s, first);
+    expect((await row(first)).status).toBe("live");
+    const host = await hostOf(s, first);
+    expect(await getRoute(host, { adminUrl })).toMatchObject({ deploymentId: first, server: true, gate: true });
+    expect(await answer(host, "denied")).toEqual({ status: 403, body: "denied" });
+
+    await t.db.update(app).set({ rolloutEnabled: true }).where(eq(app.id, s.appId));
+    const second = await seedDeployment(s, images.b);
+    await run(s, second);
+    expect((await row(second)).status).toBe("live");
+    const split = await getRoute(host, { adminUrl });
+    expect(split).toMatchObject({ deploymentId: second, server: true, gate: true });
+    expect(split?.rollout).toBeDefined();
+    expect(await answer(host, "denied")).toEqual({ status: 403, body: "denied" });
   }, 120_000);
 });
 

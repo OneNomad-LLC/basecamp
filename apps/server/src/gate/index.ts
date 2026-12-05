@@ -1,4 +1,4 @@
-import { createHmac } from "node:crypto";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { Db } from "../db/client.ts";
 import type { CountryLookup } from "../geo/country.ts";
 import type { CaddyOptions } from "../proxy/caddy.ts";
@@ -11,6 +11,24 @@ import "./protection.ts";
 
 /** What Caddy must send with a question for the server to answer it: derived from the encryption key, so it survives restarts and is the same on every start. */
 export const deriveGateSecret = (key: Buffer): string => createHmac("sha256", key).update("edge-gate").digest("hex");
+
+/**
+ * The deploy's own request through the proxy (deploy.job.ts) proves the new route reaches the new version; the app's policy (a deny rule, challenge mode, a password)
+ * must not answer it instead. The switch opens a token for its host, sends it in this header, and closes it when the probe is over; the gate passes a request that
+ * carries the open token. It lives in memory, one per host, so it is good only for the seconds of one switch.
+ */
+export const PROBE_HEADER = "x-basecamp-probe";
+const probes = new Map<string, string>();
+export function openProbe(host: string): { token: string; close: () => void } {
+  const key = host.toLowerCase();
+  const token = randomBytes(24).toString("base64url");
+  probes.set(key, token);
+  return { token, close: () => { if (probes.get(key) === token) probes.delete(key); } };
+}
+export const isOpenProbe = (host: string, token: string): boolean => {
+  const want = probes.get(host.toLowerCase());
+  return !!want && want.length === token.length && timingSafeEqual(Buffer.from(want), Buffer.from(token));
+};
 
 let active: { gate: Gate; sync: () => Promise<unknown> } | null = null;
 

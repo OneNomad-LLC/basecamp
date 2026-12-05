@@ -35,7 +35,8 @@ import { frameworkOf, loadBaseFacts, settingsOf, type BaseFacts } from "./facts.
 import { enforceNextCacheCap, prepareNextCache } from "./next-cache.ts";
 import { firstSplit, openRollout, planRollout } from "../rollout/manager.ts";
 import { baselinesInUse } from "../rollout/split.ts";
-import { keepsPrevious, NEXT_DEPLOYMENT_ID_ENV, previousOf, routeFor, sameRoute, skewIdOf, skewWindowMs } from "./skew.ts";
+import { edgeFlags, keepsPrevious, NEXT_DEPLOYMENT_ID_ENV, previousOf, routeFor, sameRoute, skewIdOf, skewWindowMs } from "./skew.ts";
+import { openProbe, PROBE_HEADER } from "../gate/index.ts";
 import { waitUntilHealthy, type HealthOptions } from "./health.ts";
 import { applyRetention, applyRetentionEverywhere, type RetentionOptions } from "./retention.ts";
 
@@ -397,7 +398,7 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
 
   /** The one place the route changes. Returns the deployments it superseded. */
   const switchTraffic = async (): Promise<string[]> => {
-    const route: Route = { hostname, upstream: `${name}:${settings.port}`, deploymentId };
+    const route: Route = { hostname, upstream: `${name}:${settings.port}`, deploymentId, ...edgeFlags(theApp.id) };
     const undo: { previous: Route | null; changed: boolean } = { previous: null, changed: false };
     try {
       return await db.transaction(async (tx) => {
@@ -443,10 +444,12 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
         if (proxyUrl) {
           const path = settings.healthCheckPath.startsWith("/") ? settings.healthCheckPath : `/${settings.healthCheckPath}`;
           if (ctx.appsDomain) await log("switch_traffic", "system", `Waiting for the certificate for ${hostname} (up to ${Math.round((ctx.probe?.startupMs ?? CERTIFICATE_WAIT_MS) / 1000)} seconds if it has to be issued).`);
+          // A gated route asks the gate first: the probe carries a token the gate passes, so it reaches the version whatever the app's policy says.
+          const pass = route.gate ? openProbe(hostname) : null;
           const probe = await waitUntilHealthy({
             url: `${proxyUrl.replace(/\/+$/, "")}${path}`, host: hostname, signal, intervalMs: 500, requestTimeoutMs: 3000,
-            startupMs: ctx.appsDomain ? CERTIFICATE_WAIT_MS : PROXY_PROBE_MS, ...(ctx.appsDomain ? { tls: { trusted: ctx.tlsIssuer === "acme" } } : {}), ...ctx.probe,
-          });
+            startupMs: ctx.appsDomain ? CERTIFICATE_WAIT_MS : PROXY_PROBE_MS, ...(ctx.appsDomain ? { tls: { trusted: ctx.tlsIssuer === "acme" } } : {}), ...(pass ? { headers: { [PROBE_HEADER]: pass.token } } : {}), ...ctx.probe,
+          }).finally(() => pass?.close());
           if (probe.result === "aborted") throw new Cancelled();
           if (probe.result === "healthy") await log("switch_traffic", "system", ctx.appsDomain ? `A request through the proxy over HTTPS reached this version, with a certificate for ${hostname}.` : "A request through the proxy reached this version.");
           if (probe.result !== "healthy") {

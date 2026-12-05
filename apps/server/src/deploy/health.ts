@@ -20,6 +20,8 @@ export interface HealthOptions {
   host?: string;
   /** With `host`: make the request over HTTPS (the url is `https://...`) with `host` as the server name, and judge the certificate as HealthTls says. */
   tls?: HealthTls;
+  /** With `host`: more request headers. */
+  headers?: Record<string, string>;
   intervalMs?: number;
   requestTimeoutMs?: number;
   /** How long to keep trying before giving up. */
@@ -51,10 +53,10 @@ export const isHealthyStatus = (status: number): boolean => status >= 200 && sta
 export interface HealthTls { trusted: boolean }
 
 // fetch cannot set the Host header, and the proxy routes on it.
-function requestWithHost(url: string, host: string, timeoutMs: number, signal: AbortSignal | undefined, tls?: HealthTls): Promise<{ status: number }> {
+function requestWithHost(url: string, host: string, timeoutMs: number, signal: AbortSignal | undefined, tls?: HealthTls, headers: Record<string, string> = {}): Promise<{ status: number }> {
   return new Promise((resolve, reject) => {
     const u = new URL(url);
-    const common = { host: u.hostname, path: `${u.pathname}${u.search}`, headers: { host, connection: "close" }, agent: false, signal };
+    const common = { host: u.hostname, path: `${u.pathname}${u.search}`, headers: { ...headers, host, connection: "close" }, agent: false, signal };
     const answer = (res: IncomingMessage) => {
       res.resume();
       const socket = res.socket as TLSSocket;
@@ -74,9 +76,9 @@ function requestWithHost(url: string, host: string, timeoutMs: number, signal: A
   });
 }
 
-async function tryOnce(url: string, timeoutMs: number, signal: AbortSignal | undefined, host?: string, tls?: HealthTls): Promise<HealthCheckResult> {
+async function tryOnce(url: string, timeoutMs: number, signal: AbortSignal | undefined, host?: string, tls?: HealthTls, headers?: Record<string, string>): Promise<HealthCheckResult> {
   try {
-    if (host) return await requestWithHost(url, host, timeoutMs, signal, tls);
+    if (host) return await requestWithHost(url, host, timeoutMs, signal, tls, headers);
     const res = await fetch(url, {
       redirect: "manual",
       headers: { connection: "close" },
@@ -110,7 +112,7 @@ export async function waitUntilHealthy(o: HealthOptions): Promise<HealthOutcome>
   for (;;) {
     if (o.signal?.aborted) return outcome("aborted");
     if (await o.hasExited?.()) return outcome("exited");
-    saw = await tryOnce(o.url, timeout, o.signal, o.host, o.tls);
+    saw = await tryOnce(o.url, timeout, o.signal, o.host, o.tls, o.headers);
     if (o.signal?.aborted) return outcome("aborted");
     if (typeof saw === "object" && isHealthyStatus(saw.status)) return outcome("healthy");
     if (Date.now() - began + interval > allowance) return outcome("gave_up");

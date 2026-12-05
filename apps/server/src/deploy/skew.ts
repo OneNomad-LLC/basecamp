@@ -49,12 +49,15 @@ export async function keptDeployment(db: DbOrTx, environmentId: string): Promise
   return kept;
 }
 
-/** The route `current` is served on, with its kept previous version when there is one, the server's reserved paths when the server knows its own address, and the gate when the app has an edge policy (task 10.1). */
+/** What every route of an app carries, whoever writes it (task 10.1): the server's reserved paths when the server knows its own address, and the gate when the app has an edge policy. */
+export const edgeFlags = (appId: string): Pick<Route, "server" | "gate"> => ({ ...(serverDial() ? { server: true } : {}), ...(gateAvailable() && isGatedApp(appId) ? { gate: true } : {}) });
+
+/** The route `current` is served on, with its kept previous version when there is one, and the edge flags (`edgeFlags`). */
 export async function routeFor(db: DbOrTx, hostname: string, current: DeploymentRow, theApp: AppRow): Promise<Route> {
   // A running rolling release (task 10.5) splits the route between two versions; skew protection waits until it is over.
   const rollout = await rolloutSplitFor(db, current, theApp);
   const previous = rollout ? undefined : await previousOf(current, await keptDeployment(db, current.environmentId), theApp);
-  return { hostname, upstream: `${containerName(current.id)}:${settingsOf(current, theApp).port}`, deploymentId: current.id, ...(previous ? { previous } : {}), ...(rollout ? { rollout } : {}), ...(serverDial() ? { server: true } : {}), ...(gateAvailable() && isGatedApp(theApp.id) ? { gate: true } : {}) };
+  return { hostname, upstream: `${containerName(current.id)}:${settingsOf(current, theApp).port}`, deploymentId: current.id, ...(previous ? { previous } : {}), ...(rollout ? { rollout } : {}), ...edgeFlags(theApp.id) };
 }
 
 // Caddy hands the vars back with their keys in its own order, so a split is compared by its fields.
