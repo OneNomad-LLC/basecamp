@@ -13,7 +13,7 @@ import { publicCheck, runDomainCheck } from "../domains/checker.ts";
 import { syncDomainRoutes } from "../domains/routes.ts";
 import { checkOf, dnsTargets, redirectOf, toDomain } from "../domains/view.ts";
 import { urlFor } from "../projects/address.ts";
-import { removeDomainRoute } from "../proxy/caddy.ts";
+import { removeDomainRoute, setWildcardCertificates } from "../proxy/caddy.ts";
 import { validationFailed } from "../http/errors.ts";
 import type { Config, Deps } from "../http/deps.ts";
 import type { Ctx, Registrar } from "../http/handle.ts";
@@ -315,6 +315,11 @@ export default (handle: Registrar) => {
         detail: { hostname: row.hostname, app: app.slug, project: proj.slug },
       });
     });
+    if (row.status === "verified" && isWildcard(row.hostname)) {
+      // Its certificate policy goes too; the other wildcards keep theirs.
+      const rest = (await db.select({ hostname: domain.hostname }).from(domain).where(eq(domain.status, "verified"))).map((r) => r.hostname).filter(isWildcard);
+      await setWildcardCertificates(rest, { adminUrl: config.caddyAdminUrl });
+    }
     return { id: row.id as `dom_${string}`, deleted: true as const };
   });
 };

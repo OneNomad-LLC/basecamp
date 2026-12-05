@@ -36,7 +36,9 @@ export async function syncDomainRoutes(db: DbOrTx, caddy: CaddyOptions, scope: {
   }
 
   // Before the routes, so a wildcard's route never exists without its certificate policy (Caddy would try to get one certificate for `*.example.com` and fail). Every app's wildcards, whatever the scope.
-  await setWildcardCertificates((await db.select({ hostname: domain.hostname }).from(domain).where(eq(domain.status, "verified"))).map((r) => r.hostname).filter(isWildcard), caddy);
+  // Skipped for one app when the server has no wildcard at all, so a sync that touches no route needs no proxy (a removed wildcard drops its policy in domainsRemove; the sync at start clears any left over).
+  const wildcards = (await db.select({ hostname: domain.hostname }).from(domain).where(eq(domain.status, "verified"))).map((r) => r.hostname).filter(isWildcard);
+  if (wildcards.length || !scope.appId) await setWildcardCertificates(wildcards, caddy);
 
   const changed: string[] = [];
   for (const [hostname, route] of wanted) {

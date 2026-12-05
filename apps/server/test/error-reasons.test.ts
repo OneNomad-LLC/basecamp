@@ -12,6 +12,8 @@ const known = new Set<string>([
   "finished", "failed", "cancelled",
   // Not error details: a flag evaluation's reason (packages/schema/src/flags/evaluate.ts).
   "error",
+  // Not error details: the on-demand TLS ask endpoint's answer to Caddy (apps/server/src/domains/ask.ts).
+  "outside", "limit",
 ]);
 
 function sources(dir: string): string[] {
