@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { apiError, ApiException } from "@onenomad/schema/errors";
 import { brand } from "@onenomad/schema/brand";
 
@@ -103,22 +104,44 @@ const withServer = (r: Route, prefix: string): CaddyRoute => {
 };
 
 /**
- * The two versions of a rolling release behind one cookie: a visitor with the cookie goes to the version it names (while that version is in the list), and one without
- * goes by weight (new, old) and gets the cookie. The log line of the request names the upstream that answered.
+ * What the sticky cookie holds for a version: a keyed hash of its deployment id (the gate secret is the key, derived from the server's own key, so it survives a restart).
+ * A visitor cannot make up a cookie for a version, and a cookie left by an earlier release names a deployment that is not in this one, so it pins nothing.
  */
-const rolloutHandler = (r: Route, split: RolloutSplit): SkewSubroute => ({
-  handler: "subroute",
-  routes: [{
+export const rolloutToken = (deploymentId: string): string => createHmac("sha256", gateSecret ?? "nd-rollout").update(deploymentId).digest("hex").slice(0, 24);
+
+/** The first two hex digits of a request's uuid (256 buckets, uniform: Caddy's uuid is random) as a pattern that matches the lowest `percent` of them. */
+const bucketPattern = (percent: number): string => {
+  const t = Math.min(255, Math.max(1, Math.round((percent * 256) / 100)));
+  const below = (n: number) => `[0-${n <= 10 ? n - 1 : `9a-${String.fromCharCode(87 + n - 1)}`}]`; // the hex digits under n
+  const [hi, lo] = [t >> 4, t & 15];
+  return `^(?:${[...(hi > 0 ? [`${below(hi)}[0-9a-f]`] : []), ...(lo > 0 ? [`${hi.toString(16)}${below(lo)}`] : [])].join("|")})`;
+};
+
+/**
+ * The two versions of a rolling release (task 10.5). A visitor with the cookie of one of them goes to that version. A new visitor is drawn per request, by the weights,
+ * from the request's own random uuid (so nothing is counted in Caddy, and a config reload cannot restart a rotation), and gets that version's cookie.
+ * The log line of the request names the upstream that answered. The current version's route is the first one (fromCaddy reads it back from there).
+ */
+const rolloutHandler = (r: Route, split: RolloutSplit): SkewSubroute => {
+  const version = (upstream: string, deploymentId: string, matchOn: unknown, setCookie: boolean) => ({
+    ...(matchOn ? { match: [matchOn] } : {}),
     handle: [
       { handler: "log_append", key: ACCESS_LOG_VERSION_KEY, value: "{http.reverse_proxy.upstream.hostport}" },
-      {
-        handler: "reverse_proxy", upstreams: [{ dial: r.upstream }, { dial: split.upstream }],
-        load_balancing: { selection_policy: { policy: "cookie", name: ROLLOUT_COOKIE, fallback: { policy: "weighted_round_robin", weights: [split.percent, 100 - split.percent] } } },
-      },
+      proxy(upstream, setCookie ? { headers: { response: { add: { "Set-Cookie": [`${ROLLOUT_COOKIE}=${rolloutToken(deploymentId)}; Path=/; HttpOnly; SameSite=Lax`] } } } } : {}),
+    ] as [unknown, Proxy],
+    terminal: true as const,
+  });
+  const holds = (deploymentId: string) => ({ header_regexp: { Cookie: { pattern: `(?:^|;\\s*)${ROLLOUT_COOKIE}=${rolloutToken(deploymentId)}(?:;|$)` } } });
+  return {
+    handler: "subroute",
+    routes: [
+      version(r.upstream, r.deploymentId, holds(r.deploymentId), false),
+      version(split.upstream, split.deploymentId, holds(split.deploymentId), false),
+      version(r.upstream, r.deploymentId, { vars_regexp: { "{http.request.uuid}": { pattern: bucketPattern(split.percent) } } }, true),
+      version(split.upstream, split.deploymentId, null, true),
     ],
-    terminal: true,
-  }],
-});
+  };
+};
 
 const appRoute = (r: Route, prefix: string): PlainRoute => {
   const base: RouteBase = { "@id": routeId(r.hostname, prefix), match: [{ host: [r.hostname] }], terminal: true };
@@ -146,7 +169,8 @@ const fromCaddy = (c: CaddyRoute): Route => {
   const server = isServerRoute(c);
   // With the server's paths on, the app's own handler is the last of the second branch of the wrapping subroute (withServer).
   const main = isServerRoute(c) ? c.handle[1].routes[1].handle.at(-1) as AppHandler : c.handle[1];
-  const last = main.handler === "subroute" ? (main.routes[main.routes.length - 1]!.handle as unknown[]).find((h) => (h as Proxy).handler === "reverse_proxy") as Proxy : main;
+  // The current version's route is the last of a skew-protection subroute and the first of a rolling release's.
+  const last = main.handler === "subroute" ? (main.routes[c.handle[0].nd_rollout ? 0 : main.routes.length - 1]!.handle as unknown[]).find((h) => (h as Proxy).handler === "reverse_proxy") as Proxy : main;
   const upstream = last.upstreams[0]!.dial;
   const { nd_previous: previous, nd_rollout: rollout } = c.handle[0];
   return { hostname: c.match[0].host[0], upstream, deploymentId: c.handle[0].nd_deployment, ...(previous ? { previous } : {}), ...(rollout ? { rollout } : {}), ...(server ? { server } : {}), ...(c.handle[0].nd_gate ? { gate: true } : {}) };

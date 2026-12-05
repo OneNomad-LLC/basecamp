@@ -18,7 +18,7 @@ import { enqueue, failStaleJobs, registerHandler, type JobInfo } from "../jobs/q
 import { appendLog, closeLog, lastLines, readRuntimeLogs, type LogStep, type LogTarget } from "../logs/store.ts";
 import { logError, reasonOf, type Logger } from "../logger.ts";
 import { routeHostname } from "../proxy/address.ts";
-import { getRoute, removeRoute, setRoute, type Route } from "../proxy/caddy.ts";
+import { getRoute, removeRoute, ROLLOUT_COOKIE, rolloutToken, setRoute, type Route } from "../proxy/caddy.ts";
 import { waitForCertificate } from "../proxy/certs.ts";
 import { envRecord, secretValues, varsOfSnapshot } from "../projects/env-vars.ts";
 import { serviceNetworksFor } from "../services/env.ts";
@@ -236,6 +236,15 @@ export class DeployFailedError extends Error {
   }
 }
 
+/** What the health probe sends through the proxy: the gate's pass, and during a rolling release the cookie of the version being deployed (the visitors' split would otherwise decide which version the probe tests). */
+export const probeHeaders = (route: Route, passToken?: string): Record<string, string> | undefined => {
+  const headers: Record<string, string> = {
+    ...(passToken ? { [PROBE_HEADER]: passToken } : {}),
+    ...(route.rollout ? { cookie: `${ROLLOUT_COOKIE}=${rolloutToken(route.deploymentId)}` } : {}),
+  };
+  return Object.keys(headers).length > 0 ? headers : undefined;
+};
+
 const iso = () => new Date().toISOString();
 
 function normaliseSteps(steps: StoredStep[]): StoredStep[] {
@@ -446,9 +455,10 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
           if (ctx.appsDomain) await log("switch_traffic", "system", `Waiting for the certificate for ${hostname} (up to ${Math.round((ctx.probe?.startupMs ?? CERTIFICATE_WAIT_MS) / 1000)} seconds if it has to be issued).`);
           // A gated route asks the gate first: the probe carries a token the gate passes, so it reaches the version whatever the app's policy says.
           const pass = route.gate ? openProbe(hostname) : null;
+          const headers = probeHeaders(route, pass?.token);
           const probe = await waitUntilHealthy({
             url: `${proxyUrl.replace(/\/+$/, "")}${path}`, host: hostname, signal, intervalMs: 500, requestTimeoutMs: 3000,
-            startupMs: ctx.appsDomain ? CERTIFICATE_WAIT_MS : PROXY_PROBE_MS, ...(ctx.appsDomain ? { tls: { trusted: ctx.tlsIssuer === "acme" } } : {}), ...(pass ? { headers: { [PROBE_HEADER]: pass.token } } : {}), ...ctx.probe,
+            startupMs: ctx.appsDomain ? CERTIFICATE_WAIT_MS : PROXY_PROBE_MS, ...(ctx.appsDomain ? { tls: { trusted: ctx.tlsIssuer === "acme" } } : {}), ...(headers ? { headers } : {}), ...ctx.probe,
           }).finally(() => pass?.close());
           if (probe.result === "aborted") throw new Cancelled();
           if (probe.result === "healthy") await log("switch_traffic", "system", ctx.appsDomain ? `A request through the proxy over HTTPS reached this version, with a certificate for ${hostname}.` : "A request through the proxy reached this version.");
