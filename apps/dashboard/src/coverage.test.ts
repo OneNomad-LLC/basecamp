@@ -43,8 +43,7 @@ describe("dashboard coverage of the API (F22)", () => {
   it("leaves out only routes with a reason, and keeps that list short", () => {
     const left = Object.entries(coverage).filter(([, c]) => "leftOut" in c);
     expect(left.every(([, c]) => "leftOut" in c && c.leftOut.length > 20)).toBe(true);
-    // A route whose screen belongs to a task still to come (its reason names the task, "task 10.7") does not count: that task takes it off this list.
-    expect(left.filter(([, c]) => "leftOut" in c && !/\btask \d+\.\d+\b/.test(c.leftOut)).length).toBeLessThanOrEqual(15);
+    expect(left.length).toBeLessThanOrEqual(15);
   });
 
   it("does not call a route it has left out", () => {
