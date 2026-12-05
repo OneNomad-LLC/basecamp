@@ -67,6 +67,20 @@ export function logError(log: Pick<Logger, "error">, e: unknown, msg: string, ex
   log.error({ ...extra, ...errorFields(e) }, msg);
 }
 
+const lastWarned = new Map<string, number>();
+/**
+ * `logError`'s quieter sibling for a failure that repeats (every line of a flood): a warning, at most once per `key` per `everyMs`. Like logError it writes the reason, never the error
+ * itself, so it is safe for failures that touch secrets. `key` names the failure and what it hit (a drain's id, a deployment's), so two different ones both show.
+ */
+export function warnLimited(log: Pick<Logger, "warn"> | undefined, key: string, e: unknown, msg: string, extra: Record<string, unknown> = {}, everyMs = 60_000, now = Date.now()): void {
+  if (!log) return;
+  const last = lastWarned.get(key);
+  if (last !== undefined && now - last < everyMs) return;
+  if (lastWarned.size >= 1000) lastWarned.clear(); // keys can be per deployment: bounded
+  lastWarned.set(key, now);
+  log.warn({ ...extra, ...errorFields(e) }, msg);
+}
+
 /** How the server's pino is set up (main.ts and the tests). The `err` serializer is a second guard: a stray `{ err }` is scrubbed too. */
 export const serverLoggerOptions = (level: string) => ({
   level,

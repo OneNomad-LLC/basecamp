@@ -16,6 +16,7 @@ import type { Destination } from "../drains/format.ts";
 import { assertOwnerOrAdmin } from "../github/access.ts";
 import { validationFailed } from "../http/errors.ts";
 import type { Ctx, Registrar } from "../http/handle.ts";
+import { warnLimited } from "../logger.ts";
 import { allowsPrivateTargets } from "../notify/deliver.ts";
 import { maskUrl } from "../notify/message.ts";
 import { PRIVATE_TARGET_MESSAGE, resolveTarget } from "../notify/target.ts";
@@ -79,7 +80,7 @@ const readDestination = (r: Row, key: Buffer): Destination => drainDestinationIn
 
 async function toDrain(ctx: C, r: Row, names: Map<string, { slug: string; name: string }>): Promise<Drain> {
   let d: Destination | null = null;
-  try { d = readDestination(r, ctx.deps.key); } catch { /* unreadable settings (the install key was replaced): shown without them */ }
+  try { d = readDestination(r, ctx.deps.key); } catch (e) { warnLimited(ctx.deps.log, `drain-settings:${r.id}`, e, "A log drain's settings could not be read, so it is shown without them; the install key may have been replaced.", { drainId: r.id }); }
   const live = ctx.deps.drains?.statusOf(r.id);
   const s = live ?? { lastSuccessAt: r.lastSuccessAt, lastAttemptAt: r.lastAttemptAt, lastError: r.lastError, sentLines: r.sentLines, droppedLines: r.droppedLines };
   return {
