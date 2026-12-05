@@ -190,15 +190,16 @@ describe("a production deploy of an app with rolling releases on", () => {
     const [rel] = await releases(s.appId);
     expect(rel).toMatchObject({ status: "progressing", deploymentId: b, previousDeploymentId: a, stageIndex: 0 });
     expect(await getRoute(host, { adminUrl })).toMatchObject({ deploymentId: b, rollout: { deploymentId: a, percent: 30 } });
-    const share = await shareOfB(host);
-    expect(share).toBeGreaterThanOrEqual(25);
-    expect(share).toBeLessThanOrEqual(35);
+    // Each new visitor is a random draw by weight (30% of 200 is 60, give or take 7): a wide band, not a count a rotation would make exact.
+    const share = await shareOfB(host, 200);
+    expect(share).toBeGreaterThanOrEqual(34);
+    expect(share).toBeLessThanOrEqual(86);
 
     const m = manager();
     await ageStage(rel!.id, 2);
     await m.tick(); // the first stage's wait is over: the second stage
     expect(await getRoute(host, { adminUrl })).toMatchObject({ rollout: { percent: 60 } });
-    expect(await shareOfB(host)).toBeGreaterThanOrEqual(55);
+    expect(await shareOfB(host, 200)).toBeGreaterThanOrEqual(95); // 60% of 200 is 120
     await ageStage(rel!.id, 2);
     await m.tick(); // the last stage's wait is over: everyone
     expect((await releases(s.appId))[0]).toMatchObject({ status: "completed" });
