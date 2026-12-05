@@ -27,6 +27,7 @@ export const idPrefixes = {
   logDrain: "drn",
   firewallRule: "fwr",
   firewallBlock: "fwb",
+  rollout: "rol",
   // Internal records with no public entity schema.
   session: "ses",
   setupLink: "stp",

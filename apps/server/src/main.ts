@@ -6,6 +6,9 @@ import { serverRecordFor, syncServerRecord } from "./auth/setup.ts";
 import { closeDb, createDb, migrateDb } from "./db/client.ts";
 import { loadOrCreateKey } from "./crypto.ts";
 import { pruneDanglingLayers } from "./docker/images.ts";
+import { retireContainers } from "./deploy/deploy.job.ts";
+import { RolloutManager } from "./rollout/manager.ts";
+import { caddyRolloutOps } from "./rollout/ops.ts";
 import { throttledNextCacheUpkeep } from "./deploy/next-cache.ts";
 import { startScheduler } from "./cron/scheduler.ts";
 import { reconcileBuckets } from "./buckets/provision.job.ts";
@@ -132,10 +135,14 @@ async function main() {
   deps.drains = drains;
   await drains.start();
   setLogSink((deploymentId, record) => drains.ingestLog(deploymentId, record));
+  // Rolling releases (10.5): moves each release by the new version's 5xx rate and its stage waits; the state is in the database, and the routes are set right from it here.
+  const rollouts = new RolloutManager({ db, clock: deps.clock, ops: caddyRolloutOps(db, { adminUrl: s.caddyAdminUrl }, (appId) => retireContainers(db, { appId })), log: app.log });
+  deps.rollouts = rollouts;
+  await rollouts.start();
   const runtimeTail = startRuntimeTail({ db, drains, clock: deps.clock });
   // Request metrics (9.1): what Caddy's access log says about each app's traffic, by minute, kept a week (see metrics/scheduler.ts).
   const metrics = s.accessLogFile
-    ? startMetricsScheduler({ db, clock: deps.clock, file: s.accessLogFile, resolve: resolveHost, holder: `${hostname()}-${process.pid}`, log: app.log, onRequest: (l, t) => drains.ingestRequest(t.deploymentId, l) })
+    ? startMetricsScheduler({ db, clock: deps.clock, file: s.accessLogFile, resolve: resolveHost, holder: `${hostname()}-${process.pid}`, log: app.log, onRequest: (l, t) => { drains.ingestRequest(t.deploymentId, l); rollouts.observe(l.version, l.status); } })
     : undefined;
   if (!metrics) app.log.info("Request metrics are off: CAMP_ACCESS_LOG_FILE is not set, or the folder for it is not there (a compose file from before request metrics).");
   // The firewall's counts by minute, written every few seconds and kept a week (10.3, see firewall/counts.ts).
@@ -163,6 +170,7 @@ async function main() {
       setLogSink(null);
       await runtimeTail.stop();
       await drains.stop();
+      await rollouts.stop();
       await insights.stop();
       await firewallCounts.stop();
       await notify.stop();

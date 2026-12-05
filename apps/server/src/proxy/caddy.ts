@@ -15,11 +15,20 @@ export type CaddyOptions = { adminUrl?: string; timeoutMs?: number };
  */
 export type PreviousVersion = { upstream: string; deploymentId: string; skewId: string };
 /**
+ * A rolling release (task 10.5): the version being replaced, still running. `percent` of the visitors (1 to 99) go to the route's own upstream (the new version) and the rest to
+ * this one; each visitor stays on the version it first got, by the `ROLLOUT_COOKIE` cookie. Never set together with `previous` (skew protection waits until the release is over).
+ */
+export type RolloutSplit = { upstream: string; deploymentId: string; percent: number };
+/** The cookie that keeps a visitor on one version while a release runs. */
+export const ROLLOUT_COOKIE = "nd_release";
+/** The key the access log carries for a request answered during a release: the upstream that answered, `nd-<deployment id>:<port>` (see `versionOf` in metrics/parse.ts). */
+export const ACCESS_LOG_VERSION_KEY = "nd_upstream";
+/**
  * `server`: the route sends `/_basecamp/*` to the server instead of the app (task 10.1: that folder is reserved on every address; the server answers 404 for a feature that is off).
  * It is on whenever the server knows its own address (CAMP_SERVER_DIAL), so a route read back from Caddy says whether it is.
  * `gate`: the app has an edge policy (protection, firewall), so Caddy asks the server's gate about each request before serving it (see `gateHandler`).
  */
-export type Route = { hostname: string; upstream: string; deploymentId: string; previous?: PreviousVersion; server?: boolean; gate?: boolean };
+export type Route = { hostname: string; upstream: string; deploymentId: string; previous?: PreviousVersion; rollout?: RolloutSplit; server?: boolean; gate?: boolean };
 
 const SERVER_PATH = "/config/apps/http/servers/nd";
 const ID_PREFIX = "nd-route-";
@@ -28,11 +37,11 @@ const ID_PREFIX = "nd-route-";
 const DOMAIN_ID_PREFIX = "nd-domain-";
 const routeId = (hostname: string, prefix = ID_PREFIX): string => `${prefix}${hostname}`;
 
-type Proxy = { handler: "reverse_proxy"; upstreams: [{ dial: string }]; handle_response?: unknown[]; headers?: unknown; rewrite?: unknown };
+type Proxy = { handler: "reverse_proxy"; upstreams: { dial: string }[]; handle_response?: unknown[]; headers?: unknown; rewrite?: unknown; load_balancing?: unknown };
 // The vars handler carries the deployment ID: Caddy rejects unknown fields on a route, but vars takes any key.
-type Vars = { handler: "vars"; nd_deployment: string; nd_previous?: PreviousVersion; nd_server?: true; nd_gate?: true };
-type SkewSubroute = { handler: "subroute"; routes: { match?: unknown[]; handle: [Proxy]; terminal?: true }[] };
-/** What serves the app: its upstream, or (with a previous version still running) the skew-protection routes in front of it. */
+type Vars = { handler: "vars"; nd_deployment: string; nd_previous?: PreviousVersion; nd_rollout?: RolloutSplit; nd_server?: true; nd_gate?: true };
+type SkewSubroute = { handler: "subroute"; routes: { match?: unknown[]; handle: ([Proxy] | [unknown, Proxy]); terminal?: true }[] };
+/** What serves the app: its upstream, or (with a previous version still running) the skew-protection routes in front of it, or (during a rolling release) the split between the two versions. */
 type AppHandler = Proxy | SkewSubroute;
 type RouteBase = { "@id": string; match: [{ host: [string] }]; terminal: true };
 type PlainRoute = RouteBase & { handle: [Vars, AppHandler] };
@@ -93,9 +102,28 @@ const withServer = (r: Route, prefix: string): CaddyRoute => {
   return { ...c, handle: [{ ...c.handle[0], nd_server: true, ...(gate ? { nd_gate: true as const } : {}) }, { handler: "subroute", routes: [{ match: [{ path: [RESERVED_PATH] }], handle: [proxy(dial)], terminal: true }, { handle: behind, terminal: true }] }] };
 };
 
+/**
+ * The two versions of a rolling release behind one cookie: a visitor with the cookie goes to the version it names (while that version is in the list), and one without
+ * goes by weight (new, old) and gets the cookie. The log line of the request names the upstream that answered.
+ */
+const rolloutHandler = (r: Route, split: RolloutSplit): SkewSubroute => ({
+  handler: "subroute",
+  routes: [{
+    handle: [
+      { handler: "log_append", key: ACCESS_LOG_VERSION_KEY, value: "{http.reverse_proxy.upstream.hostport}" },
+      {
+        handler: "reverse_proxy", upstreams: [{ dial: r.upstream }, { dial: split.upstream }],
+        load_balancing: { selection_policy: { policy: "cookie", name: ROLLOUT_COOKIE, fallback: { policy: "weighted_round_robin", weights: [split.percent, 100 - split.percent] } } },
+      },
+    ],
+    terminal: true,
+  }],
+});
+
 const appRoute = (r: Route, prefix: string): PlainRoute => {
   const base: RouteBase = { "@id": routeId(r.hostname, prefix), match: [{ host: [r.hostname] }], terminal: true };
   const vars = { handler: "vars", nd_deployment: r.deploymentId } as const;
+  if (r.rollout) return { ...base, handle: [{ ...vars, nd_rollout: r.rollout }, rolloutHandler(r, r.rollout)] };
   if (!r.previous) return { ...base, handle: [vars, proxy(r.upstream)] };
   const { skewId, upstream: old } = r.previous;
   return {
@@ -118,9 +146,10 @@ const fromCaddy = (c: CaddyRoute): Route => {
   const server = isServerRoute(c);
   // With the server's paths on, the app's own handler is the last of the second branch of the wrapping subroute (withServer).
   const main = isServerRoute(c) ? c.handle[1].routes[1].handle.at(-1) as AppHandler : c.handle[1];
-  const upstream = main.handler === "subroute" ? main.routes[main.routes.length - 1]!.handle[0].upstreams[0].dial : main.upstreams[0].dial;
-  const previous = c.handle[0].nd_previous;
-  return { hostname: c.match[0].host[0], upstream, deploymentId: c.handle[0].nd_deployment, ...(previous ? { previous } : {}), ...(server ? { server } : {}), ...(c.handle[0].nd_gate ? { gate: true } : {}) };
+  const last = main.handler === "subroute" ? (main.routes[main.routes.length - 1]!.handle as unknown[]).find((h) => (h as Proxy).handler === "reverse_proxy") as Proxy : main;
+  const upstream = last.upstreams[0]!.dial;
+  const { nd_previous: previous, nd_rollout: rollout } = c.handle[0];
+  return { hostname: c.match[0].host[0], upstream, deploymentId: c.handle[0].nd_deployment, ...(previous ? { previous } : {}), ...(rollout ? { rollout } : {}), ...(server ? { server } : {}), ...(c.handle[0].nd_gate ? { gate: true } : {}) };
 };
 
 function failure(what: string, cause: string): ApiException {

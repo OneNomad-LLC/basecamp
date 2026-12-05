@@ -28,7 +28,7 @@ What was run, in this file: the tools, the scopes and the failure the story in s
 
 ## 1. What the server offers
 
-There are 126 tools, and `deploy_folder` as the 127th in local mode; they are the same for every client. Each is one or two calls of the same API that `camp` and the dashboard use, so the same rules apply to them: the token's scopes, its project list, and the person's role. A tool that the token's scopes do not allow answers with an error, not silence: `isError` with the code `missing_scope`, the scope's name, and a hint. `whoami` shows the scopes of the token you are using: call it first.
+There are 133 tools, and `deploy_folder` as the 134th in local mode; they are the same for every client. Each is one or two calls of the same API that `camp` and the dashboard use, so the same rules apply to them: the token's scopes, its project list, and the person's role. A tool that the token's scopes do not allow answers with an error, not silence: `isError` with the code `missing_scope`, the scope's name, and a hint. `whoami` shows the scopes of the token you are using: call it first.
 
 | Tool | Scope | What it does |
 |---|---|---|
@@ -142,6 +142,13 @@ There are 126 tools, and `deploy_folder` as the 127th in local mode; they are th
 | `block_ip` | `deploy` | put an address or CIDR range on the project's block list: always answered 403, before any rule. Project admin. `dry_run` available |
 | `unblock_ip` | `deploy` | take an entry off the block list. Project admin. `dry_run` available |
 | `set_attack_challenge_mode` | `deploy` | switch attack challenge mode on or off: visitors answer a proof-of-work page first. Project admin. `dry_run` available |
+| `list_rollouts` | none | an app's rolling releases: status, the share on the new version, the stage, the new version's 5xx count, when the next stage starts |
+| `get_rollout_settings` | none | whether the app's production deploys go out in stages, whether stages advance by themselves, and the stages |
+| `update_rollout_settings` | `deploy` | turn rolling releases on or off, auto-advance on or off, or change the stages. Admin role. `dry_run` available |
+| `hold_rollout` | `deploy` | hold a running release at its stage (the 5xx rollback rule still applies). Admin role. `dry_run` available |
+| `resume_rollout` | `deploy` | resume a held release. Admin role. `dry_run` available |
+| `promote_rollout` | `deploy` | move a release to its next stage, or with `complete` send everyone to the new version now. Admin role. `dry_run` available |
+| `abort_rollout` | `deploy` | send everyone back to the old version and stop the new one. Admin role. `dry_run` available |
 | `list_server_notification_deliveries` | `deploy` | the server channels' recent deliveries. Owner only |
 | `get_smtp_settings` | `deploy` | the SMTP settings email channels send through; the password is never shown. Owner only |
 | `update_smtp_settings` | `deploy` | set the SMTP host, port, TLS mode, user, password (write-only) and sender. Owner only |

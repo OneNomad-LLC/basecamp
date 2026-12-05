@@ -5,6 +5,7 @@ import type { GarageOps } from "../buckets/garage-ops.ts";
 import type { Gate } from "../gate/gate.ts";
 import type { Logger } from "../logger.ts";
 import type { DrainManager } from "../drains/manager.ts";
+import type { RolloutManager } from "../rollout/manager.ts";
 import type { HostResolver } from "../metrics/scheduler.ts";
 
 // Everything a handler needs, in one plain object. Nothing in the HTTP shell reads module-level state,
@@ -62,6 +63,8 @@ export interface Deps {
   gate?: Gate;
   /** Delivers log lines to the account's log drains (task 10.8); the drain routes ask it to read the rows again and to send a test line. main.ts sets it; tests may leave it out. */
   drains?: DrainManager;
+  /** Moves the app's rolling releases (task 10.5): the routes for hold, resume, promote and abort ask it. main.ts sets it; tests that do not touch releases may leave it out. */
+  rollouts?: RolloutManager;
   /** The server's logger, for background work (jobs). main.ts sets it once the HTTP server exists; tests may leave it out. */
   log?: Logger;
   /** Tests only: timings for deploys and rollbacks (a short grace period, quick health checks). Leave unset on a server. */

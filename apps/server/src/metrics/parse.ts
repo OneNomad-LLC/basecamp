@@ -10,6 +10,8 @@ export interface RequestLine {
   status: number;
   durationMs: number;
   bytes: number;
+  /** The deployment that answered, while the app's route splits traffic between two versions (a rolling release, task 10.5); absent otherwise. */
+  version?: string;
 }
 
 const MIN_LINE_LENGTH = 20; // shorter than any line with a time, a host and a uri
@@ -25,10 +27,15 @@ export function pathOf(uri: string): string {
   return cut === -1 ? uri : uri.slice(0, cut);
 }
 
+/** The deployment id in the access log's upstream (`nd-<deployment id>:<port>`, see containerName), or undefined for anything else. */
+export function versionOf(upstream: unknown): string | undefined {
+  return typeof upstream === "string" ? /^nd-([a-z]+_[A-Za-z0-9]+):\d+$/.exec(upstream)?.[1] : undefined;
+}
+
 /** Null for anything that is not a finished request: a blank line, a line that is not JSON, one without a host or a time. */
 export function parseLine(line: string): RequestLine | null {
   if (line.length < MIN_LINE_LENGTH || line[0] !== "{") return null;
-  let j: { ts?: unknown; request?: { host?: unknown; uri?: unknown; method?: unknown }; duration?: unknown; size?: unknown; status?: unknown };
+  let j: { nd_upstream?: unknown; ts?: unknown; request?: { host?: unknown; uri?: unknown; method?: unknown }; duration?: unknown; size?: unknown; status?: unknown };
   try { j = JSON.parse(line); } catch { return null; }
   const host = j.request?.host;
   const uri = j.request?.uri;
@@ -42,6 +49,7 @@ export function parseLine(line: string): RequestLine | null {
     status: num(j.status),
     durationMs: num(j.duration) * 1000,
     bytes: Math.round(num(j.size)),
+    ...(versionOf(j.nd_upstream) ? { version: versionOf(j.nd_upstream)! } : {}),
   };
 }
 

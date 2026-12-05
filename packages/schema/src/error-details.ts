@@ -71,6 +71,9 @@ export const conflictReasons = [
   "firewall_limit", // the project already has the most firewall rules or blocked addresses it may (`limit`)
   "firewall_duplicate", // the address or range is already on the block list
   "gate_unavailable", // the server has no edge gate (installed before it): a firewall cannot be switched on until it is upgraded
+  "rollout_over", // the release is already over (completed, aborted or rolled back): nothing to change
+  "rollout_held", // the release is held: resume it first
+  "rollout_not_held", // the release is not held
   "smtp_not_configured", // email needs SMTP settings and the owner has not saved any
   "no_storage_address", // the server has no address a storage name can be made from, so no signed address can be made
   "owner_not_removable", // the owner cannot be removed or changed this way

@@ -9,6 +9,7 @@ import * as cron from "./cron.ts";
 import * as deployments from "./deployments.ts";
 import * as drains from "./drains.ts";
 import * as protection from "./protection.ts";
+import * as rollouts from "./rollouts.ts";
 import * as domains from "./domains.ts";
 import * as env from "./env.ts";
 import * as firewall from "./firewall.ts";
@@ -218,6 +219,13 @@ export const routeList = [
   firewall.blocksCreate,
   firewall.blocksDelete,
   firewall.traffic,
+  rollouts.list,
+  rollouts.settingsGet,
+  rollouts.settingsUpdate,
+  rollouts.hold,
+  rollouts.resume,
+  rollouts.promote,
+  rollouts.abort,
   account.twoFactorStart,
   account.twoFactorConfirm,
   account.twoFactorDisable,

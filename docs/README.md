@@ -13,7 +13,7 @@ For people and for AI agents who install, use or connect to Nomad Basecamp.
 - [guides/firewall.md](guides/firewall.md): a project's firewall: ordered rules, rate limits, countries, the IP block list and attack challenge mode; what each does, how to avoid locking yourself out.
 - [guides/log-drains.md](guides/log-drains.md): log drains: send runtime, build and request logs to HTTPS, Datadog, Axiom, Better Stack or syslog; verifying the signature; buffering and drops.
 - [guides/deployment-protection.md](guides/deployment-protection.md): deployment protection: ask visitors to sign in as a project member or type a shared password before previews (or previews and production) answer.
-- [guides/deployment-protection.md](guides/deployment-protection.md): deployment protection: ask visitors to sign in as a project member or type a shared password before previews (or previews and production) answer.
+- [guides/rolling-releases.md](guides/rolling-releases.md): rolling releases: send a production deploy out in stages, with a cookie that keeps each visitor on one version, a 5xx rollback rule, and hold, promote and abort.
 - [guides/speed-insights.md](guides/speed-insights.md): Speed Insights: real visitors' Core Web Vitals and a score per app, with `@onenomad/insights`; the score formula and what is kept.
 - [../packages/cli/agent-guide.md](../packages/cli/agent-guide.md): the short guide for an AI agent that `camp agent-guide` prints.
 

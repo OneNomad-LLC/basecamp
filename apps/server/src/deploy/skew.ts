@@ -5,6 +5,7 @@ import { inspectContainer } from "../docker/containers.ts";
 import { gateAvailable, serverDial, type PreviousVersion, type Route } from "../proxy/caddy.ts";
 import { isGatedApp } from "../gate/index.ts";
 import { frameworkOf, settingsOf } from "./facts.ts";
+import { rolloutSplitFor } from "../rollout/split.ts";
 import { containerName } from "./names.ts";
 
 // Skew protection for Next.js apps (task 5.3, F14). The build stamps the deployment's id on its assets (`?dpl=`) and on RSC and
@@ -50,10 +51,15 @@ export async function keptDeployment(db: DbOrTx, environmentId: string): Promise
 
 /** The route `current` is served on, with its kept previous version when there is one, the server's reserved paths when the server knows its own address, and the gate when the app has an edge policy (task 10.1). */
 export async function routeFor(db: DbOrTx, hostname: string, current: DeploymentRow, theApp: AppRow): Promise<Route> {
-  const previous = await previousOf(current, await keptDeployment(db, current.environmentId), theApp);
-  return { hostname, upstream: `${containerName(current.id)}:${settingsOf(current, theApp).port}`, deploymentId: current.id, ...(previous ? { previous } : {}), ...(serverDial() ? { server: true } : {}), ...(gateAvailable() && isGatedApp(theApp.id) ? { gate: true } : {}) };
+  // A running rolling release (task 10.5) splits the route between two versions; skew protection waits until it is over.
+  const rollout = await rolloutSplitFor(db, current, theApp);
+  const previous = rollout ? undefined : await previousOf(current, await keptDeployment(db, current.environmentId), theApp);
+  return { hostname, upstream: `${containerName(current.id)}:${settingsOf(current, theApp).port}`, deploymentId: current.id, ...(previous ? { previous } : {}), ...(rollout ? { rollout } : {}), ...(serverDial() ? { server: true } : {}), ...(gateAvailable() && isGatedApp(theApp.id) ? { gate: true } : {}) };
 }
+
+// Caddy hands the vars back with their keys in its own order, so a split is compared by its fields.
+const splitKey = (r: Route["rollout"]): string => (r ? `${r.upstream}|${r.deploymentId}|${r.percent}` : "");
 
 /** Two routes for the same address that differ in nothing a request can see. */
 export const sameRoute = (a: Route | null, b: Route): boolean =>
-  !!a && a.upstream === b.upstream && a.deploymentId === b.deploymentId && JSON.stringify(a.previous ?? null) === JSON.stringify(b.previous ?? null) && !!a.server === !!b.server && !!a.gate === !!b.gate;
+  !!a && a.upstream === b.upstream && a.deploymentId === b.deploymentId && JSON.stringify(a.previous ?? null) === JSON.stringify(b.previous ?? null) && splitKey(a.rollout) === splitKey(b.rollout) && !!a.server === !!b.server && !!a.gate === !!b.gate;

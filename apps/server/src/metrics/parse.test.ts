@@ -25,6 +25,13 @@ describe("reading Caddy's access log lines", () => {
     for (const bad of ["", "not json at all, long enough to try", "{\"ts\":1}", '{"ts":1796407721.5,"request":{"uri":"/"},"status":200}', '{"level":"info","ts":1.5,"msg":"a line with no request in it at all"}']) expect(parseLine(bad)).toBeNull();
   });
 
+  it("reads the version that answered while a release splits traffic, and nothing otherwise", () => {
+    const base = '{"ts":1796407721.5,"request":{"host":"a.test","uri":"/"},"duration":0.5,"size":3,"status":502,';
+    expect(parseLine(`${base}"nd_upstream":"nd-dpl_01abc:3000"}`)).toMatchObject({ version: "dpl_01abc", status: 502 });
+    expect(parseLine(`${base}"nd_upstream":"somewhere-else:3000"}`)).not.toHaveProperty("version");
+    expect(parseLine(lines[3]!)).not.toHaveProperty("version");
+  });
+
   it("puts a status in its class", () => {
     expect([100, 200, 301, 404, 500, 503, 0, 700].map(statusClassOf)).toEqual([1, 2, 3, 4, 5, 5, 0, 0]);
   });
