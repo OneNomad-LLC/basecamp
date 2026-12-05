@@ -1,5 +1,5 @@
-import { and, eq, inArray, like } from "drizzle-orm";
-import { defaultRedirectStatus } from "@onenomad/schema/entities/domain";
+import { and, eq, inArray } from "drizzle-orm";
+import { defaultRedirectStatus, isWildcard } from "@onenomad/schema/entities/domain";
 import type { DbOrTx } from "../db/client.ts";
 import { app, deployment, domain, environment } from "../db/schema.ts";
 import { inspectContainer } from "../docker/containers.ts";
@@ -36,7 +36,7 @@ export async function syncDomainRoutes(db: DbOrTx, caddy: CaddyOptions, scope: {
   }
 
   // Before the routes, so a wildcard's route never exists without its certificate policy (Caddy would try to get one certificate for `*.example.com` and fail). Every app's wildcards, whatever the scope.
-  await setWildcardCertificates((await db.select({ hostname: domain.hostname }).from(domain).where(and(eq(domain.status, "verified"), like(domain.hostname, "*.%")))).map((r) => r.hostname), caddy);
+  await setWildcardCertificates((await db.select({ hostname: domain.hostname }).from(domain).where(eq(domain.status, "verified"))).map((r) => r.hostname).filter(isWildcard), caddy);
 
   const changed: string[] = [];
   for (const [hostname, route] of wanted) {

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { accountDomainListSchema, addDomainInputSchema, domainAddedSchema, domainListSchema, domainSchema, domainVerifiedSchema, updateDomainInputSchema } from "../entities/domain.ts";
+import { accountDomainListSchema, addDomainInputSchema, domainAddedSchema, domainChangedSchema, domainListSchema, domainVerifiedSchema, updateDomainInputSchema } from "../entities/domain.ts";
 import { idPrefixes } from "../ids.ts";
 import { access, defineRoute, deleted } from "./define.ts";
 import { appParams } from "./apps.ts";
@@ -49,7 +49,7 @@ export const update = defineRoute({
   access: access.scope("domains"),
   params: domainParams,
   body: updateDomainInputSchema,
-  response: domainSchema,
+  response: domainChangedSchema,
   errors: ["conflict"],
 });
 

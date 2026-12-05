@@ -118,6 +118,7 @@ export function AddDomainDialog({ project, app, onClose, onAdded }: { project: s
       <Dialog title="Create the DNS Record" wide onClose={onClose} onSubmit={onClose}
         lede={<>{both.map((d, i) => <span key={d.id}>{i > 0 && " and "}<span className="mono">{d.hostname}</span></span>)} {both.length > 1 ? "are" : "is"} added but pending. Create {both.length > 1 ? "these records" : "this record"} at your DNS provider, then choose Verify. DNS changes can take a while to spread.</>}
         foot={<><span /><button className="btn btn-primary" type="submit">Done</button></>}>
+        {added.warning && <div className="well-note well-note-solo"><Icon name="circle-alert" className="icon-sm" />{added.warning}</div>}
         {both.map((d) => (
           <div className="stack-4" key={d.id}>
             {both.length > 1 && <div className="medium"><span className="mono">{d.hostname}</span>{d.redirect ? ` redirects to ${d.redirect.to}` : " serves the app"}</div>}
@@ -184,8 +185,8 @@ export function EditRedirectDialog({ project, app, domain, onClose, onSaved }: {
     setBusy(true);
     setProblem(undefined);
     try {
-      await api.domainsUpdate({ params: { project, app, domain: domain.id }, body: redirects ? { redirectTo: to, redirectStatus: status } : { redirectTo: null, branch: branch || null } });
-      toast(redirects ? `${domain.hostname} now redirects to ${to}.` : branch ? `${domain.hostname} serves the ${branch} preview.` : `${domain.hostname} serves the app.`);
+      const saved = await api.domainsUpdate({ params: { project, app, domain: domain.id }, body: redirects ? { redirectTo: to, redirectStatus: status } : { redirectTo: null, branch: branch || null } });
+      toast((redirects ? `${domain.hostname} now redirects to ${to}.` : branch ? `${domain.hostname} serves the ${branch} preview.` : `${domain.hostname} serves the app.`) + (saved.warning ? ` ${saved.warning}` : ""));
       onSaved();
       onClose();
     } catch (e) { setProblem(problemOf(e)); setBusy(false); }

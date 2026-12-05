@@ -213,6 +213,15 @@ function failure(what: string, cause: string): ApiException {
   );
 }
 
+// Caddy's config is one document, and most writes here read it first (a list to find a position, the policies to rewrite one entry). Two of them at once (the checker's workers,
+// a deploy) could each read the old state and the second write undo the first, so every write goes through this one in-process queue. A function in it never calls another one.
+let queue: Promise<unknown> = Promise.resolve();
+export function serialised<T>(job: () => Promise<T>): Promise<T> {
+  const run = queue.then(job, job);
+  queue = run.catch(() => undefined);
+  return run;
+}
+
 async function call(
   what: string,
   method: string,
@@ -285,7 +294,8 @@ const POLICIES = "/config/apps/tls/automation/policies";
  * Gives the wildcard domains (`*.example.com`) a certificate policy that obtains certificates on demand, with the issuer of the default policy; no other name is on demand. Only when Caddy
  * was set up with an ask endpoint (`TlsMode.ask`): Caddy refuses on-demand policies without one. Without TLS, or without the endpoint, nothing is changed. Writes only what differs.
  */
-export async function setWildcardCertificates(names: string[], opts: CaddyOptions = {}): Promise<void> {
+export const setWildcardCertificates = (names: string[], opts: CaddyOptions = {}): Promise<void> => serialised(() => wildcardCertificates(names, opts));
+async function wildcardCertificates(names: string[], opts: CaddyOptions): Promise<void> {
   const what = "set up certificates for wildcard domains";
   const { json: onDemand } = await call(what, "GET", "/config/apps/tls/automation/on_demand", opts, undefined, [400, 404]);
   if (!onDemand) return;
@@ -329,7 +339,8 @@ async function setKey(what: string, path: string, value: unknown, opts: CaddyOpt
 // Routes that fit the mode are left alone. In domain mode a route for a name outside the domain (one an IP-mode install
 // left) is removed first: a name that is not ours must never be handed to a certificate authority. A custom domain's route is kept:
 // it is outside the domain by design, and only exists once the name was checked to point at this server.
-export async function ensureBaseConfig(opts: CaddyOptions = {}, tls: TlsMode | null = null): Promise<void> {
+export const ensureBaseConfig = (opts: CaddyOptions = {}, tls: TlsMode | null = null): Promise<void> => serialised(() => baseConfig(opts, tls));
+async function baseConfig(opts: CaddyOptions, tls: TlsMode | null): Promise<void> {
   const what = "set up its base configuration";
   const server = tls ? { listen: [":443"], routes: [] } : { listen: [":80"], routes: [], automatic_https: { disable: true } };
   // Caddy only creates the last key of a path, so add the shallowest missing level, wrapped around the rest.
@@ -378,7 +389,8 @@ export async function ensureBaseConfig(opts: CaddyOptions = {}, tls: TlsMode | n
  * file is readable by its owner and group only (0640: Caddy and the server both run as root in their containers). `null` turns it off. Writes only what differs, like the rest of the base configuration.
  */
 export const ACCESS_LOG_IN_CADDY = "/config/access.log";
-export async function ensureAccessLog(opts: CaddyOptions, log: { file: string; skipHosts: string[] } | null): Promise<void> {
+export const ensureAccessLog = (opts: CaddyOptions, log: { file: string; skipHosts: string[] } | null): Promise<void> => serialised(() => accessLog(opts, log));
+async function accessLog(opts: CaddyOptions, log: { file: string; skipHosts: string[] } | null): Promise<void> {
   const what = "set up the access log";
   const path = `${SERVER_PATH}/logs`;
   if (!log) {
@@ -405,7 +417,8 @@ export async function ensureAccessLog(opts: CaddyOptions, log: { file: string; s
 }
 
 /** IP mode with HTTPS: whether plain http on the server's own address goes to https (once the address has its certificate, and not before). */
-export async function setIpRedirect(ip: string, on: boolean, opts: CaddyOptions = {}): Promise<void> {
+export const setIpRedirect = (ip: string, on: boolean, opts: CaddyOptions = {}): Promise<void> => serialised(() => ipRedirect(ip, on, opts));
+async function ipRedirect(ip: string, on: boolean, opts: CaddyOptions): Promise<void> {
   const what = "set the redirect to https";
   const there = (await call(what, "GET", `/id/${REDIRECT_ID}`, opts, undefined, [404])).status !== 404;
   if (on === there) return;
@@ -427,7 +440,8 @@ async function rawRoutes(opts: CaddyOptions): Promise<{ "@id"?: string; match?: 
 // or rollback switch invisible to visitors.
 type Kind = typeof ID_PREFIX | typeof DOMAIN_ID_PREFIX;
 
-async function put(prefix: Kind, route: Route, opts: CaddyOptions): Promise<void> {
+const put = (prefix: Kind, route: Route, opts: CaddyOptions): Promise<void> => serialised(() => putNow(prefix, route, opts));
+async function putNow(prefix: Kind, route: Route, opts: CaddyOptions): Promise<void> {
   const id = routeId(route.hostname, prefix);
   const existing = await call(`look up route ${route.hostname}`, "GET", `/id/${id}`, opts, undefined, [404]);
   if (existing.status === 404) {
@@ -438,7 +452,8 @@ async function put(prefix: Kind, route: Route, opts: CaddyOptions): Promise<void
   } else await call(`update route ${route.hostname}`, "PATCH", `/id/${id}`, opts, withServer(route, prefix));
 }
 
-async function del(prefix: Kind, hostname: string, opts: CaddyOptions): Promise<void> {
+const del = (prefix: Kind, hostname: string, opts: CaddyOptions): Promise<void> => serialised(() => delNow(prefix, hostname, opts));
+async function delNow(prefix: Kind, hostname: string, opts: CaddyOptions): Promise<void> {
   await call(`remove route ${hostname}`, "DELETE", `/id/${routeId(hostname, prefix)}`, opts, undefined, [404]);
 }
 
@@ -491,7 +506,8 @@ const s3ToCaddy = (r: S3Route) => ({
 });
 
 /** Adds the storage route, or replaces it in place when it differs (a changed address). */
-export async function setS3Route(route: S3Route, opts: CaddyOptions = {}): Promise<void> {
+export const setS3Route = (route: S3Route, opts: CaddyOptions = {}): Promise<void> => serialised(() => s3Route(route, opts));
+async function s3Route(route: S3Route, opts: CaddyOptions): Promise<void> {
   const existing = await call("look up the storage route", "GET", `/id/${S3_ID}`, opts, undefined, [404]);
   const want = s3ToCaddy(route);
   if (existing.status === 404) await call("add the storage route", "POST", `${SERVER_PATH}/routes`, opts, want);

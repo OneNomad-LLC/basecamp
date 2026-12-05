@@ -89,6 +89,17 @@ export async function resolveCommit(deps: Deps, organisationId: string, source: 
   }
 }
 
+/** Whether the repository has a branch of that name: null when that cannot be told (GitHub is not connected, not reachable, or refused the call). Never throws. */
+export async function hasBranch(deps: Deps, organisationId: string, source: Pick<GithubSource, "repo" | "installationId">, branch: string): Promise<boolean | null> {
+  try {
+    const gh = await githubClient(deps, organisationId);
+    await gh.installation(source.installationId, "GET", `${repoPath(source.repo)}/branches/${branch.split("/").map(encodeURIComponent).join("/")}`);
+    return true;
+  } catch (e) {
+    return e instanceof GithubError && e.githubStatus === 404 ? false : null;
+  }
+}
+
 /** The repository the connection sees that the user means: `owner/name` (any case) or GitHub's numeric id. Not seeing it is `not_found`. */
 export async function findRepository(deps: Deps, organisationId: string, wanted: string): Promise<GithubRepository> {
   const all = await listRepositories(deps, organisationId);

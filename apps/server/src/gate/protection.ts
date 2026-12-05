@@ -1,4 +1,5 @@
 import { and, eq, ne } from "drizzle-orm";
+import { isWildcard } from "@onenomad/schema/entities/domain";
 import type { ProtectionMethod } from "@onenomad/schema/entities/protection";
 import type { DbOrTx } from "../db/client.ts";
 import { app, domain, environment, project, server } from "../db/schema.ts";
@@ -29,7 +30,7 @@ let context: ProtectionContext | null = null;
 export const setProtectionContext = (c: ProtectionContext | null): void => { context = c; };
 export const protectionContext = (): ProtectionContext | null => context;
 
-let hosts: ReadonlyMap<string, HostPolicy> = new Map();
+let hosts: ReadonlyMap<string, HostPolicy | null> = new Map();
 /** The protection of a host (lower case, no port), or undefined when it has none. */
 export const policyOf = (host: string): HostPolicy | undefined => byHost(hosts, host);
 
@@ -79,8 +80,15 @@ function challenge(input: GateInput, policy: HostPolicy, c: ProtectionContext): 
 export const protection: GateCheck = registerGateCheck({
   name: "protection",
   async load(db) {
-    hosts = await loadHostPolicies(db);
-    return new Set([...hosts.values()].map((p) => p.appId));
+    // Every verified exact domain without a policy is there as `null`, so that a wildcard (of another project's app, or of its own) never gives it one it does not have (see `byHost`).
+    const policies = await loadHostPolicies(db);
+    const next = new Map<string, HostPolicy | null>(policies);
+    for (const r of await db.select({ hostname: domain.hostname }).from(domain).where(eq(domain.status, "verified"))) {
+      const host = r.hostname.toLowerCase();
+      if (!isWildcard(host) && !next.has(host)) next.set(host, null);
+    }
+    hosts = next;
+    return new Set([...policies.values()].map((p) => p.appId));
   },
   applies: (host) => byHost(hosts, host) !== undefined,
   check(input) {

@@ -144,6 +144,19 @@ describe("which addresses are protected", () => {
     expect([...(await loadHostPolicies(t.db)).keys()]).toEqual([]);
   });
 
+  it("never gives an exact domain of an unprotected project the policy of another project's wildcard (11.4)", async () => {
+    const x = await seed();
+    const blog = await seedDeployable(t.db, x.owner.organisationId, { projectSlug: "blog", appSlug: "web" });
+    const verified = (appId: string, hostname: string) => ({ id: newId(idPrefixes.domain), organisationId: x.owner.organisationId, appId, hostname, status: "verified" as const });
+    await t.db.insert(domain).values([verified(x.s.app.id, "*.example.com"), verified(blog.app.id, "blog.example.com")]);
+    await t.db.update(project).set({ protectionMode: "all" }).where(eq(project.id, x.s.project.id));
+    gateOn();
+    await reload();
+    expect(ask("other.example.com")).toMatchObject({ pass: false, status: 302 }); // under the wildcard of the protected project
+    expect(ask("blog.example.com")).toEqual({ pass: true }); // its own domain, its own project's policy: none
+    expect(check.applies("blog.example.com")).toBe(false);
+  });
+
   it("reports the apps that have a protected address, so only they are gated", async () => {
     const x = await seed();
     expect(await reload()).toEqual(new Set());

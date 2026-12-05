@@ -58,7 +58,7 @@ camp domains update beta.example.com --branch staging
 camp domains update beta.example.com --production
 ```
 
-It shows the branch's live version and moves to the new version at each deploy of that branch (`camp deploy --preview develop`, or a push to `develop`). While the branch has nothing live, the domain has no route. A branch domain is protected like any preview address, so if the project's [deployment protection](deployment-protection.md) covers previews, visitors sign in first. A redirect stays in the environment of its target: a domain that others redirect to cannot move to another branch without them.
+It shows the branch's live version and moves to the new version at each deploy of that branch (`camp deploy --preview develop`, or a push to `develop`). While the branch has nothing live, the domain has no route. For an app imported from GitHub, a branch the repository does not have (and that has no preview yet) is accepted all the same, since the branch may be created later, but the answer carries a warning (the command prints it, and the dry run lists it); if GitHub cannot be asked, there is no warning. A branch domain is protected like any preview address, so if the project's [deployment protection](deployment-protection.md) covers previews, visitors sign in first. A redirect stays in the environment of its target: a domain that others redirect to cannot move to another branch without them.
 
 ## Wildcards
 
@@ -74,7 +74,7 @@ Quote the star so the shell leaves it alone. Then:
 - **One label deep.** `a.example.com` and `b.example.com` are served; `x.a.example.com` and `example.com` itself are not. Add the apex as a domain of its own if you want it.
 - **A domain of its own wins.** If `www.example.com` is added by itself, it is served as that domain, not as part of the wildcard.
 - **A certificate per name, on its first visit.** Basecamp does not need your DNS provider's API or its nameservers: the first request to `a.example.com` makes the proxy ask the server whether the name is under a verified wildcard, and only then ask the certificate authority. The first visit to a new name is a little slower; later ones are not.
-- **A rate limit protects the authority's limits** (Let's Encrypt allows 50 certificates a week for one registered domain). A wildcard is allowed 10 new names an hour and 40 a week; a name asked for beyond that gets no certificate until the oldest request falls out of the window, so a flood of random names cannot use up the limit. Names that already have a certificate are not affected. The counts are kept in memory, so a restart of the server starts them again.
+- **A rate limit protects the authority's limits** (Let's Encrypt allows 50 certificates a week for one registered domain). A wildcard is allowed 10 new names an hour and 40 a week; a name asked for beyond that gets no certificate until the oldest request falls out of the window, so a flood of random names cannot use up the limit. A name that was already allowed within the window is not counted again when the proxy asks about it again, and names that already have a certificate are not affected. The limit is per wildcard only: the proxy's question carries nothing but the name (no visitor address), so there is no limit per source address. The counts are kept in memory, so a restart of the server starts them again.
 - A wildcard can redirect (`--redirect-to`) but cannot be a redirect target, and has no www pair.
 
 ## The automatic checks
