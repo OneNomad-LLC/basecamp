@@ -8,12 +8,16 @@ import { idSchema, timestamp } from "./common.ts";
 // encrypted and never shown again (the API only says which provider it is and which zones it reaches).
 
 export const dnsProviders = ["digitalocean", "porkbun", "cloudflare"] as const;
-export const dnsProviderNames = { digitalocean: "DigitalOcean", porkbun: "Porkbun", cloudflare: "Cloudflare" } as const;
+export type DnsProvider = (typeof dnsProviders)[number];
+export const dnsProviderNames: Record<DnsProvider, string> = { digitalocean: "DigitalOcean", porkbun: "Porkbun", cloudflare: "Cloudflare" };
+/** A provider's display name; one a newer server knows and this build does not shows as its id. */
+export const dnsProviderLabel = (provider: string): string => dnsProviderNames[provider as DnsProvider] ?? provider;
 /** The record types Basecamp edits; any other type a zone holds is shown and left alone. */
 export const dnsRecordTypes = ["A", "AAAA", "CNAME", "MX", "TXT", "CAA", "SRV", "NS"] as const;
+export type DnsRecordType = (typeof dnsRecordTypes)[number];
 /** The lowest TTL, in seconds, each provider accepts: Porkbun refuses less than 10 minutes. */
-export const dnsMinTtl = { digitalocean: 30, porkbun: 600, cloudflare: 60 } as const;
-export const dnsLimits = { maxConnections: 10 } as const;
+export const dnsMinTtl: Record<DnsProvider, number> = { digitalocean: 30, porkbun: 600, cloudflare: 60 };
+export const dnsLimits = { maxConnections: 10, /** Records one zone-file import may hold; a bigger zone is imported in parts. */ maxImportRecords: 1000 } as const;
 
 const secret = (what: string) => z.string().trim().min(8).max(500).describe(`${what} Write-only: it is stored encrypted and never shown again.`);
 
@@ -76,7 +80,7 @@ export type DnsZone = z.infer<typeof dnsZoneSchema>;
 
 export const dnsZoneListSchema = z.object({
   items: z.array(dnsZoneSchema).describe("Every zone of every connection, by name."),
-  problems: z.array(z.object({ connection: z.string(), error: z.string() })).describe("Connections whose provider could not be asked (a revoked token, the provider down): their zones are missing from `items`."),
+  problems: z.array(z.object({ connection: z.string(), error: z.string() })).describe("Connections whose last check failed or that could not be asked (a revoked token, the provider down): their zones are missing from `items`."),
 }).meta({ id: "DnsZoneList" });
 
 // DNS records (task 12.2): the records of a managed zone, read from and written to the provider at once. Nothing is kept in Basecamp.
@@ -84,7 +88,7 @@ export const dnsRecordFields = {
   name: z.string().trim().min(1).max(255).describe("The name relative to the zone: `@` for the apex, `www`, `_sip._tcp`, `*`. Never the full name, never a trailing dot."),
   type: z.enum(dnsRecordTypes).describe(`One of ${dnsRecordTypes.join(", ")}. The apex's NS records, SOA and any other type cannot be changed from here.`),
   value: z.string().trim().min(1).max(2000).describe("The record's value: an IP address for A and AAAA; a hostname without a trailing dot for CNAME, NS and the mail host of an MX; the text for TXT (no quotes); `weight port target` for SRV; `flags tag \"value\"` for CAA."),
-  ttl: z.number().int().min(1).max(2147483647).nullable().describe(`Seconds. Null or omitted lets the provider choose. The providers' lowest: ${Object.entries(dnsMinTtl).map(([p, s]) => `${dnsProviderNames[p as keyof typeof dnsMinTtl]} ${s}`).join(", ")}.`),
+  ttl: z.number().int().min(1).max(2147483647).nullable().describe(`Seconds. Null or omitted lets the provider choose. The providers' lowest: ${Object.entries(dnsMinTtl).map(([p, s]) => `${dnsProviderLabel(p)} ${s}`).join(", ")}.`),
   priority: z.number().int().min(0).max(65535).nullable().describe("MX and SRV only (MX defaults to 10, SRV to 0); null for the other types."),
 };
 export const createDnsRecordInputSchema = z.object({
@@ -116,7 +120,7 @@ export const dnsRecordDeletedSchema = z.object({ id: z.string(), deleted: z.lite
 
 // Zone import (task 12.4): a BIND zone file read into a managed zone. A dry run answers with the standard plan; applying answers with each record's result.
 export const importDnsZoneInputSchema = z.object({
-  zoneFile: z.string().min(1).max(1_000_000).describe("The text of a BIND zone file, as Vercel, Cloudflare and most hosts export it: `$ORIGIN`, `$TTL`, relative or absolute names, `@`, a blank name for the same as above, comments, parentheses across lines, quoted TXT strings. A, AAAA, CNAME, MX, TXT, CAA, SRV and NS below the apex are imported; the apex SOA and NS and other types are skipped and listed. One bad line refuses the whole import."),
+  zoneFile: z.string().min(1).max(1_000_000).describe("The text of a BIND zone file, as Vercel, Cloudflare and most hosts export it: `$ORIGIN`, `$TTL`, relative or absolute names, `@`, a blank name for the same as above, comments, parentheses across lines, quoted TXT strings. A, AAAA, CNAME, MX, TXT, CAA, SRV and NS below the apex are imported; the apex SOA and NS and other types are skipped and listed. One bad line refuses the whole import, and so does a file of more than " + dnsLimits.maxImportRecords + " records (import it in parts)."),
 }).meta({ id: "ImportDnsZoneInput" });
 
 export const dnsImportResultSchema = z.object({

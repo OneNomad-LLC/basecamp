@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { dnsProviderNames } from "@onenomad/schema/entities/dns";
+import { dnsProviderLabel } from "@onenomad/schema/entities/dns";
 import type { Domain, DomainAdded, DnsRecord } from "@onenomad/schema/entities/domain";
 import { defaultRedirectStatus, domainPairs, domainProblem, isWildcard, redirectsHere, redirectStatuses, wildcardNote, wwwPair } from "@onenomad/schema/entities/domain";
 import { api, problemOf, useLoad, type Problem } from "../api.ts";
@@ -31,7 +31,6 @@ export function DomainStatus({ d }: { d: { status: string; misconfiguredSince: s
   return d.misconfiguredSince ? <span className="invalid-config"><Icon name="circle-alert" />Invalid configuration</span> : <Status status={d.status} />;
 }
 
-const providerName = (p: string): string => dnsProviderNames[p as keyof typeof dnsProviderNames] ?? p;
 
 type Status = (typeof redirectStatuses)[number];
 const statusLabel: Record<Status, string> = { 301: "301 Moved permanently", 302: "302 Found (temporary)", 307: "307 Temporary, keeps the method", 308: "308 Permanent, keeps the method" };
@@ -153,7 +152,7 @@ export function AddDomainDialog({ project, app, onClose, onAdded }: { project: s
       <Dialog title={byHand.length ? "Create the DNS Record" : "Domain Added"} wide onClose={onClose} onSubmit={onClose}
         lede={byHand.length
           ? <>{names} {both.length > 1 ? "are" : "is"} added but pending. Create {byHand.length > 1 ? "these records" : "this record"} at your DNS provider, then choose Verify. DNS changes can take a while to spread.</>
-          : <>{names} {both.length > 1 ? "are" : "is"} added, and the DNS {both.length > 1 ? "records are" : "record is"} in place at {providerName(o!.provider)}. The server has already checked once and verifies {both.length > 1 ? "them" : "it"} on its own as soon as DNS has caught up.</>}
+          : <>{names} {both.length > 1 ? "are" : "is"} added, and the DNS {both.length > 1 ? "records are" : "record is"} in place at {dnsProviderLabel(o!.provider)}. The server has already checked once and verifies {both.length > 1 ? "them" : "it"} on its own as soon as DNS has caught up.</>}
         foot={<><span /><button className="btn btn-primary" type="submit">Done</button></>}>
         {added.warning && <div className="well-note well-note-solo"><Icon name="circle-alert" className="icon-sm" />{added.warning}</div>}
         {o && (
@@ -211,7 +210,7 @@ export function AddDomainDialog({ project, app, onClose, onAdded }: { project: s
       {(redirects || pairRedirects) && <StatusSelect id="domain-status" value={status} onChange={setStatus} />}
       {managed && (
         <div className="field">
-          <label className="choice"><input className="check" type="checkbox" checked={makeRecord} onChange={(e) => setMakeRecord(e.target.checked)} /><span className="choice-text"><span className="choice-title">Create the DNS record</span><span className="help"><span className="mono">{managed.name}</span> is managed here at {providerName(managed.provider)}, so Basecamp adds the A record{offerPair && pair !== "none" ? "s" : ""} pointing at this server.</span></span></label>
+          <label className="choice"><input className="check" type="checkbox" checked={makeRecord} onChange={(e) => setMakeRecord(e.target.checked)} /><span className="choice-text"><span className="choice-title">Create the DNS record</span><span className="help"><span className="mono">{managed.name}</span> is managed here at {dnsProviderLabel(managed.provider)}, so Basecamp adds the A record{offerPair && pair !== "none" ? "s" : ""} pointing at this server.</span></span></label>
           {makeRecord && <label className="choice"><input className="check" type="checkbox" checked={replaceRecord} onChange={(e) => setReplaceRecord(e.target.checked)} /><span className="choice-text"><span className="choice-title">Replace what the name already has</span><span className="help">Another A or AAAA record, or a CNAME, at the name is shown and left unless this is ticked.</span></span></label>}
         </div>
       )}
@@ -281,7 +280,7 @@ function DomainCard({ d, onVerify, onEdit, onRemove, check: fresh, verifying }: 
         </div>
       </div>
       <div className="card-body stack-4">
-        {d.dns && <div className="help">DNS is managed here: <span className="mono">{d.dns.zone}</span> at {providerName(d.dns.provider)}{d.dns.records ? `, where Basecamp made ${d.dns.records === 1 ? "its record" : `${d.dns.records} records`} for this domain` : ""}.</div>}
+        {d.dns && <div className="help">DNS is managed here: <span className="mono">{d.dns.zone}</span> at {dnsProviderLabel(d.dns.provider)}{d.dns.records ? `, where Basecamp made ${d.dns.records === 1 ? "its record" : `${d.dns.records} records`} for this domain` : ""}.</div>}
         {d.redirect && <div className="fg-2">Redirects to <span className="mono">{d.redirect.to}</span> with a {d.redirect.status}, to the same path and query. The app is not reached.</div>}
         {pending ? (
           <>

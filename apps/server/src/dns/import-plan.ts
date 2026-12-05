@@ -1,4 +1,4 @@
-import { dnsMinTtl, dnsProviderNames } from "@onenomad/schema/entities/dns";
+import { dnsMinTtl, dnsProviderLabel, type DnsProvider } from "@onenomad/schema/entities/dns";
 import type { DnsRecord } from "./adapter.ts";
 import { checkRecord, readOnlyReason, type Checked } from "./validate.ts";
 import type { BadLine, ParsedRecord, SkippedLine } from "./zonefile.ts";
@@ -23,7 +23,7 @@ const lowerTypes = new Set(["A", "AAAA", "CNAME", "MX", "NS", "SRV"]);
 const same = (a: { type: string; value: string; priority: number | null }, b: { type: string; value: string; priority: number | null }): boolean =>
   a.type === b.type && a.priority === b.priority && (lowerTypes.has(a.type) ? a.value.toLowerCase() === b.value.toLowerCase() : a.value === b.value);
 
-export function planImport(zone: string, provider: keyof typeof dnsMinTtl, parsed: readonly ParsedRecord[], skipped: readonly SkippedLine[], existing: readonly DnsRecord[]): ImportPlan {
+export function planImport(zone: string, provider: DnsProvider, parsed: readonly ParsedRecord[], skipped: readonly SkippedLine[], existing: readonly DnsRecord[]): ImportPlan {
   const plan: ImportPlan = { items: [], skipped: [...skipped], bad: [] };
   const min = dnsMinTtl[provider];
   const editable = existing.filter((r) => readOnlyReason(r) === null);
@@ -34,7 +34,7 @@ export function planImport(zone: string, provider: keyof typeof dnsMinTtl, parse
   for (const p of parsed) {
     const notes: string[] = [];
     let ttl = p.ttl;
-    if (ttl !== null && ttl < min && !(provider === "cloudflare" && ttl === 1)) { notes.push(`TTL raised from ${ttl} to ${min}, the lowest ${dnsProviderNames[provider]} takes.`); ttl = min; }
+    if (ttl !== null && ttl < min && !(provider === "cloudflare" && ttl === 1)) { notes.push(`TTL raised from ${ttl} to ${min}, the lowest ${dnsProviderLabel(provider)} takes.`); ttl = min; }
     const { record, issues } = checkRecord(zone, provider, { name: p.name, type: p.type, value: p.value, ttl, priority: p.priority }, []);
     for (const i of issues) plan.bad.push({ line: p.line, message: i.message });
     const key = `${record.name} ${record.type} ${record.value.toLowerCase()} ${record.priority ?? ""}`;

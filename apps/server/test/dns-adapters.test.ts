@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { DnsProviderError, type DnsAdapter, type DnsRecordInput } from "../src/dns/adapter.ts";
+import { DnsProviderError, redact, type DnsAdapter, type DnsRecordInput } from "../src/dns/adapter.ts";
 import { CloudflareAdapter } from "../src/dns/cloudflare.ts";
 import { DigitalOceanAdapter } from "../src/dns/digitalocean.ts";
 import { PorkbunAdapter } from "../src/dns/porkbun.ts";
@@ -201,5 +201,26 @@ describe("Cloudflare", () => {
     const e = await fails(new CloudflareAdapter("not-the-token-123456", { baseUrl: p.url }).listZones());
     expect(e).toMatchObject({ reason: "bad_credentials", message: "Cloudflare did not accept the token: Invalid access token" });
     expect((await fails(new CloudflareAdapter(TOKEN, { baseUrl: p.url }).listRecords("nope.example"))).reason).toBe("not_found");
+  });
+});
+
+describe("what any provider's status means", () => {
+  const answering = (status: number, body: unknown) => ({ baseUrl: "http://provider.invalid", fetch: (async () => new Response(JSON.stringify(body), { status })) as typeof fetch });
+
+  it("reads 429 as too many requests, in the provider's words", async () => {
+    const e = await fails(new DigitalOceanAdapter(TOKEN, answering(429, { id: "too_many_requests", message: "Slow down." })).listZones());
+    expect(e).toMatchObject({ reason: "rate_limited", message: "DigitalOcean says there have been too many requests: Slow down." });
+  });
+
+  it("reads a 5xx as the provider having trouble, not as a refusal of the request", async () => {
+    const e = await fails(new CloudflareAdapter(TOKEN, answering(503, { errors: [{ message: "Maintenance." }] })).listZones());
+    expect(e.reason).toBe("unreachable");
+    expect(e.message).toContain("status 503");
+  });
+
+  it("cuts a token out of what a provider says, but not a secret too short to be one", () => {
+    expect(redact(`echo ${TOKEN} echo`, [TOKEN])).toBe("echo [hidden] echo");
+    // The shortest secret cut out is 4 characters (MIN_REDACTED_LENGTH): below that, cutting it would mangle ordinary words, and real tokens are far longer.
+    expect(redact("a token abcd and abc", ["abcd", "abc"])).toBe("a token [hidden] and abc");
   });
 });

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { createDnsConnectionInputSchema, createDnsRecordInputSchema, dnsConnectionListSchema, dnsConnectionSchema, dnsConnectionTestSchema, dnsImportResultSchema, dnsRecordDeletedSchema, dnsRecordListSchema, dnsRecordSchema, dnsZoneListSchema, importDnsZoneInputSchema, updateDnsConnectionInputSchema, updateDnsRecordInputSchema } from "../entities/dns.ts";
 import { idPrefixes } from "../ids.ts";
-import { access, defineRoute, deleted } from "./define.ts";
+import { access, defineRoute, deleted, queryBoolean } from "./define.ts";
 
 export const dnsConnectionParams = z.object({ connection: z.string().min(1).max(100).describe("The connection's id (`dns_...`) or name.") });
 
@@ -30,7 +30,8 @@ export const connectionsTest = defineRoute({
 });
 export const zonesList = defineRoute({
   operationId: "dnsZonesList", method: "GET", path: "/v1/dns/zones", access: access.scope("domains"), response: dnsZoneListSchema,
-  summary: `List the zones of every connection, asking each provider now. A connection whose provider cannot be asked is named in \`problems\`. ${who}`,
+  query: z.object({ refresh: queryBoolean("Ask every provider now and keep what it says (default false: the zones each connection reached when it was last checked).").optional() }),
+  summary: `List the zones of every connection, as each reached them when it was last checked (connect, test, replace the token, or \`refresh\`). With \`refresh=true\` each provider is asked now. A connection whose last check failed, or that cannot be asked, is named in \`problems\` and its zones are not listed. ${who}`,
 });
 
 export const dnsZoneParams = z.object({ zone: z.string().min(1).max(255).describe("The zone's name, for example `example.com`, from the zone list.") });

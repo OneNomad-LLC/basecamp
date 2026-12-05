@@ -140,7 +140,7 @@ There are 138 tools, and `deploy_folder` as the 139th in local mode; they are th
 | `update_dns_connection` | `domains` | rename a connection or replace its token (same provider, checked first). Owner only. `dry_run` available |
 | `disconnect_dns_provider` | `domains` | forget a connection's token; every record stays at the provider. Owner only. `dry_run` available |
 | `test_dns_connection` | `domains` | check a connection's token with its provider now and list its zones; `error` is the provider's reason. Owner only |
-| `list_dns_zones` | `domains` | the zones of every connection with their provider, asking each provider now; a connection that cannot be asked is in `problems`. Owner only |
+| `list_dns_zones` | `domains` | the zones of every connection with their provider, as each reached them when last checked (`refresh: true` asks each provider now); a connection whose last check failed is in `problems`. Owner only |
 | `list_dns_records` | `domains` | a managed zone's records read from the provider now: id, name (`@` is the apex), type, value, TTL, priority and `usedBy`, the app domain served on that name; `editable: false` for the apex NS, SOA and types other than A, AAAA, CNAME, MX, TXT, CAA, SRV, NS. Owner only |
 | `add_dns_record` | `domains` | add a record to a managed zone, applied at the provider at once; the value is checked first (IP for A/AAAA, hostname for CNAME/MX/NS, no CNAME beside other records of its name, the provider's lowest TTL) and nothing is sent when it is wrong. Owner only. `dry_run` available |
 | `update_dns_record` | `domains` | change a record of a managed zone (fields left out keep their value), checked and applied the same way; the plan warns when the name is an app's address. Owner only. `dry_run` available |

@@ -173,7 +173,8 @@ export function readSettings(env: Record<string, string | undefined>): Settings 
     const file = optional("ACCESS_LOG_FILE");
     return file && existsSync(dirname(file)) ? file : null;
   };
-  const githubUrl = (suffix: string, fallback: string): string => {
+  /** A setting that is a bare origin (no path): its value, or what it should look like. */
+  const originUrl = (suffix: string, fallback: string): string => {
     const raw = optional(suffix) ?? fallback;
     let u: URL | undefined;
     try { u = new URL(raw); } catch { /* said below */ }
@@ -184,7 +185,7 @@ export function readSettings(env: Record<string, string | undefined>): Settings 
   };
   const dnsApiUrls = Object.fromEntries((["digitalocean", "porkbun", "cloudflare"] as const).flatMap((p) => {
     const suffix = `DNS_API_URL_${p.toUpperCase()}`;
-    return optional(suffix) === undefined ? [] : [[p, githubUrl(suffix, `https://api.${p}.example`)]];
+    return optional(suffix) === undefined ? [] : [[p, originUrl(suffix, `https://api.${p}.com`)]];
   }));
   return {
     databaseUrl: required("DATABASE_URL", "postgres://user:password@localhost:5432/nomad"),
@@ -206,8 +207,8 @@ export function readSettings(env: Record<string, string | undefined>): Settings 
     maxUploadBytes: integer("MAX_UPLOAD_BYTES", 512 * 1024 * 1024),
     logLevel: optional("LOG_LEVEL") ?? "info",
     pruneImageLayers: pruneImageLayers(),
-    githubWebUrl: githubUrl("GITHUB_WEB_URL", "https://github.com"),
-    githubApiUrl: githubUrl("GITHUB_API_URL", "https://api.github.com"),
+    githubWebUrl: originUrl("GITHUB_WEB_URL", "https://github.com"),
+    githubApiUrl: originUrl("GITHUB_API_URL", "https://api.github.com"),
     dnsApiUrls,
     accessLogFile: accessLogFile(),
     geoDb: optional("GEO_DB") ?? "/opt/geo/dbip-country-lite.mmdb",

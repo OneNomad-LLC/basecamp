@@ -3887,15 +3887,20 @@ Add --json for one JSON document on stdout; errors are `{"error":{code,message,h
 
 #### `camp dns zones`
 
-List the zones of every connection, asking each provider now
+List the zones of every connection, as each reached them when last checked
 
 Usage: `camp dns zones [options]`
+
+Options:
+
+- `--refresh`: ask every provider now and keep what it says
 
 ````text
 Examples:
   camp dns zones
+  camp dns zones --refresh
 
-A connection whose provider cannot be asked is named below the table. Needs the owner and, for a token, the `domains` scope.
+The list is what each connection reached when it was last checked (connect, test, a new token, or --refresh). A connection whose last check failed or that cannot be asked is named below the table, and its zones are not listed. Needs the owner and, for a token, the `domains` scope.
 
 Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
   4  refused: the token lacks a scope or your role does not allow it

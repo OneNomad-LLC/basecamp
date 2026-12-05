@@ -11,7 +11,7 @@ import type { Db } from "../db/client.ts";
 import { app as appTable, domain, environment, project as projectTable } from "../db/schema.ts";
 import { githubSourceOf, hasBranch } from "../github/source.ts";
 import { publicCheck, runDomainCheck } from "../domains/checker.ts";
-import { createRecords, describeAdd, dnsViews, planZones, removeRecords, rememberedFor, type Env as DnsEnv } from "../domains/managed-dns.ts";
+import { createRecords, describeAdd, dnsViews, keepRecords, planZones, removeRecords, rememberedFor, type Env as DnsEnv } from "../domains/managed-dns.ts";
 import { syncDomainRoutes } from "../domains/routes.ts";
 import { checkOf, dnsTargets, redirectOf, toDomain } from "../domains/view.ts";
 import { urlFor } from "../projects/address.ts";
@@ -343,14 +343,15 @@ export default (handle: Registrar) => {
     // The records Basecamp made for it, and only those (default on). A dry run reads the provider to say which would go and which would stay.
     const made = await rememberedFor(db, row.id);
     const dnsFor = made.length ? dnsEnv(ctx.deps, principal, ctx.ip, ctx.query.dnsRecords) : null;
+    // Records that are not touched are still listed, with why, so a removal never orphans them silently.
+    const keptWhy = principal.isOwner ? "you asked to keep them (dnsRecords is false)" : "only the account owner changes DNS records; remove them by hand or ask the owner";
     if (ctx.dryRun) {
-      const dns = dnsFor ? await removeRecords(dnsFor, made, row.hostname, true) : null;
+      const dns = dnsFor ? await removeRecords(dnsFor, made, row.hostname, true) : made.length ? keepRecords(made, keptWhy) : null;
       return ctx.plan({
         summary: `Would remove the domain ${row.hostname} from ${proj.slug}/${app.slug}${dns?.removed.length ? ` and ${dns.removed.length === 1 ? "its DNS record" : `its ${dns.removed.length} DNS records`}` : ""}.`,
         wouldDo: [{ action: "remove domain", target: where }, ...(dns?.removed ?? []).map((r) => ({ action: "delete DNS record", target: r.name, detail: { record: `${r.type} ${r.value}` } }))],
         warnings: ["It stops answering at once. Its certificate stays in the proxy's storage.",
-          ...(dns?.left ?? []).map((r) => `${r.type} ${r.name} -> ${r.value} stays at the provider: ${r.why}`),
-          ...(made.length && !dnsFor ? [`The ${made.length === 1 ? "DNS record" : `${made.length} DNS records`} Basecamp made for it stay${made.length === 1 ? "s" : ""} at the provider.`] : [])],
+          ...(dns?.left ?? []).map((r) => `${r.type} ${r.name} -> ${r.value} stays at the provider: ${r.why}`)],
       });
     }
     // The route first: it is repeatable, so a proxy that cannot be reached leaves the domain exactly as it was.
@@ -368,7 +369,7 @@ export default (handle: Registrar) => {
       await setWildcardCertificates(rest, { adminUrl: config.caddyAdminUrl });
     }
     // The records go after the domain, so a proxy that cannot be reached fails before anything at the provider is touched; a provider that cannot be reached leaves them, with the reason.
-    const dns = dnsFor ? await removeRecords(dnsFor, made, row.hostname, false) : null;
+    const dns = dnsFor ? await removeRecords(dnsFor, made, row.hostname, false) : made.length ? keepRecords(made, keptWhy) : null;
     return { id: row.id as `dom_${string}`, deleted: true as const, dns };
   });
 };

@@ -1,5 +1,5 @@
-import { and, eq, or } from "drizzle-orm";
-import { dnsCredentialsInputSchema, dnsLimits, dnsProviderNames, type DnsConnection, type DnsCredentialsInput, type DnsZone } from "@onenomad/schema/entities/dns";
+import { and, eq, or, sql } from "drizzle-orm";
+import { dnsCredentialsInputSchema, dnsLimits, dnsProviderLabel, type DnsConnection, type DnsCredentialsInput, type DnsZone } from "@onenomad/schema/entities/dns";
 import type { ConflictReason } from "@onenomad/schema/error-details";
 import { ApiException, apiError } from "@onenomad/schema/errors";
 import { idPrefixes, newId } from "@onenomad/schema/ids";
@@ -7,10 +7,12 @@ import { routes } from "@onenomad/schema/routes/registry";
 import type { AnyRoute } from "@onenomad/schema/routes/registry";
 import { recordAudit, routeAuditAction } from "../audit.ts";
 import { encrypt } from "../crypto.ts";
+import type { Db, DbOrTx } from "../db/client.ts";
 import { dnsConnection } from "../db/schema.ts";
 import type { DnsZoneInfo } from "../dns/adapter.ts";
-import { adapterFor, reasonOf, readCredentials } from "../dns/index.ts";
+import { adapterFor, reasonOf, readCredentials, UnreadableCredentialsError } from "../dns/index.ts";
 import type { Ctx, Registrar } from "../http/handle.ts";
+import { logError } from "../logger.ts";
 
 // DNS connections (task 12.1): the account's links to DigitalOcean, Porkbun and Cloudflare, all of it the owner's (`routeRoles` says owner). A token is stored
 // encrypted and never answered, logged or audited; a refusal carries the provider's reason, which the adapters keep free of it. The adapters are in src/dns/.
@@ -53,17 +55,37 @@ const zoneNote = (zones: readonly DnsZoneInfo[]): string[] => {
   return shut.length ? [`${shut.length} zone${shut.length === 1 ? " is" : "s are"} visible but cannot be changed: ${shut.map((z) => z.name).join(", ")}. ${shut[0]!.note ?? ""}`.trim()] : [];
 };
 
-async function find(ctx: C, organisationId: string, ref: string): Promise<Row> {
-  const [row] = await ctx.deps.db.select().from(dnsConnection).where(and(eq(dnsConnection.organisationId, organisationId), or(eq(dnsConnection.id, ref), eq(dnsConnection.name, ref))));
+async function find(db: DbOrTx, organisationId: string, ref: string): Promise<Row> {
+  const [row] = await db.select().from(dnsConnection).where(and(eq(dnsConnection.organisationId, organisationId), or(eq(dnsConnection.id, ref), eq(dnsConnection.name, ref))));
   if (!row) throw notFound();
   return row;
 }
-const others = (ctx: C, organisationId: string, except?: string): Promise<Row[]> =>
-  ctx.deps.db.select().from(dnsConnection).where(eq(dnsConnection.organisationId, organisationId)).then((rows) => rows.filter((r) => r.id !== except));
+const others = (db: DbOrTx, organisationId: string, except?: string): Promise<Row[]> =>
+  db.select().from(dnsConnection).where(eq(dnsConnection.organisationId, organisationId)).then((rows) => rows.filter((r) => r.id !== except));
 
-const takenName = async (ctx: C, organisationId: string, name: string, except?: string): Promise<void> => {
-  if ((await others(ctx, organisationId, except)).some((r) => r.name === name)) throw conflict("dns_name_taken", `A DNS connection named ${name} already exists.`, "Pick another name.");
+const takenName = async (db: DbOrTx, organisationId: string, name: string, except?: string): Promise<void> => {
+  if ((await others(db, organisationId, except)).some((r) => r.name === name)) throw conflict("dns_name_taken", `A DNS connection named ${name} already exists.`, "Pick another name.");
 };
+
+/**
+ * Runs `fn` in a transaction that holds the account's DNS-connection lock, so two connections made or checked at once cannot both pass the one-connection-per-zone check and both save.
+ * The lock is held across the provider call that finds the zones (one HTTP call, at most the adapter's timeout): these are the owner's rare writes.
+ */
+const serialised = <T>(db: Db, organisationId: string, fn: (tx: DbOrTx) => Promise<T>): Promise<T> =>
+  db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`nomad.dns_connections:${organisationId}`}))`);
+    return fn(tx);
+  });
+
+/** The stored token as credentials, or null (and the reason to say) when the install's key was replaced. */
+function credentialsOf(ctx: C, row: Row): { credentials: DnsCredentialsInput; error: null } | { credentials: null; error: string } {
+  try { return { credentials: readCredentials(row.credentials, ctx.deps.key), error: null }; }
+  catch (e) {
+    if (!(e instanceof UnreadableCredentialsError)) throw e;
+    if (ctx.deps.log) logError(ctx.deps.log, e.cause, "dns credentials", { connection: row.name });
+    return { credentials: null, error: e.message };
+  }
+}
 
 export default (handle: Registrar) => {
   handle(routes.dnsConnectionsList, async (ctx) => {
@@ -76,62 +98,60 @@ export default (handle: Registrar) => {
     const p = ctx.principal!;
     const b = ctx.body as { name: string; credentials: DnsCredentialsInput };
     const credentials = dnsCredentialsInputSchema.parse(b.credentials);
-    const existing = await others(ctx, p.organisationId);
-    if (existing.length >= dnsLimits.maxConnections) throw conflict("dns_connection_limit", `There are already ${dnsLimits.maxConnections} DNS connections.`, "Disconnect one you do not use.");
-    await takenName(ctx, p.organisationId, b.name);
-    const reached = await reach(ctx, credentials);
-    if (reached.error) throw refused("credentials", reached.error);
-    const hit = clash(reached.zones, existing);
-    if (hit) throw clashError(hit);
-    const detail = { name: b.name, provider: credentials.provider, zones: reached.zones.length };
-    if (ctx.dryRun) {
-      return ctx.plan({ summary: `Would connect ${dnsProviderNames[credentials.provider]} as ${b.name}: ${reached.zones.length} zone${reached.zones.length === 1 ? "" : "s"} (${reached.zones.map((z) => z.name).join(", ") || "none"}).`, wouldDo: [{ action: "connect DNS provider", target: b.name, detail }], warnings: zoneNote(reached.zones) });
-    }
-    const row = await db.transaction(async (tx) => {
+    return serialised(db, p.organisationId, async (tx) => {
+      const existing = await others(tx, p.organisationId);
+      if (existing.length >= dnsLimits.maxConnections) throw conflict("dns_connection_limit", `There are already ${dnsLimits.maxConnections} DNS connections.`, "Disconnect one you do not use.");
+      await takenName(tx, p.organisationId, b.name);
+      const reached = await reach(ctx, credentials);
+      if (reached.error) throw refused("credentials", reached.error);
+      const hit = clash(reached.zones, existing);
+      if (hit) throw clashError(hit);
+      const detail = { name: b.name, provider: credentials.provider, zones: reached.zones.length };
+      if (ctx.dryRun) {
+        return ctx.plan({ summary: `Would connect ${dnsProviderLabel(credentials.provider)} as ${b.name}: ${reached.zones.length} zone${reached.zones.length === 1 ? "" : "s"} (${reached.zones.map((z) => z.name).join(", ") || "none"}).`, wouldDo: [{ action: "connect DNS provider", target: b.name, detail }], warnings: zoneNote(reached.zones) });
+      }
       const [saved] = await tx.insert(dnsConnection).values({
         id: newId(idPrefixes.dnsConnection), organisationId: p.organisationId, name: b.name, provider: credentials.provider, credentials: encrypt(JSON.stringify(credentials), key),
         zones: reached.zones, zonesCheckedAt: clock(), lastError: null,
       }).returning();
       await recordAudit(tx, { by: p, action: routeAuditAction.dnsConnectionsCreate!, target: target(saved!), organisationId: p.organisationId, ip: ctx.ip, detail });
-      return saved!;
+      return toConnection(saved!);
     });
-    return toConnection(row);
   });
 
   handle(routes.dnsConnectionsUpdate, async (ctx) => {
     const { db, key, clock } = ctx.deps;
     const p = ctx.principal!;
     await ctx.authorize({ organisationId: p.organisationId, projectId: null });
-    const row = await find(ctx, p.organisationId, ctx.params.connection);
     const b = ctx.body as { name?: string; credentials?: DnsCredentialsInput };
     const credentials = b.credentials === undefined ? null : dnsCredentialsInputSchema.parse(b.credentials);
-    if (credentials && credentials.provider !== row.provider) {
-      throw refused("credentials.provider", `${row.name} is a ${dnsProviderNames[row.provider as keyof typeof dnsProviderNames] ?? row.provider} connection: a new token must be for the same provider. Connect the other provider as a new connection.`);
-    }
-    if (b.name !== undefined && b.name !== row.name) await takenName(ctx, p.organisationId, b.name, row.id);
-    const reached = credentials ? await reach(ctx, credentials) : null;
-    if (reached?.error) throw refused("credentials", reached.error);
-    if (reached) { const hit = clash(reached.zones, await others(ctx, p.organisationId, row.id)); if (hit) throw clashError(hit); }
-    const name = b.name ?? row.name;
-    const detail = { name, provider: row.provider, renamed: name !== row.name, tokenReplaced: credentials !== null };
-    if (ctx.dryRun) return ctx.plan({ summary: `Would change the DNS connection ${row.name}${credentials ? ": a new token, which reaches the zones it reaches now" : ""}.`, wouldDo: [{ action: "change DNS connection", target: row.name, detail }], warnings: reached ? zoneNote(reached.zones) : [] });
-    const saved = await db.transaction(async (tx) => {
-      const [r] = await tx.update(dnsConnection).set({
+    return serialised(db, p.organisationId, async (tx) => {
+      const row = await find(tx, p.organisationId, ctx.params.connection);
+      if (credentials && credentials.provider !== row.provider) {
+        throw refused("credentials.provider", `${row.name} is a ${dnsProviderLabel(row.provider)} connection: a new token must be for the same provider. Connect the other provider as a new connection.`);
+      }
+      if (b.name !== undefined && b.name !== row.name) await takenName(tx, p.organisationId, b.name, row.id);
+      const reached = credentials ? await reach(ctx, credentials) : null;
+      if (reached?.error) throw refused("credentials", reached.error);
+      if (reached) { const hit = clash(reached.zones, await others(tx, p.organisationId, row.id)); if (hit) throw clashError(hit); }
+      const name = b.name ?? row.name;
+      const detail = { name, provider: row.provider, renamed: name !== row.name, tokenReplaced: credentials !== null };
+      if (ctx.dryRun) return ctx.plan({ summary: `Would change the DNS connection ${row.name}${credentials ? ": a new token, which reaches the zones it reaches now" : ""}.`, wouldDo: [{ action: "change DNS connection", target: row.name, detail }], warnings: reached ? zoneNote(reached.zones) : [] });
+      const [saved] = await tx.update(dnsConnection).set({
         name, updatedAt: clock(),
         ...(credentials && reached ? { credentials: encrypt(JSON.stringify(credentials), key), zones: reached.zones, zonesCheckedAt: clock(), lastError: null } : {}),
       }).where(eq(dnsConnection.id, row.id)).returning();
       await recordAudit(tx, { by: p, action: routeAuditAction.dnsConnectionsUpdate!, target: target(row), organisationId: p.organisationId, ip: ctx.ip, detail });
-      return r!;
+      return toConnection(saved!);
     });
-    return toConnection(saved);
   });
 
   handle(routes.dnsConnectionsDelete, async (ctx) => {
     const { db } = ctx.deps;
     const p = ctx.principal!;
     await ctx.authorize({ organisationId: p.organisationId, projectId: null });
-    const row = await find(ctx, p.organisationId, ctx.params.connection);
-    if (ctx.dryRun) return ctx.plan({ summary: `Would forget the token of ${row.name}. Every record stays at ${dnsProviderNames[row.provider as keyof typeof dnsProviderNames] ?? row.provider}.`, wouldDo: [{ action: "disconnect DNS provider", target: row.name }], warnings: [] });
+    const row = await find(db, p.organisationId, ctx.params.connection);
+    if (ctx.dryRun) return ctx.plan({ summary: `Would forget the token of ${row.name}. Every record stays at ${dnsProviderLabel(row.provider)}.`, wouldDo: [{ action: "disconnect DNS provider", target: row.name }], warnings: [] });
     await db.transaction(async (tx) => {
       await tx.delete(dnsConnection).where(eq(dnsConnection.id, row.id));
       await recordAudit(tx, { by: p, action: routeAuditAction.dnsConnectionsDelete!, target: target(row), organisationId: p.organisationId, ip: ctx.ip, detail: { name: row.name, provider: row.provider } });
@@ -140,34 +160,39 @@ export default (handle: Registrar) => {
   });
 
   handle(routes.dnsConnectionsTest, async (ctx) => {
-    const { db, key, clock } = ctx.deps;
+    const { db, clock } = ctx.deps;
     const p = ctx.principal!;
     await ctx.authorize({ organisationId: p.organisationId, projectId: null });
-    const row = await find(ctx, p.organisationId, ctx.params.connection);
-    if (ctx.dryRun) return ctx.plan({ summary: `Would check the token of ${row.name} against its provider and list its zones.`, wouldDo: [{ action: "test DNS connection", target: row.name }], warnings: [] });
-    let credentials: DnsCredentialsInput | null = null;
-    try { credentials = readCredentials(row.credentials, key); } catch { /* the install key was replaced: said below */ }
-    const reached = credentials ? await reach(ctx, credentials) : { zones: [] as DnsZoneInfo[], error: "The stored token cannot be read, because the install's key was replaced. Replace the token." };
-    const hit = reached.error === null ? clash(reached.zones, await others(ctx, p.organisationId, row.id)) : null;
-    const error = reached.error ?? (hit ? clashError(hit).error.message : null);
-    // A failed check keeps the zones of the last good one: the list is what the token reached, not what it reached today.
-    await db.update(dnsConnection).set({ lastError: error, ...(reached.error === null ? { zones: reached.zones, zonesCheckedAt: clock() } : {}) }).where(eq(dnsConnection.id, row.id));
-    await recordAudit(db, { by: p, action: routeAuditAction.dnsConnectionsTest!, target: target(row), organisationId: p.organisationId, ip: ctx.ip, detail: { name: row.name, provider: row.provider, ok: error === null } });
-    return { ok: error === null, error, zones: reached.error === null ? reached.zones : row.zones };
+    return serialised(db, p.organisationId, async (tx) => {
+      const row = await find(tx, p.organisationId, ctx.params.connection);
+      if (ctx.dryRun) return ctx.plan({ summary: `Would check the token of ${row.name} against its provider and list its zones.`, wouldDo: [{ action: "test DNS connection", target: row.name }], warnings: [] });
+      const stored = credentialsOf(ctx, row);
+      const reached = stored.credentials ? await reach(ctx, stored.credentials) : { zones: [] as DnsZoneInfo[], error: stored.error };
+      const hit = reached.error === null ? clash(reached.zones, await others(tx, p.organisationId, row.id)) : null;
+      const error = reached.error ?? (hit ? clashError(hit).error.message : null);
+      // A failed check keeps the zones of the last good one: the list is what the token reached, not what it reached today.
+      await tx.update(dnsConnection).set({ lastError: error, ...(reached.error === null ? { zones: reached.zones, zonesCheckedAt: clock() } : {}) }).where(eq(dnsConnection.id, row.id));
+      await recordAudit(tx, { by: p, action: routeAuditAction.dnsConnectionsTest!, target: target(row), organisationId: p.organisationId, ip: ctx.ip, detail: { name: row.name, provider: row.provider, ok: error === null } });
+      return { ok: error === null, error, zones: reached.error === null ? reached.zones : row.zones };
+    });
   });
 
+  // The zones each connection reached when it was last checked, unless `refresh`, which asks every provider now and keeps what it says (as a test does).
   handle(routes.dnsZonesList, async (ctx) => {
-    const { db, key } = ctx.deps;
+    const { db, clock } = ctx.deps;
     const rows = await db.select().from(dnsConnection).where(eq(dnsConnection.organisationId, ctx.principal!.organisationId)).orderBy(dnsConnection.createdAt, dnsConnection.id);
-    const asked = await Promise.all(rows.map(async (r) => {
-      try { return { row: r, ...(await reach(ctx, readCredentials(r.credentials, key))) }; }
-      catch { return { row: r, zones: [] as DnsZoneInfo[], error: "The stored token cannot be read, because the install's key was replaced. Replace the token." }; }
+    const asked = await Promise.all(rows.map(async (row) => {
+      if (!ctx.query.refresh) return { row, zones: row.lastError ? [] : (row.zones as DnsZoneInfo[]), error: row.lastError };
+      const stored = credentialsOf(ctx, row);
+      const reached = stored.credentials ? await reach(ctx, stored.credentials) : { zones: [] as DnsZoneInfo[], error: stored.error };
+      await db.update(dnsConnection).set({ lastError: reached.error, ...(reached.error === null ? { zones: reached.zones, zonesCheckedAt: clock() } : {}) }).where(eq(dnsConnection.id, row.id));
+      return { row, zones: reached.zones, error: reached.error };
     }));
     const items: DnsZone[] = [];
     const problems: { connection: string; error: string }[] = [];
     const owner = new Map<string, string>();
     for (const a of asked) {
-      if (a.error) { problems.push({ connection: a.row.name, error: a.error }); continue; }
+      if (a.error) problems.push({ connection: a.row.name, error: a.error });
       for (const z of a.zones) {
         const first = owner.get(z.name);
         if (first) { problems.push({ connection: a.row.name, error: `The zone ${z.name} is also reached through ${first}, so it is listed there only.` }); continue; }

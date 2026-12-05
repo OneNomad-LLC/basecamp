@@ -93,6 +93,14 @@ describe("connect", () => {
     expect(await t.db.select().from(dnsConnection)).toHaveLength(1);
   });
 
+  it("lets only one of two connections made at once reach a zone", async () => {
+    await providers();
+    const owner = await t.signedInOwner();
+    const made = await Promise.all(["one", "two"].map((name) => t.call(routes.dnsConnectionsCreate, { as: owner, body: { name, credentials: doCreds } as never })));
+    expect(made.map((r) => r.statusCode).sort()).toEqual([201, 409]);
+    expect(await t.db.select().from(dnsConnection)).toHaveLength(1);
+  });
+
   it("is the owner's alone", async () => {
     await providers();
     const owner = await t.signedInOwner();
@@ -193,10 +201,15 @@ describe("zones", () => {
     ]);
     expect(zones.items.find((z) => z.name === "closed.org")!.note).toContain("API Access");
 
-    // A revoked token takes only its own zones out, and says so.
+    // The list is what the connections reached when last checked, so a revoked token shows only when the providers are asked again.
     await t.db.update(dnsConnection).set({ credentials: encrypt(JSON.stringify({ provider: "digitalocean", token: "revoked-token-0123456789" }), t.deps.key) }).where(eq(dnsConnection.name, "droplet"));
-    const after = dnsZoneListSchema.parse((await t.call(routes.dnsZonesList, { as: owner })).json());
+    const cached = dnsZoneListSchema.parse((await t.call(routes.dnsZonesList, { as: owner })).json());
+    expect(cached).toEqual(zones);
+
+    // Asked again (refresh), a revoked token takes only its own zones out, and says so; the answer is kept.
+    const after = dnsZoneListSchema.parse((await t.call(routes.dnsZonesList, { as: owner, query: { refresh: true } })).json());
     expect(after.items.map((z) => z.name)).toEqual(["cf-site.io", "closed.org", "wines.com"]);
     expect(after.problems).toEqual([{ connection: "droplet", error: "DigitalOcean did not accept the token: Unable to authenticate you" }]);
+    expect(dnsZoneListSchema.parse((await t.call(routes.dnsZonesList, { as: owner })).json())).toEqual(after);
   });
 });

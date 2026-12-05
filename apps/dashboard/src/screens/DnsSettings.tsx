@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { dnsMinTtl, dnsProviderNames, dnsProviders, type DnsConnection, type DnsCredentialsInput } from "@onenomad/schema/entities/dns";
+import { dnsMinTtl, dnsProviderLabel, dnsProviders, type DnsConnection, type DnsCredentialsInput, type DnsProvider } from "@onenomad/schema/entities/dns";
 import { api, problemOf, useLoad, type Problem } from "../api.ts";
 import { agoInline } from "../format.ts";
 import { announceDns } from "../shell.tsx";
@@ -9,8 +9,7 @@ import { PlanDialog } from "./parts.tsx";
 // Settings > DNS: the owner's connections to DigitalOcean, Porkbun and Cloudflare. A token is write-only (the API never returns it), so changing one means
 // typing it again. Basecamp only calls the provider's API; disconnecting forgets the token and leaves every record at the provider.
 
-type Provider = (typeof dnsProviders)[number];
-const label = (p: string): string => dnsProviderNames[p as Provider] ?? p;
+type Provider = DnsProvider;
 const tokenHelp: Record<Provider, string> = {
   digitalocean: "A personal access token with read and write scope on domains (API, Tokens, in the DigitalOcean control panel).",
   cloudflare: "An API token with Zone: Read and DNS: Edit on the zones to manage (My Profile, API Tokens, in the Cloudflare dashboard).",
@@ -50,7 +49,7 @@ function ConnectionDialog({ connection, onClose, onSaved }: { connection: DnsCon
       <div className="field">
         <label className="label" htmlFor="dns-provider">Provider</label>
         <div className="select select-block"><select id="dns-provider" value={provider} disabled={!!connection} onChange={(e) => setProvider(e.target.value as Provider)}>
-          {dnsProviders.map((p) => <option key={p} value={p}>{label(p)}</option>)}
+          {dnsProviders.map((p) => <option key={p} value={p}>{dnsProviderLabel(p)}</option>)}
         </select></div>
       </div>
       {connection && <label className="choice"><input className="check" type="checkbox" checked={replace} onChange={(e) => setReplace(e.target.checked)} /><span className="choice-text"><span className="choice-title">Replace the token</span><span className="help">Tokens are never shown again. The new one is checked with the provider first.</span></span></label>}
@@ -105,7 +104,7 @@ export function DnsCard() {
             {list.data.items.map((c) => (
               <div className="list-row" key={c.id} style={{ gridTemplateColumns: "minmax(0, 0.8fr) minmax(0, 0.7fr) minmax(0, 0.8fr) minmax(0, 1.4fr) 28px" }}>
                 <span>{c.name}</span>
-                <span>{label(c.provider)}</span>
+                <span>{dnsProviderLabel(c.provider)}</span>
                 <span className="fg-2" title={c.zones.map((z) => z.name).join(", ")}>{zonesText(c)}</span>
                 <State c={c} />
                 <Menu label={`Actions for ${c.name}`} items={[
@@ -121,7 +120,7 @@ export function DnsCard() {
       {editing && <ConnectionDialog connection={editing === "new" ? null : editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); list.reload(); }} />}
       {removing && (
         <PlanDialog title="Disconnect DNS Provider" danger submitLabel="Disconnect" busyLabel="Disconnecting…" onClose={() => setRemoving(null)}
-          lede={<><span className="mono">{removing.name}</span> is forgotten here. Every record stays at {label(removing.provider)}; Basecamp changes nothing there.</>}
+          lede={<><span className="mono">{removing.name}</span> is forgotten here. Every record stays at {dnsProviderLabel(removing.provider)}; Basecamp changes nothing there.</>}
           plan={(signal) => api.dnsConnectionsDelete({ params: { connection: removing.id }, dryRun: true, signal })}
           run={async () => { await api.dnsConnectionsDelete({ params: { connection: removing.id } }); toast(`${removing.name} is disconnected.`); setRemoving(null); list.reload(); }} />
       )}

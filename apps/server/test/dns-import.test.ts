@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { dnsConnectionSchema, dnsImportResultSchema, dnsRecordListSchema } from "@onenomad/schema/entities/dns";
 import { dryRunPlanSchema } from "@onenomad/schema/routes/define";
 import { routes } from "@onenomad/schema/routes/registry";
+import { sql } from "drizzle-orm";
+import { dnsLimits } from "@onenomad/schema/entities/dns";
 import { auditEvent } from "../src/db/schema.ts";
 import { withTestApp, type Credentials } from "./app.ts";
 import { fakeDigitalOcean, fakePorkbun, type FakeProvider } from "./dns-fakes.ts";
@@ -120,6 +122,38 @@ describe("import", () => {
     expect(out.results[1]!.error).toContain("That address is blocked.");
     expect(await records(owner, "grvwines.com")).toEqual(expect.arrayContaining(["a A 192.0.2.1", "c A 192.0.2.3"]));
     expect(await records(owner, "grvwines.com")).not.toContain("b A 192.0.2.66");
+  });
+
+  it("refuses a file of more than the most records before asking the provider anything, on a dry run and on apply", async () => {
+    const { owner, digitalocean } = await setup();
+    const calls = digitalocean.seen.length;
+    const file = Array.from({ length: dnsLimits.maxImportRecords + 1 }, (_, i) => `h${i} A 192.0.2.1`).join("\n");
+    for (const dryRun of [true, false]) {
+      const res = await run(owner, "grvwines.com", file, dryRun);
+      expect(res.statusCode, res.body).toBe(400);
+      expect(res.body).toContain(`at most ${dnsLimits.maxImportRecords}`);
+    }
+    expect(digitalocean.seen.length).toBe(calls);
+    const exactly = Array.from({ length: dnsLimits.maxImportRecords }, (_, i) => `h${i} A 192.0.2.1`).join("\n");
+    expect((await run(owner, "grvwines.com", exactly, true)).statusCode).toBe(200);
+  });
+
+  it("stops on a failure that is not the provider's, still writes the summary event, and says how many records were applied", async () => {
+    const { owner, digitalocean } = await setup();
+    // The audit event of the second new record cannot be written (the first new record has id 1004), as a database failure would.
+    await t.db.execute(sql`alter table audit_event add constraint zz_import_fails check (not (action = 'dns.record_add' and detail->>'recordId' = '1005'))`);
+    try {
+      const res = await run(owner, "grvwines.com", "a A 192.0.2.1\nb A 192.0.2.2\nc A 192.0.2.3\n");
+      expect(res.statusCode, res.body).toBe(500);
+      expect(res.body).toContain("2 records were applied");
+      expect(res.body).toContain("1 were not tried");
+      expect(digitalocean.zones.get("grvwines.com")!.map((r) => r.name)).toEqual(expect.arrayContaining(["a", "b"]));
+      expect(digitalocean.zones.get("grvwines.com")!.some((r) => r.name === "c")).toBe(false);
+      const summary = (await t.db.select().from(auditEvent)).find((e) => e.action === "dns.zone_import")!;
+      expect(summary.detail).toMatchObject({ zone: "grvwines.com", added: 2, stopped: true, notTried: 1 });
+    } finally {
+      await t.db.execute(sql`alter table audit_event drop constraint zz_import_fails`);
+    }
   });
 
   it("answers 404 for a zone no connection reaches, and 403 to anyone but the owner", async () => {
