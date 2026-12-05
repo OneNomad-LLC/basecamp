@@ -7,4 +7,7 @@ icons.upload = "<path d=\"M12 3v12\" /><path d=\"m17 8-5-5-5 5\" /><path d=\"M21
 // An error is always a red exclamation point, never an X: this is the mark of circle-alert without its circle, for places
 // that already draw a circle (a step's state, a status ring).
 icons.exclamation = "<line x1=\"12\" x2=\"12\" y1=\"5\" y2=\"13\" /><line x1=\"12\" x2=\"12.01\" y1=\"19\" y2=\"19\" />";
-icons.download = "<path d=\"M12 15V3\" /><path d=\"M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4\" /><path d=\"m7 10 5 5 5-5\" />";
+icons.shield = "<path d=\"M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z\" />";
+icons["arrow-up"] = "<path d=\"m5 12 7-7 7 7\" /><path d=\"M12 19V5\" />";
+icons["arrow-down"] = "<path d=\"M12 5v14\" /><path d=\"m19 12-7 7-7-7\" />";
+icons.download ="<path d=\"M12 15V3\" /><path d=\"M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4\" /><path d=\"m7 10 5 5 5-5\" />";

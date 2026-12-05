@@ -694,3 +694,5 @@ img.avatar { object-fit: cover; background: none; }
   .store-row { grid-template-columns: minmax(0, 1fr) 110px; }
   .store-row > [data-c="projects"], .store-row > [data-c="created"], .store-row > [data-c="browse"] { display: none; }
 }
+/* ---------- firewall ---------- */
+.fw-inline { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
