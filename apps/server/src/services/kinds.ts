@@ -12,6 +12,8 @@ export interface ProvisionInput {
   version: string;
   memoryMb: number;
   credentials: Credentials;
+  /** The extensions it was created with (Postgres: `vector`); empty for most. */
+  extensions: readonly string[];
   /** The service network's IPv4 range, which the kind may use to tell the private network from the outside. */
   network: { subnet: string; gateway: string };
   /** The published host port while public access is on. */
@@ -30,6 +32,8 @@ export interface ServiceKind {
   port: number;
   /** The memory limit in MiB when the owner gives none. */
   defaultMemoryMb: number;
+  /** The extensions it may be created with; none when unset. */
+  extensions?: readonly string[];
   /** Set when the kind's port is never published: turning public access on refuses, with this as the reason. */
   neverPublic?: string;
   /** Fresh credentials for a new service. */

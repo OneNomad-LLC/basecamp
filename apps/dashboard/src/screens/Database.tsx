@@ -131,7 +131,7 @@ export function Database({ serviceRef }: { serviceRef: string }) {
           <div className="page-head">
             <div>
               <h1 className="h1">{s.name}</h1>
-              <p className="lede"><span className="mono">{info.label} {s.version}</span> · host <span className="mono">{s.slug}</span> · {memory(s.memoryMb)} · changed {agoInline(s.updatedAt)} <Learn topic="databases" /></p>
+              <p className="lede"><span className="mono">{info.label} {s.version}</span>{s.extensions.length > 0 && <> · <span className="mono">{s.extensions.map((e) => (e === "vector" ? "pgvector" : e)).join(", ")}</span></>} · host <span className="mono">{s.slug}</span> · {memory(s.memoryMb)} · changed {agoInline(s.updatedAt)} <Learn topic="databases" /></p>
             </div>
             <div className="btn-row"><DataStatus status={s.status} label={restoring ? "Restoring" : undefined} /></div>
           </div>

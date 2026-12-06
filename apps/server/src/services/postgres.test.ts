@@ -1,7 +1,9 @@
 import { createPrivateKey, X509Certificate } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { dataPath, hba, postgres, settings } from "./postgres.ts";
+import { dataPath, hba, postgres, postgresImage, settings } from "./postgres.ts";
 import { selfSignedCertificate } from "./x509.ts";
+
+const base = { id: "svc_x", slug: "main", memoryMb: 256, credentials: postgres.newCredentials(), network: { subnet: "172.20.0.0/16", gateway: "172.20.0.1" }, extensions: [] as string[] };
 
 describe("where the volume goes", () => {
   it("is /var/lib/postgresql from 18 and the data folder itself before", () => {
@@ -12,11 +14,26 @@ describe("where the volume goes", () => {
   });
 
   it("is what the container is started with", () => {
-    const base = { id: "svc_x", slug: "main", memoryMb: 256, credentials: postgres.newCredentials(), network: { subnet: "172.20.0.0/16", gateway: "172.20.0.1" } };
     expect(postgres.container({ ...base, version: "16" }).dataPath).toBe("/var/lib/postgresql/data");
     expect(postgres.container({ ...base, version: "18" })).toMatchObject({ dataPath: "/var/lib/postgresql", image: "postgres:18.7-alpine", alias: "main", memoryBytes: 256 * 1024 * 1024 });
     expect(postgres.container({ ...base, version: "18" }).hostPort).toBeUndefined();
     expect(postgres.container({ ...base, version: "18", hostPort: 41234 }).hostPort).toBe(41234);
+  });
+});
+
+describe("the image", () => {
+  it("stays the pinned Alpine one for a plain database", () => {
+    expect(["16", "17", "18"].map((v) => postgresImage(v))).toEqual(["postgres:16.16-alpine", "postgres:17.12-alpine", "postgres:18.7-alpine"]);
+    expect(postgres.container({ ...base, version: "17" }).image).toBe("postgres:17.12-alpine");
+    expect(postgres.container({ ...base, version: "17" }).env.NOMAD_INIT_SQL).toBeUndefined();
+  });
+
+  it("is pgvector's, pinned to a release and its distribution, for a database with the vector extension, which its first start makes", () => {
+    expect(["16", "17", "18"].map((v) => postgresImage(v, ["vector"]))).toEqual(["pgvector/pgvector:0.8.7-pg16-bookworm", "pgvector/pgvector:0.8.7-pg17-bookworm", "pgvector/pgvector:0.8.7-pg18-bookworm"]);
+    const c = postgres.container({ ...base, version: "18", extensions: ["vector"] });
+    expect(c).toMatchObject({ image: "pgvector/pgvector:0.8.7-pg18-bookworm", dataPath: "/var/lib/postgresql" });
+    expect(c.env.NOMAD_INIT_SQL).toBe("CREATE EXTENSION IF NOT EXISTS vector;");
+    expect(postgres.container({ ...base, version: "16", extensions: ["vector"] }).dataPath).toBe("/var/lib/postgresql/data");
   });
 });
 

@@ -47,6 +47,7 @@ export function CreateStoragePanel({ onClose, onCreated }: { onClose: () => void
   const [isPublic, setPublic] = useState(false);
   const [version, setVersion] = useState(kindInfo("postgres").defaultVersion);
   const [mem, setMem] = useState(String(kindInfo("postgres").defaultMemoryMb));
+  const [vector, setVector] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<Problem>();
   const mb = Number(mem);
@@ -62,7 +63,7 @@ export function CreateStoragePanel({ onClose, onCreated }: { onClose: () => void
         const b = await api.storageBucketsCreate({ body: { name, public: isPublic } });
         onCreated({ type, id: b.id, name: b.name, status: b.status });
       } else {
-        const s = await api.storageServicesCreate({ body: type === "postgres" ? { kind: "postgres", name: name.trim(), version, memoryMb: mb } : { kind: "redis", name: name.trim() } });
+        const s = await api.storageServicesCreate({ body: type === "postgres" ? { kind: "postgres", name: name.trim(), version, memoryMb: mb, ...(vector && { extensions: ["vector" as const] }) } : { kind: "redis", name: name.trim() } });
         onCreated({ type, id: s.id, name: s.name, status: s.status });
       }
     } catch (e) { setProblem(problemOf(e)); setBusy(false); }
@@ -120,6 +121,9 @@ export function CreateStoragePanel({ onClose, onCreated }: { onClose: () => void
             <span className={memoryOk ? "help" : "field-error"}>{serviceLimits.memoryMinMb} to {serviceLimits.memoryMaxMb} MiB. {memoryOk ? `That is ${memory(mb)}.` : ""}</span>
           </div>
         </div>
+      )}
+      {type === "postgres" && (
+        <label className="choice"><input className="check" type="checkbox" checked={vector} onChange={(e) => setVector(e.target.checked)} /><span className="choice-text"><span className="choice-title">pgvector</span><span className="help">Runs the pgvector image with the <span className="mono">vector</span> extension ready, for embeddings and similarity search. It can only be chosen now, not added or removed later.</span></span></label>
       )}
       {type === "redis" && <span className="help">Valkey 9, the open-source fork of Redis, which speaks the same protocol. It is kept on disk and is not backed up.</span>}
       {problem && <ProblemNote problem={problem} />}

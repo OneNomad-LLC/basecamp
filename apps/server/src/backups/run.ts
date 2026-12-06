@@ -142,7 +142,7 @@ export async function runBackup(d: BackupDeps, backupId: string, signal?: AbortS
       if (!svc) throw new Error("The service no longer exists.");
       const c = readCredentials(svc.credentials, key);
       manifestService = { serviceId: svc.id, serviceSlug: svc.slug, serviceKind: svc.kind, database: c.database, user: c.user };
-      await dumpService({ image: postgresImage(svc.version), network: serviceNetworkName(svc.id), host: svc.slug, user: c.user!, password: c.password!, database: c.database! }, partial, signal);
+      await dumpService({ image: postgresImage(svc.version, svc.extensions), network: serviceNetworkName(svc.id), host: svc.slug, user: c.user!, password: c.password!, database: c.database! }, partial, signal);
     }
     await rename(partial, file);
     await chmod(file, 0o600); // (a no-op on Windows)

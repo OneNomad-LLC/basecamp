@@ -22,6 +22,11 @@ export type ServiceStatus = (typeof serviceStatuses)[number];
 /** The Postgres majors offered (all in support). A service never changes its major by itself. */
 export const postgresVersions = ["16", "17", "18"] as const;
 export const defaultPostgresVersion = "18";
+/**
+ * The Postgres extensions a database can be created with: `vector` (pgvector) runs pgvector's image for the major and makes the extension in the app database.
+ * Chosen at create time only: it cannot be added to or removed from a database that exists.
+ */
+export const postgresExtensions = ["vector"] as const;
 
 /** The Redis kind runs Valkey 9 (`valkey/valkey`), which reports itself as Redis 7.2 to clients. One major is offered. */
 export const redisVersions = ["9"] as const;
@@ -68,6 +73,7 @@ export const serviceSchema = z.object({
   status: openEnum(serviceStatuses),
   statusReason: z.string().nullable().describe("Why it is `failed`; null otherwise."),
   memoryMb: z.number().int().describe("The container's memory limit."),
+  extensions: z.array(openEnum(postgresExtensions)).describe("The Postgres extensions it was created with, for example `vector`; empty for a plain database and for Redis. Fixed for the database's life."),
   publicAccess: z.boolean().describe("Whether the database's port is published on the server (off by default)."),
   projects: z.array(storageProjectSchema).describe("The projects it is connected to: those with an app attached to it."),
   attachments: z.array(serviceAttachmentSchema),
@@ -102,6 +108,8 @@ export const createServiceInputSchema = z.object({
   name: z.string().trim().min(1).max(100),
   version: z.string().max(10).optional().describe("The major version: 16, 17 or 18 for Postgres (default 18); 9 for Redis (default 9)."),
   memoryMb: memoryMb.optional(),
+  extensions: z.array(z.enum(postgresExtensions)).max(postgresExtensions.length).optional()
+    .describe("Postgres only: extensions to create the database with. `vector` runs the pgvector image and makes the `vector` extension in the database. Cannot be added to or removed from the database later."),
 }).meta({ id: "CreateServiceInput" });
 export type CreateServiceInput = z.infer<typeof createServiceInputSchema>;
 

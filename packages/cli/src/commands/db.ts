@@ -1,4 +1,4 @@
-import { postgresVersions, redisMemoryDefaultMb, redisVersions, serviceKinds, serviceLimits, type Service } from "@onenomad/schema/entities/service";
+import { postgresExtensions, postgresVersions, redisMemoryDefaultMb, redisVersions, serviceKinds, serviceLimits, type Service } from "@onenomad/schema/entities/service";
 import type { Command } from "commander";
 import { confirmByName, needsPrompt } from "../confirm.ts";
 import { exitCodes, usageError } from "../errors.ts";
@@ -13,6 +13,7 @@ interface Flags {
   kind?: string;
   major?: string;
   memory?: string;
+  extension?: string;
   app?: string;
   as?: string;
   environments?: string;
@@ -43,7 +44,9 @@ function memory(raw: string | undefined): number | undefined {
   return n;
 }
 
-const line = (s: Service) => `${s.slug} (${s.kind} ${s.version}): ${s.status}${s.statusReason ? `, ${s.statusReason}` : ""}`;
+/** The kind, major and extensions, for example `postgres 18 with vector`. */
+const kindOf = (s: Service) => `${s.kind} ${s.version}${s.extensions.length > 0 ? ` with ${s.extensions.join(", ")}` : ""}`;
+const line = (s: Service) => `${s.slug} (${kindOf(s)}): ${s.status}${s.statusReason ? `, ${s.statusReason}` : ""}`;
 
 export default function register(program: Command, ctx: Context): void {
   const db = program.command("db").description("Databases of the account: create a Postgres or a Redis, connect it to apps in any project, see how to connect");
@@ -54,7 +57,7 @@ export default function register(program: Command, ctx: Context): void {
       const { services } = await ctx.client().storageList({ query: project ? { project } : {}, signal: ctx.signal });
       if (services.length === 0) return ctx.out.result({ items: services }, `No databases. Make one: \`${nd} db create main\``);
       ctx.out.result({ items: services }, renderTable(["NAME", "KIND", "STATUS", "MEMORY", "PUBLIC", "CONNECTED TO"], services.map((s) => [
-        s.slug, `${s.kind} ${s.version}`, s.status, `${s.memoryMb} MiB`, s.publicAccess ? "yes" : "no", s.attachments.map((a) => `${a.project}/${a.app} (${a.variable})`).join(", ") || "-",
+        s.slug, kindOf(s), s.status, `${s.memoryMb} MiB`, s.publicAccess ? "yes" : "no", s.attachments.map((a) => `${a.project}/${a.app} (${a.variable})`).join(", ") || "-",
       ]), ctx.out.style));
     });
   helpAfter(list, [`${nd} db list`, `${nd} db list --json`], [exitCodes.forbidden, exitCodes.notFound], projectHelp);
@@ -64,16 +67,19 @@ export default function register(program: Command, ctx: Context): void {
     .option("--kind <kind>", serviceKinds.join(" or "), "postgres")
     .option("--major <n>", `the major: Postgres ${postgresVersions.join(", ")} (default 18), Redis ${redisVersions.join(", ")} (default 9, runs Valkey)`)
     .option("--memory <mib>", `memory limit in MiB, ${serviceLimits.memoryMinMb} to ${serviceLimits.memoryMaxMb} (default ${serviceLimits.memoryDefaultMb}, Redis ${redisMemoryDefaultMb})`)
+    .option("--extension <name>", `Postgres only: create it with an extension, ${postgresExtensions.join(", ")} (pgvector). Cannot be added or removed later`)
     .action(async (name: string, opts: Flags) => {
       const kind = serviceKinds.find((k) => k === opts.kind);
       if (!kind) throw usageError(`"${opts.kind}" is not a database kind: use ${serviceKinds.join(" or ")}.`, "Leave --kind out for postgres.");
+      const extension = opts.extension === undefined ? undefined : postgresExtensions.find((e) => e === opts.extension);
+      if (opts.extension !== undefined && !extension) throw usageError(`"${opts.extension}" is not an extension a database can be created with: use ${postgresExtensions.join(", ")}.`, "Leave --extension out for a plain Postgres.");
       const memoryMb = memory(opts.memory);
-      const res = await ctx.client().storageServicesCreate({ body: { kind, name, ...(opts.major && { version: opts.major }), ...(memoryMb !== undefined && { memoryMb }) }, dryRun: ctx.dryRun, signal: ctx.signal });
+      const res = await ctx.client().storageServicesCreate({ body: { kind, name, ...(opts.major && { version: opts.major }), ...(memoryMb !== undefined && { memoryMb }), ...(extension && { extensions: [extension] }) }, dryRun: ctx.dryRun, signal: ctx.signal });
       if ("dryRun" in res) return ctx.out.plan(res);
       ctx.out.result(res, [`Creating ${line(res)}. It is ready in a few seconds: \`${nd} db get ${res.slug}\` says when it is running.`, `Give an app its connection string: \`${nd} db attach ${res.slug} --app <app> --project <project>\`, then deploy the app again.`].join("\n"));
     });
   ctx.supportsDryRun(create);
-  helpAfter(create, [`${nd} db create main`, `${nd} db create analytics --major 17 --memory 512`, `${nd} db create sessions --kind redis`, `${nd} db create main --dry-run`],
+  helpAfter(create, [`${nd} db create main`, `${nd} db create analytics --major 17 --memory 512`, `${nd} db create sessions --kind redis`, `${nd} db create embeddings --extension vector`, `${nd} db create main --dry-run`],
     [exitCodes.usage, exitCodes.forbidden, exitCodes.notFound, exitCodes.validation, exitCodes.conflict],
     ["It is created in the background (`creating`, then `running`; `failed` says why). Nothing can reach it from outside the server unless the owner turns on public access.", adminHelp].join("\n"));
 

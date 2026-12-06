@@ -1,0 +1,1 @@
+ALTER TABLE "service" ADD COLUMN "extensions" text[] DEFAULT '{}' NOT NULL;
