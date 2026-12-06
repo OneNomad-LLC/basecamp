@@ -112,7 +112,7 @@ export const coverage: Record<OperationId, Coverage> = {
   githubRepositories: on("screens/NewProject.tsx"),
   githubStatus: on("screens/NewProject.tsx", "screens/github.tsx"),
   healthGet: on("screens/Projects.tsx"),
-  openapiGet: { leftOut: "The API reference page (task 14.2) reads it; there is no screen for it yet." },
+  openapiGet: on("screens/DocsApi.tsx"),
   invitesAccept: { leftOut: "The server's invite page (the link's #secret) takes a password and accepts." },
   invitesCreate: on("screens/ProjectMembers.tsx"),
   invitesList: on("screens/ProjectMembers.tsx"),

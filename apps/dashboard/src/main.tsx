@@ -8,6 +8,9 @@ import { ProblemNote, Toasts } from "./ui.tsx";
 import "./styles.css";
 
 // Each screen is its own chunk, fetched the first time it is opened.
+const DocsHome = lazy(() => import("./screens/Docs.tsx").then((m) => ({ default: m.DocsHome })));
+const DocPage = lazy(() => import("./screens/Docs.tsx").then((m) => ({ default: m.DocPage })));
+const DocsApi = lazy(() => import("./screens/DocsApi.tsx").then((m) => ({ default: m.DocsApi })));
 const SignIn = lazy(() => import("./screens/SignIn.tsx").then((m) => ({ default: m.SignIn })));
 const Projects = lazy(() => import("./screens/Projects.tsx").then((m) => ({ default: m.Projects })));
 const ProjectApps = lazy(() => import("./screens/ProjectApps.tsx").then((m) => ({ default: m.ProjectApps })));
@@ -71,6 +74,9 @@ function Screen({ path }: { path: string }) {
   if (path === "/settings") return <Settings />;
   if (path === "/account") return <Account />;
   if (path === "/activity") return <Activity />;
+  if (path === "/docs") return <DocsHome />;
+  if (path === "/docs/api") return <DocsApi />;
+  if ((m = match("/docs/:slug", path))) return <DocPage key={m.slug} slug={m.slug!} />;
   if (path === "/new") return <NewProject />;
   if (path === "/new/import") return <ImportProject />;
   if ((m = match("/projects/:project/activity", path))) return <Activity key={m.project} projectRef={m.project!} />;
