@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { brand } from "@onenomad/schema/brand";
+import { brand, faviconHref } from "@onenomad/schema/brand";
 import { ApiException } from "@onenomad/schema/errors";
 import { loadMemberRole } from "../auth/authorize.ts";
 import { verifyPassword } from "../auth/password.ts";
@@ -27,11 +27,11 @@ main{width:min(26rem,calc(100vw - 2rem));padding:2rem 0}.brand{font-weight:600;l
 label{display:block;font-weight:600;margin:1.25rem 0 .35rem}input[type=password]{box-sizing:border-box;width:100%;padding:.6rem .75rem;border:1px solid #a8a29e;border-radius:.5rem;font:inherit}
 button{margin-top:1rem;padding:.6rem 1.1rem;border:0;border-radius:.5rem;background:#c2410c;color:#fff;font:inherit;font-weight:600;cursor:pointer}
 .error{display:flex;gap:.5rem;align-items:flex-start;margin-top:.75rem;color:#dc2626}.error svg{flex:none;margin-top:.25rem}.muted{opacity:.75;font-size:.9rem}`;
-const csp = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+const csp = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"; // data: for the favicon
 
 const page = (title: string, body: string): string => `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark">
-<title>${escapeHtml(title)} - ${brand.productName}</title><style>${css}</style></head>
+<title>${escapeHtml(title)} - ${brand.productName}</title><link rel="icon" type="image/svg+xml" href="${faviconHref}"><style>${css}</style></head>
 <body><main><p class="brand">${brand.productName}</p>${body}</main></body></html>
 `;
 

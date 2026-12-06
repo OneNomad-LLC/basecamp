@@ -16,6 +16,7 @@ export const doc = (o: { title: string; script?: string; main: string }) => `<!d
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <title>${o.title} - ${brand.productName}</title>
+<link rel="icon" type="image/svg+xml" href="${ASSET_PREFIX}/favicon.svg">
 <link rel="stylesheet" href="${ASSET_PREFIX}/pages.css">
 ${o.script ? `<script type="module" src="${ASSET_PREFIX}/${o.script}.js"></script>` : ""}
 </head>

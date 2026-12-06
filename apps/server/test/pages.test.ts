@@ -67,6 +67,15 @@ describe("the pages", () => {
     expect((await get("/_plain/lib.d.ts")).statusCode).toBe(404);
   });
 
+  it("serve the campfire as the favicon, and every page links it", async () => {
+    const res = await get("/_plain/favicon.svg");
+    expect(res.statusCode).toBe(200);
+    expect(res.headers["content-type"]).toBe("image/svg+xml");
+    expect(res.body).toMatch(/^<svg xmlns='http:\/\/www\.w3\.org\/2000\/svg' viewBox='0 0 32 32'>.*fill='#f97316'.*<\/svg>$/);
+    const { cookie } = await withSession();
+    for (const url of [...htmlPaths, "/"]) expect((await get(url, { cookie })).body, url).toContain('<link rel="icon" type="image/svg+xml" href="/_plain/favicon.svg">');
+  });
+
   it("scripts never use innerHTML or write to the console", async () => {
     for (const file of ["setup.js", "login.js", "cli-login.js", "home.js", "lib.js", "ui.js"]) {
       const js = (await get(`/_plain/${file}`)).body;

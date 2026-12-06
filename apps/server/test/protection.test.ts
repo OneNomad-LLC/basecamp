@@ -1,5 +1,6 @@
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { faviconHref } from "@onenomad/schema/brand";
 import { protectionSchema } from "@onenomad/schema/entities/protection";
 import { dryRunPlanSchema } from "@onenomad/schema/routes/define";
 import { routes } from "@onenomad/schema/routes/registry";
@@ -258,6 +259,8 @@ describe("the shared password", () => {
     const page = await inject("/_basecamp/protection/password?to=%2Fpricing", x.preview);
     expect(page.statusCode).toBe(200);
     expect(page.headers["content-security-policy"]).toContain("default-src 'none'");
+    expect(page.headers["content-security-policy"]).toContain("img-src data:"); // the favicon, and nothing else
+    expect(page.body).toContain(`<link rel="icon" type="image/svg+xml" href="${faviconHref}">`);
     expect(page.body).toContain('type="password"');
     expect(page.body).toContain('name="to" value="/pricing"');
 

@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import type { FastifyInstance, FastifyReply } from "fastify";
+import { campfireSvg } from "@onenomad/schema/brand";
 import { getSetupStatus } from "../../auth/setup.ts";
 import type { Deps } from "../deps.ts";
 import { resolvePrincipal } from "../principal.ts";
@@ -9,7 +10,7 @@ import { ASSET_PREFIX, cliLoginPage, homePage, invitePage, loginPage, setupDoneP
 
 // The plain setup, sign-in and approval pages (task 1.35). When the built dashboard is there (dashboard.ts), it answers / and
 // /login instead; /setup and /cli-login stay plain.
-// Routes: GET /, /setup, /invite, /login, /cli-login, and the scripts and stylesheet under /_plain/. None is under /v1.
+// Routes: GET /, /setup, /invite, /login, /cli-login, and the scripts, stylesheet and favicon under /_plain/. None is under /v1.
 // The scripts and stylesheet are real files in ./static, read once at start-up (a missing file stops the
 // server starting). The HTML is built from strings in html.ts, because it needs the product name from brand.
 
@@ -35,6 +36,7 @@ export function registerPages(app: FastifyInstance, deps: Deps): void {
     const type = types[extensionOf(name)];
     if (type) assets.set(name, { type, body: readFileSync(`${staticDir}${name}`, "utf8") });
   }
+  assets.set("favicon.svg", { type: "image/svg+xml", body: campfireSvg }); // the dashboard's index.html links here too
 
   const send = (reply: FastifyReply, html: string) =>
     securityHeaders(reply, "no-store").type("text/html; charset=utf-8").send(html);

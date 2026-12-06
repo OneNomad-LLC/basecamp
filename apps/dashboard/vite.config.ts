@@ -26,6 +26,6 @@ export default defineConfig({
     },
   },
   server: {
-    proxy: { "/v1": { target: api, headers: { origin: new URL(api).origin } } },
+    proxy: { "/v1": { target: api, headers: { origin: new URL(api).origin } }, "/_plain": { target: api } }, // /_plain: the favicon
   },
 });
