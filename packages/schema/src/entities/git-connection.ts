@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { idPrefixes } from "../ids.ts";
 import { idSchema, timestamp } from "./common.ts";
+import { postgresExtensions } from "./service.ts";
 
 /** What GitHub allows in an account name: letters, digits and single dashes. Names an organisation to register the app under. */
 export const githubAccountLogin = z.string().min(1).max(39).regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/, "A GitHub account name uses letters, digits and dashes.");
@@ -120,6 +121,25 @@ export const githubRootDirectorySchema = z.object({
   frameworkName: z.string(),
 }).meta({ id: "GithubRootDirectory" });
 
+export const detectedServiceKinds = ["postgres", "redis", "bucket"] as const;
+export const githubDetectedServiceSchema = z.object({
+  kind: z.enum(detectedServiceKinds),
+  variable: z.string().describe("Postgres and Redis: the variable to attach it as, the one the app already uses. A bucket: the prefix of its variables (`S3` gives S3_ENDPOINT, S3_BUCKET ...)."),
+  extensions: z.array(z.enum(postgresExtensions)).describe("Postgres extensions the app needs, for example `vector` when it uses pgvector."),
+  because: z.array(z.string()).describe("What in the repository says so, as sentences to show."),
+}).meta({ id: "GithubDetectedService" });
+export type GithubDetectedService = z.infer<typeof githubDetectedServiceSchema>;
+
+export const detectedVariableSources = ["generate", "appUrl", "default", "provide"] as const;
+export const githubDetectedVariableSchema = z.object({
+  key: z.string(),
+  source: z.enum(detectedVariableSources).describe("`generate`: a random secret made at import. `appUrl`: the app's own address. `default`: `value` as given. `provide`: the person's to give; `value` is the example's, if it is one worth offering."),
+  value: z.string().nullable(),
+  secret: z.boolean().describe("Store it as a secret."),
+  because: z.string(),
+}).meta({ id: "GithubDetectedVariable" });
+export type GithubDetectedVariable = z.infer<typeof githubDetectedVariableSchema>;
+
 export const githubInspectionSchema = z.object({
   repository: z.string().describe("`owner/name`."),
   ref: z.string().describe("The branch or commit that was read."),
@@ -133,7 +153,9 @@ export const githubInspectionSchema = z.object({
   buildCommand: z.string().nullable(),
   startCommand: z.string().nullable(),
   port: z.number().int().nullable().describe("The port the app listens on when that can be told (a Dockerfile's EXPOSE, a script's --port); null: leave the default."),
-  notes: z.array(z.string()).describe("Sentences to show next to the settings: why a command is left empty, a missing lockfile, what was not read."),
+  services: z.array(githubDetectedServiceSchema).describe("Databases and buckets the app needs, from its compose file, env example and dependencies. Pass the ones to create back to the import as `services`."),
+  variables: z.array(githubDetectedVariableSchema).describe("Variables the app expects, from its env example and its framework, each with where its value comes from. Services' own variables and PORT are left out."),
+  notes: z.array(z.string()).describe("Sentences to show next to the settings: why a command is left empty, a missing lockfile, what was not read, what the app needs that Basecamp does not run."),
   truncated: z.boolean().describe("True when the repository is so large that GitHub cut its file list short: root directories may be missing."),
 }).meta({ id: "GithubInspection" });
 export type GithubInspection = z.infer<typeof githubInspectionSchema>;

@@ -5,13 +5,14 @@ import { idPrefixes, newId } from "@onenomad/schema/ids";
 import { routes } from "@onenomad/schema/routes/registry";
 import { recordAudit, routeAuditAction } from "../audit.ts";
 import { actorOf } from "../auth/actors.ts";
+import { attachBucket } from "../buckets/attach.ts";
 import { PROVISION_BUCKET_JOB_TYPE } from "../buckets/provision.job.ts";
 import { garageFor, peekGarage } from "../buckets/garage.ts";
 import { GARAGE_REGION } from "../buckets/garage-ops.ts";
 import { bucketVariables } from "../buckets/env.ts";
 import { presignUrl } from "../buckets/sigv4.ts";
-import { removeBucketOutsideDatabase, s3EndpointFor, storageFailure, syncCors, toBuckets, type BucketRow } from "../buckets/view.ts";
-import { decrypt, encrypt } from "../crypto.ts";
+import { aliasOf, removeBucketOutsideDatabase, s3EndpointFor, storageFailure, syncCors, toBuckets, type BucketRow } from "../buckets/view.ts";
+import { decrypt } from "../crypto.ts";
 import { app, bucket, bucketAttachment } from "../db/schema.ts";
 import { validationFailed } from "../http/errors.ts";
 import type { Ctx, Registrar } from "../http/handle.ts";
@@ -32,7 +33,6 @@ const notRunning = (r: BucketRow) => new ApiException(apiError("conflict", { rea
   hint: r.status === "failed" ? "Delete it and create it again." : "Wait until its status is running, then try again.",
 }));
 
-const aliasOf = (id: string) => `nd-${id.slice(idPrefixes.bucket.length + 1, idPrefixes.bucket.length + 17)}`;
 const mib = (bytes: number) => (bytes / 1024 / 1024).toFixed(bytes < 1024 * 1024 ? 2 : 1);
 
 /** The projects a bucket is connected to, by id. */
@@ -268,7 +268,7 @@ export default (handle: Registrar) => {
   });
 
   both(routes.bucketsAttach, routes.storageBucketsAttach, async (ctx) => {
-    const { db, key, clock, config } = ctx.deps;
+    const { db, clock, config } = ctx.deps;
     const body = (ctx as Ctx<typeof routes.storageBucketsAttach>).body;
     const { principal, proj, theApp } = await openApp(ctx, body.app, body.project);
     const { row } = await findBucket(ctx, { principal, proj: null }, true);
@@ -295,18 +295,11 @@ export default (handle: Registrar) => {
         warnings: [bucketAttachNote, "A preview of the app uses the same bucket as production.", ...(row.public ? [bucketPublicWarning] : [])],
       });
     }
-    let accessKeyId: string | undefined;
     const ops = await garageFor(ctx.deps).catch((e: unknown) => { throw storageFailure(e); });
     try {
-      const k = await ops.createKey(`nd-${theApp.slug}-${row.alias.slice(3)}`);
-      accessKeyId = k.accessKeyId;
-      await ops.allowKey(row.garageId, k.accessKeyId);
-      await db.transaction(async (tx) => {
-        await tx.insert(bucketAttachment).values({ bucketId: row.id, appId: theApp.id, organisationId: proj.organisationId, prefix, accessKeyId: k.accessKeyId, secret: encrypt(k.secret, key), inProduction: !body.environments || body.environments.includes("production"), inPreview: !body.environments || body.environments.includes("preview"), sensitive: body.sensitive ?? true, createdAt: clock() });
-        await recordAudit(tx, { by: principal, action: routeAuditAction.bucketsAttach!, target: { type: "bucket", id: row.id }, organisationId: proj.organisationId, projectId: proj.id, ip: ctx.ip, detail: { name: row.name, app: theApp.slug, prefix, project: proj.slug } });
-      });
+      await attachBucket(ctx.deps, ops, { bucket: row, app: { id: theApp.id, slug: theApp.slug, organisationId: proj.organisationId }, prefix, environments: body.environments, sensitive: body.sensitive, now: clock() },
+        async (tx) => { await recordAudit(tx, { by: principal, action: routeAuditAction.bucketsAttach!, target: { type: "bucket", id: row.id }, organisationId: proj.organisationId, projectId: proj.id, ip: ctx.ip, detail: { name: row.name, app: theApp.slug, prefix, project: proj.slug } }); });
     } catch (e) {
-      if (accessKeyId) await ops.deleteKey(accessKeyId).catch(() => undefined); // no key outlives an attach that did not happen
       throw isUniqueViolation(e) ? new ApiException(apiError("conflict", { reason: "bucket_prefix_taken", prefix }, { message: `${theApp.slug} already gets ${prefix}_* variables.`, hint: "Choose another prefix." })) : storageFailure(e);
     }
     // The rule that lets the app's pages talk to the bucket from a browser. The attachment stands even if this fails: say so, and the next change repeats it.

@@ -21,6 +21,7 @@ import { envRecord, secretValues, snapshotEnv, type EnvUrls } from "../projects/
 import { sleep } from "../sleep.ts";
 import { tryReport } from "../github/report.ts";
 import { tryRecordDeployFailed } from "../notify/events.ts";
+import { pendingBucketsFor } from "../buckets/provision.job.ts";
 import { BuildPlanError, BuildStepError, executePlan, planBuild } from "./plan.ts";
 import { extractUpload } from "./upload.ts";
 
@@ -37,6 +38,8 @@ async function recordFramework(db: Db, deploymentId: string, framework: string):
 
 const LAST_LINES = 20;
 const LOCK_POLL_MS = 250;
+/** The longest a build waits for a bucket an import is still making (the first one also starts the storage container). */
+const BUCKET_WAIT_MS = 3 * 60_000;
 
 /** The one place that knows the job type, the concurrency group and the payload shape. Call inside the transaction that creates the deployment. */
 export function enqueueBuild(db: DbOrTx, d: { id: string; organisationId: string }): Promise<string> {
@@ -244,6 +247,11 @@ export async function runBuild(ctx: BuildContext, job: Pick<JobInfo, "payload">,
             log("system", `Found ${found.crons.length} cron ${found.crons.length === 1 ? "job" : "jobs"} in vercel.json: they are set up when this deployment goes live.`);
           }
         }
+      }
+      // A bucket an import asked for is attached by its own job once it is running: wait for that, so this build has its variables.
+      for (let waited = 0; waited < BUCKET_WAIT_MS && (await pendingBucketsFor(db, theApp.id)) > 0; waited += 2_000) {
+        if (waited === 0) log("system", "Waiting for the bucket made for this app to be ready, so its variables are in this build.");
+        await sleep(2_000, signal);
       }
       const vars = await snapshotEnv(db, ctx.encryptionKey, theApp.id, env?.kind ?? "production", ctx.urls);
       secrets.push(...secretValues(vars.vars));

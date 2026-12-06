@@ -1,20 +1,25 @@
-import { and, eq } from "drizzle-orm";
-import { bucket } from "../db/schema.ts";
+import { and, eq, inArray, sql } from "drizzle-orm";
+import type { DbOrTx } from "../db/client.ts";
+import { app, bucket, bucketAttachment, job } from "../db/schema.ts";
 import { garageNames, GARAGE_S3_PORT, GARAGE_WEB_PORT } from "../docker/garage.ts";
 import { DockerError } from "../docker/errors.ts";
 import type { Deps } from "../http/deps.ts";
 import { registerHandler } from "../jobs/queue.ts";
 import { setS3Route } from "../proxy/caddy.ts";
+import { attachBucket } from "./attach.ts";
 import { garageFor } from "./garage.ts";
 import { GarageError } from "./garage-ops.ts";
-import { s3HostnameFor } from "./view.ts";
+import { s3HostnameFor, syncCors, type UrlConfig } from "./view.ts";
 
 // One job makes a bucket in Garage from its row: the first one also starts Garage and puts the storage route into Caddy. The row says what is wanted
 // (public, size limit); this makes Garage match and records `running`, or `failed` with the reason. Safe to run twice.
 
 export const PROVISION_BUCKET_JOB_TYPE = "provision_bucket";
 
-type JobDeps = Pick<Deps, "db" | "key" | "garage"> & { config: Pick<Deps["config"], "appsNetwork" | "garageSuffix" | "caddyAdminUrl"> };
+type JobDeps = Pick<Deps, "db" | "key" | "garage"> & { config: Pick<Deps["config"], "appsNetwork" | "garageSuffix" | "caddyAdminUrl"> & UrlConfig };
+
+/** An attachment an import asked for: made by the job once the bucket is running, since a key can only be given on a running bucket. */
+export interface PendingAttach { appId: string; prefix: string }
 
 /** Puts the storage name into Caddy (a certificate follows like an app's), pointing at Garage's S3 and web ports by name on the apps network. */
 export async function ensureS3Route(deps: JobDeps, organisationId: string): Promise<void> {
@@ -55,6 +60,32 @@ export async function reconcileBuckets(deps: JobDeps): Promise<void> {
   for (const r of rows) await ensureS3Route(deps, r.organisationId);
 }
 
+/** Attaches the bucket to the apps an import named, once it is running. An app that is gone, or already has it, is skipped. Throws so the job shows the failure. */
+export async function attachPending(deps: JobDeps, bucketId: string, pending: readonly PendingAttach[]): Promise<void> {
+  const [row] = await deps.db.select().from(bucket).where(eq(bucket.id, bucketId));
+  if (!row || row.status !== "running" || !row.garageId || !pending.length) return;
+  const ops = await garageFor(deps);
+  for (const p of pending) {
+    const [theApp] = await deps.db.select({ id: app.id, slug: app.slug, organisationId: app.organisationId }).from(app).where(eq(app.id, p.appId));
+    const [had] = await deps.db.select({ appId: bucketAttachment.appId }).from(bucketAttachment).where(and(eq(bucketAttachment.bucketId, row.id), eq(bucketAttachment.appId, p.appId)));
+    if (!theApp || had) continue;
+    await attachBucket(deps, ops, { bucket: row, app: theApp, prefix: p.prefix, now: new Date() });
+  }
+  await syncCors(deps.db, deps.config, ops, row);
+}
+
+/** How many bucket jobs still have to attach a bucket to `appId` (an import's): the build waits for them, so its variables include the bucket. */
+export async function pendingBucketsFor(db: DbOrTx, appId: string): Promise<number> {
+  const rows = await db.select({ id: job.id }).from(job).where(and(
+    eq(job.type, PROVISION_BUCKET_JOB_TYPE), inArray(job.status, ["queued", "running"]), sql`${job.payload}->'attach' @> ${JSON.stringify([{ appId }])}::jsonb`,
+  ));
+  return rows.length;
+}
+
 export default function registerProvisionBucketJob(deps: JobDeps): void {
-  registerHandler(PROVISION_BUCKET_JOB_TYPE, (job) => provisionBucket(deps, String(job.payload.bucketId)));
+  registerHandler(PROVISION_BUCKET_JOB_TYPE, async (job) => {
+    const bucketId = String(job.payload.bucketId);
+    await provisionBucket(deps, bucketId);
+    await attachPending(deps, bucketId, (job.payload.attach as PendingAttach[] | undefined) ?? []);
+  });
 }

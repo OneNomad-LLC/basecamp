@@ -8,6 +8,7 @@ import type { Deps } from "../http/deps.ts";
 import { validationFailed } from "../http/errors.ts";
 import { GithubError, githubClient } from "./client.ts";
 import { detect, candidateDirectories, filesToRead, MAX_FILE_BYTES, type RepoFiles } from "./detect.ts";
+import { detectSetup, setupFilesToRead } from "./setup.ts";
 import { findRepository, repoPath, resolveCommit } from "./source.ts";
 
 // Looking into a repository without cloning it (for the import screen): its branches and what it is. Reads go through the GitHub App's installation
@@ -114,10 +115,11 @@ export async function inspectRepository(deps: Deps, organisationId: string, repo
 
   const candidates = candidateDirectories(paths);
   const sizes = new Map(blobs.map((e) => [e.path, e.size ?? 0]));
-  const wanted = [...new Set([rootDirectory, ...candidates].flatMap((d) => filesToRead(paths, d)))]
+  const setupFiles = setupFilesToRead(paths, rootDirectory);
+  const wanted = [...new Set([...setupFiles, ...[rootDirectory, ...candidates].flatMap((d) => filesToRead(paths, d))])]
     .filter((p) => (sizes.get(p) ?? 0) <= MAX_FILE_BYTES);
   // The folder asked about is read first: when there are more files than the cap, it is the candidates that are left unread.
-  const forRoot = new Set(filesToRead(paths, rootDirectory));
+  const forRoot = new Set([...filesToRead(paths, rootDirectory), ...setupFiles]);
   const ordered = [...wanted.filter((p) => forRoot.has(p)), ...wanted.filter((p) => !forRoot.has(p))].slice(0, MAX_READS);
   if (wanted.length > ordered.length) notes.push("Only some of the folders were read; the list of root directories may be less exact.");
 
@@ -149,11 +151,14 @@ export async function inspectRepository(deps: Deps, organisationId: string, repo
     notes.push("Nothing at the top of the repository says how to build it, but these folders do: pick one as the root directory.");
   }
 
+  const setup = detectSetup(files, rootDirectory, here.framework);
+
   return {
     repository: repo.fullName, ref, rootDirectory,
     framework: here.framework, frameworkName: here.frameworkName, rootDirectories,
     hasDockerfile: here.hasDockerfile, packageManager: here.packageManager,
     installCommand: here.installCommand, buildCommand: here.buildCommand, startCommand: here.startCommand, port: here.port,
-    notes: [...here.notes, ...notes], truncated,
+    services: setup.services, variables: setup.variables,
+    notes: [...here.notes, ...setup.notes, ...notes], truncated,
   };
 }

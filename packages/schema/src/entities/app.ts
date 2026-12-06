@@ -5,6 +5,8 @@ import { idSchema, slug, timestamp } from "./common.ts";
 import { deploymentSchema } from "./deployment.ts";
 import { envVarInputSchema, envVarLimits } from "./env-var.ts";
 import { environmentKindSchema, environmentKinds } from "./environment.ts";
+import { detectedServiceKinds } from "./git-connection.ts";
+import { postgresExtensions } from "./service.ts";
 
 export const appSourceSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("upload") }),
@@ -191,10 +193,19 @@ export const importBuildSettingsSchema = z.object({
 /** A variable set at import time: for the kinds in `target`, before the first deploy is queued, so the first build sees it. */
 export const importEnvVarSchema = z.object({
   key: envVarInputSchema.shape.key,
-  value: envVarInputSchema.shape.value,
+  value: envVarInputSchema.shape.value.optional().describe("The value. Leave it out when `generate` is given."),
+  generate: z.enum(["secret", "appUrl"]).optional().describe("Instead of `value`: `secret` makes a random 32-byte secret (base64url) and stores it as a secret; `appUrl` sets the app's production address (production only)."),
   secret: z.boolean().default(false).describe("A secret is encrypted at rest and hidden from the log of the build."),
   target: z.array(environmentKindSchema).min(1).max(environmentKinds.length).default([...environmentKinds]).describe("`production`, `preview`, or both (the default)."),
-}).meta({ id: "ImportEnvVar" });
+}).refine((v) => (v.value === undefined) !== (v.generate === undefined), "Give a value or generate, not both.").meta({ id: "ImportEnvVar" });
+
+/** A database or bucket an import creates and attaches before the first deploy, as the inspection suggests. */
+export const importServiceSchema = z.object({
+  kind: z.enum(detectedServiceKinds),
+  variable: z.string().regex(/^[A-Z][A-Z0-9]*(_[A-Z0-9]+)*$/, "Capital letters, digits and single underscores, starting with a letter").max(64).optional()
+    .describe("Postgres and Redis: the variable it is attached as (default DATABASE_URL or REDIS_URL). A bucket: the prefix of its variables (default S3), at most 30 characters."),
+  extensions: z.array(z.enum(postgresExtensions)).optional().describe("Postgres only: `vector` creates the database with pgvector."),
+}).meta({ id: "ImportService" });
 
 export const importEnvVarsSchema = z.array(importEnvVarSchema).max(envVarLimits.perAppAndKind)
   .refine((vs) => {
@@ -212,6 +223,7 @@ export const importAppInputSchema = z.object({
   port: port.optional(),
   healthCheckPath: healthCheckPath.optional(),
   env: importEnvVarsSchema.optional().describe("Environment variables to set before the first deploy is queued."),
+  services: z.array(importServiceSchema).max(5).optional().describe("Databases and buckets to create for the app (named after it) and attach before the first deploy: pass back what the inspection's `services` suggests. The owner only, since creating storage is the owner's."),
 }).meta({ id: "ImportAppInput" });
 export type ImportAppInput = z.infer<typeof importAppInputSchema>;
 

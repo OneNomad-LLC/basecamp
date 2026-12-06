@@ -4,7 +4,9 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import { routes } from "@onenomad/schema/routes/registry";
 import { runBuild, imageTag } from "../src/build/build.job.ts";
-import { app, auditEvent, deployment, envVar, job, project, projectMember } from "../src/db/schema.ts";
+import { pendingBucketsFor } from "../src/buckets/provision.job.ts";
+import { decrypt } from "../src/crypto.ts";
+import { app, auditEvent, bucket, deployment, envVar, job, project, projectMember, service, serviceAttachment } from "../src/db/schema.ts";
 import { removeImage } from "../src/docker/images.ts";
 import { runFetch } from "../src/github/fetch.job.ts";
 import { cookieSettings } from "../src/http/cookie.ts";
@@ -354,6 +356,24 @@ describe("branches and inspect", () => {
     expect((await inspect(owner, { repository: full, rootDirectory: "../x" })).statusCode).toBe(400);
   });
 
+  it("says what the app needs around it: services from compose and dependencies, variables from the env example and the framework", async () => {
+    const { owner, user } = await world();
+    const full = `${user}/needs`;
+    fake.addRepository({ fullName: full, files: {
+      "package.json": pkg({ dependencies: { next: "16", pg: "8", ioredis: "5" } }), "pnpm-lock.yaml": "", "app/page.tsx": "x",
+      "docker-compose.yml": "services:\n  db:\n    image: pgvector/pgvector:pg17\n  mail:\n    image: axllent/mailpit\n",
+      ".env.example": "DATABASE_URL=postgres://x@localhost/x\nREDIS_URL=\nAUTH_SECRET=\nNEXT_PUBLIC_APP_URL=http://localhost:3000\nRESEND_API_KEY=\n",
+    } });
+    const res = (await inspect(owner, { repository: full })).json();
+    expect(res.services).toMatchObject([{ kind: "postgres", variable: "DATABASE_URL", extensions: ["vector"] }, { kind: "redis", variable: "REDIS_URL", extensions: [] }]);
+    expect(res.variables.map((v: { key: string; source: string }) => [v.key, v.source])).toEqual([
+      ["AUTH_SECRET", "generate"], ["NEXT_PUBLIC_APP_URL", "appUrl"], ["RESEND_API_KEY", "provide"], ["NEXT_TELEMETRY_DISABLED", "default"],
+    ]);
+    expect(res.notes.join(" ")).toMatch(/mail catcher/);
+    // A subfolder reads the top's compose file, not the top's env example or dependencies.
+    expect((await inspect(owner, { repository: full, rootDirectory: "app" })).json()).toMatchObject({ services: [{ kind: "postgres", extensions: ["vector"] }], variables: [] });
+  });
+
   it("inspects a repository with no files, and one whose file list GitHub cut short", async () => {
     const { owner, user } = await world();
     const empty = `${user}/empty`;
@@ -441,6 +461,67 @@ describe("one call to import: project, app, build settings, variables, first dep
     expect(text.join("\n")).not.toContain(SECRET);
     expect((await t.db.select().from(deployment).where(eq(deployment.id, dep.id)))[0]!.status).toBe("starting");
   }, 180_000);
+
+  it("creates and attaches the databases and buckets asked for, and generates secrets and the app's address, all before the first deploy", async () => {
+    const { owner, user } = await world();
+    const full = `${user}/needs`;
+    fake.addRepository({ fullName: full, files: { Dockerfile: DOCKERFILE } });
+    const body = {
+      repository: full, projectName: "Needs",
+      services: [{ kind: "postgres", extensions: ["vector"] }, { kind: "redis", variable: "KV_URL" }, { kind: "bucket", variable: "MEDIA" }],
+      env: [{ key: "AUTH_SECRET", generate: "secret" }, { key: "APP_URL", generate: "appUrl" }, { key: "PLAIN", value: "1" }],
+    };
+    const dry = (await importProject(owner, body, { dryRun: "true" })).json();
+    expect(dry.wouldDo.map((a: { action: string; target: string }) => `${a.action} ${a.target}`)).toEqual(expect.arrayContaining([
+      "create service needs-postgres", "attach service needs-postgres to needs/needs", "create service needs-redis", "create bucket needs-files", "attach bucket needs-files to needs/needs",
+    ]));
+    expect(await t.db.select().from(service)).toHaveLength(0);
+
+    const res = await importProject(owner, body);
+    expect(res.statusCode, res.body).toBe(201);
+    const appId = res.json().app.id;
+    expect((await t.db.select().from(service)).map((s) => [s.kind, s.slug, s.extensions]).sort()).toEqual([["postgres", "needs-postgres", ["vector"]], ["redis", "needs-redis", []]]);
+    expect((await t.db.select().from(serviceAttachment)).map((a) => [a.appId, a.variable]).sort()).toEqual([[appId, "DATABASE_URL"], [appId, "KV_URL"]]);
+    const [b] = await t.db.select().from(bucket);
+    expect(b).toMatchObject({ name: "needs-files", status: "creating", public: false });
+    // The bucket's job carries the attach it makes once running; until then the build waits for it, so its variables are in the first build.
+    const queued = await t.db.select().from(job);
+    expect(queued.map((j) => j.type).sort()).toEqual(["fetch_source", "github_report", "provision_bucket", "provision_service", "provision_service"]);
+    expect(queued.find((j) => j.type === "provision_bucket")!.payload).toEqual({ bucketId: b!.id, attach: [{ appId, prefix: "MEDIA" }] });
+    expect(await pendingBucketsFor(t.db, appId)).toBe(1);
+    await t.db.update(job).set({ status: "succeeded" }).where(eq(job.type, "provision_bucket"));
+    expect(await pendingBucketsFor(t.db, appId)).toBe(0);
+
+    const rows = await t.db.select().from(envVar).where(eq(envVar.appId, appId));
+    expect(rows.map((r) => `${r.kind}:${r.key}:${r.secret}`).sort()).toEqual([
+      "preview:AUTH_SECRET:true", "preview:PLAIN:false", "production:APP_URL:false", "production:AUTH_SECRET:true", "production:PLAIN:false",
+    ]);
+    const secrets = rows.filter((r) => r.key === "AUTH_SECRET").map((r) => decrypt(r.value, t.deps.key));
+    expect(secrets[0]).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(secrets[0]).not.toBe(secrets[1]); // a preview never holds production's
+    expect(rows.find((r) => r.key === "APP_URL")!.value).toMatch(/^https?:\/\/needs-needs[-.]/);
+  });
+
+  it("refuses services from anyone but the owner, and a service variable that env sets too", async () => {
+    const { owner, user } = await world();
+    const full = `${user}/who-stores`;
+    fake.addRepository({ fullName: full, files: { Dockerfile: DOCKERFILE } });
+    const proj = await seedProject(t.db, owner.organisationId);
+    const admin = await t.signedIn({ organisationId: owner.organisationId, isOwner: false });
+    await t.db.insert(projectMember).values({ organisationId: owner.organisationId, projectId: proj.id, userId: admin.userId, role: "admin" });
+    const refused = await importApp(admin, proj.slug, { repository: full, services: [{ kind: "redis" }] });
+    expect(refused.statusCode).toBe(403);
+    expect(refused.json().detail.reason).toBe("owner_only");
+    expect((await importApp(admin, proj.slug, { repository: full })).statusCode).toBe(201); // without services the admin may
+    for (const extra of [
+      { services: [{ kind: "postgres" }], env: [{ key: "DATABASE_URL", value: "x" }] },
+      { services: [{ kind: "redis", extensions: ["vector"] }] },
+      { services: [{ kind: "postgres" }, { kind: "postgres" }] },
+      { env: [{ key: "A", value: "1", generate: "secret" }] },
+      { env: [{ key: "A" }] },
+    ]) expect((await importApp(owner, proj.slug, { repository: full, ...extra })).statusCode, JSON.stringify(extra)).toBe(400);
+    expect(await t.db.select().from(service)).toHaveLength(0);
+  });
 
   it("names the project after the repository by default, and finds the next free slug", async () => {
     const { owner, user } = await world();

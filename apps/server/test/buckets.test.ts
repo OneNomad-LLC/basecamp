@@ -6,6 +6,7 @@ import type { ProjectRole } from "@onenomad/schema/entities/project-role";
 import { dryRunPlanSchema } from "@onenomad/schema/routes/define";
 import { routes } from "@onenomad/schema/routes/registry";
 import { GarageError, type GarageOps } from "../src/buckets/garage-ops.ts";
+import { attachPending } from "../src/buckets/provision.job.ts";
 import { corsOrigins } from "../src/buckets/view.ts";
 import { decrypt } from "../src/crypto.ts";
 import { app, auditEvent, bucket, bucketAttachment, domain, envVar, job, project, projectMember } from "../src/db/schema.ts";
@@ -302,6 +303,20 @@ describe("attaching", () => {
     expect((await attach(owner, { app: "web", prefix: "OTHER" }, "pending")).json().detail).toMatchObject({ reason: "bucket_busy" });
     expect((await attach(owner, { app: "web", prefix: "lower" })).statusCode).toBe(400);
     expect((await attach(owner, { app: "nothing" }, "uploads")).statusCode).toBe(404);
+  });
+
+  it("attaches the apps an import named once the bucket is running: once, skipping an app that is gone", async () => {
+    const { owner, s } = await seed();
+    const b = bucketSchema.parse((await create(owner)).json());
+    const pending = [{ appId: s.app.id, prefix: "MEDIA" }, { appId: "app_gone", prefix: "X" }];
+    await attachPending(t.deps, b.id, pending); // still creating: nothing yet
+    expect(await t.db.select().from(bucketAttachment)).toHaveLength(0);
+    await settle(b.id);
+    await attachPending(t.deps, b.id, pending);
+    await attachPending(t.deps, b.id, pending); // a job run twice
+    expect((await t.db.select().from(bucketAttachment)).map((a) => [a.appId, a.prefix, a.inProduction, a.inPreview, a.sensitive])).toEqual([[s.app.id, "MEDIA", true, true, true]]);
+    expect(garage.keys.size).toBe(1);
+    expect(garage.cors.size).toBe(1);
   });
 
   it("keeps no key when the attach cannot be recorded or the storage is down", async () => {

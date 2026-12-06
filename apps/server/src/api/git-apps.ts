@@ -1,5 +1,8 @@
+import { randomBytes } from "node:crypto";
 import { and, eq, like } from "drizzle-orm";
 import { buildSettingsSchema, type ImportAppInput } from "@onenomad/schema/entities/app";
+import { bucketLimits, defaultBucketPrefix } from "@onenomad/schema/entities/bucket";
+import { serviceLimits } from "@onenomad/schema/entities/service";
 import type { EnvironmentKind } from "@onenomad/schema/entities/environment";
 import { ApiException, apiError } from "@onenomad/schema/errors";
 import { idPrefixes, newId } from "@onenomad/schema/ids";
@@ -9,9 +12,16 @@ import { newProjectProtection, refreshProtection } from "../protection/refresh.t
 import { actorOf, loadActorLabels } from "../auth/actors.ts";
 import type { Principal } from "../auth/authorize.ts";
 import { encrypt } from "../crypto.ts";
-import { app, envVar, environment, project, projectMember, server } from "../db/schema.ts";
+import { aliasOf } from "../buckets/view.ts";
+import { PROVISION_BUCKET_JOB_TYPE, type PendingAttach } from "../buckets/provision.job.ts";
+import { app, bucket, envVar, environment, project, projectMember, server, service, serviceAttachment } from "../db/schema.ts";
 import { alreadyLive, deployFromGit, findRepository, planGitDeploy, queueGitDeployment, resolveCommit, type GithubSource } from "../github/source.ts";
+import { validationFailed } from "../http/errors.ts";
 import type { Ctx, Registrar } from "../http/handle.ts";
+import { enqueue } from "../jobs/queue.ts";
+import { autoAddress } from "../proxy/address.ts";
+import { kinds } from "../services/kinds.ts";
+import { PROVISION_JOB_TYPE } from "../services/provision.job.ts";
 import type { DryRunPlan } from "@onenomad/schema/routes/define";
 import { toApp, toProject, findProject, findProjectAndApp, type ProjectRow } from "../projects/lookup.ts";
 import { freeSlug, isUniqueViolation, slugConflict, slugify } from "../projects/slug.ts";
@@ -63,9 +73,65 @@ async function prepareImport(ctx: ImportCtx, existing: ProjectRow | null, projec
     ...(settings.buildCommand !== undefined && { buildCommand: settings.buildCommand }),
     ...(settings.startCommand !== undefined && { startCommand: settings.startCommand }),
   });
-  // One row per variable and kind.
-  const vars = (body.env ?? []).flatMap((v) => v.target.map((kind) => ({ kind, key: v.key, value: v.value, secret: v.secret })));
-  return { orgId, srv, repo, branch, source, name, slug, commit, buildSettings, newProject, vars, body };
+  // One row per variable and kind. A generated secret is made per kind, so a preview never holds production's.
+  const projectSlug = existing?.slug ?? newProject!.slug;
+  const { appsDomain, ipTls } = ctx.deps.config;
+  // shortcut: an app address is set for production only (a preview's address is its branch's), until preview variables can be set per branch.
+  const appUrl = () => `${appsDomain || ipTls ? "https" : "http"}://${autoAddress({ appSlug: slug, projectSlug, serverIp: srv.address, domain: srv.wildcardDomain })}`;
+  const vars = (body.env ?? []).flatMap((v) => v.generate === "appUrl"
+    ? v.target.filter((k) => k === "production").map((kind) => ({ kind, key: v.key, value: appUrl(), secret: v.secret }))
+    : v.target.map((kind) => ({ kind, key: v.key, value: v.generate === "secret" ? randomBytes(32).toString("base64url") : v.value!, secret: v.secret || v.generate === "secret" })));
+  const stores = await planStores(ctx, orgId, { name, slug, vars });
+  return { orgId, srv, repo, branch, source, name, slug, commit, buildSettings, newProject, vars, ...stores, body };
+}
+
+/** The databases and buckets the import makes for the app (`body.services`): checked, named and counted before anything is written. */
+async function planStores(ctx: ImportCtx, orgId: string, a: { name: string; slug: string; vars: { key: string }[] }) {
+  const wanted = ctx.body.services ?? [];
+  const services: { kind: string; name: string; slug: string; variable: string; extensions: "vector"[] }[] = [];
+  const buckets: { name: string; prefix: string }[] = [];
+  if (!wanted.length) return { services, buckets };
+  if (!ctx.principal!.isOwner) {
+    throw new ApiException(apiError("forbidden", { reason: "owner_only" }, {
+      message: "Creating databases and buckets is the owner's, so an import with services needs the owner.",
+      hint: "Import without services and ask the owner to create and attach them, or ask the owner to import.",
+    }));
+  }
+  const { db } = ctx.deps;
+  const own = new Set(a.vars.map((v) => v.key));
+  const used = new Set<string>();
+  const problems: { in: "body"; path: string; message: string }[] = [];
+  wanted.forEach((w, i) => {
+    const variable = w.variable ?? (w.kind === "bucket" ? defaultBucketPrefix : kinds[w.kind]!.defaultVariable);
+    const at = `services.${i}`;
+    if (w.kind === "bucket" && variable.length > 30) problems.push({ in: "body", path: `${at}.variable`, message: "A bucket's prefix is at most 30 characters." });
+    if (w.extensions?.length && w.kind !== "postgres") problems.push({ in: "body", path: `${at}.extensions`, message: "Only Postgres takes extensions." });
+    if (used.has(variable)) problems.push({ in: "body", path: `${at}.variable`, message: `Two services use ${variable}.` });
+    if (w.kind !== "bucket" && own.has(variable)) problems.push({ in: "body", path: `${at}.variable`, message: `${variable} is also in env: leave it out there, the service sets it.` });
+    used.add(variable);
+  });
+  if (problems.length) throw validationFailed(problems);
+
+  const takenServices = new Set((await db.select({ slug: service.slug }).from(service).where(eq(service.organisationId, orgId))).map((r) => r.slug));
+  const takenBuckets = new Set((await db.select({ name: bucket.name }).from(bucket).where(eq(bucket.organisationId, orgId))).map((r) => r.name));
+  for (const w of wanted) {
+    if (w.kind === "bucket") {
+      const bucketName = freeSlug(slugify(`${a.slug}-files`, "files").slice(0, 34).replace(/-+$/, ""), takenBuckets);
+      takenBuckets.add(bucketName);
+      buckets.push({ name: bucketName, prefix: w.variable ?? defaultBucketPrefix });
+    } else {
+      const serviceSlug = freeSlug(slugify(`${a.slug}-${w.kind}`, w.kind), takenServices);
+      takenServices.add(serviceSlug);
+      services.push({ kind: w.kind, name: `${a.name} ${w.kind === "postgres" ? "database" : "Redis"}`.slice(0, 100), slug: serviceSlug, variable: w.variable ?? kinds[w.kind]!.defaultVariable, extensions: w.extensions ?? [] });
+    }
+  }
+  if (takenServices.size > serviceLimits.perAccount) {
+    throw new ApiException(apiError("conflict", { reason: "too_many_services", limit: serviceLimits.perAccount }, { message: `This account would have more than ${serviceLimits.perAccount} data services, the most it may have.`, hint: "Delete one you no longer use, or import without it." }));
+  }
+  if (takenBuckets.size > bucketLimits.perAccount) {
+    throw new ApiException(apiError("conflict", { reason: "too_many_buckets", limit: bucketLimits.perAccount }, { message: `This account would have more than ${bucketLimits.perAccount} buckets, the most it may have.`, hint: "Delete one you no longer use, or import without it." }));
+  }
+  return { services, buckets };
 }
 
 type Prepared = Awaited<ReturnType<typeof prepareImport>>;
@@ -85,9 +151,20 @@ function describeImport(p: Prepared, proj: { slug: string }): { summary: string;
       { action: "create environment", target, detail: { kind: "production", branch: p.branch } },
       // Names and kinds only: never a value.
       ...p.vars.map((v) => ({ action: "create variable", target: `${target} ${v.kind} ${v.key}`, detail: { visibility: v.secret ? "secret" : "plain" } })),
+      ...p.services.flatMap((s): DryRunPlan["wouldDo"] => [
+        { action: "create service", target: s.slug, detail: { kind: s.kind, extensions: s.extensions } },
+        { action: "attach service", target: `${s.slug} to ${target}`, detail: { variable: s.variable } },
+      ]),
+      ...p.buckets.flatMap((b): DryRunPlan["wouldDo"] => [
+        { action: "create bucket", target: b.name, detail: { public: false } },
+        { action: "attach bucket", target: `${b.name} to ${target}`, detail: { prefix: b.prefix, when: "as soon as the bucket is running" } },
+      ]),
       { action: "fetch the commit from GitHub and build it", target, detail: { sha: p.commit.sha, message: p.commit.message, author: p.commit.author } },
     ],
-    warnings: p.vars.length ? ["The variables are set before the first build is queued, so the first build uses them."] : [],
+    warnings: [
+      ...(p.vars.length ? ["The variables are set before the first build is queued, so the first build uses them."] : []),
+      ...(p.services.length || p.buckets.length ? ["Databases and buckets are made in the background, in seconds, while the app builds; the app starts with their variables."] : []),
+    ],
   };
 }
 
@@ -125,6 +202,30 @@ async function createImport(ctx: ImportCtx, principal: Principal, existing: Proj
             detail: { kind, app: p.slug, project: proj.slug, changes: p.vars.filter((v) => v.kind === kind).map((v) => ({ name: v.key, change: "created", visibility: v.secret ? "secret" : "plain" })) },
           });
         }
+      }
+      // Queued before the deploy, so the worker reaches them first.
+      const now = clock();
+      const audit = (action: keyof typeof routeAuditAction, target: { type: "service" | "bucket"; id: string }, detail: Record<string, unknown>) =>
+        recordAudit(tx, { by: principal, action: routeAuditAction[action]!, target, organisationId: orgId, projectId: proj.id, ip: ctx.ip, detail: { ...detail, project: proj.slug, import: p.repo.fullName } });
+      for (const s of p.services) {
+        const kind = kinds[s.kind]!;
+        const serviceId = newId(idPrefixes.service);
+        await tx.insert(service).values({
+          id: serviceId, organisationId: orgId, kind: s.kind, name: s.name, slug: s.slug, version: kind.defaultVersion, memoryMb: kind.defaultMemoryMb, extensions: s.extensions,
+          credentials: encrypt(JSON.stringify(kind.newCredentials()), key), createdAt: now, updatedAt: now, ...actor,
+        });
+        await enqueue(tx, { organisationId: orgId, type: PROVISION_JOB_TYPE, payload: { serviceId } });
+        await tx.insert(serviceAttachment).values({ serviceId, appId: id, organisationId: orgId, variable: s.variable, inProduction: true, inPreview: true, sensitive: true, createdAt: now });
+        await audit("servicesCreate", { type: "service", id: serviceId }, { name: s.name, slug: s.slug, kind: s.kind, version: kind.defaultVersion, memoryMb: kind.defaultMemoryMb, extensions: s.extensions });
+        await audit("servicesAttach", { type: "service", id: serviceId }, { name: s.name, slug: s.slug, app: p.slug, variable: s.variable });
+      }
+      for (const b of p.buckets) {
+        const bucketId = newId(idPrefixes.bucket);
+        await tx.insert(bucket).values({ id: bucketId, organisationId: orgId, name: b.name, alias: aliasOf(bucketId), public: false, maxSizeMb: null, createdAt: now, updatedAt: now, ...actor });
+        const attach: PendingAttach[] = [{ appId: id, prefix: b.prefix }];
+        await enqueue(tx, { organisationId: orgId, type: PROVISION_BUCKET_JOB_TYPE, payload: { bucketId, attach } });
+        await audit("bucketsCreate", { type: "bucket", id: bucketId }, { name: b.name, public: false, maxSizeMb: null });
+        await audit("bucketsAttach", { type: "bucket", id: bucketId }, { name: b.name, app: p.slug, prefix: b.prefix, when: "once running" });
       }
       const dep = await queueGitDeployment(tx, { app: row!, project: proj, environment: env!, source: p.source, commit: p.commit, by: principal, ip: ctx.ip, now: clock() });
       return { project: proj, row: row!, dep };

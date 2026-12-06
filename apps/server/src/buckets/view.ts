@@ -1,6 +1,7 @@
 import { and, eq, inArray } from "drizzle-orm";
 import { ApiException, apiError } from "@onenomad/schema/errors";
 import type { Bucket, BucketAttachment } from "@onenomad/schema/entities/bucket";
+import { idPrefixes } from "@onenomad/schema/ids";
 import { loadActorLabels, toActor } from "../auth/actors.ts";
 import type { DbOrTx } from "../db/client.ts";
 import { app, bucket, bucketAttachment, domain, environment, project, server } from "../db/schema.ts";
@@ -12,6 +13,9 @@ import { ServerAddressError, hostnameColumns, hostnameOf, s3Hostname } from "../
 import { GarageError, type GarageOps } from "./garage-ops.ts";
 
 export type BucketRow = typeof bucket.$inferSelect;
+/** The bucket's name in Garage, made from its id: never the name the person chose, which may be reused. */
+export const aliasOf = (id: string) => `nd-${id.slice(idPrefixes.bucket.length + 1, idPrefixes.bucket.length + 17)}`;
+
 export type UrlConfig = Pick<Deps["config"], "appsDomain" | "ipTls"> & Partial<Pick<Deps["config"], "publicBaseUrl">>;
 
 /** The buckets as the API shows them, with their attachments and the projects those put them in. `seen` is as for `toServices`. */
