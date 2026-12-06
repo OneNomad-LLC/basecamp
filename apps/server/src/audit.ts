@@ -47,6 +47,7 @@ export type AuditAction = (typeof auditActions)[number];
  */
 export const routeAuditAction = {
   healthGet: null,
+  openapiGet: null,
   authSetup: "auth.setup",
   authSignIn: "auth.sign_in",
   authSignInTwoFactor: "auth.sign_in",

@@ -55,6 +55,7 @@ const roleRank: Record<ProjectRole, number> = { viewer: 1, developer: 2, admin: 
 // the tests fail it too.
 export const routeRoles: Record<OperationId, NeededRole | null> = {
   healthGet: null,
+  openapiGet: null,
   authSetup: null,
   authSignIn: null,
   authSignInTwoFactor: null,
