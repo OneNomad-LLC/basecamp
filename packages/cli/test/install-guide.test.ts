@@ -11,6 +11,7 @@ import { SOURCES_CAP_BYTES } from "../../../apps/server/src/backups/mirror.ts";
 import { runAdmin, exitCodes as adminCodes } from "../../../apps/server/src/admin/cli.ts";
 import { exitCodes } from "../src/errors.ts";
 import { cleanTempDirs, makeTempDir, runCli, sendJson, startFakeServer } from "../src/testing.ts";
+import { guideArgv } from "./guide-commands.ts";
 
 // Keeps docs/agents/INSTALL.md true. Conventions of the guide: a `sh` fence holds commands, `text` and `json` fences hold
 // output, `sh-future` holds commands that do not work yet, and publish-time placeholders are <UPPER-CASE>.
@@ -55,14 +56,7 @@ describe("the install guide: the camp commands", () => {
     cpSync(sampleDir, sample, { recursive: true });
     try {
       for (const command of commands) {
-        const argv = words(
-          command
-            .replace(/\s\d?>\s*\S+/g, "")
-            .replace(/\s<\s*\S+/g, "")
-            .replace(/"?\$CAMP_SERVER"?/g, fake.url)
-            .replace(/"?\$\{?[A-Z_]+\}?"?/g, "x")
-            .replace(/<[^>]*>/g, "x"),
-        ).slice(1);
+        const argv = guideArgv(command, fake.url);
         if (argv[0] === "deploy") argv.splice(1, 0, sample); // never pack the working folder
         const r = await runCli(argv, { env: { CAMP_SERVER: fake.url, CAMP_TOKEN: `${brand.tokenPrefix}x`.padEnd(24, "x") }, stdinText: "token" });
         const usage = r.code === 2 && /unknown (option|command)|missing required argument|too many arguments|argument missing|required option|invalid argument|excess arguments/i.test(r.stderr);

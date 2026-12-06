@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { errorCodes, errorStatus } from "../src/errors.ts";
 import { routeList } from "../src/routes/registry.ts";
+import { errorsPath, renderErrors } from "../scripts/errors.ts";
 import { cliCommandMap, cliCommandsPath, referencePath, renderCliCommands, renderReference } from "../scripts/reference.ts";
 
 // docs/api/reference.md and src/cli-commands.ts are generated from the route registry and the CLI's source. When a route, its words or a command changes, regenerate them.
@@ -21,6 +23,19 @@ describe("the API reference", () => {
     expect(text).toContain("`auth_required` (401)");
     expect(text).toContain("curl -X POST \"$SERVER_URL/v1/projects/<project>/apps\"");
     expect(text).toContain("CLI: `camp apps create`. MCP: `create_app`.");
+  });
+});
+
+describe("the error reference", () => {
+  it("is current: regenerating it changes nothing", () => {
+    expect(lf(errorsPath) === renderErrors(), `docs/api/errors.md is out of date: ${stale}`).toBe(true);
+  });
+
+  it("has every code with its status, and every reason with its meaning", () => {
+    const text = renderErrors();
+    for (const c of errorCodes) expect(text, c).toContain(`## ${c}\n\nHTTP status ${errorStatus(c)}.`);
+    expect(text).toContain("- `role_too_low`: The person's role on the project is below what the action needs");
+    expect(text).toContain("- `slug_taken`: A project or app with that slug exists");
   });
 });
 

@@ -28,7 +28,7 @@ What was run, in this file: the tools, the scopes and the failure the story in s
 
 ## 1. What the server offers
 
-There are 138 tools, and `deploy_folder` as the 139th in local mode; they are the same for every client. Each is one or two calls of the same API that `camp` and the dashboard use, so the same rules apply to them: the token's scopes, its project list, and the person's role. A tool that the token's scopes do not allow answers with an error, not silence: `isError` with the code `missing_scope`, the scope's name, and a hint. `whoami` shows the scopes of the token you are using: call it first.
+Every tool, with its inputs and the routes it calls, is in the [tool reference](../mcp/reference.md) (`deploy_folder` only in local mode); the tools are the same for every client. Each is one or two calls of the same API that `camp` and the dashboard use, so the same rules apply to them: the token's scopes, its project list, and the person's role. A tool that the token's scopes do not allow answers with an error, not silence: `isError` with the code `missing_scope`, the scope's name, and a hint. `whoami` shows the scopes of the token you are using: call it first.
 
 | Tool | Scope | What it does |
 |---|---|---|

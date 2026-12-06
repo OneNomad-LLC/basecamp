@@ -39,7 +39,7 @@ const defaults = {
   invalid_credentials: {
     status: 401,
     message: "The email or password is wrong.",
-    hint: "Check both and try again. If the owner forgot their password, reset it on the server.",
+    hint: "Check both and try again. Someone who is still signed in can change their password on the Account screen.",
   },
   two_factor_required: {
     status: 401,

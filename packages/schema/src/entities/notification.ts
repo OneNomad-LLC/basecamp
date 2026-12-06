@@ -42,7 +42,7 @@ export const createChannelInputSchema = z.object({
   url: webhookUrl.optional().describe("A webhook's address. Required for `webhook`."),
   format: z.enum(webhookFormats).optional().describe("A webhook's message format. Default `json`."),
   to: recipients.optional().describe("An email channel's recipients. Required for `email`; needs the owner's SMTP settings."),
-  events: eventList.optional().describe("The events it hears about. Default: all four."),
+  events: eventList.optional().describe("The events it hears about. Default: every event."),
 }).superRefine((v, ctx) => {
   if (v.kind === "webhook" && !v.url) ctx.addIssue({ code: "custom", path: ["url"], message: "A webhook needs an address." });
   if (v.kind === "email" && !v.to) ctx.addIssue({ code: "custom", path: ["to"], message: "An email channel needs at least one recipient." });
