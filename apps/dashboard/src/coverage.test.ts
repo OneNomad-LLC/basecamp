@@ -43,7 +43,7 @@ describe("dashboard coverage of the API (F22)", () => {
   it("leaves out only routes with a reason, and keeps that list short", () => {
     const left = Object.entries(coverage).filter(([, c]) => "leftOut" in c);
     expect(left.every(([, c]) => "leftOut" in c && c.leftOut.length > 20)).toBe(true);
-    expect(left.length).toBeLessThanOrEqual(16); // 16 while the API reference page (14.2) is not built: then openapiGet moves to a screen
+    expect(left.length).toBeLessThanOrEqual(15);
   });
 
   it("does not call a route it has left out", () => {
