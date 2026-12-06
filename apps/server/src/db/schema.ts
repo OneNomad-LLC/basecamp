@@ -15,7 +15,7 @@ import {
   timestamp,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
-import type { AppSource, StoredBuildSettings } from "@onenomad/schema/entities/app";
+import type { AppSource, PreviewBranches, StoredBuildSettings } from "@onenomad/schema/entities/app";
 import type { StoredFailure, DeploymentStatus, StoredStep } from "@onenomad/schema/entities/deployment";
 import type { EnvironmentKind } from "@onenomad/schema/entities/environment";
 import type { FirewallCondition, FirewallRateLimit } from "@onenomad/schema/entities/firewall";
@@ -114,6 +114,8 @@ export const app = pgTable("app", {
   memoryLimitMb: integer("memory_limit_mb").notNull().default(512),
   // Whether a pull request from a fork gets a preview (task 2.10). Off: a fork's build could read the preview variables.
   previewsFromForks: boolean("previews_from_forks").notNull().default(false),
+  // Which branches other than production get a preview from a push or a pull request (patterns: schema/entities/app.ts). Empty patterns: every branch.
+  previewBranches: jsonb("preview_branches").$type<PreviewBranches>().notNull().default({ enabled: true, patterns: [] }),
   // Next.js skew protection (task 5.3): minutes the previous version keeps running after a switch. 0: off.
   skewProtectionMinutes: integer("skew_protection_minutes").notNull().default(60),
   // Speed Insights (task 9.3): on, the app's Caddy routes send /_basecamp/insights/* to the server, and the intake takes reports for the app.

@@ -123,9 +123,13 @@ function Configure({ repository, installation, projectRef }: { repository: strin
   const existing = useLoad((signal) => (projectRef ? api.projectsGet({ params: { project: projectRef }, signal }) : Promise.resolve(undefined)), [projectRef]);
   const branches = useLoad((signal) => api.githubBranches({ query: { repository, ...(installation ? { installation } : {}), limit: 100 }, signal }), [repository, installation]);
   const defaultBranch = branches.data?.items.find((b) => b.default)?.name ?? branches.data?.items[0]?.name;
+  // Production is main when the repository has one, else its default branch, as the import route decides.
+  const production = branches.data?.items.some((b) => b.name === "main") ? "main" : defaultBranch;
   const [branch, setBranch] = useState("");
+  const selected = branch || production;
+  const ref = selected !== defaultBranch ? selected : undefined;
   const [root, setRoot] = useState(".");
-  const inspected = useLoad((signal) => api.githubInspect({ query: { repository, ...(installation ? { installation } : {}), ...(branch ? { ref: branch } : {}), ...(root !== "." ? { rootDirectory: root } : {}) }, signal }), [repository, installation, branch, root]);
+  const inspected = useLoad((signal) => api.githubInspect({ query: { repository, ...(installation ? { installation } : {}), ...(ref ? { ref } : {}), ...(root !== "." ? { rootDirectory: root } : {}) }, signal }), [repository, installation, ref, root]);
   const insp = inspected.data;
   // The folders worth offering come from looking at the top of the repository; inspecting one folder does not replace them.
   const [dirs, setDirs] = useState<{ path: string; label: string }[]>([]);
@@ -176,7 +180,7 @@ function Configure({ repository, installation, projectRef }: { repository: strin
     const commands = Object.fromEntries(commandKinds.flatMap((k) => (overrides[k].on && overrides[k].value.trim() && !docker ? [[`${k}Command`, overrides[k].value.trim()]] : [])));
     const body: ImportAppInput = {
       repository,
-      ...(branch && branch !== defaultBranch ? { branch } : {}),
+      ...(selected ? { branch: selected } : {}),
       ...(root !== "." ? { rootDirectory: root } : {}),
       ...(Object.keys(commands).length ? { buildSettings: commands } : {}),
       ...(port.trim() ? { port: Number(port) } : {}),
@@ -217,9 +221,9 @@ function Configure({ repository, installation, projectRef }: { repository: strin
           <div className="card-head">
             <h2 className="card-title" id="cfg-repo"><Icon name="git-branch" className="icon-sm" /><span className="mono truncate">{repository}</span></h2>
             <div className="select">
-              <select aria-label="Branch" value={branch || defaultBranch || ""} disabled={!branches.data} onChange={(e) => { setBranch(e.target.value === defaultBranch ? "" : e.target.value); setPreset(null); }}>
+              <select aria-label="Production branch" value={selected || ""} disabled={!branches.data} onChange={(e) => { setBranch(e.target.value === production ? "" : e.target.value); setPreset(null); }}>
                 {!branches.data && <option value="">Loading…</option>}
-                {branches.data?.items.map((b) => <option key={b.name} value={b.name}>{b.name}{b.default ? " (default)" : ""}</option>)}
+                {branches.data?.items.map((b) => <option key={b.name} value={b.name}>{b.name}{b.name === selected ? " (production)" : ""}</option>)}
               </select>
             </div>
           </div>

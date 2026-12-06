@@ -11,7 +11,7 @@ const installation = z.number().int().positive().optional().describe("The instal
 const importFields = {
   repository,
   name: z.string().min(1).max(100).optional().describe("The app's name. Default: the repository's name."),
-  branch: z.string().min(1).optional().describe("The production branch. Default: the repository's default branch."),
+  branch: z.string().min(1).optional().describe("The production branch. Default: `main` when the repository has it, else the repository's default branch."),
   root_directory: z.string().optional().describe("The folder of the repository to build, relative to its root. Default `.`; inspect_github_repository lists the candidates in a monorepo."),
   install_command: z.string().min(1).optional(), build_command: z.string().min(1).optional(), start_command: z.string().min(1).optional(),
   port: z.number().int().min(1).max(65535).optional(), health_check_path: z.string().optional().describe("Path that answers 200 when the app is healthy, starting with /."),

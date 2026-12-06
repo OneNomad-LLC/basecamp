@@ -114,6 +114,31 @@ export const defaultSkewProtectionMinutes = 60;
 const skewProtectionMinutes = z.number().int().min(appLimits.skewProtectionMinutes.min).max(appLimits.skewProtectionMinutes.max);
 const memoryLimitMb = z.number().int().min(appLimits.memoryLimitMb.min).max(appLimits.memoryLimitMb.max);
 
+/** A git branch name as far as this API goes: no spaces, control characters, backslash or the characters git forbids, and no leading dash or slash. */
+export const branchNameSchema = z.string().min(1).max(250)
+  .refine((b) => !controlCharacter.test(b) && !/[\s~^:?*[\\]/.test(b), "A branch name has no spaces, control characters, backslash or any of ~ ^ : ? * [")
+  .refine((b) => !b.startsWith("-") && !b.startsWith("/") && !b.endsWith("/") && !b.includes("..") && !b.includes("//") && !b.endsWith(".lock"), "Not a valid branch name.");
+
+const previewEnabled = z.boolean().describe("Whether a push to a branch, or a pull request, makes a preview. Off: only a branch with a domain of its own is deployed.");
+const previewPatterns = z.array(z.string().trim().min(1).max(250)).max(50);
+export const previewBranchesSchema = z.object({
+  enabled: previewEnabled.default(true),
+  patterns: previewPatterns.default([]).describe("Which branches get a preview. Empty means every branch. `*` matches any characters, including `/`. A pattern that starts with `!` leaves branches out, for example `[\"*\", \"!dependabot/*\"]`."),
+}).meta({ id: "PreviewBranches" });
+export type PreviewBranches = z.infer<typeof previewBranchesSchema>;
+export const defaultPreviewBranches: PreviewBranches = { enabled: true, patterns: [] };
+
+const globMatches = (glob: string, branch: string) =>
+  new RegExp(`^${glob.split("*").map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`).test(branch);
+
+/** Does the app's preview setting give this branch a preview? No patterns means every branch; `*` is any characters; `!` leaves matches out. A branch with a domain is not asked here. */
+export function previewBranchAllowed(settings: PreviewBranches, branch: string): boolean {
+  if (!settings.enabled) return false;
+  const include = settings.patterns.filter((p) => !p.startsWith("!"));
+  const exclude = settings.patterns.filter((p) => p.startsWith("!"));
+  return (include.length === 0 || include.some((p) => globMatches(p, branch))) && !exclude.some((p) => globMatches(p.slice(1), branch));
+}
+
 const appConfigShape = {
   buildSettings: buildSettingsSchema.prefault({}),
   port: port.default(3000),
@@ -135,6 +160,7 @@ export const appSchema = z.object({
   ...appConfigShape,
   // Where the app answers now: a full URL, null when no deployment is live. Fetch it as it is.
   url: z.url().nullable(),
+  previewBranches: previewBranchesSchema.prefault({}).describe("Which branches other than the production branch get a preview deployment. Default: every branch."),
   previewsFromForks: z.boolean().default(false).describe("Whether a pull request from a fork gets a preview. Off by default: a fork's code is built with the preview variables, which can hold secrets. Only a project admin turns it on."),
   skewProtectionMinutes: skewProtectionMinutes.default(defaultSkewProtectionMinutes).describe("Next.js apps only: how many minutes the previous version keeps running after a deploy so tabs opened on it keep working (0 turns it off, at most 1440). Default 60. Only the immediately previous version is kept."),
   rollbackVersionsKept: z.number().int().positive().describe("How many earlier versions that went live are kept so a rollback can reach them, besides the one serving now. Older ones lose their image, log and source."),
@@ -165,6 +191,9 @@ export const updateAppInputSchema = z.object({
   memoryLimitMb: memoryLimitMb.optional(),
   skewProtectionMinutes: skewProtectionMinutes.optional(),
   previewsFromForks: z.boolean().optional().describe("Turning it on needs the project admin role (a fork's build can read the preview variables)."),
+  previewBranches: z.object({ enabled: previewEnabled.optional(), patterns: previewPatterns.optional() }).optional()
+    .describe("Which branches get a preview: send `enabled`, `patterns` or both; what is left out stays. Needs the owner or a project admin. Applies at once."),
+  productionBranch: branchNameSchema.optional().describe("GitHub apps only: the branch that deploys to production. Needs the owner or a project admin. Deploys nothing by itself: the next push to the branch, or a sync, does."),
 }).meta({ id: "UpdateAppInput" });
 export type UpdateAppInput = z.infer<typeof updateAppInputSchema>;
 
@@ -176,11 +205,6 @@ export const appUpdatedSchema = appSchema.extend({
   note: z.string().nullable(),
 }).meta({ id: "AppUpdated" });
 export type AppUpdated = z.infer<typeof appUpdatedSchema>;
-
-/** A git branch name as far as this API goes: no spaces, control characters, backslash or the characters git forbids, and no leading dash or slash. */
-export const branchNameSchema = z.string().min(1).max(250)
-  .refine((b) => !controlCharacter.test(b) && !/[\s~^:?*[\\]/.test(b), "A branch name has no spaces, control characters, backslash or any of ~ ^ : ? * [")
-  .refine((b) => !b.startsWith("-") && !b.startsWith("/") && !b.endsWith("/") && !b.includes("..") && !b.includes("//") && !b.endsWith(".lock"), "Not a valid branch name.");
 
 /** The build settings an import sets. A field left out keeps the default (`null` commands: what the automatic build detects). */
 export const importBuildSettingsSchema = z.object({
@@ -217,7 +241,7 @@ export const importEnvVarsSchema = z.array(importEnvVarSchema).max(envVarLimits.
 export const importAppInputSchema = z.object({
   repository: z.string().trim().min(1).max(200).describe("The repository as `owner/name`, or GitHub's numeric repository id. It must be one this server's GitHub App can see."),
   name: appSchema.shape.name.optional().describe("The app's name. Defaults to the repository's name."),
-  branch: branchNameSchema.optional().describe("The production branch. Defaults to the repository's default branch."),
+  branch: branchNameSchema.optional().describe("The production branch. Defaults to `main` when the repository has a branch of that name, otherwise the repository's default branch."),
   rootDirectory: rootDirectory.optional().describe("The folder of the repository to build, relative to its root. Defaults to the repository root (`.`). `buildSettings.rootDirectory` wins when both are sent."),
   buildSettings: importBuildSettingsSchema.optional(),
   port: port.optional(),

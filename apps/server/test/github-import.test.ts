@@ -124,6 +124,22 @@ describe("import", () => {
     expect(twice.json().app.slug).toBe("admin-2");
   });
 
+  it("puts production on main when the repository has one, even if its default branch is another; else on the default branch; --branch wins", async () => {
+    const { owner, project } = await world();
+    const both = repoName();
+    fake.addRepository({ fullName: both, files: { a: "1" }, defaultBranch: "trunk" });
+    fake.push(both, "main", { create: true, files: { b: "2" }, message: "On main" });
+    const onMain = await importApp(owner, project.slug, { repository: both });
+    expect(onMain.statusCode, onMain.body).toBe(201);
+    expect(onMain.json().app.source.branch).toBe("main");
+    expect(onMain.json().deployment.commit.message).toBe("On main");
+
+    const noMain = repoName();
+    fake.addRepository({ fullName: noMain, files: { a: "1" }, defaultBranch: "trunk" });
+    expect((await importApp(owner, project.slug, { repository: noMain })).json().app.source.branch).toBe("trunk");
+    expect((await importApp(owner, project.slug, { repository: both, branch: "trunk" })).json().app.source.branch).toBe("trunk");
+  });
+
   it("refuses a root directory that leaves the repository", async () => {
     const { owner, project } = await world();
     const full = repoName();

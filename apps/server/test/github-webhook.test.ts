@@ -10,7 +10,7 @@ import { app, auditEvent, deployment, domain, environment, gitInstallation, gith
 import { FETCH_JOB_TYPE } from "../src/github/source.ts";
 import registerReportJob, { commentBody, runReport, standingOf } from "../src/github/report.job.ts";
 import { tryReport } from "../src/github/report.ts";
-import registerWebhookJob from "../src/github/webhook.job.ts";
+import registerWebhookJob, { WEBHOOK_JOB_TYPE } from "../src/github/webhook.job.ts";
 import { MAX_BODY_BYTES } from "../src/github/webhooks.ts";
 import { cookieSettings } from "../src/http/cookie.ts";
 import { registerHandler, resetHandlers, runWorker } from "../src/jobs/queue.ts";
@@ -43,7 +43,7 @@ beforeAll(async () => {
   registerHandler(FETCH_JOB_TYPE, async () => undefined);
   registerWebhookJob(t.deps);
   registerReportJob(t.deps);
-  worker = runWorker({ db: t.db as never, workerId: "webhook-test", pollIntervalMs: 25, concurrency: 4, groupLimits: {}, signal: stopWorker.signal });
+  worker = runWorker({ db: t.db as never, workerId: "webhook-test", pollIntervalMs: 25, concurrency: 4, groupLimits: { [WEBHOOK_JOB_TYPE]: 1 }, signal: stopWorker.signal }); // as main.ts
 });
 afterAll(async () => {
   stopWorker.abort();
@@ -233,10 +233,8 @@ describe("push", () => {
     expect(await deploymentsOf(w.theApp.id)).toHaveLength(3);
   });
 
-  it("to another branch, to a tag, or deleting the branch deploys nothing", async () => {
+  it("to a tag, or deleting the production branch, deploys nothing", async () => {
     const w = await world();
-    const other = pushed(w, "feature");
-    expect((await send(other.event)).status).toBe(200);
     const main = pushed(w);
     const deleted = { ...main.event, id: "deleted-1", payload: { ...main.event.payload, deleted: true, after: "0".repeat(40) } };
     const tag = { ...main.event, id: "tag-1", payload: { ...main.event.payload, ref: "refs/tags/v1" } };
@@ -295,13 +293,94 @@ describe("push to a branch with a domain", () => {
     expect(made).toHaveLength(2);
   });
 
-  it("does nothing for a branch that has neither a domain nor a pull request, even when another branch has a domain", async () => {
+  it("still deploys the branch with a domain when previews are off or leave it out", async () => {
     const w = await world();
     await branchDomain(w, "stage");
+    await setPreviews(w, { enabled: false });
+    await send(pushed(w, "stage").event);
     await send(pushed(w, "feature").event);
     await settle();
-    expect(await deploymentsOf(w.theApp.id)).toHaveLength(1);
+    expect(await envOf(w.theApp.id, "preview")).toEqual([expect.objectContaining({ branch: "stage" })]);
+    await setPreviews(w, { enabled: true, patterns: ["feature/*"] });
+    await send(pushed(w, "stage", "Again").event);
+    await settle();
+    const [env] = await envOf(w.theApp.id, "preview", "stage");
+    expect((await deploymentsOf(w.theApp.id)).filter((d) => d.environmentId === env!.id)).toHaveLength(2);
+  });
+});
+
+const setPreviews = async (w: World, previewBranches: Record<string, unknown>) => {
+  const res = await t.call(routes.appsUpdate, { as: asPerson(w.owner), params: { project: w.project.slug, app: w.theApp.slug }, body: { previewBranches } as never });
+  expect(res.statusCode, res.body).toBe(200);
+  return res;
+};
+
+describe("push to a branch without a domain (preview branches)", () => {
+  it("makes the branch's preview and deploys the pushed commit by default, and the next push deploys to the same one", async () => {
+    const w = await world();
+    const p = pushed(w, "feature/x", "Try it");
+    await send(p.event);
+    await settle();
+    const [env] = await envOf(w.theApp.id, "preview", "feature/x");
+    const made = (await deploymentsOf(w.theApp.id)).filter((d) => d.environmentId === env!.id);
+    expect(made).toEqual([expect.objectContaining({ commitSha: p.sha })]);
+    await send(pushed(w, "feature/x", "More").event);
+    await settle();
+    expect(await envOf(w.theApp.id, "preview")).toHaveLength(1);
+    expect((await deploymentsOf(w.theApp.id)).filter((d) => d.environmentId === env!.id)).toHaveLength(2);
+  });
+
+  it("deploys only the branches the patterns allow", async () => {
+    const w = await world();
+    await setPreviews(w, { patterns: ["*", "!dependabot/*"] });
+    await send(pushed(w, "dependabot/npm/x").event);
+    await send(pushed(w, "feature/a").event);
+    await settle();
+    expect((await envOf(w.theApp.id, "preview")).map((e) => e.branch)).toEqual(["feature/a"]);
+  });
+
+  it("deploys nothing when previews are off, and the production branch is deployed as before", async () => {
+    const w = await world();
+    await setPreviews(w, { enabled: false });
+    await send(pushed(w, "feature").event);
+    await send(pushed(w).event);
+    await settle();
     expect(await envOf(w.theApp.id, "preview")).toHaveLength(0);
+    expect(await deploymentsOf(w.theApp.id)).toHaveLength(2);
+  });
+
+  it("refuses a push past the cap, and logs it", async () => {
+    const w = await world();
+    for (let i = 0; i < MAX_PREVIEWS_PER_APP; i++) {
+      await t.db.insert(environment).values({ id: `env_cap${i}x${randomBytes(3).toString("hex")}`, organisationId: w.owner.organisationId, appId: w.theApp.id, kind: "preview", branch: `old-${i}` });
+    }
+    await send(pushed(w, "one-too-many").event);
+    await settle();
+    expect(await envOf(w.theApp.id, "preview")).toHaveLength(MAX_PREVIEWS_PER_APP);
+    expect(await deploymentsOf(w.theApp.id)).toHaveLength(1);
+  });
+
+  it("removes the branch's preview when the branch is deleted, and deploying it again brings it back", async () => {
+    const w = await world();
+    await send(pushed(w, "feature").event);
+    await settle();
+    expect(await envOf(w.theApp.id, "preview", "feature")).toHaveLength(1);
+    const gone = fake.pushEvent(w.repo, "feature", { app: w.slug });
+    await send({ ...gone, id: "deleted-feature", payload: { ...gone.payload, deleted: true, after: "0".repeat(40) } });
+    await settle();
+    expect(await envOf(w.theApp.id, "preview")).toHaveLength(0);
+    expect((await audits("environment.remove")).at(-1)).toMatchObject({ detail: { branch: "feature", trigger: "push", deleted: true } });
+    await send(pushed(w, "feature", "Back").event);
+    await settle();
+    expect(await envOf(w.theApp.id, "preview", "feature")).toHaveLength(1);
+  });
+
+  it("never removes production when the production branch is deleted", async () => {
+    const w = await world();
+    const main = fake.pushEvent(w.repo, "main", { app: w.slug });
+    await send({ ...main, id: "deleted-main", payload: { ...main.payload, deleted: true, after: "0".repeat(40) } });
+    await settle();
+    expect(await envOf(w.theApp.id, "production")).toHaveLength(1);
   });
 });
 
@@ -371,15 +450,30 @@ describe("pull requests", () => {
     expect(await envOf(w.theApp.id, "preview", "wip")).toHaveLength(1);
   });
 
-  it("does not deploy a push to a branch with an open pull request: the pull request's own event does", async () => {
+  it("builds a commit once when the push and the pull request's event both arrive", async () => {
     const w = await world();
     const pr = openPr(w);
     await send(fake.pullRequestEvent(w.repo, pr.number, "opened", { app: w.slug }));
     await settle();
     fake.push(w.repo, "feature", { files: { more: "x" }, message: "More" });
-    await send(fake.pushEvent(w.repo, "feature", { app: w.slug }));
+    // Together, as GitHub sends them: the webhook jobs run one at a time, so the second finds the first's deployment.
+    await Promise.all([send(fake.pushEvent(w.repo, "feature", { app: w.slug })), send(fake.pullRequestEvent(w.repo, pr.number, "synchronize", { app: w.slug }))]);
     await settle();
-    expect((await deploymentsOf(w.theApp.id)).filter((d) => d.commitMessage === "More")).toHaveLength(0);
+    expect((await deploymentsOf(w.theApp.id)).filter((d) => d.commitMessage === "More")).toHaveLength(1);
+  });
+
+  it("gives no preview to a pull request whose branch the patterns leave out, and says why on the pull request", async () => {
+    const w = await world();
+    await setPreviews(w, { patterns: ["*", "!dependabot/*"] });
+    const pr = openPr(w, "dependabot/npm/x");
+    await send(fake.pullRequestEvent(w.repo, pr.number, "opened", { app: w.slug }));
+    await settle();
+    expect(await envOf(w.theApp.id, "preview")).toHaveLength(0);
+    expect(await deploymentsOf(w.theApp.id)).toHaveLength(1);
+    const comments = fake.comments(w.repo, pr.number);
+    expect(comments).toHaveLength(1);
+    expect(comments[0]!.body).toContain("No preview");
+    expect(comments[0]!.body).toContain("leave this branch out");
   });
 
   it("skips a fork's pull request unless the app allows forks, and names the fork's preview apart from a branch of the repository", async () => {
@@ -567,6 +661,63 @@ describe("installations", () => {
     expect((await send({ ...pushed(w).event, id: "push-unrecorded" })).status).toBe(202);
     await settle();
     expect(await deploymentsOf(w.theApp.id)).toHaveLength(before.length);
+  });
+});
+
+describe("production branch and preview branches settings", () => {
+  const update = (as: Credentials, w: World, body: Record<string, unknown>, query: Record<string, string> = {}) =>
+    t.call(routes.appsUpdate, { as, params: { project: w.project.slug, app: w.theApp.slug }, body: body as never, query: query as never });
+
+  it("shows the default, changes each field alone, and audits it", async () => {
+    const w = await world();
+    const shown = (await t.call(routes.appsGet, { as: asPerson(w.owner), params: { project: w.project.slug, app: w.theApp.slug } })).json();
+    expect(shown.previewBranches).toEqual({ enabled: true, patterns: [] });
+    const a = await update(asPerson(w.owner), w, { previewBranches: { patterns: ["feature/*"] } });
+    expect(a.json()).toMatchObject({ previewBranches: { enabled: true, patterns: ["feature/*"] }, appliesOnNextDeploy: false, note: null });
+    const b = await update(asPerson(w.owner), w, { previewBranches: { enabled: false } });
+    expect(b.json().previewBranches).toEqual({ enabled: false, patterns: ["feature/*"] });
+    expect((await audits("app.update")).at(-1)!.detail).toMatchObject({ changes: { previewBranches: { from: { enabled: true, patterns: ["feature/*"] }, to: { enabled: false, patterns: ["feature/*"] } } } });
+  });
+
+  it("changes the production branch for the app and its production environment, deploys nothing, and says so", async () => {
+    const w = await world();
+    fake.push(w.repo, "release", { create: true, files: { r: "1" }, message: "Release" });
+    const res = await update(asPerson(w.owner), w, { productionBranch: "release" });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json()).toMatchObject({ source: { type: "github", repo: w.repo, branch: "release" }, appliesOnNextDeploy: false, note: expect.stringContaining("Nothing is deployed now") });
+    expect(await envOf(w.theApp.id, "production")).toEqual([expect.objectContaining({ branch: "release" })]);
+    await settle();
+    expect(await deploymentsOf(w.theApp.id)).toHaveLength(1);
+    // A push to the new production branch is a production deploy; one to the old branch is a preview now.
+    await send(fake.pushEvent(w.repo, "release", { app: w.slug }));
+    await send(pushed(w, "main", "Old").event);
+    await settle();
+    const [prod] = await envOf(w.theApp.id, "production");
+    expect((await deploymentsOf(w.theApp.id)).filter((d) => d.environmentId === prod!.id)).toHaveLength(2);
+    expect(await envOf(w.theApp.id, "preview", "main")).toHaveLength(1);
+  });
+
+  it("refuses a bad branch name and, for an uploaded app, any production branch", async () => {
+    const w = await world();
+    expect((await update(asPerson(w.owner), w, { productionBranch: "a b" })).statusCode).toBe(400);
+    await t.db.update(app).set({ source: { type: "upload" } }).where(eq(app.id, w.theApp.id));
+    expect((await update(asPerson(w.owner), w, { productionBranch: "main" })).statusCode).toBe(400);
+  });
+
+  it("is for the owner and project admins: a developer is refused, even on a dry run", async () => {
+    const w = await world();
+    const member = async (role: "admin" | "developer") => {
+      const u = await t.signedIn({ organisationId: w.owner.organisationId, isOwner: false });
+      await t.db.insert(projectMember).values({ organisationId: w.owner.organisationId, projectId: w.project.id, userId: u.userId, role });
+      return asPerson(u);
+    };
+    const dev = await member("developer");
+    for (const body of [{ previewBranches: { enabled: false } }, { productionBranch: "release" }]) {
+      expect((await update(dev, w, body)).statusCode).toBe(403);
+      expect((await update(dev, w, body, { dryRun: "true" })).statusCode).toBe(403);
+    }
+    expect((await update(dev, w, { previewBranches: {} })).statusCode).toBe(200); // nothing changes
+    expect((await update(await member("admin"), w, { previewBranches: { enabled: false } })).statusCode).toBe(200);
   });
 });
 

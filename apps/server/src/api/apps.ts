@@ -37,6 +37,14 @@ function changesOf(row: AppRow, input: UpdateAppInput): { set: Partial<typeof ap
   if (input.memoryLimitMb !== undefined) note("memoryLimitMb", row.memoryLimitMb, input.memoryLimitMb);
   if (input.skewProtectionMinutes !== undefined) note("skewProtectionMinutes", row.skewProtectionMinutes, input.skewProtectionMinutes);
   if (input.previewsFromForks !== undefined) note("previewsFromForks", row.previewsFromForks, input.previewsFromForks);
+  if (input.previewBranches !== undefined) note("previewBranches", row.previewBranches, { ...row.previewBranches, ...Object.fromEntries(Object.entries(input.previewBranches).filter(([, v]) => v !== undefined)) });
+  if (input.productionBranch !== undefined) {
+    if (row.source.type !== "github") {
+      throw new ApiException(apiError("validation_failed", { reason: "invalid_request", issues: [{ in: "body", path: "productionBranch", message: "Only an app from a GitHub repository has a production branch." }] }, { message: "Only an app from a GitHub repository has a production branch.", hint: "An uploaded app deploys what `camp deploy` sends." }));
+    }
+    note("productionBranch", row.source.branch, input.productionBranch, "source");
+    if (changes.productionBranch) set.source = { ...row.source, branch: input.productionBranch };
+  }
   if (input.buildSettings !== undefined) {
     // The contract's build settings input has no defaults: only the fields sent are here.
     const sent = Object.fromEntries(Object.entries(input.buildSettings).filter(([, v]) => v !== undefined));
@@ -126,9 +134,16 @@ export default (handle: Registrar) => {
     if (changes.previewsFromForks?.to === true && !principal.isOwner && (await loadMemberRole(db, principal, proj.id)) !== "admin") {
       throw new ApiException(apiError("forbidden", { reason: "role_too_low", needs: "admin" }, { message: "Only a project admin can allow previews from forks.", hint: "A fork's code is built with the app's preview variables, which can hold secrets. Ask an admin of the project to turn it on." }));
     }
-    // Only a new deployment picks up settings; a rename and the fork switch are immediate.
-    const later = changed.some((k) => k !== "name" && k !== "previewsFromForks");
-    const answer = (r: AppRow, url: string | null) => ({ ...toApp(r, url), appliesOnNextDeploy: later, note: later ? NEXT_DEPLOY : null });
+    // Which branches get previews, and which branch is production, are for the owner and project admins: they decide what is built and where it is shown.
+    if ((changes.previewBranches || changes.productionBranch) && !principal.isOwner && (await loadMemberRole(db, principal, proj.id)) !== "admin") {
+      throw new ApiException(apiError("forbidden", { reason: "role_too_low", needs: "admin" }, { message: "Only a project admin can change the production branch or which branches get previews.", hint: "Ask an admin of the project to change it." }));
+    }
+    // Only a new deployment picks up settings; a rename, the fork switch, the preview branches and the production branch are immediate.
+    const later = changed.some((k) => !["name", "previewsFromForks", "previewBranches", "productionBranch"].includes(k));
+    const answer = (r: AppRow, url: string | null) => ({
+      ...toApp(r, url), appliesOnNextDeploy: later,
+      note: later ? NEXT_DEPLOY : changes.productionBranch ? "The production branch is changed. Nothing is deployed now: the next push to it, or a sync, deploys it to production." : null,
+    });
 
     if (ctx.dryRun) {
       return ctx.plan({
@@ -142,6 +157,7 @@ export default (handle: Registrar) => {
     // The slug is never in `set`: it does not change.
     return answer(await db.transaction(async (tx) => {
       const [updated] = await tx.update(app).set(set).where(eq(app.id, row.id)).returning();
+      if (changes.productionBranch) await tx.update(environment).set({ branch: changes.productionBranch.to as string }).where(and(eq(environment.appId, row.id), eq(environment.kind, "production")));
       await recordAudit(tx, { by: principal, action: routeAuditAction.appsUpdate!, target: { type: "app", id: row.id }, organisationId: row.organisationId, projectId: proj.id, detail: { changes: JSON.parse(JSON.stringify(changes)) as Record<string, unknown> }, ip: ctx.ip });
       return updated!;
     }), url);

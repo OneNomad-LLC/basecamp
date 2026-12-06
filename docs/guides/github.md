@@ -48,9 +48,9 @@ camp apps import acme/monorepo --app admin --root apps/admin --branch release --
 camp apps import acme/web --env-file .env.production --secret --project my-site
 ```
 
-`github repos` lists the repositories the server's app can see, newest push first (`--account` keeps one account's, `--all` follows every page). `apps import` creates the app, sets its production branch (the repository's default branch unless `--branch`), deploys the latest commit and follows the build like `camp deploy`; `--no-wait` returns at once. `--root` is the folder to build in a monorepo. `--env-file` sets variables for production and preview before the first build, so the first build already has them (see [environment variables](environment-variables.md)). Add `--dry-run` to see what would be created. A repository the app cannot see exits 5. It needs a project admin or the owner, and the `deploy` scope.
+`github repos` lists the repositories the server's app can see, newest push first (`--account` keeps one account's, `--all` follows every page). `apps import` creates the app, sets its production branch (`main` when the repository has one, else its default branch, unless `--branch`), deploys the latest commit and follows the build like `camp deploy`; `--no-wait` returns at once. `--root` is the folder to build in a monorepo. `--env-file` sets variables for production and preview before the first build, so the first build already has them (see [environment variables](environment-variables.md)). Add `--dry-run` to see what would be created. A repository the app cannot see exits 5. It needs a project admin or the owner, and the `deploy` scope.
 
-- **Dashboard:** **New Project** (or a project's **Add App**), **Import Git Repository**. Pick the repository, then **Configure Project**: the branch, the **Framework Preset** (detected, you can change it), the **Root Directory** (the page offers the folders of a monorepo), **Build and Output Settings** (automatic, or override a command), the port and **Environment Variables**. Deploy, and the page ends on "Congratulations!" when the app is live. Missing a repository? The page links to GitHub's page that adds repositories to the app.
+- **Dashboard:** **New Project** (or a project's **Add App**), **Import Git Repository**. Pick the repository, then **Configure Project**: the production branch (`main` is picked when there is one), the **Framework Preset** (detected, you can change it), the **Root Directory** (the page offers the folders of a monorepo), **Build and Output Settings** (automatic, or override a command), the port and **Environment Variables**. Deploy, and the page ends on "Congratulations!" when the app is live. Missing a repository? The page links to GitHub's page that adds repositories to the app.
 - **MCP:** `list_github_repositories`, `list_github_branches`, `inspect_github_repository` (framework, monorepo folders, Dockerfile, commands, port), then `import_github_app` for an app in an existing project, or `import_github_project` for a new project and its app. `camp` has no one-step command for the project and the app: make the project first (`camp projects create "My site"`).
 
 ## What each event does
@@ -58,14 +58,14 @@ camp apps import acme/web --env-file .env.production --secret --project my-site
 | What happens on GitHub | What Basecamp does |
 |---|---|
 | A push to the app's production branch | Deploys that commit to production. Skipped when that commit is already live or already building |
-| A push to a branch that has a [branch domain](domains.md) | Deploys that branch's preview (made on the first push); the domain serves it. The branch needs no pull request |
-| A pull request opened, reopened, or pushed to | Makes the branch's preview if it is not there and deploys the pull request's head commit to it |
+| A push to any other branch | Deploys that branch's preview (made on the first push), when the app's [preview branches](#branch-previews) take the branch. Otherwise nothing |
+| A push to a branch that has a [branch domain](domains.md) | Deploys that branch's preview, whatever the preview settings say; the domain serves it |
+| A pull request opened, reopened, or pushed to | Makes the branch's preview if it is not there and deploys the pull request's head commit to it. A branch the preview settings leave out gets no preview, and the comment says why |
 | A pull request closed (merged or not) | Removes the preview and says so on the pull request |
-| A push to any other branch | Nothing |
-| A branch deleted | Nothing |
+| A branch deleted | Removes that branch's preview. Production is never removed |
 | The app uninstalled from an account | Marks that installation removed |
 
-A commit is built once per environment, even when it is both on a branch domain and in a pull request. A preview counts toward the limit of 20 per app (see [projects and apps](projects-and-apps.md#previews)). Everything is done as the server's owner, and the audit log names the person who pushed, from GitHub's own record. A deploy refused for a reason (the limit, a failed access check) is logged and, for a pull request, said in the comment.
+A commit is built once per environment, even when a push and a pull request both bring it. A preview counts toward the limit of 20 per app (see [projects and apps](projects-and-apps.md#previews)). Everything is done as the server's owner, and the audit log names the person who pushed, from GitHub's own record. A deploy refused for a reason (the limit, a failed access check) is logged and, for a pull request, said in the comment.
 
 To deploy the newest commit of the production branch by hand, or deploy it again:
 
@@ -75,6 +75,22 @@ camp apps sync --app web --force --project my-site
 ```
 
 When that commit is already live it exits 11 (reason `already_live`) and changes nothing; `--force` deploys it again. An app made from an uploaded folder exits 11 with `not_github_source`. In the dashboard it is **Sync** on the app's **Overview**; MCP: `sync_from_git`.
+
+## Branch previews
+
+The production branch deploys to production, and every other branch is a preview. A push to a branch makes its preview and deploys to it, at the same address each time. Previews are on by default, for every branch.
+
+```sh
+camp apps set web --preview-branches "*,!dependabot/*" --project my-site
+camp apps set web --previews off --project my-site
+camp apps set web --production-branch release --project my-site
+```
+
+- `--preview-branches` takes patterns, comma-separated. `*` matches anything, including `/`. A pattern that starts with `!` leaves branches out. Empty (`""`) means every branch.
+- `--previews off` stops branch and pull request previews. A branch with a [branch domain](domains.md) still deploys.
+- `--production-branch` changes which branch deploys to production. It deploys nothing by itself: the next push to it, or `camp apps sync`, does. The old production branch is a preview branch from then on.
+- These apply at once. Only the owner or a project admin can change them.
+- **Dashboard:** the app's **Settings**, **Production Branch** and **Preview Deployments**. **MCP:** `update_app` (`production_branch`, `preview_branches`); `get_app` shows them.
 
 ## Pull request previews
 

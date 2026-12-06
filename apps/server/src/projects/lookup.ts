@@ -49,7 +49,7 @@ export const toApp = (r: AppRow, url: string | null = null): App => ({
   id: r.id as App["id"], organisationId: r.organisationId as App["organisationId"],
   projectId: r.projectId as App["projectId"], serverId: r.serverId as App["serverId"],
   name: r.name, slug: r.slug, source: r.source, buildSettings: buildSettingsSchema.parse(r.buildSettings), port: r.port,
-  healthCheckPath: r.healthCheckPath, cpuLimit: r.cpuLimit, memoryLimitMb: r.memoryLimitMb, previewsFromForks: r.previewsFromForks, skewProtectionMinutes: r.skewProtectionMinutes, url, rollbackVersionsKept: KEEP_PREVIOUS_LIVE_DEPLOYMENTS,
+  healthCheckPath: r.healthCheckPath, cpuLimit: r.cpuLimit, memoryLimitMb: r.memoryLimitMb, previewBranches: r.previewBranches, previewsFromForks: r.previewsFromForks, skewProtectionMinutes: r.skewProtectionMinutes, url, rollbackVersionsKept: KEEP_PREVIOUS_LIVE_DEPLOYMENTS,
   createdAt: r.createdAt.toISOString(),
 });
 

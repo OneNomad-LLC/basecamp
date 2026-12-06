@@ -53,6 +53,8 @@ An app's settings are on its **Settings** tab, and `camp apps set web` (for the 
 | A build still running after this many minutes is stopped | `--build-timeout` | 30 |
 | Minutes the previous version keeps running (Next.js apps), see below | `--skew-window` | 60 |
 | Whether a pull request from a fork gets a preview, see [GitHub](github.md) | `--fork-previews` | off |
+| GitHub apps: the branch that deploys to production. Applies at once and deploys nothing | `--production-branch` | `main` when the repository has it |
+| GitHub apps: whether other branches get previews, and which. Applies at once | `--previews`, `--preview-branches` | on, every branch |
 
 ```sh
 camp apps set web --memory 1024 --health-path /health --project my-site
@@ -116,7 +118,8 @@ camp previews rm feature-login --yes --project my-site --app web
 ```
 
 - The branch is only a name. The first deploy makes the preview; deploying the same name again updates it at the same address.
-- For an app from GitHub, a pull request gets its preview by itself, and a push to a branch that has a [branch domain](domains.md) deploys that branch's preview. See [GitHub](github.md).
+- For an app from GitHub, a push to any branch other than production deploys that branch's preview, and so does a pull request. Deleting the branch removes its preview.
+- Which branches get previews is a setting: `camp apps set web --preview-branches "*,!dependabot/*"`, or `--previews off`. A branch with a [branch domain](domains.md) always deploys. See [GitHub](github.md#branch-previews).
 - At most 20 previews per app, because each is a running container. The 21st exits 11 with the reason `too_many_previews`: remove one first.
 - `previews rm` stops it, takes away its address, images, logs and deployments, and cannot be undone; deploying the branch again brings it back at the same address. The preview variables stay.
 - **Dashboard:** the app's **Previews** tab, with **Remove** in each row. **MCP:** `list_environments` (the preview's `env_...` id), `remove_preview`.
