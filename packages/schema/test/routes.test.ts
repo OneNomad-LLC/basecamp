@@ -27,6 +27,7 @@ import * as domains from "@onenomad/schema/routes/domains";
 import * as environments from "@onenomad/schema/routes/environments";
 import * as flags from "@onenomad/schema/routes/flags";
 import * as health from "@onenomad/schema/routes/health";
+import * as openapiRoute from "@onenomad/schema/routes/openapi";
 import * as logs from "@onenomad/schema/routes/logs";
 import * as projects from "@onenomad/schema/routes/projects";
 import * as services from "@onenomad/schema/routes/services";
@@ -95,7 +96,7 @@ describe("route registry", () => {
         "authMe", "authSetup", "authSignIn", "authSignInTwoFactor", "authSignOut",
         "cliLoginApprove", "cliLoginLookup", "cliLoginPoll", "cliLoginStart",
         "deploymentsCancel", "deploymentsCreate", "deploymentsGet", "deploymentsList", "deploymentsLogs", "deploymentsLogsStream",
-        "healthGet",
+        "healthGet", "openapiGet",
         "projectsCreate", "projectsDelete", "projectsGet", "projectsImport", "projectsList", "projectsUpdate",
         "appsRollback", "appsLogs", "appsLogsStream",
         "envDelete", "envList", "envSet", "envSetMany", "envSharedDelete", "envSharedList", "envSharedSet", "envSharedSetMany",
@@ -123,7 +124,7 @@ describe("route registry", () => {
   });
 
   it("registers every route defined in a routes file", () => {
-    const modules: Record<string, unknown>[] = [usage, metrics, insights, analytics, drains, dns, protection, firewall, rollouts, account, invites, members, users, audit, auth, cron, flags, apps, backups, server, deployments, domains, environments, env, sharedEnv, github, health, logs, projects, services, buckets, storage, notifications, rollback, tokens, uploads];
+    const modules: Record<string, unknown>[] = [usage, metrics, insights, analytics, drains, dns, protection, firewall, rollouts, account, invites, members, users, audit, auth, cron, flags, apps, backups, server, deployments, domains, environments, env, sharedEnv, github, health, openapiRoute, logs, projects, services, buckets, storage, notifications, rollback, tokens, uploads];
     let found = 0;
     for (const mod of modules) {
       for (const v of Object.values(mod)) {
@@ -142,7 +143,7 @@ describe("route registry", () => {
 });
 
 describe("one naming scheme", () => {
-  const resources = ["health", "server", "auth", "cli", "tokens", "projects", "apps", "uploads", "deployments", "env", "github", "domains", "environments", "audit", "cron", "flags", "services", "backups", "buckets", "storage", "notifications", "invites", "members", "users", "account", "usage", "metrics", "insights", "analytics", "drains", "dns", "protection", "firewall", "rollouts"];
+  const resources = ["health", "openapi", "server", "auth", "cli", "tokens", "projects", "apps", "uploads", "deployments", "env", "github", "domains", "environments", "audit", "cron", "flags", "services", "backups", "buckets", "storage", "notifications", "invites", "members", "users", "account", "usage", "metrics", "insights", "analytics", "drains", "dns", "protection", "firewall", "rollouts"];
 
   it("names operations <resource><Action> in camelCase, from a resource the path is about", () => {
     for (const r of routeList) {
@@ -150,7 +151,7 @@ describe("one naming scheme", () => {
       expect(r.operationId, r.operationId).toMatch(/^[a-z]+(?:[A-Z][a-z]+)+$/);
       expect(resources, r.operationId).toContain(words[0]);
       // the resource is a segment of the path (the CLI login is under /auth/cli-login)
-      expect(r.path.split("/").some((seg) => seg === words[0] || seg.replace("-", "") === words.slice(0, 2).join("").toLowerCase()), r.operationId).toBe(true);
+      expect(r.path.split("/").some((seg) => seg === words[0] || seg.replace(".json", "") === words[0] || seg.replace("-", "") === words.slice(0, 2).join("").toLowerCase()), r.operationId).toBe(true);
     }
   });
 

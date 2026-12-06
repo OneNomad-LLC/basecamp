@@ -20,6 +20,7 @@ import * as github from "./github.ts";
 import * as invites from "./invites.ts";
 import { health } from "./health.ts";
 import * as logs from "./logs.ts";
+import { openapi } from "./openapi.ts";
 import * as notifications from "./notifications.ts";
 import * as members from "./members.ts";
 import * as projects from "./projects.ts";
@@ -39,6 +40,7 @@ import * as users from "./users.ts";
 // Adding a route means adding it here; a test fails if a route is defined but missing.
 export const routeList = [
   health,
+  openapi,
   auth.setup,
   auth.signIn,
   auth.signInTwoFactor,

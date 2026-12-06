@@ -29,6 +29,13 @@ describe("the document", () => {
     expect(r.valid).toBe(true);
   });
 
+  it("stays valid with the role, command and tool of each route written in", async () => {
+    const withExtras = generateOpenApi("1.0.0", { appsList: { role: "viewer", cli: ["camp apps list"], mcp: ["list_apps"] } });
+    expect((withExtras.paths as Record<string, Record<string, Record<string, unknown>>>)["/v1/projects/{project}/apps"]!.get).toMatchObject({ "x-role": "viewer", "x-cli": ["camp apps list"], "x-mcp": ["list_apps"] });
+    const r = await new Validator().validate(JSON.parse(JSON.stringify(withExtras)));
+    expect(r.valid).toBe(true);
+  });
+
   it("names the session cookie as the server sets it, from one constant", () => {
     expect(sessionCookieName).toBe("camp_session");
     expect(doc.components.securitySchemes.sessionCookie).toMatchObject({ type: "apiKey", in: "cookie", name: sessionCookieName });

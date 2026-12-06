@@ -24,7 +24,7 @@ const token = (scopes: readonly TokenScope[], projectIds: readonly string[] | nu
 // One line per phase 1 route: who may call it, as the lowest project role ("none": any signed-in person
 // or public, no project involved).
 const sow: Record<string, ProjectRole | "owner" | "none"> = {
-  healthGet: "none", authSetup: "none", authSignIn: "none", authSignInTwoFactor: "none", authSignOut: "none", authMe: "none",
+  healthGet: "none", openapiGet: "none", authSetup: "none", authSignIn: "none", authSignInTwoFactor: "none", authSignOut: "none", authMe: "none",
   cliLoginStart: "none", cliLoginLookup: "none", cliLoginApprove: "none", cliLoginPoll: "none",
   tokensCreate: "none", tokensList: "none", tokensRevoke: "none", tokensRevokeCurrent: "none",
   projectsCreate: "owner", projectsImport: "owner", projectsList: "none", projectsGet: "viewer", projectsUpdate: "admin", projectsDelete: "admin",

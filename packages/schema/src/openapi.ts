@@ -5,6 +5,9 @@ import { apiErrorSchema, errorStatus, type ErrorCode } from "./errors.ts";
 import { errorDetailSchemas } from "./error-details.ts";
 import { routeList } from "./routes/registry.ts";
 
+/** Per operation id, what only the server and the clients know: the role a route needs, the `camp` commands that call it, the MCP tools that call it. Written into the document as `x-role`, `x-cli` and `x-mcp`. */
+export type RouteExtras = Record<string, { role: string | null; cli: readonly string[]; mcp: readonly string[] }>;
+
 type Responses = Record<string, { description: string; content?: Record<string, { schema: z.ZodType }> }>;
 
 /** `conflict` to `ConflictDetail`, `rollback_target_unusable` to `RollbackTargetUnusableDetail`: stable names, because they become type names in generated clients. */
@@ -29,7 +32,7 @@ const errorResponses = (codes: readonly ErrorCode[]): Responses => {
 };
 
 // The return type is written out so the declaration build can name it (otherwise TS2883).
-export function generateOpenApi(version = "0.0.0"): ReturnType<OpenApiGeneratorV31["generateDocument"]> {
+export function generateOpenApi(version = "0.0.0", extras: RouteExtras = {}): ReturnType<OpenApiGeneratorV31["generateDocument"]> {
   const registry = new OpenAPIRegistry();
   // One component per error code that has a detail, so a client generator can name the shapes.
   const detailRefs: Record<string, string> = {};
@@ -92,6 +95,7 @@ export function generateOpenApi(version = "0.0.0"): ReturnType<OpenApiGeneratorV
       "x-required-scope": r.access.kind === "scope" ? r.access.scope : null,
       "x-access": r.access.kind,
       "x-state-changing": r.stateChanging,
+      ...(extras[r.operationId] && { "x-role": extras[r.operationId]!.role, "x-cli": extras[r.operationId]!.cli, "x-mcp": extras[r.operationId]!.mcp }),
       ...(r.stateChanging && { "x-dry-run": { query: "dryRun", status: 200, schema: "#/components/schemas/DryRunPlan" } }),
       request: {
         params: r.params,

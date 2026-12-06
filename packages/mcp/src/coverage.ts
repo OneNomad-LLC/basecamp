@@ -213,6 +213,7 @@ export const coverage: Record<OperationId, Coverage> = {
   flagsTokenRotate: { leftOut: "Replaces a project's flags SDK token and answers with it; MCP.md: no tool manages tokens or hands out secrets." },
   githubDisconnect: { leftOut: "Removes the GitHub connection: the owner's act, only in a signed-in browser (a token cannot do it)." },
   githubManifestStart: { leftOut: "Starts registering the server's GitHub App with a browser form POST to GitHub, for the owner in a signed-in browser (a token cannot do it); github_status says whether it is connected." },
+  openapiGet: { leftOut: "The API document is for client generators and the docs; an agent calls the tools, which describe the same routes." },
   healthGet: { leftOut: "The public liveness probe (no token, no scope) for load balancers and the CLI's reachability check; whoami proves the server is up and the token works." },
   invitesAccept: { leftOut: "The link holder's own step, at the server's invite page with the secret after `#`, where they choose a password; not the inviter's or an agent's." },
   invitesPreview: { leftOut: "The link holder's own step: what the invite page asks about the link's secret; the inviter sees the same in list_invites." },
