@@ -5,7 +5,7 @@ import { formatBytes, formatPercent } from "../chart.ts";
 import { ago, statusLabel, agoInline } from "../format.ts";
 import { Link } from "../router.tsx";
 import { appPath, Shell } from "../shell.tsx";
-import { ActorMark, Cmd, Icon, ProblemNote, Skeleton } from "../ui.tsx";
+import { ActorMark, Cmd, Icon, Learn, ProblemNote, Skeleton } from "../ui.tsx";
 import { NewAppDialog } from "./dialogs.tsx";
 import { loadApps, Ring } from "./Projects.tsx";
 
@@ -31,7 +31,7 @@ export function ProjectApps({ projectRef }: { projectRef: string }) {
           <div className="page-head">
             <div>
               <h1 className="h1">{data.data.project.name}</h1>
-              <p className="lede"><span className="mono">{data.data.project.slug}</span> · created {agoInline(data.data.project.createdAt)}</p>
+              <p className="lede"><span className="mono">{data.data.project.slug}</span> · created {agoInline(data.data.project.createdAt)} <Learn topic="apps" /></p>
             </div>
             <div className="btn-row">
               <Link className="btn btn-primary" to={`/new?project=${encodeURIComponent(data.data.project.slug)}`}><Icon name="plus" />Add App</Link>

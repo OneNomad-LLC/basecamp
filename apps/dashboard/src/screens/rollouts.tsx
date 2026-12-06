@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { isActiveRollout, rolloutLimits, type Rollout, type RolloutStage } from "@onenomad/schema/entities/rollout";
 import { api, problemOf, useLoad, type Problem } from "../api.ts";
 import { ago } from "../format.ts";
-import { Icon, ProblemNote, toast } from "../ui.tsx";
+import { Icon, Learn, ProblemNote, toast } from "../ui.tsx";
 import { useWhile } from "./data-parts.tsx";
 import { PlanDialog } from "./parts.tsx";
 
@@ -28,7 +28,7 @@ export function RolloutCard({ scope, deploymentId }: { scope: Scope; deploymentI
   return (
     <section className="card" aria-labelledby="rollout-title">
       <div className="card-head">
-        <h2 className="card-title" id="rollout-title">Rolling Release</h2>
+        <div className="row gap-2"><h2 className="card-title" id="rollout-title">Rolling Release</h2><Learn topic="rollouts" /></div>
         {active && (
           <div className="card-actions">
             {r.status === "held"

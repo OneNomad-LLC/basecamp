@@ -3,7 +3,7 @@ import { dnsProviderLabel } from "@onenomad/schema/entities/dns";
 import { api, useLoad } from "../api.ts";
 import { Link } from "../router.tsx";
 import { Shell } from "../shell.tsx";
-import { Icon, ProblemNote, Skeleton } from "../ui.tsx";
+import { Icon, Learn, ProblemNote, Skeleton } from "../ui.tsx";
 
 // DNS: the zones of every connected provider, with whose they are. A zone opens its records (DnsZone.tsx).
 
@@ -14,7 +14,7 @@ export function Dns() {
   return (
     <Shell nav="DNS" title="DNS">
       <div className="page-head">
-        <div><h1 className="h1">DNS</h1><p className="lede">The zones of the DNS providers connected in Settings. Basecamp reads and changes them through each provider's API.</p></div>
+        <div><h1 className="h1">DNS</h1><p className="lede">The zones of the DNS providers connected in Settings. Basecamp reads and changes them through each provider's API. <Learn topic="dns" /></p></div>
         <div className="btn-row">
           <button className="btn" type="button" disabled={zones.loading} onClick={() => { refresh.current = true; zones.reload(); }}><Icon name="refresh-cw" />Refresh</button>
           <Link className="btn" to="/settings"><Icon name="settings" />Connections</Link>

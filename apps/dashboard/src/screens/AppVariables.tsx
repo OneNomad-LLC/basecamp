@@ -7,7 +7,7 @@ import { parseDotenv } from "../dotenv.ts";
 import { ago } from "../format.ts";
 import { navigate, useLocation } from "../router.tsx";
 import { Shell } from "../shell.tsx";
-import { ActorMark, Dialog, Icon, Menu, ProblemNote, Skeleton, toast } from "../ui.tsx";
+import { ActorMark, Dialog, Icon, Learn, Menu, ProblemNote, Skeleton, toast } from "../ui.tsx";
 import { PlanDialog, useAppScope } from "./parts.tsx";
 
 // S9. An app's variables, one list per kind of environment (production, and the one set every preview shares). A secret is
@@ -155,7 +155,7 @@ export function AppVariables({ projectRef, appRef }: { projectRef: string; appRe
           run={async () => { const r = await api.envDelete({ params: { ...params, key: dialog.v.key } }); toast(`${r.key} deleted. ${r.note}`); done(); }} />
       )}
       <div className="page-head">
-        <div><h1 className="h1">Variables</h1><p className="lede">{envVarChangeNote} Run <span className="mono">{redeployCommand}</span> to apply them now.</p></div>
+        <div><h1 className="h1">Variables</h1><p className="lede">{envVarChangeNote} Run <span className="mono">{redeployCommand}</span> to apply them now. <Learn topic="variables" /></p></div>
         {actions}
       </div>
       <div className="toolbar">

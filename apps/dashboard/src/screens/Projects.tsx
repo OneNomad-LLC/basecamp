@@ -8,7 +8,7 @@ import { inProgress, statusLabel, statusTone } from "../format.ts";
 import { Link } from "../router.tsx";
 import { useSession } from "../session.tsx";
 import { appPath, projectPath, Shell } from "../shell.tsx";
-import { Cmd, Icon, ProblemNote, Skeleton } from "../ui.tsx";
+import { Cmd, Icon, Learn, ProblemNote, Skeleton } from "../ui.tsx";
 import { AddNewMenu } from "./add-new.tsx";
 import { NewProjectDialog } from "./dialogs.tsx";
 import { GitHubStep } from "./github.tsx";
@@ -74,7 +74,7 @@ function FirstRun({ onEmpty }: { onEmpty: () => void }) {
   return (
     <div className="first-run">
       <h1 className="h1">Deploy your first app</h1>
-      <p className="lede">Your server is ready. Create a project here, or deploy a folder from your terminal, and the app will be live at its own address in a few minutes.</p>
+      <p className="lede">Your server is ready. Create a project here, or deploy a folder from your terminal, and the app will be live at its own address in a few minutes. <Learn topic="gettingStarted" /></p>
       <ol className="checklist">
         <li data-done>
           <span className="tick"><Icon name="check" className="icon-xs" /></span>

@@ -5,7 +5,7 @@ import type { Project } from "@onenomad/schema/entities/project";
 import { api, problemOf, useLoad, type Problem } from "../api.ts";
 import { navigate } from "../router.tsx";
 import { useSession } from "../session.tsx";
-import { Dialog, Icon, ProblemNote, Skeleton } from "../ui.tsx";
+import { Dialog, Icon, Learn, ProblemNote, Skeleton } from "../ui.tsx";
 import { deploymentPath } from "./parts.tsx";
 
 // GitHub (F5). The server registers its own GitHub App through GitHub's manifest flow. The browser steps are the server's
@@ -111,7 +111,7 @@ export function GitHubCard() {
     <section className="card" aria-labelledby="gh-title">
       {disconnecting && <DisconnectDialog onClose={() => setDisconnecting(false)} onDone={status.reload} />}
       <div className="card-body stack-4">
-        <div><h2 className="settings-title" id="gh-title">GitHub</h2><p className="help">Import repositories as apps and deploy a branch's latest commit. This server registers its own GitHub App, so nothing is shared with anyone else.</p></div>
+        <div><h2 className="settings-title" id="gh-title">GitHub</h2><p className="help">Import repositories as apps and deploy a branch's latest commit. This server registers its own GitHub App, so nothing is shared with anyone else. <Learn topic="github" /></p></div>
         {status.error && <ProblemNote problem={status.error} />}
         {!s ? status.loading && <Skeleton rows={2} /> : !s.connected || !s.connection ? (
           <div className="stack-4">

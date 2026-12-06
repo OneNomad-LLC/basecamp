@@ -5,7 +5,7 @@ import { api, problemOf, useLoad, type Problem } from "../api.ts";
 import { formatCount, formatVital, insightsCharts, vitalLong, vitalName } from "../chart.ts";
 import { Link } from "../router.tsx";
 import { appPath, projectPath, Shell } from "../shell.tsx";
-import { Cmd, ProblemNote, Skeleton, toast } from "../ui.tsx";
+import { Cmd, Learn, ProblemNote, Skeleton, toast } from "../ui.tsx";
 import { useWhile } from "./data-parts.tsx";
 import { Pickers, type Env } from "./Observability.tsx";
 import { useAppScope } from "./parts.tsx";
@@ -91,7 +91,7 @@ export function SpeedInsights() {
   return (
     <Shell nav="Speed Insights" title="Speed Insights">
       <div className="page-head">
-        <div><h1 className="h1">Speed Insights</h1><p className="lede">How fast your pages are for real visitors.</p></div>
+        <div><h1 className="h1">Speed Insights</h1><p className="lede">How fast your pages are for real visitors. <Learn topic="speedInsights" /></p></div>
         <Pickers env={env} onEnv={setEnv} range={range} ranges={insightsRanges} onRange={setRange}><DevicePicker device={device} onDevice={setDevice} /></Pickers>
       </div>
       {o.error && <ProblemNote problem={o.error} className="mb-4" />}
@@ -206,7 +206,7 @@ export function AppSpeedInsights({ projectRef, appRef }: { projectRef: string; a
   return (
     <Shell nav="Speed Insights" project={project} app={app} title="Speed Insights">
       <div className="page-head">
-        <div><h1 className="h1">Speed Insights</h1><p className="lede">How fast this app's pages are for real visitors.</p></div>
+        <div><h1 className="h1">Speed Insights</h1><p className="lede">How fast this app's pages are for real visitors. <Learn topic="speedInsights" /></p></div>
         <Pickers env={env} onEnv={setEnv} range={range} ranges={insightsRanges} onRange={setRange}><DevicePicker device={device} onDevice={setDevice} /></Pickers>
       </div>
       {(scope.error || m.error || problem) && <ProblemNote problem={(problem ?? scope.error ?? m.error)!} className="mb-4" />}

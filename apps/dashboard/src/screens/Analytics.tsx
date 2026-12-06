@@ -5,7 +5,7 @@ import { api, useLoad } from "../api.ts";
 import { analyticsCharts, formatCount } from "../chart.ts";
 import { Link } from "../router.tsx";
 import { appPath, projectPath, Shell } from "../shell.tsx";
-import { Cmd, Icon, ProblemNote, Skeleton, toast } from "../ui.tsx";
+import { Cmd, Icon, Learn, ProblemNote, Skeleton, toast } from "../ui.tsx";
 import { useWhile } from "./data-parts.tsx";
 import { CountryCredit } from "./FirewallRules.tsx";
 import { Pickers, Stat, type Env } from "./Observability.tsx";
@@ -132,7 +132,7 @@ export function Analytics() {
   return (
     <Shell nav="Web Analytics" title="Web Analytics">
       <div className="page-head">
-        <div><h1 className="h1">Web Analytics</h1><p className="lede">Who visits your apps, counted by this server with no cookie.</p></div>
+        <div><h1 className="h1">Web Analytics</h1><p className="lede">Who visits your apps, counted by this server with no cookie. <Learn topic="analytics" /></p></div>
         <Pickers env={env} onEnv={setEnv} range={range} ranges={insightsRanges} onRange={setRange} />
       </div>
       {o.error && <ProblemNote problem={o.error} className="mb-4" />}
@@ -255,7 +255,7 @@ export function AppAnalytics({ projectRef, appRef }: { projectRef: string; appRe
           run={async () => { await api.analyticsSet({ params, body: { enabled: planning } }); toast(`Web Analytics is ${planning ? "on" : "off"}.`); setPlanning(null); m.reload(); }} />
       )}
       <div className="page-head">
-        <div><h1 className="h1">Web Analytics</h1><p className="lede">Who visits this app, counted by this server with no cookie.</p></div>
+        <div><h1 className="h1">Web Analytics</h1><p className="lede">Who visits this app, counted by this server with no cookie. <Learn topic="analytics" /></p></div>
         <Pickers env={env} onEnv={setEnv} range={range} ranges={insightsRanges} onRange={setRange} />
       </div>
       {(scope.error || m.error) && <ProblemNote problem={(scope.error ?? m.error)!} className="mb-4" />}

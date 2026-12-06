@@ -210,7 +210,7 @@ export function AccountVariables() {
   const projects = useLoad(async (signal) => (await api.projectsList({ query: { limit: 100 }, signal })).items, []);
   const go = (t: "projects" | "shared") => { const q = new URLSearchParams(query); if (t === "shared") q.set("tab", "shared"); else q.delete("tab"); navigate(`${path}${q.size ? `?${q}` : ""}`, { replace: true }); };
   return (
-    <AccountPage nav="Environment Variables" title="Environment Variables" lede="Every app's variables in one place, and variables shared across projects.">
+    <AccountPage nav="Environment Variables" title="Environment Variables" lede="Every app's variables in one place, and variables shared across projects." learn="variables">
       <div className="toolbar">
         <div className="seg seg-text" role="group" aria-label="Variables">
           <button type="button" aria-pressed={tab === "projects"} onClick={() => go("projects")}>Projects</button>

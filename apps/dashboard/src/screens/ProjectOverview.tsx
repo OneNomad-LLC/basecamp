@@ -8,7 +8,7 @@ import { formatCount, formatMs, formatRate } from "../chart.ts";
 import { ago, inProgress, agoInline } from "../format.ts";
 import { Link } from "../router.tsx";
 import { appPath, projectPath, Shell } from "../shell.tsx";
-import { Actor, Cmd, Icon, ProblemNote, Skeleton, Status } from "../ui.tsx";
+import { Actor, Cmd, Icon, Learn, ProblemNote, Skeleton, Status } from "../ui.tsx";
 import { DataStatus, useWhile } from "./data-parts.tsx";
 import { Stat } from "./Observability.tsx";
 import { DepRow, deploymentPath, RedeployDialog, RollbackDialog, Source } from "./parts.tsx";
@@ -182,7 +182,7 @@ export function ProjectOverview({ projectRef }: { projectRef: string }) {
           <div className="page-head">
             <div>
               <h1 className="h1">{project.name}</h1>
-              <p className="lede"><span className="mono">{project.slug}</span> · created {agoInline(project.createdAt)}</p>
+              <p className="lede"><span className="mono">{project.slug}</span> · created {agoInline(project.createdAt)} <Learn topic="projects" /></p>
             </div>
             <div className="btn-row"><Link className="btn btn-primary" to={`/new?project=${encodeURIComponent(project.slug)}`}><Icon name="plus" />Add App</Link></div>
           </div>

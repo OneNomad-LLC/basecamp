@@ -6,7 +6,7 @@ import { ago } from "../format.ts";
 import { Link, navigate } from "../router.tsx";
 import { appPath, Shell } from "../shell.tsx";
 import { useSession } from "../session.tsx";
-import { Icon, Menu, ProblemNote, Skeleton, toast } from "../ui.tsx";
+import { Icon, Learn, Menu, ProblemNote, Skeleton, toast } from "../ui.tsx";
 import { DangerCard } from "./ProjectSettings.tsx";
 import { ActionDialog, DataStatus, useWhile, ValueRow } from "./data-parts.tsx";
 import { PlanDialog } from "./parts.tsx";
@@ -198,7 +198,7 @@ export function BucketPage({ bucketRef }: { bucketRef: string }) {
           <div className="page-head">
             <div>
               <h1 className="h1">{b.name}</h1>
-              <p className="lede">{b.public ? <span className="warn-text">Public</span> : "Private"} · {limitLabel(b.maxSizeMb)} · {b.access.usage ? `${b.access.usage.objects} ${b.access.usage.objects === 1 ? "file" : "files"}, ${bytes(b.access.usage.bytes)}` : "usage not available"}</p>
+              <p className="lede">{b.public ? <span className="warn-text">Public</span> : "Private"} · {limitLabel(b.maxSizeMb)} · {b.access.usage ? `${b.access.usage.objects} ${b.access.usage.objects === 1 ? "file" : "files"}, ${bytes(b.access.usage.bytes)}` : "usage not available"} <Learn topic="storage" /></p>
             </div>
             <div className="btn-row"><DataStatus status={b.status} /></div>
           </div>

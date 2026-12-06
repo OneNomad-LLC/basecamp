@@ -7,7 +7,7 @@ import { navigate, useLocation } from "../router.tsx";
 import { useSession } from "../session.tsx";
 import { Shell } from "../shell.tsx";
 import { accountTabs } from "./Account.tsx";
-import { Cmd, Dialog, Icon, Menu, ProblemNote, Skeleton, toast } from "../ui.tsx";
+import { Cmd, Dialog, Icon, Learn, Menu, ProblemNote, Skeleton, toast } from "../ui.tsx";
 
 // S15. A token lets an agent or a script act as you. Creating, listing and revoking tokens needs a signed-in person; the
 // owner can also list everyone's (`everyone`). The secret is in the create answer once and never again.
@@ -170,7 +170,7 @@ export function Tokens() {
         <div>
           <h1 className="h1">Access Tokens</h1>
           <p className="lede">An access token lets something other than this browser use {brand.productName} as you, without your password: an AI agent over MCP, the <span className="mono">{brand.cliCommand}</span> command on a CI server, or your own scripts. Each token is limited to the scopes and projects you choose, and you can revoke it at any time.</p>
-          <p className="fg-2">Signing in with <span className="mono">{brand.cliCommand} login</span> on your own computer does not need one.</p>
+          <p className="fg-2">Signing in with <span className="mono">{brand.cliCommand} login</span> on your own computer does not need one. <Learn topic="tokens" /></p>
         </div>
         <button className="btn btn-primary" type="button" onClick={() => navigate("/account/tokens?new=1")}>Create Token</button>
       </div>

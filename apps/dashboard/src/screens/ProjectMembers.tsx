@@ -5,7 +5,7 @@ import { api, problemOf, useLoad, type Problem } from "../api.ts";
 import { assignableRoles, canManageMember, roleHelp, roleLabel, agoInline } from "../format.ts";
 import { useSession } from "../session.tsx";
 import { Shell } from "../shell.tsx";
-import { Avatar, Cmd, Dialog, Icon, Menu, ProblemNote, Skeleton, toast, type MenuItem } from "../ui.tsx";
+import { Avatar, Cmd, Dialog, Icon, Learn, Menu, ProblemNote, Skeleton, toast, type MenuItem } from "../ui.tsx";
 import { PlanDialog } from "./parts.tsx";
 
 // F2. A project's members: who is in it and their role, the invites still waiting, and (for the owner and project admins) inviting,
@@ -124,7 +124,7 @@ export function ProjectMembers({ projectRef }: { projectRef: string }) {
           run={async () => { await api.membersRemove({ params: { project: p.id, user: removing.user.id } }); toast(`${removing.user.email} is removed from ${p.name}.`); setRemoving(null); members.reload(); }} />
       )}
       <div className="page-head">
-        <div><h1 className="h1">Members</h1><p className="lede">Who can see {p ? <b>{p.name}</b> : "this project"}, and what they may do. The owner can reach every project.</p></div>
+        <div><h1 className="h1">Members</h1><p className="lede">Who can see {p ? <b>{p.name}</b> : "this project"}, and what they may do. The owner can reach every project. <Learn topic="members" /></p></div>
         {canInvite && <button className="btn btn-primary" type="button" onClick={() => setInviting(true)} disabled={!p}><Icon name="plus" />Invite</button>}
       </div>
       {(project.error ?? members.error ?? problem) && <ProblemNote problem={(project.error ?? members.error ?? problem)!} className="mb-4" />}

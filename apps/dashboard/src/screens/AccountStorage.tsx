@@ -40,7 +40,7 @@ export function AccountStorage() {
   const shown = (rows ?? []).filter((r) => !needle || [r.store.name, r.kind, ...r.projects.map((p) => p.name)].some((s) => s.toLowerCase().includes(needle)));
 
   return (
-    <AccountPage nav="Storage" title="Storage" lede="Databases and buckets, and the projects they are connected to."
+    <AccountPage nav="Storage" title="Storage" lede="Databases and buckets, and the projects they are connected to." learn="storage"
       action={user.isOwner ? <button className="btn btn-primary" type="button" onClick={() => setCreating(true)}><Icon name="plus" />Create Storage</button> : undefined}>
       {creating && <CreateStoragePanel onClose={() => setCreating(false)} onCreated={(store) => { setCreating(false); list.reload(); setConnecting(store); }} />}
       {connecting && <ConnectProjectDialog store={connecting} onClose={() => { setConnecting(undefined); list.reload(); }} onDone={() => { setConnecting(undefined); list.reload(); }} />}

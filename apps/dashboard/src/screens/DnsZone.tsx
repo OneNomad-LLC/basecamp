@@ -3,7 +3,7 @@ import { dnsMinTtl, dnsProviderLabel, dnsRecordTypes, type DnsProvider, type Dns
 import { api, problemOf, useLoad, type Problem } from "../api.ts";
 import { Link } from "../router.tsx";
 import { Shell } from "../shell.tsx";
-import { Dialog, Icon, Menu, ProblemNote, Skeleton, toast } from "../ui.tsx";
+import { Dialog, Icon, Learn, Menu, ProblemNote, Skeleton, toast } from "../ui.tsx";
 import { PlanDialog } from "./parts.tsx";
 
 // One zone of a connected DNS provider: its records, read from the provider each time the page opens, and added, changed and deleted there at once. The values
@@ -111,7 +111,7 @@ export function DnsZone({ zone }: { zone: string }) {
         <div>
           <Link className="ulink" to="/dns"><Icon name="arrow-left" className="icon-sm" /> DNS</Link>
           <h1 className="h1 mono">{zone}</h1>
-          <p className="lede">{info ? `At ${dnsProviderLabel(info.provider)}, through ${info.connection.name}. ` : ""}Changes are applied at the provider at once.</p>
+          <p className="lede">{info ? `At ${dnsProviderLabel(info.provider)}, through ${info.connection.name}. ` : ""}Changes are applied at the provider at once. <Learn topic="dnsRecords" /></p>
         </div>
         <div className="btn-row">
           <button className="btn" type="button" onClick={() => setImporting(true)} disabled={!info?.writable}><Icon name="upload" />Import</button>

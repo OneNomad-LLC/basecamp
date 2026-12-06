@@ -4,7 +4,7 @@ import { api, useLoad } from "../api.ts";
 import type { ChartSpec } from "../chart.ts";
 import { ago } from "../format.ts";
 import { Shell } from "../shell.tsx";
-import { Dialog, Icon, Menu, ProblemNote, Skeleton, toast } from "../ui.tsx";
+import { Dialog, Icon, Learn, Menu, ProblemNote, Skeleton, toast } from "../ui.tsx";
 import { useWhile } from "./data-parts.tsx";
 import { PlanDialog } from "./parts.tsx";
 import { RulesCard, type Change } from "./FirewallRules.tsx";
@@ -140,7 +140,7 @@ export function Firewall({ projectRef }: { projectRef: string }) {
 
   return (
     <Shell nav="Firewall" project={project} title="Firewall">
-      <div className="page-head"><div><h1 className="h1">Firewall</h1><p className="lede">Decide at the edge, before a request reaches your app, who is let through, turned away, asked to prove they are a browser, or slowed down. It covers production, previews and custom domains.</p></div></div>
+      <div className="page-head"><div><h1 className="h1">Firewall</h1><p className="lede">Decide at the edge, before a request reaches your app, who is let through, turned away, asked to prove they are a browser, or slowed down. It covers production, previews and custom domains. <Learn topic="firewall" /></p></div></div>
       {(proj.error ?? loaded.error) && <ProblemNote problem={(proj.error ?? loaded.error)!} className="mb-4" />}
       {project && fw ? (
         <div className="stack-4">

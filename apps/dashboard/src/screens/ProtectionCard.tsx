@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { protectionLimits, type Protection, type UpdateProtectionInput } from "@onenomad/schema/entities/protection";
 import { api, useLoad } from "../api.ts";
-import { Icon, ProblemNote, Skeleton, toast } from "../ui.tsx";
+import { Icon, Learn, ProblemNote, Skeleton, toast } from "../ui.tsx";
 import { PlanDialog } from "./parts.tsx";
 
 // Deployment protection (task 10.2, Q-27) in a project's Settings: what is protected (nothing, previews, or previews and production) and how a visitor gets in (a member
@@ -34,7 +34,7 @@ export function ProtectionCard({ project }: { project: string }) {
       <div className="card-body stack-4">
         <div>
           <h2 className="settings-title" id="protection-title">Deployment Protection</h2>
-          <p className="help">Ask visitors to get in before these addresses answer. Preview deployments are protected on new projects. Choosing production as well also covers its custom domains, and turns away anything that calls the app without a browser, such as a webhook.</p>
+          <p className="help">Ask visitors to get in before these addresses answer. Preview deployments are protected on new projects. Choosing production as well also covers its custom domains, and turns away anything that calls the app without a browser, such as a webhook. <Learn topic="protection" /></p>
         </div>
         {loaded.error && <ProblemNote problem={loaded.error} />}
         {!saved ? loaded.loading && <Skeleton rows={2} /> : (
