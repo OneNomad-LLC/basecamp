@@ -1,0 +1,162 @@
+# Server administration
+
+How to look after the server Basecamp runs on once it is installed: check its health, read its logs, upgrade it, know which files matter, and bring it back on another machine. **Installing it is not repeated here**: that is [the install guide](../agents/INSTALL.md), and this guide links to its sections instead of copying them.
+
+You work with the server in two ways:
+
+| | `camp` | `camp-admin` |
+|---|---|---|
+| Runs | on any machine, over the server's API | **on the server**, with `sudo`, inside the server's container |
+| Needs | being signed in as the owner (a token needs the right scope) | root, or the `docker` group, on the server. That is the whole access control |
+| Works when the server is down | no | partly: `doctor` and `status` say what the host can see |
+| For | everything day to day | what must work with no one signed in: setup link, a token, two-factor reset, doctor, backup, the key, restore, upgrade |
+
+Everything `camp-admin` does is written to the audit log, marked as made from the server.
+
+## `camp-admin`
+
+```sh
+sudo camp-admin --help
+sudo camp-admin status
+sudo camp-admin status --json
+sudo camp-admin setup-link --json
+sudo camp-admin token create --name my-token --json
+sudo camp-admin user reset-two-factor owner@example.com
+sudo camp-admin backup
+sudo camp-admin doctor
+sudo camp-admin upgrade --version 0.2.0 --build-from /usr/local/src/nomad-deploy --dry-run --json
+```
+
+| Command | What it does |
+|---|---|
+| `status` | whether setup is finished, the public address, and whether the database answers (exit 4 when it does not) |
+| `setup-link` | prints a new one-time link for the owner to open (the old one stops working). Says so when setup is already finished |
+| `token create` | makes a token for the owner with the default scopes only. The secret is printed once: capture it into a variable, never print it. Needs setup finished (exit 3) |
+| `user reset-two-factor <email>` | turns off that person's two-factor sign-in and ends their browser sessions. Their tokens keep working. See [Members and access](members-and-access.md#everyone-on-the-server) |
+| `backup` | takes a backup of the platform's database now and waits for it |
+| `doctor` | the health checks, below |
+| `key export` | prints the install key, or writes it to a new file. See [the key](#the-installs-files-and-secrets) |
+| `key offsite enable` and `disable` | an optional passphrase-locked copy of the key in the off-server backup |
+| `restore` | brings a **new** server back from a backup set: [moving to a new server](#moving-to-a-new-server) |
+| `upgrade` | moves to a named version with a rollback built in: [upgrading](#upgrading) |
+
+The exit codes (0 to 6, and 126 and 127 from the wrapper) are in the install guide's [section 4](../agents/INSTALL.md#4-verify). The three you will meet: 3 (setup is not finished), 4 (the database cannot be reached) and 6 (`doctor` found a failed check). **There is no command to reset a forgotten password.** See [Troubleshooting](troubleshooting.md#i-cannot-sign-in).
+
+## Is it healthy
+
+```sh
+camp server doctor
+camp server doctor --json
+sudo camp-admin doctor
+```
+
+`camp server doctor` is the owner's, over the API. `camp-admin doctor` is the same checks run on the server, for when the API does not answer. Each check is `ok`, `warn` or `fail`, with what was found and, for anything that is not `ok`, what to do (`fix`). `camp server doctor` exits 7 when any check failed and `camp-admin doctor` exits 6; a warning does not change the exit code, so a scheduled job can run it and alert on the exit code.
+
+The checks: `disk`, `memory`, `docker`, `builder_image`, `certificates`, `backup`, `off_server`, `version`, `migrations`, `services`, `storage` and `compose`. What makes each one warn or fail is in the install guide's [section 13.1](../agents/INSTALL.md#131-the-doctor). In short:
+
+- **Disk and memory** warn under 15% free disk or 10% available memory, and fail under 5% and 3%. A full disk is the usual way a server stops. See [Troubleshooting](troubleshooting.md#the-server-is-full-or-slow).
+- **Backups** warn when there has been none, or none for over 26 hours, and fail when the latest failed or its copy off the server failed. `off_server` is `ok` with the message that backups are only on this disk when no target is set: that is a decision to make, see below.
+- **Certificates** warn under 14 days left and fail under 3 days, or with none for the server's own name.
+
+Anything that needs a decision (deleting data, giving the server more memory or disk) is the owner's, not an agent's. For an agent: `server_doctor`.
+
+Also useful: the health route needs no sign-in and says whether the server and the proxy answer.
+
+```sh
+curl -fsS "$PUBLIC_URL/v1/health"
+camp version
+```
+
+The answer has a `version`, and `status` must be `ok`, with `database` and `proxy` both `ok` under `checks`. A `degraded` answer is HTTP 200, so read the body, not the exit code of `curl`.
+
+## Logs of the server itself
+
+The platform is three containers: `nomad-server` (the API, the dashboard and the workers), `nomad-postgres` and `nomad-caddy` (the proxy and certificates). An app's own output is not here: see [Observability](observability.md#logs).
+
+```sh
+sudo docker ps --filter name=nomad
+sudo docker logs nomad-server --tail 100
+sudo docker logs nomad-caddy --tail 100
+sudo docker logs nomad-postgres --tail 50
+```
+
+Read before restarting anything. A restart of `nomad-server` is safe for the apps (their containers are separate) but stops the dashboard and API for a moment, and ends deployments that were in progress (they fail as `server_restarted` and can be run again).
+
+## Upgrading
+
+An upgrade replaces the server container: the dashboard and the API are down for a few seconds to a minute. **The apps are not touched**, except that when a release changes the proxy's definition, the proxy restarts and the apps' ports answer nothing for a moment (0.2 seconds in the one measured run, which is not a promise). Ask the people who use the server first.
+
+What happens, in order, and what to run: the install guide's [section 13.2](../agents/INSTALL.md#132-upgrade-to-a-named-version). In outline:
+
+1. Get the source of the new version onto the server (the install guide's [section 1.4](../agents/INSTALL.md#14-get-the-source-onto-the-server)).
+2. Look at the plan. It changes nothing:
+
+   ```sh
+   sudo camp-admin upgrade --version 0.2.0 --build-from /usr/local/src/nomad-deploy --dry-run --json
+   ```
+
+   `plan` says what would be done, and `changed` which containers would be recreated (`["server"]`, or also `postgres` and `caddy`).
+3. Run it without `--dry-run`. It saves the platform's database first and waits for it, builds the new image before touching anything, replaces what changed, and waits until the new server is healthy.
+4. Check: `camp version` shows the new version, and `camp server doctor` has no failed check.
+
+It refuses a version older than the running one (exit 33), because database changes only go forward. If the new server does not become healthy, the old version, its compose file and the database as it was are put back (exit 34), and the JSON carries the new server's last log lines: tell the person, and do not run the same upgrade again until the cause is fixed. Exit 35 means the rollback itself failed: stop, and follow [section 13.3](../agents/INSTALL.md#133-when-an-upgrade-fails). The other exit codes are the installer's: [section 9](../agents/INSTALL.md#9-known-failures-and-their-fixes).
+
+**Keep the backup file the upgrade names** until the person says it can go.
+
+## The install's files and secrets
+
+| What | Where | Why it matters |
+|---|---|---|
+| The install folder | `/opt/nomad` | `compose.yml` (the platform's three containers), `.env` (settings, **including the database password**), a copy of the installer, the builder's firewall script |
+| The data folder | `/var/lib/nomad/data` | uploads, logs, and the backups folder (`backups/`) |
+| **The key file** | `/var/lib/nomad/secrets/secret.key` | opens every secret the server stores. **No backup holds it.** Lose it and every stored secret is lost for good |
+| The database | the Docker volume `nomad_pgdata` | the platform's own data |
+| Certificates | the Docker volume `nomad_caddy_data` | the certificates and the account with Let's Encrypt |
+| The admin command | `/usr/local/bin/camp-admin` | |
+
+Rules, from the install guide's [section 10](../agents/INSTALL.md#10-what-you-must-not-do):
+
+- **Keep a copy of the key off the server.** `sudo camp-admin key export > "$HOME/nomad-install-key.txt"` prints it (and a warning on standard error); move the file to a password manager or another machine you control, then delete it from the server. Do not paste it into a chat or a ticket. Details and the optional locked copy: [section 12.2](../agents/INSTALL.md#122-the-key-file-the-one-thing-you-keep-yourself).
+- Do not print `/opt/nomad/.env`, and do not edit it or `compose.yml` unless a guide tells you to.
+- Do not delete Docker volumes, containers or networks to "fix" something. `docker compose down -v` deletes the database. Do not delete `nomad_caddy_data`: a new set of certificates counts against Let's Encrypt's weekly limits.
+- Do not change the server's firewall (`ufw`, `iptables`). The cloud provider's own firewall is the person's to change, and must allow ports 80 and 443.
+- Do not set `CAMP_TRUST_PROXY` to `true`.
+
+The settings in `.env` are written by the installer. A few the guides mention: `CAMP_TLS_ISSUER` (which certificate authority), `CAMP_MAX_UPLOAD_BYTES` (the largest deployment accepted) and `CAMP_ADMIN_NET` (the private admin network). Change one only through the installer where it says so (running it again with the same flags is safe).
+
+There is no uninstall command. [Section 11](../agents/INSTALL.md#11-leaving-it-tidy) lists every container, network, volume, image and file the install makes, so a person who wants to remove it can do it on purpose. Removing the volumes or the key file is permanent.
+
+## Backups that survive the server
+
+The server backs itself up every day, **on its own disk**. A backup on the machine that dies is not a backup. Do these two things once:
+
+1. **A copy off the server.** Give it an S3-compatible bucket, then test it (`camp backups settings`, then `camp backups test-target`). The steps and flags: [Backups](backups.md#a-copy-off-the-server).
+2. **The key, off the server.** As above. A backup restores the database but, without the key, every secret in it stays unreadable.
+
+Then restore something to know it works: [Backups, check that it works](backups.md#check-that-it-works). `camp server doctor` has two checks for this (`backup` and `off_server`), and it is worth reading them after a change.
+
+What is backed up and what is not (Redis data, build caches, logs): [Backups](backups.md#what-is-backed-up).
+
+## Moving to a new server
+
+If the server is supported on the new machine (Ubuntu 22.04 or 24.04, or Debian 12, x86-64 or arm64, at least 4 GB of memory), `camp-admin restore` brings the old server back there: the projects, apps, variables, domains, databases with their data and buckets with their files, with every app that was live built again from its kept source (or its GitHub commit). Redis data starts empty.
+
+What you need, and the commands: the install guide's [section 12.5](../agents/INSTALL.md#125-restore-a-whole-server-on-a-new-server). In short:
+
+1. Install the **same version** of the source on the new server (to the end of section 2 of the install guide), and **do not open its setup link**. The restore refuses a server that is set up or has projects.
+2. Have the backup set (a copy of the old `/var/lib/nomad/data/backups/`, or the off-server bucket and its keys) and the **key file**.
+3. Run `sudo camp-admin restore --from <folder or s3://bucket/prefix> --key-file <path>`. It checks the key first, so a wrong key stops it with nothing changed. The server restarts when it ends.
+4. Afterwards, a person points the DNS names of the custom domains and the server's own domain at the new address (certificates are made once they resolve), updates the GitHub App's webhook and callback addresses if the address changed, and deploys by hand anything the report lists under **Needs a person**.
+
+It is safe to repeat with `--force` if it stops part way after the database was replaced, and `--force` on a server that holds anything you want replaces it. Do not use it there.
+
+To change the **address** of the same server (an IP to a domain), see [section 3.3](../agents/INSTALL.md#33-moving-a-server-from-an-ip-address-to-a-domain).
+
+## For agents
+
+- Run `camp server doctor --json` before you change anything, and read each non-`ok` check's `fix`.
+- Ask the person before: an upgrade (it restarts the dashboard), anything that deletes data, giving the server more memory or disk, and opening or closing ports.
+- Never print the key file, `.env`, a setup link or a token. Put them in variables and say that you did.
+- If `camp` cannot reach the server, use `sudo camp-admin doctor` and `sudo docker ps --filter name=nomad` before anything else.
+
+UNVERIFIED: the commands were checked against the CLI's parser and the `camp-admin` help, and the doctor's thresholds and the upgrade's order were read from the install guide and the code. This guide's author did not run an upgrade, a restore or `camp-admin` on a real server. The install guide records what was and was not run (its last section): the upgrade and the restore were exercised only in automated tests on one machine with Docker Desktop, never between two real servers, and nothing is published at `ghcr.io` yet, so an upgrade today is built from a checkout (`--build-from`).
