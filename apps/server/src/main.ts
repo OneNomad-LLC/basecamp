@@ -13,6 +13,7 @@ import { throttledNextCacheUpkeep } from "./deploy/next-cache.ts";
 import { startScheduler } from "./cron/scheduler.ts";
 import { reconcileBuckets } from "./buckets/provision.job.ts";
 import { BACKUP_GROUP } from "./backups/run.ts";
+import { WEBHOOK_JOB_TYPE } from "./github/webhook.job.ts";
 import { clearRestoring, isRestoring } from "./backups/maintenance.ts";
 import { startBackupScheduler } from "./backups/scheduler.ts";
 import { DrainManager } from "./drains/manager.ts";
@@ -119,7 +120,7 @@ async function main() {
   const nextCacheUpkeep = throttledNextCacheUpkeep(db, { log: app.log });
   const stopWorker = new AbortController();
   const worker = runWorker({
-    db, workerId: `${hostname()}-${process.pid}`, pollIntervalMs: JOB_POLL_INTERVAL_MS, concurrency: MAX_JOBS_AT_ONCE, groupLimits: { [BUILD_GROUP]: MAX_BUILDS_AT_ONCE, [BACKUP_GROUP]: 1 }, signal: stopWorker.signal, log: app.log, paused: () => isRestoring(s.dataDir),
+    db, workerId: `${hostname()}-${process.pid}`, pollIntervalMs: JOB_POLL_INTERVAL_MS, concurrency: MAX_JOBS_AT_ONCE, groupLimits: { [BUILD_GROUP]: MAX_BUILDS_AT_ONCE, [BACKUP_GROUP]: 1, [WEBHOOK_JOB_TYPE]: 1 }, signal: stopWorker.signal, log: app.log, paused: () => isRestoring(s.dataDir),
     housekeeping: async () => { await pruneAuthRows(db, deps.clock()); await nextCacheUpkeep(); },
   });
 

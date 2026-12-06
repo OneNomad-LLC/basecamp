@@ -30,13 +30,16 @@ const fromApp = (a: App): Draft => ({
   startCommand: a.buildSettings.startCommand ?? "",
   buildMemoryLimitMb: a.buildSettings.buildMemoryLimitMb == null ? "" : String(a.buildSettings.buildMemoryLimitMb),
   buildTimeoutMinutes: a.buildSettings.buildTimeoutMinutes == null ? "" : String(a.buildSettings.buildTimeoutMinutes),
+  productionBranch: a.source.type === "github" ? a.source.branch : "",
+  previewsEnabled: a.previewBranches.enabled ? "on" : "off",
+  previewPatterns: a.previewBranches.patterns.join(", "),
 });
 
 const num = (s: string) => (s.trim() === "" ? Number.NaN : Number(s));
 const orNull = (s: string) => (s.trim() === "" ? null : s);
 const numOrNull = (s: string) => (s.trim() === "" ? null : Number(s));
 
-const groups: { key: string; title: string; lede: string; fields: string[]; body: (d: Draft) => UpdateAppInput }[] = [
+const groups: { key: string; title: string; lede: string; fields: string[]; body: (d: Draft) => UpdateAppInput; github?: true }[] = [
   { key: "general", title: "Name", lede: "Shown in the dashboard and the CLI. The slug in commands and addresses stays the same.", fields: ["name"], body: (d) => ({ name: d.name!.trim() }) },
   {
     key: "runtime", title: "Runtime", lede: "How the running app is started and checked. The health check must answer 2xx or 3xx before traffic switches to a new version.",
@@ -51,6 +54,15 @@ const groups: { key: string; title: string; lede: string; fields: string[]; body
       installCommand: orNull(d.installCommand!), buildCommand: orNull(d.buildCommand!), startCommand: orNull(d.startCommand!),
       buildMemoryLimitMb: numOrNull(d.buildMemoryLimitMb!), buildTimeoutMinutes: numOrNull(d.buildTimeoutMinutes!),
     } }),
+  },
+  {
+    key: "git", title: "Production Branch", github: true, fields: ["productionBranch"], body: (d) => ({ productionBranch: d.productionBranch!.trim() }),
+    lede: "A push to this branch deploys to production. Every other branch is a preview. Changing it deploys nothing: the next push to it, or a sync, does. Only a project admin can change it.",
+  },
+  {
+    key: "previews", title: "Preview Deployments", github: true, fields: ["previewsEnabled", "previewPatterns"],
+    body: (d) => ({ previewBranches: { enabled: d.previewsEnabled === "on", patterns: d.previewPatterns!.split(",").map((p) => p.trim()).filter(Boolean) } }),
+    lede: "A push to another branch, or a pull request, deploys that branch to its own preview address. A branch with its own domain always deploys. Applies at once. Only a project admin can change it.",
   },
 ];
 
@@ -92,7 +104,7 @@ export function AppSettings({ projectRef, appRef }: { projectRef: string; appRef
       const { note } = res;
       setApp(res);
       setDraft((d) => ({ ...d, ...Object.fromEntries(g.fields.map((f) => [f, fromApp(res)[f]!])) }));
-      setNotes((n) => ({ ...n, [g.key]: note ?? "" }));
+      setNotes((n) => ({ ...n, [g.key]: res.appliesOnNextDeploy ? note ?? "" : "" }));
       toast(note ?? `${g.title} saved.`);
     } catch (e) {
       const issues = isNomadApiError(e) ? e.detailFor("validation_failed")?.issues ?? [] : [];
@@ -135,6 +147,14 @@ export function AppSettings({ projectRef, appRef }: { projectRef: string; appRef
     startCommand: <Field id="startCommand" label="Start command" error={errors.startCommand}>{input("startCommand", { mono: true, placeholder: "Automatic" })}</Field>,
     buildMemoryLimitMb: <Field id="buildMemoryLimitMb" label="Build memory (MB)" help={`Empty means ${defaultBuildMemoryLimitMb.toLocaleString("en-US")} MB. The server needs this much free while it builds.`} error={errors.buildMemoryLimitMb}>{input("buildMemoryLimitMb", { mono: true, numeric: true, placeholder: String(defaultBuildMemoryLimitMb) })}</Field>,
     buildTimeoutMinutes: <Field id="buildTimeoutMinutes" label="Build timeout (minutes)" help={`Empty means ${defaultBuildTimeoutMinutes} minutes.`} error={errors.buildTimeoutMinutes}>{input("buildTimeoutMinutes", { mono: true, numeric: true, placeholder: String(defaultBuildTimeoutMinutes) })}</Field>,
+    productionBranch: <Field id="productionBranch" label="Branch" error={errors.productionBranch}>{input("productionBranch", { mono: true, placeholder: "main" })}</Field>,
+    previewsEnabled: (
+      <label className="choice-row" htmlFor="previewsEnabled">
+        <span className="choice-text"><span className="label">Branch previews</span><span className="help">Off: only a branch with its own domain gets a preview.</span></span>
+        <input className="switch" id="previewsEnabled" type="checkbox" role="switch" checked={draft.previewsEnabled === "on"} onChange={(e) => set("previewsEnabled")({ target: { value: e.target.checked ? "on" : "off" } })} />
+      </label>
+    ),
+    previewPatterns: <Field id="previewPatterns" label="Branches" help={<>Comma-separated. Empty means every branch. <span className="mono">*</span> matches anything, including <span className="mono">/</span>. <span className="mono">!</span> leaves branches out, for example <span className="mono">*, !dependabot/*</span>.</>} error={errors.previewPatterns}>{input("previewPatterns", { mono: true, placeholder: "Every branch" })}</Field>,
   };
 
   return (
@@ -143,13 +163,13 @@ export function AppSettings({ projectRef, appRef }: { projectRef: string; appRef
       {scope.error && <ProblemNote problem={scope.error} className="mb-4" />}
       {!app ? scope.loading && <Skeleton rows={4} /> : (
         <div className="stack-6">
-          {groups.map((g) => {
+          {groups.filter((g) => !g.github || app.source.type === "github").map((g) => {
             const dirty = g.fields.some((f) => (draft[f] ?? "") !== (saved[f] ?? ""));
             return (
               <form className="card" key={g.key} aria-labelledby={`${g.key}-title`} onSubmit={(e) => { e.preventDefault(); void save(g); }}>
                 <div className="card-body stack-4">
                   <div><h2 className="settings-title" id={`${g.key}-title`}>{g.title}</h2><p className="help">{g.lede}</p></div>
-                  <div className={g.fields.length > 1 ? "field-grid" : ""}>{g.fields.map((f) => <div key={f} className={f.endsWith("Command") || f === "builder" || f === "rootDirectory" ? "field-wide" : ""}>{fields[f]}</div>)}</div>
+                  <div className={g.fields.length > 1 ? "field-grid" : ""}>{g.fields.map((f) => <div key={f} className={f.endsWith("Command") || f === "builder" || f === "rootDirectory" || f.startsWith("preview") ? "field-wide" : ""}>{fields[f]}</div>)}</div>
                   {problem?.group === g.key && <ProblemNote problem={problem.problem} />}
                   {notes[g.key] && <div className="note-info"><Icon name="info" className="icon-sm" /><span>{notes[g.key]} Run <span className="mono">{redeployCommand}</span> to apply it now.</span></div>}
                 </div>
@@ -163,7 +183,6 @@ export function AppSettings({ projectRef, appRef }: { projectRef: string; appRef
               </form>
             );
           })}
-          {project && <RolloutSettingsCard scope={{ project: project.id, app: app.id }} />}
           {app.source.type === "github" && (
             <section className="card" aria-labelledby="forks-title">
               <label className="choice-row" htmlFor="forks">
@@ -176,6 +195,7 @@ export function AppSettings({ projectRef, appRef }: { projectRef: string; appRef
               {problem?.group === "forks" && <div className="card-body"><ProblemNote problem={problem.problem} /></div>}
             </section>
           )}
+          {project && <RolloutSettingsCard scope={{ project: project.id, app: app.id }} />}
           {project && <DangerCard title="Delete App" body="Stops the app and removes it with its deployments, images, logs and build cache. Its address stops answering." action="Delete App" onClick={() => setDeleting(true)} />}
           {deleting && project && (
             <PlanDialog title="Delete App" danger confirmName={app.slug} submitLabel="Delete App" busyLabel="Deleting…" onClose={() => setDeleting(false)}

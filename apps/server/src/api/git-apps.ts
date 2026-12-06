@@ -15,7 +15,7 @@ import { encrypt } from "../crypto.ts";
 import { aliasOf } from "../buckets/view.ts";
 import { PROVISION_BUCKET_JOB_TYPE, type PendingAttach } from "../buckets/provision.job.ts";
 import { app, bucket, envVar, environment, project, projectMember, server, service, serviceAttachment } from "../db/schema.ts";
-import { alreadyLive, deployFromGit, findRepository, planGitDeploy, queueGitDeployment, resolveCommit, type GithubSource } from "../github/source.ts";
+import { alreadyLive, deployFromGit, findRepository, hasBranch, planGitDeploy, queueGitDeployment, resolveCommit, type GithubSource } from "../github/source.ts";
 import { validationFailed } from "../http/errors.ts";
 import type { Ctx, Registrar } from "../http/handle.ts";
 import { enqueue } from "../jobs/queue.ts";
@@ -49,7 +49,8 @@ async function prepareImport(ctx: ImportCtx, existing: ProjectRow | null, projec
     }));
   }
   const repo = await findRepository(ctx.deps, orgId, body.repository);
-  const branch = body.branch ?? repo.defaultBranch;
+  // Production is `main` when the repository has one, so a repository whose default branch is something else still starts on main. hasBranch is null when GitHub cannot say: then the default branch.
+  const branch = body.branch ?? (repo.defaultBranch !== "main" && await hasBranch(ctx.deps, orgId, { repo: repo.fullName, installationId: repo.installationId }, "main") ? "main" : repo.defaultBranch);
   const source: GithubSource = { type: "github", repo: repo.fullName, branch, repositoryId: repo.id, installationId: repo.installationId };
   const name = body.name ?? repo.name;
 

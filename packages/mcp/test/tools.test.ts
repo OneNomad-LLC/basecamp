@@ -409,6 +409,12 @@ describe("calls", () => {
     expect(seen[1]!.body).toEqual({ fromDeploymentId: depId, preview: { branch: "feat/x" } });
   });
 
+  it("update_app sends the production branch and the preview branches as the API's body", async () => {
+    const { client, seen } = stub(() => [200, { dryRun: true, summary: "Would change productionBranch, previewBranches", wouldDo: [], warnings: [] }]);
+    await (await connect(client)).callTool({ name: "update_app", arguments: { project: "p", app: "a", production_branch: "release", preview_branches: { patterns: ["*", "!dependabot/*"] }, dry_run: true } });
+    expect(seen[0]).toMatchObject({ method: "PATCH", path: "/v1/projects/p/apps/a", body: { productionBranch: "release", previewBranches: { patterns: ["*", "!dependabot/*"] } } });
+  });
+
   it("an API error is an error result with the API's code, message, hint and detail", async () => {
     const { client } = stub(() => [403, apiError("missing_scope", { scope: "rollback" })]);
     const r = await (await connect(client)).callTool({ name: "rollback", arguments: { project: "p", app: "a" } });

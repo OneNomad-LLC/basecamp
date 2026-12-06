@@ -267,6 +267,13 @@
       "when": 1796589523740,
       "tag": "0037_service_extensions",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1796592470669,
+      "tag": "0038_preview_branches",
+      "breakpoints": true
     }
   ]
 }

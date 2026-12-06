@@ -124,7 +124,10 @@ const describe = (a: App): string =>
     `  build memory: ${a.buildSettings.buildMemoryLimitMb ?? defaultBuildMemoryLimitMb} MB${a.buildSettings.buildMemoryLimitMb === null ? " (default)" : ""}`,
     `  build limit:  ${a.buildSettings.buildTimeoutMinutes ?? defaultBuildTimeoutMinutes} minutes${a.buildSettings.buildTimeoutMinutes === null ? " (default)" : ""}`,
     `  skew window:  ${a.skewProtectionMinutes} minutes (Next.js: how long the previous version is kept)`,
-    ...(a.source.type === "github" ? [`  fork previews: ${a.previewsFromForks ? "on" : "off"}`] : []),
+    ...(a.source.type === "github" ? [
+      `  previews:     ${a.previewBranches.enabled ? `on, ${a.previewBranches.patterns.join(", ") || "every branch"}` : "off (only branches with a domain)"}`,
+      `  fork previews: ${a.previewsFromForks ? "on" : "off"}`,
+    ] : []),
   ].join("\n");
 
 interface FollowFlags { wait: boolean; timeout: string }
@@ -233,18 +236,29 @@ export default function register(program: Command, ctx: Context): void {
   const set = addSettingFlags(
     apps
       .command("set")
-      .description("Change an app's settings: port, health check path, CPU, memory and build settings. Takes effect on the next deploy")
+      .description("Change an app's settings. Port, health check path, CPU, memory and build settings take effect on the next deploy; the production branch and previews at once")
       .argument("<app>", "app slug or id")
       .option("--name <name>", "rename the app (its slug does not change)")
       .option("--skew-window <minutes>", `Next.js apps: keep the previous version running this long after a deploy so open browser tabs keep working (${appLimits.skewProtectionMinutes.min} to ${appLimits.skewProtectionMinutes.max}, default ${defaultSkewProtectionMinutes}; 0 turns it off)`)
-      .option("--fork-previews <on|off>", "whether a pull request from a fork gets a preview (default off: a fork's code is built with the preview variables, so only a project admin can turn it on). Applies at once"),
-  ).action(async (appRef: string, opts: SettingFlags & { name?: string; forkPreviews?: string; skewWindow?: string }) => {
+      .option("--fork-previews <on|off>", "whether a pull request from a fork gets a preview (default off: a fork's code is built with the preview variables, so only a project admin can turn it on). Applies at once")
+      .option("--production-branch <branch>", "GitHub apps: the branch that deploys to production. Deploys nothing now: the next push to it, or `apps sync`, does. Owner or project admin")
+      .option("--previews <on|off>", "whether a push to another branch, or a pull request, deploys a preview (default on). Off: only a branch with a domain gets one. Owner or project admin; applies at once")
+      .option("--preview-branches <patterns>", "which branches get a preview, comma-separated: * matches anything, including /; !pattern leaves branches out, for example \"*,!dependabot/*\". \"\" means every branch"),
+  ).action(async (appRef: string, opts: SettingFlags & { name?: string; forkPreviews?: string; skewWindow?: string; productionBranch?: string; previews?: string; previewBranches?: string }) => {
     const body = settingsBody(opts);
     if (opts.name !== undefined) body.name = opts.name;
     if (opts.skewWindow !== undefined) body.skewProtectionMinutes = whole("--skew-window", opts.skewWindow, appLimits.skewProtectionMinutes.min, appLimits.skewProtectionMinutes.max, " (minutes)");
     if (opts.forkPreviews !== undefined) {
       if (opts.forkPreviews !== "on" && opts.forkPreviews !== "off") throw usageError(`--fork-previews must be on or off, not "${opts.forkPreviews}".`, "For example --fork-previews off.");
       body.previewsFromForks = opts.forkPreviews === "on";
+    }
+    if (opts.productionBranch !== undefined) body.productionBranch = opts.productionBranch;
+    if (opts.previews !== undefined && opts.previews !== "on" && opts.previews !== "off") throw usageError(`--previews must be on or off, not "${opts.previews}".`, "For example --previews off.");
+    if (opts.previews !== undefined || opts.previewBranches !== undefined) {
+      body.previewBranches = {
+        ...(opts.previews !== undefined && { enabled: opts.previews === "on" }),
+        ...(opts.previewBranches !== undefined && { patterns: opts.previewBranches.split(",").map((p) => p.trim()).filter(Boolean) }),
+      };
     }
     if (Object.keys(body).length === 0) {
       throw usageError("Nothing to change: no setting was given.", `Pass at least one, for example \`${nd} apps set ${appRef} --port 8080\`. \`${nd} apps set --help\` lists them all.`);
@@ -255,15 +269,15 @@ export default function register(program: Command, ctx: Context): void {
     // The API says whether (and why) the change waits for a deploy; the command to run is the CLI's.
     ctx.out.result(
       { ...res, changed: body, ...(res.appliesOnNextDeploy && { next: deployCommand }) },
-      [`Updated app ${res.slug}.`, ...(res.note ? [res.note, `Next: \`${deployCommand}\`.`] : []), "", describe(res)].join("\n"),
+      [`Updated app ${res.slug}.`, ...(res.note ? [res.note] : []), ...(res.appliesOnNextDeploy ? [`Next: \`${deployCommand}\`.`] : []), "", describe(res)].join("\n"),
     );
   });
   ctx.supportsDryRun(set);
   helpAfter(
     set,
-    [`${nd} apps set web --port 8080`, `${nd} apps set web --memory 1024`, `${nd} apps set web --build-memory 2048 --build-timeout 45`, `${nd} apps set web --health-path /health --dry-run`],
+    [`${nd} apps set web --port 8080`, `${nd} apps set web --memory 1024`, `${nd} apps set web --build-memory 2048 --build-timeout 45`, `${nd} apps set web --health-path /health --dry-run`, `${nd} apps set web --production-branch release`, `${nd} apps set web --preview-branches "*,!dependabot/*"`],
     [exitCodes.usage, exitCodes.forbidden, exitCodes.notFound, exitCodes.validation],
-    `Only the settings you give are sent; the rest are kept. A change does not touch the running app: it applies on the next deploy.\n${projectNote}`,
+    `Only the settings you give are sent; the rest are kept. A change does not touch the running app: it applies on the next deploy. The production branch and the preview settings apply at once, and changing the production branch deploys nothing.\n${projectNote}`,
   );
 
   const imp = followFlags(
@@ -272,7 +286,7 @@ export default function register(program: Command, ctx: Context): void {
       .description("Create an app from a GitHub repository the server's GitHub app can see, and deploy its production branch")
       .argument("<repository>", "owner/name, or GitHub's numeric repository id")
       .option("--app <name>", "the app's name (default: the repository's name); its slug comes from it")
-      .option("--branch <branch>", "the production branch (default: the repository's default branch)")
+      .option("--branch <branch>", "the production branch (default: main when the repository has it, else the repository's default branch)")
       .option("--root <dir>", "the folder of the repository to build: relative, with / between folders, no .. (default .)")
       .option("--port <n>", `the port the app listens on (${appLimits.port.min} to ${appLimits.port.max}, default 3000)`)
       .option("--install-command <cmd>", "install command (default: what the automatic build detects)")

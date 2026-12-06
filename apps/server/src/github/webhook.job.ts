@@ -1,6 +1,7 @@
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import { brand } from "@onenomad/schema/brand";
+import { previewBranchAllowed } from "@onenomad/schema/entities/app";
 import { ApiException } from "@onenomad/schema/errors";
 import { recordAudit, serverOrigin, type ServerOrigin } from "../audit.ts";
 import { app, deployment, domain, environment, gitInstallation, project, user } from "../db/schema.ts";
@@ -19,14 +20,15 @@ import { deployFromGit } from "./source.ts";
 // answered at once and a slow `git fetch` or build is never waited for.
 //
 //   push to an app's production branch     deploy production at the commit pushed, unless it is live or already on its way
-//   push to a branch with a branch domain  the same, to that branch's preview (made if it is not there); the domain then serves it
+//   push to another branch                 the same, to that branch's preview (made if it is not there), when the app's preview branches allow
+//                                          the branch, or the branch has a domain (a domain always deploys, whatever the setting says)
+//   push that deletes a branch             remove that branch's preview, as a closed pull request does
 //   pull_request opened, reopened, sync.   make the branch's preview if it is not there and deploy the pull request's head to it
 //   pull_request closed                    remove the preview (merged or not)
 //   installation created                   refresh an installation already recorded (never records one: the setup page does)
 //   installation deleted                   mark a recorded installation removed
 //
-// A push to any other branch does nothing: a branch with an open pull request is covered by that pull request's own event, and a branch
-// that has both a domain and a pull request is built once per commit, whichever event comes first (`alreadyOnItsWay`). Everything started here is done by the server itself (`serverOrigin`), and the audit event says
+// A branch that has a pull request and a push is built once per commit, whichever event comes first (`alreadyOnItsWay`). Everything started here is done by the server itself (`serverOrigin`), and the audit event says
 // who pushed, from GitHub's own sender.
 
 export const WEBHOOK_JOB_TYPE = "github_webhook";
@@ -101,12 +103,13 @@ async function alreadyOnItsWay(deps: Deps, environmentId: string, sha: string): 
 }
 
 async function onPush(deps: Deps, by: ServerOrigin, p: Extract<Payload, { event: "push" }>): Promise<void> {
-  if (p.deleted || !p.ref.startsWith("refs/heads/")) return;
+  if (!p.ref.startsWith("refs/heads/")) return;
   const branch = p.ref.slice("refs/heads/".length);
   for (const row of await appsOf(deps, by.organisationId, p.repositoryId)) {
-    if (row.source.type !== "github") continue;
-    if (row.source.branch === branch) await pushToProduction(deps, by, p, row);
-    else if (await hasBranchDomain(deps, row.id, branch)) await pushToBranchDomain(deps, by, p, row, branch);
+    if (row.source.type !== "github" || (p.deleted && row.source.branch === branch)) continue; // a push never removes production
+    if (p.deleted) await removePreview(deps, row, branch, { by, projectId: row.projectId, detail: { trigger: "push", deleted: true, sender: p.sender } });
+    else if (row.source.branch === branch) await pushToProduction(deps, by, p, row);
+    else if (previewBranchAllowed(row.previewBranches, branch) || await hasBranchDomain(deps, row.id, branch)) await pushToPreview(deps, by, p, row, branch);
   }
 }
 
@@ -127,8 +130,8 @@ async function pushToProduction(deps: Deps, by: ServerOrigin, p: Extract<Payload
   }
 }
 
-/** The branch's preview (made if it is not there), at the commit pushed. A pull request's own event for the same commit finds it queued and does nothing, or the other way round. */
-async function pushToBranchDomain(deps: Deps, by: ServerOrigin, p: Extract<Payload, { event: "push" }>, row: AppRow, branch: string): Promise<void> {
+/** The branch's preview (made if it is not there; refused past the cap, and logged), at the commit pushed. A pull request's own event for the same commit finds it queued and does nothing, or the other way round. */
+async function pushToPreview(deps: Deps, by: ServerOrigin, p: Extract<Payload, { event: "push" }>, row: AppRow, branch: string): Promise<void> {
   try {
     const env = await ensurePreviewEnvironment(deps, row, branch);
     if (await alreadyOnItsWay(deps, env.id, p.after)) return;
@@ -138,7 +141,7 @@ async function pushToBranchDomain(deps: Deps, by: ServerOrigin, p: Extract<Paylo
     });
   } catch (e) {
     if (!(e instanceof ApiException)) throw e;
-    deps.log?.warn({ delivery: p.delivery, app: row.slug, branch, code: e.error.code, reason: e.error.detail?.reason }, "A push to a branch with a domain was not deployed");
+    deps.log?.warn({ delivery: p.delivery, app: row.slug, branch, code: e.error.code, reason: e.error.detail?.reason }, "A push to a branch was not deployed to a preview");
   }
 }
 
@@ -147,6 +150,10 @@ async function onOpenedOrUpdated(deps: Deps, by: ServerOrigin, p: PullRequestPay
     if (row.source.type !== "github") continue;
     if (p.head.fork && !row.previewsFromForks) {
       deps.log?.warn({ delivery: p.delivery, app: row.slug, pullRequest: p.number }, "A pull request from a fork gets no preview: this app does not allow them");
+      continue;
+    }
+    if (!previewBranchAllowed(row.previewBranches, p.head.ref) && !(await hasBranchDomain(deps, row.id, previewBranchOf(p)))) {
+      await say(deps, row, p, ["**Status:** No preview", row.previewBranches.enabled ? "The preview branches of this app leave this branch out." : "Previews of branches are off for this app."]);
       continue;
     }
     try {

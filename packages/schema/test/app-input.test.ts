@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createAppInputSchema, updateAppInputSchema, appLimits, rootDirectoryProblem } from "@onenomad/schema/entities/app";
+import { createAppInputSchema, updateAppInputSchema, appLimits, defaultPreviewBranches, previewBranchAllowed, rootDirectoryProblem } from "@onenomad/schema/entities/app";
 import { createProjectInputSchema } from "@onenomad/schema/entities/project";
 
 // C17: what the API accepts for an app is what the server can honour.
@@ -76,5 +76,34 @@ describe("source", () => {
     expect(r.success).toBe(false);
     expect(messages(r).join(" ")).toMatch(/apps import/);
     expect(messages(r).join(" ")).toContain("camp deploy");
+  });
+});
+
+describe("preview branches", () => {
+  const on = (...patterns: string[]) => ({ enabled: true, patterns });
+  it("no patterns means every branch; off means none", () => {
+    expect(previewBranchAllowed(defaultPreviewBranches, "feature/x")).toBe(true);
+    expect(previewBranchAllowed({ enabled: false, patterns: [] }, "feature/x")).toBe(false);
+  });
+  it("a pattern is a glob: * matches any characters, including /, and the whole name must match", () => {
+    expect(previewBranchAllowed(on("feature/*"), "feature/a/b")).toBe(true);
+    expect(previewBranchAllowed(on("feature/*"), "bugfix/a")).toBe(false);
+    expect(previewBranchAllowed(on("dev"), "dev")).toBe(true);
+    expect(previewBranchAllowed(on("dev"), "dev2")).toBe(false);
+    expect(previewBranchAllowed(on("*-preview"), "x-preview")).toBe(true);
+    expect(previewBranchAllowed(on("v1.*"), "v1x2")).toBe(false); // the dot is a dot
+  });
+  it("a ! pattern leaves branches out; only exclusions mean every other branch", () => {
+    expect(previewBranchAllowed(on("*", "!dependabot/*"), "dependabot/npm/x")).toBe(false);
+    expect(previewBranchAllowed(on("*", "!dependabot/*"), "feature/x")).toBe(true);
+    expect(previewBranchAllowed(on("!dependabot/*"), "feature/x")).toBe(true);
+    expect(previewBranchAllowed(on("feature/*", "!feature/wip-*"), "feature/wip-1")).toBe(false);
+  });
+  it("is part of an app update, with each field optional, and the production branch is a valid branch name", () => {
+    expect(update({ previewBranches: { enabled: false } }).success).toBe(true);
+    expect(update({ previewBranches: { patterns: ["a", "!b"] } }).success).toBe(true);
+    expect(update({ previewBranches: { patterns: [""] } }).success).toBe(false);
+    expect(update({ productionBranch: "release/1" }).success).toBe(true);
+    expect(update({ productionBranch: "a b" }).success).toBe(false);
   });
 });
