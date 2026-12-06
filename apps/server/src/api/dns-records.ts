@@ -48,7 +48,8 @@ async function open(ctx: Ctx, rawZone: string, forChange: boolean): Promise<{ zo
   await ctx.authorize({ organisationId: p.organisationId, projectId: null });
   const name = rawZone.trim().toLowerCase().replace(/\.$/, "");
   const rows = await ctx.deps.db.select().from(dnsConnection).where(eq(dnsConnection.organisationId, p.organisationId));
-  const row = rows.find((r) => r.zones.some((z) => z.name === name));
+  // The connection whose provider answers for the zone, else any that reaches it.
+  const row = rows.find((r) => r.zones.some((z) => z.name === name && !z.servedElsewhere)) ?? rows.find((r) => r.zones.some((z) => z.name === name));
   const info = row?.zones.find((z) => z.name === name);
   if (!row || !info) throw new ApiException(apiError("not_found"));
   if (forChange && !info.writable) throw conflict("dns_zone_read_only", `${name} can be read but not changed: ${info.note ?? "the provider does not let this token change it."}`, "Nothing was sent to the provider.");
@@ -58,7 +59,7 @@ async function open(ctx: Ctx, rawZone: string, forChange: boolean): Promise<{ zo
     if (ctx.deps.log) logError(ctx.deps.log, e.cause, "dns credentials");
     throw invalid([{ path: "credentials", message: e.message }]);
   }
-  return { zone: { name, provider: row.provider, connection: { id: row.id as DnsZone["connection"]["id"], name: row.name }, writable: info.writable, note: info.note }, adapter: adapterFor(credentials, { baseUrl: ctx.deps.config.dnsApiUrls?.[credentials.provider] }), provider: credentials.provider, connection: row.name };
+  return { zone: { name, provider: row.provider, connection: { id: row.id as DnsZone["connection"]["id"], name: row.name }, writable: info.writable, note: info.note, servedElsewhere: info.servedElsewhere ?? null }, adapter: adapterFor(credentials, { baseUrl: ctx.deps.config.dnsApiUrls?.[credentials.provider] }), provider: credentials.provider, connection: row.name };
 }
 
 /** The app domains that serve these record names, by hostname. */

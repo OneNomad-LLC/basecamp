@@ -10,7 +10,8 @@ import { encrypt } from "../crypto.ts";
 import type { Db, DbOrTx } from "../db/client.ts";
 import { dnsConnection } from "../db/schema.ts";
 import type { DnsZoneInfo } from "../dns/adapter.ts";
-import { adapterFor, reasonOf, readCredentials, UnreadableCredentialsError } from "../dns/index.ts";
+import { adapterFor, markServedElsewhere, reasonOf, readCredentials, UnreadableCredentialsError } from "../dns/index.ts";
+import { systemResolver } from "../domains/dns.ts";
 import type { Ctx, Registrar } from "../http/handle.ts";
 import { logError } from "../logger.ts";
 
@@ -29,20 +30,34 @@ const refused = (path: string, message: string) =>
 const target = (r: { id: string }) => ({ type: "dns_connection", id: r.id });
 
 const toConnection = (r: Row): DnsConnection => ({
-  id: r.id as DnsConnection["id"], name: r.name, provider: r.provider, zones: r.zones, zonesCheckedAt: r.zonesCheckedAt ? iso(r.zonesCheckedAt) : null,
+  id: r.id as DnsConnection["id"], name: r.name, provider: r.provider, zones: r.zones.map(withServed), zonesCheckedAt: r.zonesCheckedAt ? iso(r.zonesCheckedAt) : null,
   lastError: r.lastError, createdAt: iso(r.createdAt), updatedAt: iso(r.updatedAt),
 });
 
-/** What the provider says to these credentials: its zones, or why not. */
-async function reach(ctx: C, c: DnsCredentialsInput): Promise<{ zones: DnsZoneInfo[]; error: null } | { zones: []; error: string }> {
-  try { return { zones: await adapterFor(c, { baseUrl: ctx.deps.config.dnsApiUrls?.[c.provider] }).listZones(), error: null }; }
-  catch (e) { return { zones: [], error: reasonOf(e, c.provider) }; }
+/** A stored zone, with `servedElsewhere` for zones stored before it existed. */
+const withServed = (z: DnsZoneInfo) => ({ ...z, servedElsewhere: z.servedElsewhere ?? null });
+
+/** Where a zone's nameservers are looked up: a test's own resolver, or the machine's; none when the provider is a test's fake and no resolver says otherwise. */
+function nameserverLookup(ctx: C, provider: DnsCredentialsInput["provider"]): ((name: string) => Promise<string[]>) | null {
+  const own = ctx.deps.resolver?.resolveNs?.bind(ctx.deps.resolver);
+  if (own) return own;
+  return ctx.deps.resolver || ctx.deps.config.dnsApiUrls?.[provider] ? null : systemResolver.resolveNs!;
 }
 
-/** The first zone of `zones` that another connection already reaches, with that connection's name. */
-function clash(zones: readonly { name: string }[], others: readonly Row[]): { zone: string; connection: string } | null {
+/** What the provider says to these credentials: its zones, each marked when another provider answers for it, or why not. */
+async function reach(ctx: C, c: DnsCredentialsInput): Promise<{ zones: DnsZoneInfo[]; error: null } | { zones: []; error: string }> {
+  let zones: DnsZoneInfo[];
+  try { zones = await adapterFor(c, { baseUrl: ctx.deps.config.dnsApiUrls?.[c.provider] }).listZones(); }
+  catch (e) { return { zones: [], error: reasonOf(e, c.provider) }; }
+  const lookup = nameserverLookup(ctx, c.provider);
+  return { zones: lookup ? await markServedElsewhere(zones, c.provider, lookup) : zones.map(withServed), error: null };
+}
+
+/** The first zone of `zones` that another connection already reaches, with that connection's name. A zone another provider answers for, on either side, never clashes. */
+function clash(zones: readonly DnsZoneInfo[], others: readonly Row[]): { zone: string; connection: string } | null {
   for (const z of zones) {
-    const other = others.find((o) => o.zones.some((x) => x.name === z.name));
+    if (z.servedElsewhere) continue;
+    const other = others.find((o) => o.zones.some((x) => x.name === z.name && !x.servedElsewhere));
     if (other) return { zone: z.name, connection: other.name };
   }
   return null;
@@ -173,7 +188,7 @@ export default (handle: Registrar) => {
       // A failed check keeps the zones of the last good one: the list is what the token reached, not what it reached today.
       await tx.update(dnsConnection).set({ lastError: error, ...(reached.error === null ? { zones: reached.zones, zonesCheckedAt: clock() } : {}) }).where(eq(dnsConnection.id, row.id));
       await recordAudit(tx, { by: p, action: routeAuditAction.dnsConnectionsTest!, target: target(row), organisationId: p.organisationId, ip: ctx.ip, detail: { name: row.name, provider: row.provider, ok: error === null } });
-      return { ok: error === null, error, zones: reached.error === null ? reached.zones : row.zones };
+      return { ok: error === null, error, zones: (reached.error === null ? reached.zones : row.zones).map(withServed) };
     });
   });
 
@@ -191,14 +206,18 @@ export default (handle: Registrar) => {
     const items: DnsZone[] = [];
     const problems: { connection: string; error: string }[] = [];
     const owner = new Map<string, string>();
-    for (const a of asked) {
-      if (a.error) problems.push({ connection: a.row.name, error: a.error });
-      for (const z of a.zones) {
-        const first = owner.get(z.name);
-        if (first) { problems.push({ connection: a.row.name, error: `The zone ${z.name} is also reached through ${first}, so it is listed there only.` }); continue; }
-        owner.set(z.name, a.row.name);
-        items.push({ name: z.name, provider: a.row.provider, connection: { id: a.row.id as DnsZone["connection"]["id"], name: a.row.name }, writable: z.writable, note: z.note });
+    for (const a of asked) if (a.error) problems.push({ connection: a.row.name, error: a.error });
+    // The connection whose provider answers for a zone lists it; one whose provider does not comes second.
+    const order = asked.flatMap((a) => a.zones.map((z) => ({ a, z }))).sort((x, y) => Number(Boolean(x.z.servedElsewhere)) - Number(Boolean(y.z.servedElsewhere)));
+    for (const { a, z } of order) {
+      const first = owner.get(z.name);
+      if (first) {
+        // A copy whose provider does not answer for the zone is expected (a domain registered at one provider, served by another): nothing to report.
+        if (!z.servedElsewhere) problems.push({ connection: a.row.name, error: `The zone ${z.name} is also reached through ${first}, so it is listed there only.` });
+        continue;
       }
+      owner.set(z.name, a.row.name);
+      items.push({ name: z.name, provider: a.row.provider, connection: { id: a.row.id as DnsZone["connection"]["id"], name: a.row.name }, writable: z.writable, note: z.note, servedElsewhere: z.servedElsewhere ?? null });
     }
     return { items: items.sort((x, y) => x.name.localeCompare(y.name)), problems };
   });

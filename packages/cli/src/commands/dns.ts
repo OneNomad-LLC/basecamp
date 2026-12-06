@@ -47,7 +47,7 @@ async function credentialsOf(ctx: Context, provider: string, opts: Flags): Promi
   return { provider: provider as "digitalocean" | "cloudflare", token: lines[0]! };
 }
 
-const zonesText = (c: Pick<DnsConnection, "zones">): string => (c.zones.length ? c.zones.map((z) => (z.writable ? z.name : `${z.name} (read-only)`)).join(", ") : "none");
+const zonesText = (c: Pick<DnsConnection, "zones">): string => (c.zones.length ? c.zones.map((z) => (z.servedElsewhere ? `${z.name} (served elsewhere)` : z.writable ? z.name : `${z.name} (read-only)`)).join(", ") : "none");
 const notes = (c: Pick<DnsConnection, "zones">): string[] => [...new Set(c.zones.flatMap((z) => (z.note ? [z.note] : [])))];
 
 export default function register(program: Command, ctx: Context): void {
@@ -90,7 +90,7 @@ export default function register(program: Command, ctx: Context): void {
       const res = await ctx.client().dnsZonesList({ ...(opts.refresh && { query: { refresh: true } }), signal: ctx.signal });
       const lines = res.problems.map((p) => `${p.connection}: ${p.error}`);
       if (res.items.length === 0) return ctx.out.result(res, ["No zones.", ...lines].join("\n"));
-      ctx.out.result(res, [renderTable(["ZONE", "PROVIDER", "CONNECTION", "ACCESS"], res.items.map((z) => [z.name, dnsProviderLabel(z.provider), z.connection.name, z.writable ? "read and write" : "read only"]), ctx.out.style), ...lines].join("\n"));
+      ctx.out.result(res, [renderTable(["ZONE", "PROVIDER", "CONNECTION", "ACCESS"], res.items.map((z) => [z.name, dnsProviderLabel(z.provider), z.connection.name, z.servedElsewhere ? `served elsewhere (${z.servedElsewhere})` : z.writable ? "read and write" : "read only"]), ctx.out.style), ...lines].join("\n"));
     });
   helpAfter(zones, [`${nd} dns zones`, `${nd} dns zones --refresh`], [exitCodes.forbidden], `The list is what each connection reached when it was last checked (connect, test, a new token, or --refresh). A connection whose last check failed or that cannot be asked is named below the table, and its zones are not listed. ${who}`);
 
@@ -171,7 +171,7 @@ export default function register(program: Command, ctx: Context): void {
     .argument("<zone>", "the zone's name, for example example.com (see `dns zones`)")
     .action(async (zone: string) => {
       const res = await ctx.client().dnsRecordsList({ params: { zone }, signal: ctx.signal });
-      ctx.out.result(res, [renderTable(["ID", "NAME", "TYPE", "VALUE", "TTL", "PRIO", "USED BY", "EDIT"], res.items.map((r) => [r.id, r.name, r.type, shorten(r.value), r.ttl === null ? "auto" : String(r.ttl), r.priority === null ? "" : String(r.priority), r.usedBy ? `${r.usedBy.app.name} (${r.usedBy.project.name})` : "", r.editable ? "yes" : "read only"]), ctx.out.style), ...(res.zone.writable ? [] : [`${zone} is read only: ${res.zone.note ?? "the provider does not let this token change it."}`])].join("\n"));
+      ctx.out.result(res, [renderTable(["ID", "NAME", "TYPE", "VALUE", "TTL", "PRIO", "USED BY", "EDIT"], res.items.map((r) => [r.id, r.name, r.type, shorten(r.value), r.ttl === null ? "auto" : String(r.ttl), r.priority === null ? "" : String(r.priority), r.usedBy ? `${r.usedBy.app.name} (${r.usedBy.project.name})` : "", r.editable ? "yes" : "read only"]), ctx.out.style), ...(res.zone.writable ? (res.zone.servedElsewhere && res.zone.note ? [res.zone.note] : []) : [`${zone} is read only: ${res.zone.note ?? "the provider does not let this token change it."}`])].join("\n"));
     });
   helpAfter(records, [`${nd} dns records example.com`, `${nd} dns records example.com --json`], [exitCodes.forbidden, exitCodes.notFound], `USED BY is the app domain Basecamp serves on that name. The apex NS, SOA and types other than A, AAAA, CNAME, MX, TXT, CAA, SRV and NS are read only. ${who}`);
 

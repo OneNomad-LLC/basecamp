@@ -29,13 +29,13 @@ export interface Want { host: string; name: string; type: "A"; value: string }
 /** What the zone holds at a wanted name that matters: `exact` is the record already right, `found` is every other A, AAAA or CNAME there. */
 export interface Item { want: Want; exact: boolean; found: ProviderRecord[] }
 
-/** The writable zone that holds the name, the longest match (a zone of its own for a sub-domain beats the parent's). A wildcard is in the zone of the name under its star. */
+/** The writable zone that holds the name and whose provider answers for it, the longest match (a zone of its own for a sub-domain beats the parent's). A wildcard is in the zone of the name under its star. */
 export function managedZone(conns: readonly Conn[], hostname: string): Managed | null {
   const base = isWildcard(hostname) ? hostname.slice(2) : hostname;
   let best: Managed | null = null;
   for (const conn of conns) {
     for (const z of conn.zones) {
-      if (z.writable && (base === z.name || base.endsWith(`.${z.name}`)) && (!best || z.name.length > best.zone.length)) best = { conn, zone: z.name };
+      if (z.writable && !z.servedElsewhere && (base === z.name || base.endsWith(`.${z.name}`)) && (!best || z.name.length > best.zone.length)) best = { conn, zone: z.name };
     }
   }
   return best;

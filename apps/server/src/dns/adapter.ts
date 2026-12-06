@@ -6,8 +6,10 @@ export interface DnsZoneInfo {
   name: string;
   /** False when the provider lets this token see the zone but not change it. */
   writable: boolean;
-  /** Why it is not writable and what to do; null otherwise. */
+  /** Why it is not writable and what to do, or that another provider answers for it; null otherwise. */
   note: string | null;
+  /** The nameservers that answer for the zone when they are not this provider's, so a change here is not seen; null when it answers, or when it could not be told. Set by the routes, not the adapters; absent in zones stored before it existed. */
+  servedElsewhere?: string | null;
 }
 
 export interface DnsRecord {

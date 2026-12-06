@@ -984,7 +984,7 @@ export const dnsConnection = pgTable("dns_connection", {
   name: text("name").notNull(),
   provider: text("provider").notNull(),
   credentials: text("credentials").notNull(),
-  zones: jsonb("zones").$type<{ name: string; writable: boolean; note: string | null }[]>().notNull().default([]),
+  zones: jsonb("zones").$type<{ name: string; writable: boolean; note: string | null; servedElsewhere?: string | null }[]>().notNull().default([]),
   zonesCheckedAt: tstz("zones_checked_at"),
   lastError: text("last_error"),
   createdAt: createdAt(),

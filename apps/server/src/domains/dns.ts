@@ -5,10 +5,12 @@ import { promises as dns } from "node:dns";
 export interface Resolver {
   resolve4(name: string): Promise<string[]>;
   resolveCname(name: string): Promise<string[]>;
+  /** A zone's nameservers, for the DNS connections; a test resolver without it means "not checked". */
+  resolveNs?(name: string): Promise<string[]>;
 }
 
 /** The machine's own DNS. A name with no such record rejects with ENODATA or ENOTFOUND, which `checkDomain` reads as "none". */
-export const systemResolver: Resolver = { resolve4: (n) => dns.resolve4(n), resolveCname: (n) => dns.resolveCname(n) };
+export const systemResolver: Resolver = { resolve4: (n) => dns.resolve4(n), resolveCname: (n) => dns.resolveCname(n), resolveNs: (n) => dns.resolveNs(n) };
 
 export interface DomainCheck {
   passed: boolean;

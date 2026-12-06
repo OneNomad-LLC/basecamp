@@ -1,8 +1,9 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { DnsProviderError, redact, type DnsAdapter, type DnsRecordInput } from "../src/dns/adapter.ts";
 import { CloudflareAdapter } from "../src/dns/cloudflare.ts";
 import { DigitalOceanAdapter } from "../src/dns/digitalocean.ts";
 import { PorkbunAdapter } from "../src/dns/porkbun.ts";
+import { markServedElsewhere } from "../src/dns/index.ts";
 import { fakeCloudflare, fakeDigitalOcean, fakePorkbun, type FakeProvider } from "./dns-fakes.ts";
 
 // DNS adapters (task 12.1), each against a local fake of its provider's API: zones, the record mapping to one model, a create, update and delete round trip,
@@ -222,5 +223,24 @@ describe("what any provider's status means", () => {
     expect(redact(`echo ${TOKEN} echo`, [TOKEN])).toBe("echo [hidden] echo");
     // The shortest secret cut out is 4 characters (MIN_REDACTED_LENGTH): below that, cutting it would mangle ordinary words, and real tokens are far longer.
     expect(redact("a token abcd and abc", ["abcd", "abc"])).toBe("a token [hidden] and abc");
+  });
+});
+
+describe("markServedElsewhere", () => {
+  const zones = [{ name: "a.com", writable: true, note: null }, { name: "b.com", writable: false, note: "API access is off." }];
+  it("leaves a zone the provider answers for, counts any of its nameservers as enough, and marks the rest", async () => {
+    const ns: Record<string, string[]> = { "a.com": ["ns1.digitalocean.com.", "other.example.net"], "b.com": ["kelly.ns.cloudflare.com"] };
+    const out = await markServedElsewhere(zones, "digitalocean", async (n) => ns[n]!);
+    expect(out[0]).toEqual({ name: "a.com", writable: true, note: null, servedElsewhere: null });
+    expect(out[1]).toEqual({ name: "b.com", writable: false, servedElsewhere: "kelly.ns.cloudflare.com", note: "API access is off. DNS for b.com is answered by kelly.ns.cloudflare.com, not DigitalOcean, so a change made here is not seen until its nameservers point to DigitalOcean." });
+  });
+  it("says nothing when the lookup fails, times out or finds no nameservers", async () => {
+    vi.useFakeTimers();
+    try {
+      const pending = markServedElsewhere(zones, "porkbun", (n) => (n === "a.com" ? new Promise<string[]>(() => undefined) : Promise.resolve([])));
+      await vi.advanceTimersByTimeAsync(3000);
+      expect((await pending).map((z) => z.servedElsewhere)).toEqual([null, null]);
+      expect((await markServedElsewhere(zones, "porkbun", () => Promise.reject(new Error("SERVFAIL")))).map((z) => z.note)).toEqual([null, "API access is off."]);
+    } finally { vi.useRealTimers(); }
   });
 });

@@ -43,10 +43,13 @@ export const updateDnsConnectionInputSchema = z.object({
   credentials: dnsCredentialsInputSchema.optional().describe("Replaces the token. It must be for the same provider."),
 }).meta({ id: "UpdateDnsConnectionInput" });
 
+const servedElsewhere = z.string().nullable().default(null).describe("The nameservers that answer for the zone when they are not this provider's (a domain registered at Porkbun whose DNS is at Cloudflare, or a zone added before its nameservers moved): a change made here is not seen, and the zone does not count against another connection that does answer for it. Null when the provider answers, or when it could not be told.");
+
 export const dnsConnectionZoneSchema = z.object({
   name: z.string().describe("The zone's name, for example `example.com`."),
   writable: z.boolean().describe("False when Basecamp can see the zone but the provider will not let this token change it (Porkbun: API access is off for the domain)."),
-  note: z.string().nullable().describe("Why it is not writable, and what to do; null otherwise."),
+  note: z.string().nullable().describe("Why it is not writable and what to do, or that another provider answers for it; null otherwise."),
+  servedElsewhere: servedElsewhere,
 }).meta({ id: "DnsConnectionZone" });
 
 export const dnsConnectionSchema = z.object({
@@ -75,6 +78,7 @@ export const dnsZoneSchema = z.object({
   connection: z.object({ id: idSchema(idPrefixes.dnsConnection), name: z.string() }),
   writable: z.boolean(),
   note: z.string().nullable(),
+  servedElsewhere: servedElsewhere,
 }).meta({ id: "DnsZone" });
 export type DnsZone = z.infer<typeof dnsZoneSchema>;
 

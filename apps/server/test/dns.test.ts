@@ -6,6 +6,7 @@ import { routes } from "@onenomad/schema/routes/registry";
 import { encrypt } from "../src/crypto.ts";
 import { auditEvent, dnsConnection } from "../src/db/schema.ts";
 import { withTestApp, type Credentials } from "./app.ts";
+import { managedZone } from "../src/domains/managed-dns.ts";
 import { fakeCloudflare, fakeDigitalOcean, fakePorkbun, type FakeProvider } from "./dns-fakes.ts";
 
 // DNS connections (task 12.1): connect, test, list with zones, rename, replace the token, disconnect, and the zone list across connections, against local fakes
@@ -18,7 +19,7 @@ const DO_TOKEN = "dop_v1_digitalocean_secret_token";
 const CF_TOKEN = "cf_secret_api_token_0123456789";
 const PB = { apiKey: "pk1_porkbun_api_key_value", secretKey: "sk1_porkbun_secret_key_value" };
 const closers: FakeProvider[] = [];
-afterEach(async () => { delete t.deps.config.dnsApiUrls; await Promise.all(closers.splice(0).map((p) => p.close())); });
+afterEach(async () => { delete t.deps.config.dnsApiUrls; delete t.deps.resolver; await Promise.all(closers.splice(0).map((p) => p.close())); });
 const up = <T extends FakeProvider>(p: T): T => { closers.push(p); return p; };
 
 async function providers() {
@@ -46,7 +47,7 @@ describe("connect", () => {
     const b = await connect(owner, "porkbun", pbCreds);
     const c = await connect(owner, "cf", cfCreds);
     expect(a).toMatchObject({ provider: "digitalocean", lastError: null, zones: [{ name: "example.com", writable: true, note: null }, { name: "shop.dev", writable: true, note: null }] });
-    expect(b.zones).toEqual([{ name: "wines.com", writable: true, note: null }, { name: "closed.org", writable: false, note: expect.stringContaining("switch on API Access") }]);
+    expect(b.zones).toEqual([{ name: "wines.com", writable: true, note: null, servedElsewhere: null }, { name: "closed.org", writable: false, note: expect.stringContaining("switch on API Access"), servedElsewhere: null }]);
     expect(c.zones.map((z) => z.name)).toEqual(["cf-site.io"]);
 
     const listed = (await t.call(routes.dnsConnectionsList, { as: owner })).body;
@@ -91,6 +92,37 @@ describe("connect", () => {
     expect(p.cloudflare.seen.length).toBeGreaterThan(before); // the token is checked, a read
     expect(p.cloudflare.seen.every((s) => s.method === "GET")).toBe(true);
     expect(await t.db.select().from(dnsConnection)).toHaveLength(1);
+  });
+
+  it("marks a zone whose nameservers are another provider's, which then neither clashes with that provider's connection nor gets records made for domains", async () => {
+    const porkbun = up(await fakePorkbun(PB, { "wines.com": { apiAccess: true, records: [] }, "served.dev": { apiAccess: true, records: [] }, "unknown.io": { apiAccess: false, records: [] } }));
+    const cloudflare = up(await fakeCloudflare(CF_TOKEN, { "served.dev": [] }));
+    t.deps.config.dnsApiUrls = { porkbun: porkbun.url, cloudflare: cloudflare.url };
+    // Registered at Porkbun, served by Cloudflare: served.dev. Porkbun's own: wines.com. A lookup that fails says nothing: unknown.io.
+    const ns: Record<string, string[]> = { "wines.com": ["curitiba.ns.porkbun.com"], "served.dev": ["Pedro.NS.Cloudflare.com.", "kelly.ns.cloudflare.com"] };
+    t.deps.resolver = { resolve4: async () => [], resolveCname: async () => [], resolveNs: async (n) => { if (!ns[n]) throw Object.assign(new Error("no"), { code: "ESERVFAIL" }); return ns[n]; } };
+    const owner = await t.signedInOwner();
+
+    const pb = await connect(owner, "porkbun", pbCreds);
+    expect(pb.zones.find((z) => z.name === "wines.com")).toEqual({ name: "wines.com", writable: true, note: null, servedElsewhere: null });
+    expect(pb.zones.find((z) => z.name === "unknown.io")).toMatchObject({ writable: false, servedElsewhere: null });
+    const served = pb.zones.find((z) => z.name === "served.dev")!;
+    expect(served).toMatchObject({ writable: true, servedElsewhere: "kelly.ns.cloudflare.com, pedro.ns.cloudflare.com" });
+    expect(served.note).toBe("DNS for served.dev is answered by kelly.ns.cloudflare.com, pedro.ns.cloudflare.com, not Porkbun, so a change made here is not seen until its nameservers point to Porkbun.");
+
+    // Cloudflare answers for served.dev, so connecting it is not a clash; the zone list and the records routes use Cloudflare's copy, with nothing to report.
+    const cf = await connect(owner, "cf", cfCreds);
+    expect(cf.zones).toEqual([{ name: "served.dev", writable: true, note: null, servedElsewhere: null }]);
+    const zones = dnsZoneListSchema.parse((await t.call(routes.dnsZonesList, { as: owner })).json());
+    expect(zones.items.filter((z) => z.name === "served.dev").map((z) => z.connection.name)).toEqual(["cf"]);
+    expect(zones.problems).toEqual([]);
+    const records = await t.call(routes.dnsRecordsList, { as: owner, params: { zone: "served.dev" } });
+    expect(records.json()).toMatchObject({ zone: { connection: { name: "cf" }, servedElsewhere: null } });
+
+    // A domain in it gets its record from the provider that answers, never the other.
+    const rows = await t.db.select().from(dnsConnection);
+    expect(managedZone(rows, "shop.served.dev")?.conn.name).toBe("cf");
+    expect(managedZone(rows.filter((r) => r.name === "porkbun"), "shop.served.dev")).toBeNull();
   });
 
   it("lets only one of two connections made at once reach a zone", async () => {
@@ -153,7 +185,7 @@ describe("change and test", () => {
     const owner = await t.signedInOwner();
     await connect(owner, "cf", cfCreds);
     const ok = dnsConnectionTestSchema.parse((await t.call(routes.dnsConnectionsTest, { as: owner, params: { connection: "cf" } })).json());
-    expect(ok).toEqual({ ok: true, error: null, zones: [{ name: "cf-site.io", writable: true, note: null }] });
+    expect(ok).toEqual({ ok: true, error: null, zones: [{ name: "cf-site.io", writable: true, note: null, servedElsewhere: null }] });
 
     await t.db.update(dnsConnection).set({ credentials: encrypt(JSON.stringify({ provider: "cloudflare", token: "revoked-token-0123456789" }), t.deps.key) });
     const failed = await t.call(routes.dnsConnectionsTest, { as: owner, params: { connection: "cf" } });

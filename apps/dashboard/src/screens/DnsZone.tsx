@@ -119,6 +119,7 @@ export function DnsZone({ zone }: { zone: string }) {
         </div>
       </div>
       {list.error && <ProblemNote problem={list.error} className="mb-4" />}
+      {info?.writable && info.servedElsewhere && <div className="well-note well-note-solo mb-4"><Icon name="triangle-alert" className="icon-sm" />{info.note}</div>}
       {info && !info.writable && <ProblemNote problem={{ message: `${zone} is read only: ${info.note ?? "the provider does not let this token change it."}` }} className="mb-4" />}
       {!list.data ? list.loading && <Skeleton rows={4} /> : list.data.items.length === 0 ? (
         <div className="empty">This zone has no records.</div>

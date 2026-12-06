@@ -51,7 +51,11 @@ camp dns update droplet --rename main-do
 printf '%s' "$NEW_TOKEN" | camp dns update droplet --token-stdin
 ```
 
-A zone can be in one connection only; connecting a second account that holds the same zone is refused. Once a connection exists, DNS appears in the dashboard's navigation, and the same things are under Settings, DNS.
+A zone can be in one connection only; connecting a second account that holds the same zone is refused.
+
+Basecamp also looks up each zone's nameservers. A zone the provider lists but does not answer for is shown as **served elsewhere**, with the nameservers that do: Porkbun lists every domain registered there, including one whose DNS is at Cloudflare, and a zone added at a new provider is in the same state until its nameservers move. A change made there is not seen by visitors (it can still be made, to ready a zone before the move), a domain added to an app gets its record from the provider that does answer, and such a zone never stops you connecting that provider. When the lookup fails, the zone is shown as the provider lists it. `camp dns zones --refresh` checks again after a move.
+
+Once a connection exists, DNS appears in the dashboard's navigation, and the same things are under Settings, DNS.
 
 ## Edit records
 

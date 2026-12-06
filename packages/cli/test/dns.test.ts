@@ -1,6 +1,7 @@
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { brand } from "@onenomad/schema/brand";
 import { idPrefixes, newId } from "@onenomad/schema/ids";
+import { dnsConnectionListSchema } from "@onenomad/schema/entities/dns";
 import { cleanTempDirs, runCli, sendJson, startFakeServer } from "../src/testing.ts";
 
 // `camp dns`, through the real SDK against a fake server that records every request.
@@ -89,7 +90,7 @@ describe("dns connections, zones, test, update and disconnect", () => {
     expect(r.stdout).toMatch(/NAME\s+PROVIDER\s+ZONES\s+STATE/);
     expect(r.stdout).toContain("DigitalOcean");
     expect(r.stdout).toContain("Invalid access token");
-    expect((await s.cli(["dns", "connections", "--json"])).json()).toEqual(body);
+    expect((await s.cli(["dns", "connections", "--json"])).json()).toEqual(dnsConnectionListSchema.parse(body)); // zones stored before servedElsewhere existed read as null
     const none = await fake(() => [200, { items: [] }]);
     expect((await none.cli(["dns", "connections"])).stdout).toContain("dns connect");
   });

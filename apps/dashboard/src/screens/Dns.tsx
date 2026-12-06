@@ -32,7 +32,8 @@ export function Dns() {
               <Link className="mono ulink" to={`/dns/${z.name}`}>{z.name}</Link>
               <span>{dnsProviderLabel(z.provider)}</span>
               <span className="fg-2">{z.connection.name}</span>
-              {z.writable ? <span className="fg-2">Read and write</span> : <span className="row gap-2"><Icon name="circle-alert" className="icon-sm" /><span>{z.note ?? "Read only"}</span></span>}
+              {z.servedElsewhere ? <span className="row gap-2"><Icon name="triangle-alert" className="icon-sm" /><span>Served elsewhere: {z.servedElsewhere}</span></span>
+                : z.writable ? <span className="fg-2">Read and write</span> : <span className="row gap-2"><Icon name="circle-alert" className="icon-sm" /><span>{z.note ?? "Read only"}</span></span>}
             </div>
           ))}
         </div>
