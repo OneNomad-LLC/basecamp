@@ -4,7 +4,7 @@ import { environmentKinds } from "@onenomad/schema/entities/environment";
 import { api, problemOf, useLoad, type Problem } from "../api.ts";
 import { agoInline } from "../format.ts";
 import { Shell } from "../shell.tsx";
-import { Cmd, Dialog, Icon, Menu, ProblemNote, Skeleton, toast } from "../ui.tsx";
+import { Cmd, Dialog, Icon, Learn, Menu, ProblemNote, Skeleton, toast } from "../ui.tsx";
 import { PlanDialog } from "./parts.tsx";
 
 // Account Log Drains: where the runtime, build and request logs of the chosen projects, sources and environments are sent on.
@@ -138,7 +138,7 @@ export function LogDrains() {
   return (
     <Shell nav="Log Drains" title="Log Drains">
       <div className="page-head">
-        <div><h1 className="h1">Log Drains</h1><p className="lede">Send your apps' runtime, build and request logs to your own log service.</p></div>
+        <div><h1 className="h1">Log Drains</h1><p className="lede">Send your apps' runtime, build and request logs to your own log service. <Learn topic="logDrains" /></p></div>
         <button className="btn btn-primary" type="button" onClick={() => setEditing("new")}><Icon name="plus" />Add Drain</button>
       </div>
       {editing && <DrainDialog drain={editing === "new" ? null : editing} onClose={() => setEditing(null)} onSaved={(created) => { setEditing(null); list.reload(); if (created?.signingSecret) setSecret(created); }} />}

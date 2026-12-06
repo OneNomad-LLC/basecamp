@@ -4,7 +4,7 @@ import { api, useLoad } from "../api.ts";
 import { kindInfo, limitLabel, memory } from "../data.ts";
 import { Link } from "../router.tsx";
 import { Shell } from "../shell.tsx";
-import { Cmd, Icon, ProblemNote, Skeleton } from "../ui.tsx";
+import { Cmd, Icon, Learn, ProblemNote, Skeleton } from "../ui.tsx";
 import { DataStatus, useWhile } from "./data-parts.tsx";
 import { ConnectProjectDialog, storePath, storesOf, typeLabel } from "./storage-parts.tsx";
 
@@ -32,7 +32,7 @@ export function Storage({ projectRef }: { projectRef: string }) {
     <Shell nav="Storage" project={project} title="Storage">
       {connecting && project && <ConnectProjectDialog project={project.slug} stores={data.data?.stores} onClose={() => setConnecting(false)} onDone={() => { setConnecting(false); data.reload(); }} />}
       <div className="page-head">
-        <div><h1 className="h1">Storage</h1><p className="lede">Databases and buckets connected to this project's apps. They belong to your account: <Link className="link" to={`/storage?project=${encodeURIComponent(projectRef)}`}>manage them there</Link>.</p></div>
+        <div><h1 className="h1">Storage</h1><p className="lede">Databases and buckets connected to this project's apps. They belong to your account: <Link className="link" to={`/storage?project=${encodeURIComponent(projectRef)}`}>manage them there</Link>. <Learn topic="storage" /></p></div>
         <button className="btn btn-primary" type="button" onClick={() => setConnecting(true)} disabled={!project}><Icon name="plus" />Connect Storage</button>
       </div>
       {data.error && <ProblemNote problem={data.error} className="mb-4" />}

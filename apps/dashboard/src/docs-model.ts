@@ -30,7 +30,7 @@ const sections = ["Guides", "For agents", "Reference"];
 
 /** GitHub's heading anchor: lower case, punctuation dropped, spaces to hyphens. The guides' own `#anchor` links are written against it. */
 export function slugify(text: string): string {
-  return text.toLowerCase().replace(/&\w+;/g, "").replace(/[^\p{L}\p{N}\s-]/gu, "").trim().replace(/\s/g, "-");
+  return text.toLowerCase().replace(/&\w+;/g, "").replace(/[^\p{L}\p{N}\s_-]/gu, "").trim().replace(/\s/g, "-");
 }
 
 const plain = (tokens: Token[] | undefined): string => (tokens ?? []).map((t) => ("tokens" in t && t.tokens ? plain(t.tokens) : "text" in t ? String(t.text) : "")).join("");

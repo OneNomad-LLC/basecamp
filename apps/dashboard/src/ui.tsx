@@ -3,10 +3,16 @@ import type { Actor as ActorValue } from "@onenomad/schema/entities/actor";
 import type { Problem } from "./api.ts";
 import { hue, statusLabel, statusTone } from "./format.ts";
 import { icons } from "./icons.ts";
+import { learnPath, type LearnTopic } from "./learn.ts";
 import { Link } from "./router.tsx";
 
 export function Icon({ name, className = "" }: { name: string; className?: string }) {
   return <svg className={`icon ${className}`} viewBox="0 0 24 24" aria-hidden="true" dangerouslySetInnerHTML={{ __html: icons[name] ?? "" }} />;
+}
+
+/** A link to the guide section that explains the screen it sits on; it opens in the dashboard's own Docs page. */
+export function Learn({ topic }: { topic: LearnTopic }) {
+  return <Link className="link learn" to={learnPath(topic)}><Icon name="book-open" className="icon-sm" /> Learn more</Link>;
 }
 
 export function Status({ status }: { status: string }) {

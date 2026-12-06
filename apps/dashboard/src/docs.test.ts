@@ -44,6 +44,7 @@ describe("docs navigation", () => {
 describe("headings", () => {
   it("are anchored the way GitHub does, repeats numbered", () => {
     expect(slugify("The `camp` CLI: first steps!")).toBe("the-camp-cli-first-steps");
+    expect([slugify("`get_app`"), slugify("13.1 The doctor")]).toEqual(["get_app", "131-the-doctor"]);
     expect(headingsOf("# A\n\n## Same\n\n## Same\n").map((h) => h.id)).toEqual(["a", "same", "same-1"]);
     expect(docs.find((d) => d.slug === "zebra")!.headings.map((h) => h.id)).toEqual(["zebra-things", "stripes", "stripes-1"]);
   });

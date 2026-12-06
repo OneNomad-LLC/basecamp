@@ -4,6 +4,8 @@ import { api, useLoad } from "../api.ts";
 import { projectFilter, withProjectFilter } from "../project-filter.ts";
 import { navigate, useLocation } from "../router.tsx";
 import { Shell } from "../shell.tsx";
+import type { LearnTopic } from "../learn.ts";
+import { Learn } from "../ui.tsx";
 
 // The frame of the account-level pages (Environment Variables, Domains, Storage, Flags): title, the project filter shared
 // by all of them (`?project=` in the URL, read with projectFilter()), and the page body. 8.2 to 8.6 fill the children.
@@ -23,11 +25,11 @@ export function ProjectFilter() {
   );
 }
 
-export function AccountPage({ nav, title, lede, action, children }: { nav: string; title: string; lede: string; action?: ReactNode; children: ReactNode }) {
+export function AccountPage({ nav, title, lede, learn, action, children }: { nav: string; title: string; lede: string; learn?: LearnTopic; action?: ReactNode; children: ReactNode }) {
   return (
     <Shell nav={nav} title={title}>
       <div className="page-head">
-        <div><h1 className="h1">{title}</h1><p className="lede">{lede}</p></div>
+        <div><h1 className="h1">{title}</h1><p className="lede">{lede}{learn && <> <Learn topic={learn} /></>}</p></div>
         <div className="row gap-2"><ProjectFilter />{action}</div>
       </div>
       {children}

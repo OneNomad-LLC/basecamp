@@ -2,7 +2,7 @@ import { useState } from "react";
 import { notificationEvents, smtpTlsModes, type Channel, type SmtpSettings } from "@onenomad/schema/entities/notification";
 import { api, problemOf, useLoad, type Problem } from "../api.ts";
 import { ago } from "../format.ts";
-import { Dialog, Icon, Menu, ProblemNote, Skeleton, toast } from "../ui.tsx";
+import { Dialog, Icon, Learn, Menu, ProblemNote, Skeleton, toast } from "../ui.tsx";
 import { PlanDialog } from "./parts.tsx";
 
 // Notifications (F24): where deploy failures, apps going down and recovering, cron failures and backup failures are sent. `ChannelsCard` is a project's
@@ -104,7 +104,7 @@ export function ChannelsCard({ project, title = "Notifications" }: { project: st
         <div className="card-actions"><button className="btn" type="button" onClick={() => setAdding(true)} disabled={!channels.data}><Icon name="plus" />Add Channel</button></div>
       </div>
       <div className="card-body stack-4">
-        <p className="help">{project ? "Deploy failures, apps going down and coming back, failed cron jobs and failed backups of this project, sent to a Slack, Discord or JSON webhook, or by email. Each event can be turned off per channel." : "Events that belong to no project, such as a failed backup of the platform's database."}</p>
+        <p className="help">{project ? "Deploy failures, apps going down and coming back, failed cron jobs and failed backups of this project, sent to a Slack, Discord or JSON webhook, or by email. Each event can be turned off per channel." : "Events that belong to no project, such as a failed backup of the platform's database."} <Learn topic="notifications" /></p>
         {(channels.error ?? problem) && <ProblemNote problem={(channels.error ?? problem)!} />}
         {!channels.data ? channels.loading && <Skeleton rows={2} /> : channels.data.items.length === 0 ? <div className="empty">No channels yet.</div> : (
           <div className="stack-4">

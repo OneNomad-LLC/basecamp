@@ -6,7 +6,7 @@ import { highlightParts, moveIndex, timeSince } from "../new-project.ts";
 import { Link, navigate, useLocation } from "../router.tsx";
 import { useSession } from "../session.tsx";
 import { Shell } from "../shell.tsx";
-import { Avatar, Cmd, Icon, ProblemNote, Skeleton } from "../ui.tsx";
+import { Avatar, Cmd, Icon, Learn, ProblemNote, Skeleton } from "../ui.tsx";
 import { NewAppDialog, NewProjectDialog } from "./dialogs.tsx";
 import { ConnectGitHub } from "./github.tsx";
 import "../new-project.css";
@@ -202,7 +202,7 @@ export function NewProject() {
           <h1 className="h1">Let's build something new.</h1>
           <p className="lede">{project
             ? <>Add an app to <b>{project.name}</b>: import a Git repository, or deploy from your terminal.</>
-            : "To deploy a new project, import an existing Git repository, or deploy from your terminal."}</p>
+            : "To deploy a new project, import an existing Git repository, or deploy from your terminal."} <Learn topic="apps" /></p>
         </div>
       </div>
       <div className="new-grid">

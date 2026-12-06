@@ -71,7 +71,7 @@ export function AccountDomains() {
   };
 
   return (
-    <AccountPage nav="Domains" title="Domains" lede="Every domain on your apps, across projects."
+    <AccountPage nav="Domains" title="Domains" lede="Every domain on your apps, across projects." learn="domains"
       action={<button className="btn btn-primary" type="button" onClick={() => setPicking(true)}><Icon name="plus" />Add Domain</button>}>
       {picking && <PickAppDialog initialProject={slug} onClose={() => setPicking(false)} onPicked={(project, app) => { setPicking(false); setTarget({ project, app }); }} />}
       {target && <AddDomainDialog project={target.project} app={target.app} onClose={() => { setTarget(null); list.reload(); }} onAdded={list.reload} />}

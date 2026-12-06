@@ -4,7 +4,7 @@ import { backupLimits } from "@onenomad/schema/entities/backup";
 import { api, problemOf, useLoad, validationProblem, type Problem } from "../api.ts";
 import { backupKindNote, backupStatusLabel, bytes, newestFirst, remoteLabel } from "../data.ts";
 import { ago, agoInline } from "../format.ts";
-import { Icon, Menu, ProblemNote, toast } from "../ui.tsx";
+import { Icon, Learn, Menu, ProblemNote, toast } from "../ui.tsx";
 import { DataStatus, useWhile } from "./data-parts.tsx";
 import { PlanDialog } from "./parts.tsx";
 
@@ -56,7 +56,7 @@ function Schedule({ settings, onSaved }: { settings: BackupSettings; onSaved: (s
   return (
     <form className="card" onSubmit={(e) => { e.preventDefault(); void save(); }} aria-labelledby="backup-settings-title">
       <div className="card-body stack-4">
-        <div><h2 className="settings-title" id="backup-settings-title">Backups</h2><p className="help">The server's own database and every Postgres database are dumped once a day. Dumps stay on this server, and can also be copied to a bucket elsewhere so a lost server is not a lost backup.</p></div>
+        <div><h2 className="settings-title" id="backup-settings-title">Backups</h2><p className="help">The server's own database and every Postgres database are dumped once a day. Dumps stay on this server, and can also be copied to a bucket elsewhere so a lost server is not a lost backup. <Learn topic="backups" /></p></div>
         <div className="field-grid">
           <div className="field"><label className="label" htmlFor="bk-at">Daily at (server time)</label><input className="input mono" id="bk-at" type="time" value={d.dailyAt} onChange={set("dailyAt")} /></div>
           <div className="field"><label className="label" htmlFor="bk-days">Daily kept</label><input className="input mono input-num" id="bk-days" inputMode="numeric" value={d.keepDaily} onChange={(e) => setD({ ...d, keepDaily: e.target.value.replace(/\D/g, "") })} aria-invalid={!numbersOk || undefined} /></div>

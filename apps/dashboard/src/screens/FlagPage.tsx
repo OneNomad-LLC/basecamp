@@ -7,7 +7,7 @@ import { api, useLoad, validationProblem, type Problem } from "../api.ts";
 import { parseContext, showVariantValue, splitTotal, splitValues, typeLabels } from "../flag-form.ts";
 import { ago } from "../format.ts";
 import { projectPath, Shell } from "../shell.tsx";
-import { Dialog, Icon, ProblemNote, Skeleton, toast } from "../ui.tsx";
+import { Dialog, Icon, Learn, ProblemNote, Skeleton, toast } from "../ui.tsx";
 import { draftOf, draftsOf, envLabel, RolloutEditor, RulesEditor, variantsOf, VariantRows, VariantSelect } from "./flags-parts.tsx";
 import { PlanDialog } from "./parts.tsx";
 
@@ -189,7 +189,7 @@ export function FlagPage({ projectRef, flagRef }: { projectRef: string; flagRef:
           <div className="page-head">
             <div>
               <h1 className="h1 mono">{flag.slug}</h1>
-              <p className="lede">{flag.description || "No description."} <span className="badge badge-neutral">{typeLabels[flag.type as FlagType] ?? flag.type}</span>{archived && <> <span className="badge badge-neutral">Archived</span></>}</p>
+              <p className="lede">{flag.description || "No description."} <span className="badge badge-neutral">{typeLabels[flag.type as FlagType] ?? flag.type}</span>{archived && <> <span className="badge badge-neutral">Archived</span></>} <Learn topic="flags" /></p>
             </div>
             <div className="row gap-2">
               <button className="btn" type="button" disabled={archived} onClick={() => setDialog("edit")}><Icon name="settings" />Edit</button>

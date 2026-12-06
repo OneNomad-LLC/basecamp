@@ -3,7 +3,7 @@ import { cronLimits, type CronJob, type CronRun, type CronSecret } from "@onenom
 import { api, problemOf, useLoad, type Problem } from "../api.ts";
 import { ago, cronPreview, duration, inZone } from "../format.ts";
 import { Shell } from "../shell.tsx";
-import { ActorMark, CopyButton, Dialog, Icon, Menu, ProblemNote, Skeleton, Status, toast } from "../ui.tsx";
+import { ActorMark, CopyButton, Dialog, Icon, Learn, Menu, ProblemNote, Skeleton, Status, toast } from "../ui.tsx";
 import { PlanDialog, useAppScope } from "./parts.tsx";
 
 // An app's cron jobs: the server calls a path of the live production version on a schedule. Each job shows its next run and its
@@ -219,7 +219,7 @@ export function AppCron({ projectRef, appRef }: { projectRef: string; appRef: st
           run={async () => { await api.cronDelete({ params: { ...params, job: deleting.id } }); toast("The job is deleted."); setDeleting(null); refresh(); }} />
       )}
       <div className="page-head">
-        <div><h1 className="h1">Cron</h1><p className="lede">Call a path of the live app on a schedule: cleanups, reports, syncs. Jobs in a vercel.json are set up by each production deploy.</p></div>
+        <div><h1 className="h1">Cron</h1><p className="lede">Call a path of the live app on a schedule: cleanups, reports, syncs. Jobs in a vercel.json are set up by each production deploy. <Learn topic="cron" /></p></div>
         <button className="btn btn-primary" type="button" onClick={() => setEditing("new")} disabled={!list.data || list.data.items.length >= list.data.limit}><Icon name="plus" />Add Job</button>
       </div>
       {(scope.error ?? list.error ?? problem) && <ProblemNote problem={(scope.error ?? list.error ?? problem)!} className="mb-4" />}

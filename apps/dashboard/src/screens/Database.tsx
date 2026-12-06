@@ -8,7 +8,7 @@ import { ago, agoInline } from "../format.ts";
 import { Link, navigate } from "../router.tsx";
 import { appPath, Shell } from "../shell.tsx";
 import { useSession } from "../session.tsx";
-import { Icon, Menu, ProblemNote, Skeleton, toast } from "../ui.tsx";
+import { Icon, Learn, Menu, ProblemNote, Skeleton, toast } from "../ui.tsx";
 import { DangerCard } from "./ProjectSettings.tsx";
 import { ActionDialog, DataStatus, useWhile, ValueRow } from "./data-parts.tsx";
 import { PlanDialog } from "./parts.tsx";
@@ -131,7 +131,7 @@ export function Database({ serviceRef }: { serviceRef: string }) {
           <div className="page-head">
             <div>
               <h1 className="h1">{s.name}</h1>
-              <p className="lede"><span className="mono">{info.label} {s.version}</span> · host <span className="mono">{s.slug}</span> · {memory(s.memoryMb)} · changed {agoInline(s.updatedAt)}</p>
+              <p className="lede"><span className="mono">{info.label} {s.version}</span> · host <span className="mono">{s.slug}</span> · {memory(s.memoryMb)} · changed {agoInline(s.updatedAt)} <Learn topic="databases" /></p>
             </div>
             <div className="btn-row"><DataStatus status={s.status} label={restoring ? "Restoring" : undefined} /></div>
           </div>

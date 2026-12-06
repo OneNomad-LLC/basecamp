@@ -6,7 +6,7 @@ import { api, problemOf, useLoad, type Problem } from "../api.ts";
 import { agoInline } from "../format.ts";
 import { useSession } from "../session.tsx";
 import { Shell } from "../shell.tsx";
-import { CopyButton, Dialog, Icon, Menu, ProblemNote, Skeleton, Status, toast } from "../ui.tsx";
+import { CopyButton, Dialog, Icon, Learn, Menu, ProblemNote, Skeleton, Status, toast } from "../ui.tsx";
 import { PlanDialog, useAppScope, useEnvironments } from "./parts.tsx";
 
 // S10. An app's custom domains: each starts pending with the DNS record to create, and is verified from the server. A miss is
@@ -350,7 +350,7 @@ export function AppDomains({ projectRef, appRef }: { projectRef: string; appRef:
       {editing && <EditRedirectDialog project={projectRef} app={appRef} domain={editing} onClose={() => setEditing(null)} onSaved={list.reload} />}
       {removing && <RemoveDomainDialog project={projectRef} app={appRef} domain={removing} onClose={() => setRemoving(null)} onRemoved={() => { setRemoving(null); list.reload(); }} />}
       <div className="page-head">
-        <div><h1 className="h1">Domains</h1><p className="lede">Serve the app on your own names. Each one is checked against DNS from this server, then gets its certificate.</p></div>
+        <div><h1 className="h1">Domains</h1><p className="lede">Serve the app on your own names. Each one is checked against DNS from this server, then gets its certificate. <Learn topic="domains" /></p></div>
         <button className="btn btn-primary" type="button" onClick={() => setAdding(true)} disabled={!list.data}><Icon name="plus" />Add Domain</button>
       </div>
       {(scope.error ?? list.error ?? problem) && <ProblemNote problem={(scope.error ?? list.error ?? problem)!} className="mb-4" />}
