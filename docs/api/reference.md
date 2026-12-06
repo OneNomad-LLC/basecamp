@@ -645,7 +645,7 @@ Body (JSON):
 
 - `repository` (string, required): The repository as `owner/name`, or GitHub's numeric repository id. It must be one this server's GitHub App can see.
 - `name` (string): The app's name. Defaults to the repository's name.
-- `branch` (string): The production branch. Defaults to the repository's default branch.
+- `branch` (string): The production branch. Defaults to `main` when the repository has a branch of that name, otherwise the repository's default branch.
 - `rootDirectory` (string): The folder of the repository to build, relative to its root. Defaults to the repository root (`.`). `buildSettings.rootDirectory` wins when both are sent.
 - `buildSettings` (object)
   - `buildSettings.rootDirectory` (string): The folder of the repository to build. Defaults to the repository root (`.`).
@@ -690,6 +690,9 @@ Answer (status 201):
   - `app.cpuLimit` (number, required): Default: `1`.
   - `app.memoryLimitMb` (integer, required): Default: `512`.
   - `app.url` (string (uri) or null, required)
+  - `app.previewBranches` (object, required): Which branches other than the production branch get a preview deployment. Default: every branch.
+    - `app.previewBranches.enabled` (boolean, required): Whether a push to a branch, or a pull request, makes a preview. Off: only a branch with a domain of its own is deployed. Default: `true`.
+    - `app.previewBranches.patterns` (array of string, required): Which branches get a preview. Empty means every branch. `*` matches any characters, including `/`. A pattern that starts with `!` leaves branches out, for example `["*", "!dependabot/*"]`. Default: `[]`.
   - `app.previewsFromForks` (boolean, required): Whether a pull request from a fork gets a preview. Off by default: a fork's code is built with the preview variables, which can hold secrets. Only a project admin turns it on. Default: `false`.
   - `app.skewProtectionMinutes` (integer, required): Next.js apps only: how many minutes the previous version keeps running after a deploy so tabs opened on it keep working (0 turns it off, at most 1440). Default 60. Only the immediately previous version is kept. Default: `60`.
   - `app.rollbackVersionsKept` (integer, required): How many earlier versions that went live are kept so a rollback can reach them, besides the one serving now. Older ones lose their image, log and source.
@@ -959,6 +962,9 @@ Answer (status 201):
 - `cpuLimit` (number, required): Default: `1`.
 - `memoryLimitMb` (integer, required): Default: `512`.
 - `url` (string (uri) or null, required)
+- `previewBranches` (object, required): Which branches other than the production branch get a preview deployment. Default: every branch.
+  - `previewBranches.enabled` (boolean, required): Whether a push to a branch, or a pull request, makes a preview. Off: only a branch with a domain of its own is deployed. Default: `true`.
+  - `previewBranches.patterns` (array of string, required): Which branches get a preview. Empty means every branch. `*` matches any characters, including `/`. A pattern that starts with `!` leaves branches out, for example `["*", "!dependabot/*"]`. Default: `[]`.
 - `previewsFromForks` (boolean, required): Whether a pull request from a fork gets a preview. Off by default: a fork's code is built with the preview variables, which can hold secrets. Only a project admin turns it on. Default: `false`.
 - `skewProtectionMinutes` (integer, required): Next.js apps only: how many minutes the previous version keeps running after a deploy so tabs opened on it keep working (0 turns it off, at most 1440). Default 60. Only the immediately previous version is kept. Default: `60`.
 - `rollbackVersionsKept` (integer, required): How many earlier versions that went live are kept so a rollback can reach them, besides the one serving now. Older ones lose their image, log and source.
@@ -1020,6 +1026,9 @@ Answer (status 200):
   - `items[].cpuLimit` (number, required): Default: `1`.
   - `items[].memoryLimitMb` (integer, required): Default: `512`.
   - `items[].url` (string (uri) or null, required)
+  - `items[].previewBranches` (object, required): Which branches other than the production branch get a preview deployment. Default: every branch.
+    - `items[].previewBranches.enabled` (boolean, required): Whether a push to a branch, or a pull request, makes a preview. Off: only a branch with a domain of its own is deployed. Default: `true`.
+    - `items[].previewBranches.patterns` (array of string, required): Which branches get a preview. Empty means every branch. `*` matches any characters, including `/`. A pattern that starts with `!` leaves branches out, for example `["*", "!dependabot/*"]`. Default: `[]`.
   - `items[].previewsFromForks` (boolean, required): Whether a pull request from a fork gets a preview. Off by default: a fork's code is built with the preview variables, which can hold secrets. Only a project admin turns it on. Default: `false`.
   - `items[].skewProtectionMinutes` (integer, required): Next.js apps only: how many minutes the previous version keeps running after a deploy so tabs opened on it keep working (0 turns it off, at most 1440). Default 60. Only the immediately previous version is kept. Default: `60`.
   - `items[].rollbackVersionsKept` (integer, required): How many earlier versions that went live are kept so a rollback can reach them, besides the one serving now. Older ones lose their image, log and source.
@@ -1075,6 +1084,9 @@ Answer (status 200):
 - `cpuLimit` (number, required): Default: `1`.
 - `memoryLimitMb` (integer, required): Default: `512`.
 - `url` (string (uri) or null, required)
+- `previewBranches` (object, required): Which branches other than the production branch get a preview deployment. Default: every branch.
+  - `previewBranches.enabled` (boolean, required): Whether a push to a branch, or a pull request, makes a preview. Off: only a branch with a domain of its own is deployed. Default: `true`.
+  - `previewBranches.patterns` (array of string, required): Which branches get a preview. Empty means every branch. `*` matches any characters, including `/`. A pattern that starts with `!` leaves branches out, for example `["*", "!dependabot/*"]`. Default: `[]`.
 - `previewsFromForks` (boolean, required): Whether a pull request from a fork gets a preview. Off by default: a fork's code is built with the preview variables, which can hold secrets. Only a project admin turns it on. Default: `false`.
 - `skewProtectionMinutes` (integer, required): Next.js apps only: how many minutes the previous version keeps running after a deploy so tabs opened on it keep working (0 turns it off, at most 1440). Default 60. Only the immediately previous version is kept. Default: `60`.
 - `rollbackVersionsKept` (integer, required): How many earlier versions that went live are kept so a rollback can reach them, besides the one serving now. Older ones lose their image, log and source.
@@ -1125,6 +1137,10 @@ Body (JSON):
 - `memoryLimitMb` (integer)
 - `skewProtectionMinutes` (integer)
 - `previewsFromForks` (boolean): Turning it on needs the project admin role (a fork's build can read the preview variables).
+- `previewBranches` (object): Which branches get a preview: send `enabled`, `patterns` or both; what is left out stays. Needs the owner or a project admin. Applies at once.
+  - `previewBranches.enabled` (boolean): Whether a push to a branch, or a pull request, makes a preview. Off: only a branch with a domain of its own is deployed.
+  - `previewBranches.patterns` (array of string)
+- `productionBranch` (string): GitHub apps only: the branch that deploys to production. Needs the owner or a project admin. Deploys nothing by itself: the next push to the branch, or a sync, does.
 
 Answer (status 200):
 
@@ -1149,6 +1165,9 @@ Answer (status 200):
 - `cpuLimit` (number, required): Default: `1`.
 - `memoryLimitMb` (integer, required): Default: `512`.
 - `url` (string (uri) or null, required)
+- `previewBranches` (object, required): Which branches other than the production branch get a preview deployment. Default: every branch.
+  - `previewBranches.enabled` (boolean, required): Whether a push to a branch, or a pull request, makes a preview. Off: only a branch with a domain of its own is deployed. Default: `true`.
+  - `previewBranches.patterns` (array of string, required): Which branches get a preview. Empty means every branch. `*` matches any characters, including `/`. A pattern that starts with `!` leaves branches out, for example `["*", "!dependabot/*"]`. Default: `[]`.
 - `previewsFromForks` (boolean, required): Whether a pull request from a fork gets a preview. Off by default: a fork's code is built with the preview variables, which can hold secrets. Only a project admin turns it on. Default: `false`.
 - `skewProtectionMinutes` (integer, required): Next.js apps only: how many minutes the previous version keeps running after a deploy so tabs opened on it keep working (0 turns it off, at most 1440). Default 60. Only the immediately previous version is kept. Default: `60`.
 - `rollbackVersionsKept` (integer, required): How many earlier versions that went live are kept so a rollback can reach them, besides the one serving now. Older ones lose their image, log and source.
@@ -1222,7 +1241,7 @@ Body (JSON):
 
 - `repository` (string, required): The repository as `owner/name`, or GitHub's numeric repository id. It must be one this server's GitHub App can see.
 - `name` (string): The app's name. Defaults to the repository's name.
-- `branch` (string): The production branch. Defaults to the repository's default branch.
+- `branch` (string): The production branch. Defaults to `main` when the repository has a branch of that name, otherwise the repository's default branch.
 - `rootDirectory` (string): The folder of the repository to build, relative to its root. Defaults to the repository root (`.`). `buildSettings.rootDirectory` wins when both are sent.
 - `buildSettings` (object)
   - `buildSettings.rootDirectory` (string): The folder of the repository to build. Defaults to the repository root (`.`).
@@ -1266,6 +1285,9 @@ Answer (status 201):
   - `app.cpuLimit` (number, required): Default: `1`.
   - `app.memoryLimitMb` (integer, required): Default: `512`.
   - `app.url` (string (uri) or null, required)
+  - `app.previewBranches` (object, required): Which branches other than the production branch get a preview deployment. Default: every branch.
+    - `app.previewBranches.enabled` (boolean, required): Whether a push to a branch, or a pull request, makes a preview. Off: only a branch with a domain of its own is deployed. Default: `true`.
+    - `app.previewBranches.patterns` (array of string, required): Which branches get a preview. Empty means every branch. `*` matches any characters, including `/`. A pattern that starts with `!` leaves branches out, for example `["*", "!dependabot/*"]`. Default: `[]`.
   - `app.previewsFromForks` (boolean, required): Whether a pull request from a fork gets a preview. Off by default: a fork's code is built with the preview variables, which can hold secrets. Only a project admin turns it on. Default: `false`.
   - `app.skewProtectionMinutes` (integer, required): Next.js apps only: how many minutes the previous version keeps running after a deploy so tabs opened on it keep working (0 turns it off, at most 1440). Default 60. Only the immediately previous version is kept. Default: `60`.
   - `app.rollbackVersionsKept` (integer, required): How many earlier versions that went live are kept so a rollback can reach them, besides the one serving now. Older ones lose their image, log and source.
@@ -1979,7 +2001,7 @@ CLI: `camp logs`. MCP: none.
 
 #### `GET /v1/projects/{project}/apps/{app}/env/{kind}`
 
-List an app's variables for one environment kind, by name. Needs at least the developer role. A plain value is shown to anyone who may list. A secret's `value` is null unless the caller is an owner, a project admin, or holds `secrets:read`.
+List an app's variables for one environment kind, by name (a preview list can hold a general variable and a branch's variable of the same name; `branch` tells them apart). Needs at least the developer role. A plain value is shown to anyone who may list. A secret's `value` is null unless the caller is an owner, a project admin, or holds `secrets:read`.
 
 Operation id: `envList`.
 
@@ -1998,6 +2020,7 @@ Answer (status 200):
   - `items[].appId` (string, required)
   - `items[].kind` ("production" | "preview", required)
   - `items[].key` (string, required)
+  - `items[].branch` (string or null, required): The git branch this variable is for. Null for a general variable. Only a preview variable has one: a preview of that branch gets this value in place of the general preview value of the same name.
   - `items[].value` (string or null, required): The value. Null for a secret the caller may not read: the variable exists, its value is hidden.
   - `items[].secret` (boolean, required): A secret is encrypted at rest and its value is returned only to an owner, a project admin, or a token with the scope `secrets:read`.
   - `items[].createdAt` (string (date-time), required): A moment in UTC with milliseconds, for example 2026-12-03T10:00:00.123Z. Fixed width, so two of them compare as strings.
@@ -2022,7 +2045,7 @@ CLI: `camp env list`. MCP: `list_env_vars`.
 
 #### `POST /v1/projects/{project}/apps/{app}/env/{kind}`
 
-Set one variable: create it, or replace the one with that name. Developers may create and replace variables, secrets too: replacing a secret never shows its old value, and it stays secret unless `secret: false` is sent. Takes effect on the next deploy (see appliesOnNextDeploy).
+Set one variable: create it, or replace the one with that name (and `branch`: a preview variable may be for one git branch, which wins over the general preview variable of the same name for that branch's preview). Developers may create and replace variables, secrets too: replacing a secret never shows its old value, and it stays secret unless `secret: false` is sent. Takes effect on the next deploy (see appliesOnNextDeploy).
 
 Operation id: `envSet`.
 
@@ -2040,6 +2063,7 @@ Body (JSON):
 
 - `key` (string, required)
 - `value` (string, required)
+- `branch` (string): Preview only: the git branch this variable is for. Leave out for a general variable. A preview of this branch gets this value; other previews get the general one.
 - `secret` (boolean): Leave out to keep what the variable is now (a new one is plain).
 
 Answer (status 200):
@@ -2049,6 +2073,7 @@ Answer (status 200):
   - `items[].appId` (string, required)
   - `items[].kind` ("production" | "preview", required)
   - `items[].key` (string, required)
+  - `items[].branch` (string or null, required): The git branch this variable is for. Null for a general variable. Only a preview variable has one: a preview of that branch gets this value in place of the general preview value of the same name.
   - `items[].value` (string or null, required): The value. Null for a secret the caller may not read: the variable exists, its value is hidden.
   - `items[].secret` (boolean, required): A secret is encrypted at rest and its value is returned only to an owner, a project admin, or a token with the scope `secrets:read`.
   - `items[].createdAt` (string (date-time), required): A moment in UTC with milliseconds, for example 2026-12-03T10:00:00.123Z. Fixed width, so two of them compare as strings.
@@ -2096,6 +2121,7 @@ Body (JSON):
 - `variables` (array of object, required)
   - `variables[].key` (string, required)
   - `variables[].value` (string, required)
+  - `variables[].branch` (string): Preview only: the git branch this variable is for. Leave out for a general variable. A preview of this branch gets this value; other previews get the general one.
   - `variables[].secret` (boolean): Leave out to keep what the variable is now (a new one is plain).
 
 Answer (status 200):
@@ -2105,6 +2131,7 @@ Answer (status 200):
   - `items[].appId` (string, required)
   - `items[].kind` ("production" | "preview", required)
   - `items[].key` (string, required)
+  - `items[].branch` (string or null, required): The git branch this variable is for. Null for a general variable. Only a preview variable has one: a preview of that branch gets this value in place of the general preview value of the same name.
   - `items[].value` (string or null, required): The value. Null for a secret the caller may not read: the variable exists, its value is hidden.
   - `items[].secret` (boolean, required): A secret is encrypted at rest and its value is returned only to an owner, a project admin, or a token with the scope `secrets:read`.
   - `items[].createdAt` (string (date-time), required): A moment in UTC with milliseconds, for example 2026-12-03T10:00:00.123Z. Fixed width, so two of them compare as strings.
@@ -2133,7 +2160,7 @@ CLI: `camp env import`. MCP: `set_env_vars`.
 
 #### `DELETE /v1/projects/{project}/apps/{app}/env/{kind}/{key}`
 
-Delete one variable. Deleting a secret needs a project admin, the owner, or a token with `secrets:read`. Takes effect on the next deploy.
+Delete one variable, the general one or (with `branch`) the one for that git branch. Deleting a secret needs a project admin, the owner, or a token with `secrets:read`. Takes effect on the next deploy.
 
 Operation id: `envDelete`.
 
@@ -2148,10 +2175,15 @@ Path parameters:
 - `kind` ("production" | "preview", required): `production`, or `preview` (applies to every preview of the app).
 - `key` (string, required): The variable's name.
 
+Query:
+
+- `branch` (string): Delete the variable for this git branch. Leave out for the general variable of that name.
+
 Answer (status 200):
 
 - `id` (string, required)
 - `key` (string, required)
+- `branch` (string or null, required)
 - `kind` ("production" | "preview", required)
 - `deleted` (true, required)
 - `appliesOnNextDeploy` (true, required)

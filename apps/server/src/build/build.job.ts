@@ -234,7 +234,7 @@ export async function runBuild(ctx: BuildContext, job: Pick<JobInfo, "payload">,
       for (const w of plan.warnings) log("system", `Warning: ${w}`);
       // The variables are read here, once: this set builds the image and (from the row) starts its container, so a change made
       // meanwhile applies to the next deploy. Encrypted on the row because plain values are in it too.
-      const [env] = await db.select({ kind: environment.kind }).from(environment).where(eq(environment.id, dep.environmentId));
+      const [env] = await db.select({ kind: environment.kind, branch: environment.branch }).from(environment).where(eq(environment.id, dep.environmentId));
       // vercel.json crons (5.5): kept on the deployment for the deploy job. The app's cron secret is made first when there are some, so this
       // very deploy carries it. Production only: previews have no cron jobs.
       if (env?.kind === "production") {
@@ -253,7 +253,7 @@ export async function runBuild(ctx: BuildContext, job: Pick<JobInfo, "payload">,
         if (waited === 0) log("system", "Waiting for the bucket made for this app to be ready, so its variables are in this build.");
         await sleep(2_000, signal);
       }
-      const vars = await snapshotEnv(db, ctx.encryptionKey, theApp.id, env?.kind ?? "production", ctx.urls);
+      const vars = await snapshotEnv(db, ctx.encryptionKey, theApp.id, env?.kind ?? "production", ctx.urls, env?.branch ?? null);
       secrets.push(...secretValues(vars.vars));
       await db.update(deployment).set({ envHash: vars.hash, envSnapshot: vars.stored }).where(eq(deployment.id, deploymentId));
       await executePlan(plan, {

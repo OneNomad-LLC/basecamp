@@ -13,6 +13,7 @@ import {
   primaryKey,
   text,
   timestamp,
+  unique,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
 import type { AppSource, PreviewBranches, StoredBuildSettings } from "@onenomad/schema/entities/app";
@@ -231,6 +232,8 @@ export const envVar = pgTable("env_var", {
   appId: text("app_id").notNull().references(() => app.id, { onDelete: "cascade" }),
   kind: text("kind").$type<EnvironmentKind>().notNull(),
   key: text("key").notNull(),
+  // The git branch a preview variable is for; null is the general variable (and always null for production).
+  branch: text("branch"),
   value: text("value").notNull(),
   secret: boolean("secret").notNull().default(false),
   createdAt: createdAt(),
@@ -240,7 +243,8 @@ export const envVar = pgTable("env_var", {
   actorUserId: text("actor_user_id").references(() => user.id, { onDelete: "set null" }),
   actorTokenId: text("actor_token_id").references(() => token.id, { onDelete: "set null" }),
 }, (t) => [
-  uniqueIndex("env_var_app_kind_key_uq").on(t.appId, t.kind, t.key),
+  // "No branch" is its own value (the platform's Postgres is 17; NULLS NOT DISTINCT needs 15).
+  unique("env_var_app_kind_key_branch_uq").on(t.appId, t.kind, t.key, t.branch).nullsNotDistinct(),
   index("env_var_org_idx").on(t.organisationId),
 ]);
 

@@ -1,12 +1,15 @@
 import { z } from "zod";
 import { brand } from "../brand.ts";
 import { idPrefixes } from "../ids.ts";
-import { idSchema, slug, timestamp } from "./common.ts";
+import { branchNameSchema, idSchema, slug, timestamp } from "./common.ts";
 import { deploymentSchema } from "./deployment.ts";
 import { envVarInputSchema, envVarLimits } from "./env-var.ts";
 import { environmentKindSchema, environmentKinds } from "./environment.ts";
 import { detectedServiceKinds } from "./git-connection.ts";
 import { postgresExtensions } from "./service.ts";
+
+// Defined in common.ts (env-var.ts needs it too, and app.ts imports env-var.ts); still exported from here.
+export { branchNameSchema };
 
 export const appSourceSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("upload") }),
@@ -114,11 +117,6 @@ export const defaultSkewProtectionMinutes = 60;
 const skewProtectionMinutes = z.number().int().min(appLimits.skewProtectionMinutes.min).max(appLimits.skewProtectionMinutes.max);
 const memoryLimitMb = z.number().int().min(appLimits.memoryLimitMb.min).max(appLimits.memoryLimitMb.max);
 
-/** A git branch name as far as this API goes: no spaces, control characters, backslash or the characters git forbids, and no leading dash or slash. */
-export const branchNameSchema = z.string().min(1).max(250)
-  .refine((b) => !controlCharacter.test(b) && !/[\s~^:?*[\\]/.test(b), "A branch name has no spaces, control characters, backslash or any of ~ ^ : ? * [")
-  .refine((b) => !b.startsWith("-") && !b.startsWith("/") && !b.endsWith("/") && !b.includes("..") && !b.includes("//") && !b.endsWith(".lock"), "Not a valid branch name.");
-
 const previewEnabled = z.boolean().describe("Whether a push to a branch, or a pull request, makes a preview. Off: only a branch with a domain of its own is deployed.");
 const previewPatterns = z.array(z.string().trim().min(1).max(250)).max(50);
 export const previewBranchesSchema = z.object({
@@ -128,8 +126,18 @@ export const previewBranchesSchema = z.object({
 export type PreviewBranches = z.infer<typeof previewBranchesSchema>;
 export const defaultPreviewBranches: PreviewBranches = { enabled: true, patterns: [] };
 
-const globMatches = (glob: string, branch: string) =>
-  new RegExp(`^${glob.split("*").map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`).test(branch);
+/** `*` is any characters, everything else is itself. Walked by hand, not a RegExp: `*a*a*a…` against a long name would backtrack for ages, and an admin types these. */
+function globMatches(glob: string, name: string): boolean {
+  let g = 0, n = 0, star = -1, from = 0;
+  while (n < name.length) {
+    if (glob[g] === "*") { star = g++; from = n; }
+    else if (g < glob.length && glob[g] === name[n]) { g++; n++; }
+    else if (star >= 0) { g = star + 1; n = ++from; }
+    else return false;
+  }
+  while (glob[g] === "*") g++;
+  return g === glob.length;
+}
 
 /** Does the app's preview setting give this branch a preview? No patterns means every branch; `*` is any characters; `!` leaves matches out. A branch with a domain is not asked here. */
 export function previewBranchAllowed(settings: PreviewBranches, branch: string): boolean {

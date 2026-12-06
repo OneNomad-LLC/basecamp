@@ -23,7 +23,7 @@ const note = "This takes effect on the next deploy. The running version is not t
 const appId = newId(idPrefixes.app);
 
 const varOf = (key: string, over: Record<string, unknown> = {}) => ({
-  id: newId(idPrefixes.envVar), appId, kind: "production", key, value: PLAIN_VALUE, secret: false, createdAt: stamp, updatedAt: stamp,
+  id: newId(idPrefixes.envVar), appId, kind: "production", key, branch: null, value: PLAIN_VALUE, secret: false, createdAt: stamp, updatedAt: stamp,
   updatedBy: { type: "user", userId: newId(idPrefixes.user), label: "ada@example.com" }, ...over,
 });
 const plan = { dryRun: true, summary: "Would set 1 variable.", wouldDo: [{ action: "set", target: "KEY" }], warnings: [] };
@@ -211,7 +211,7 @@ describe("env import", () => {
 });
 
 describe("env rm", () => {
-  const gone = { id: newId(idPrefixes.envVar), key: "OLD", kind: "production", deleted: true, appliesOnNextDeploy: true, note };
+  const gone = { id: newId(idPrefixes.envVar), key: "OLD", branch: null, kind: "production", deleted: true, appliesOnNextDeploy: true, note };
   const handler = (c: Call): [number, unknown] => [200, c.query.get("dryRun") ? plan : gone];
 
   it("needs --yes without a terminal and calls nothing without it", async () => {
@@ -281,6 +281,59 @@ describe("env --shared", () => {
     const d = await s.cli(["env", "rm", "A", "--shared", "--yes"]);
     expect(s.calls[3]).toMatchObject({ method: "DELETE", path: "/v1/env/shared/A" });
     expect(d.stdout).toContain("Removed the shared variable A");
+  });
+});
+
+describe("variables for one branch", () => {
+  it("set --preview --branch sends the branch with the variable", async () => {
+    const s = await fake(echoSet);
+    const r = await s.cli(["env", "set", "API_URL", "--preview", "--branch", "feature/x", "--app", "web"], { stdin: PLAIN_VALUE });
+    expect(r.code, r.stderr).toBe(0);
+    expect(s.calls[0]).toMatchObject({ method: "POST", path: `${base}/preview`, body: { key: "API_URL", value: PLAIN_VALUE, branch: "feature/x" } });
+    expect(r.stdout).toContain("branch feature/x");
+  });
+
+  it("import --branch sends the branch on every variable", async () => {
+    const path = join(makeTempDir(), ".env");
+    writeFileSync(path, "A=1\nB=2\n");
+    const s = await fake(echoSet);
+    expect((await s.cli(["env", "import", path, "--preview", "--branch", "feature/x", "--app", "web"])).code).toBe(0);
+    expect((s.calls[0]!.body as { variables: unknown[] }).variables).toEqual([{ key: "A", value: "1", branch: "feature/x" }, { key: "B", value: "2", branch: "feature/x" }]);
+  });
+
+  it("without --branch nothing about a branch is sent", async () => {
+    const s = await fake(echoSet);
+    await s.cli(["env", "set", "K", "--preview", "--app", "web"], { stdin: "v" });
+    expect(s.calls[0]!.body).not.toHaveProperty("branch");
+  });
+
+  it("--branch needs --preview and is not for shared variables: a usage error, nothing sent", async () => {
+    const s = await fake(echoSet);
+    for (const argv of [["env", "set", "K", "--branch", "b"], ["env", "set", "K", "--branch", "b", "--shared", "--preview"], ["env", "rm", "K", "--branch", "b", "--yes"]]) {
+      const r = await s.cli([...argv, "--app", "web"], { stdin: "v" });
+      expect(r.code, argv.join(" ")).toBe(2);
+    }
+    const bad = await s.cli(["env", "set", "K", "--preview", "--branch", "bad branch", "--app", "web"], { stdin: "v" });
+    expect(bad.code).toBe(2);
+    expect(s.calls).toHaveLength(0);
+  });
+
+  it("list shows a BRANCH column when some variable is for a branch, and none otherwise", async () => {
+    const s = await fake(() => [200, { items: [varOf("A", { kind: "preview" }), varOf("A", { kind: "preview", branch: "feature/x", value: "other" })] }]);
+    const r = await s.cli(["env", "list", "--app", "web", "--preview"]);
+    expect(r.stdout.split("\n")[0]).toMatch(/^KEY\s+BRANCH\s+VALUE/);
+    expect(r.stdout).toMatch(/A\s+feature\/x\s+other/);
+    const plain = await (await fake(() => [200, { items: [varOf("A")] }])).cli(["env", "list", "--app", "web"]);
+    expect(plain.stdout.split("\n")[0]).not.toContain("BRANCH");
+  });
+
+  it("rm --branch deletes that branch's variable", async () => {
+    const s = await fake(() => [200, { id: newId(idPrefixes.envVar), key: "OLD", branch: "feature/x", kind: "preview", deleted: true, appliesOnNextDeploy: true, note }]);
+    const r = await s.cli(["env", "rm", "OLD", "--yes", "--preview", "--branch", "feature/x", "--app", "web"]);
+    expect(r.code, r.stderr).toBe(0);
+    expect(s.calls[0]).toMatchObject({ method: "DELETE", path: `${base}/preview/OLD` });
+    expect(s.calls[0]!.query.get("branch")).toBe("feature/x");
+    expect(r.stdout).toContain("feature/x");
   });
 });
 

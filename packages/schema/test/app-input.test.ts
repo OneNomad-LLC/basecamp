@@ -92,6 +92,15 @@ describe("preview branches", () => {
     expect(previewBranchAllowed(on("dev"), "dev2")).toBe(false);
     expect(previewBranchAllowed(on("*-preview"), "x-preview")).toBe(true);
     expect(previewBranchAllowed(on("v1.*"), "v1x2")).toBe(false); // the dot is a dot
+    expect(previewBranchAllowed(on("a*b*c"), "a-b-x-c")).toBe(true);
+    expect(previewBranchAllowed(on("a*b*c"), "a-c-b")).toBe(false);
+    expect(previewBranchAllowed(on("**"), "")).toBe(true);
+    expect(previewBranchAllowed(on("[x]"), "[x]")).toBe(true); // brackets are themselves
+  });
+  it("answers at once for a pattern that would make a regular expression backtrack", () => {
+    const started = performance.now();
+    expect(previewBranchAllowed(on(`${"*a".repeat(120)}*b`), "a".repeat(250))).toBe(false);
+    expect(performance.now() - started).toBeLessThan(100);
   });
   it("a ! pattern leaves branches out; only exclusions mean every other branch", () => {
     expect(previewBranchAllowed(on("*", "!dependabot/*"), "dependabot/npm/x")).toBe(false);

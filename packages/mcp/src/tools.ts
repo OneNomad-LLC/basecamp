@@ -1,7 +1,7 @@
 import type { Deployment } from "@onenomad/schema/entities/deployment";
 import { deploymentStatuses } from "@onenomad/schema/entities/deployment";
 import { domainPairs, isWildcard, redirectStatuses, wildcardNote } from "@onenomad/schema/entities/domain";
-import { idSchema } from "@onenomad/schema/entities/common";
+import { branchNameSchema as branchName, idSchema } from "@onenomad/schema/entities/common";
 import { notificationEvents } from "@onenomad/schema/entities/notification";
 import { environmentKinds } from "@onenomad/schema/entities/environment";
 import { idPrefixes } from "@onenomad/schema/ids";
@@ -225,17 +225,19 @@ export function createTools(opts: McpOptions = {}): ToolDef[] {
 
     // ---- Environment variables
     tool({
-      name: "list_env_vars", title: "List environment variables", ops: ["envList"], input: z.object({ project, app, environment: environmentKind }),
-      description: "List an app's variables for production or for previews, by name. A plain variable's value is shown; a secret's `value` is null unless the caller is an owner, a project admin, or holds `secrets:read`. The text summary never contains a value. Needs the developer role.",
+      name: "list_env_vars", title: "List environment variables", ops: ["envList"], input: z.object({ project, app, environment: environmentKind, branch: branchName.optional().describe("Only the variables set for this git branch (preview only). Leave out for all, general and per-branch.") }),
+      description: "List an app's variables for production or for previews, by name. A preview variable may be for one git branch (`branch`; null for a general one): a preview of that branch gets it in place of the general preview variable of the same name. A plain variable's value is shown; a secret's `value` is null unless the caller is an owner, a project admin, or holds `secrets:read`. The text summary never contains a value. Needs the developer role.",
       run: async (a, { client, signal }) => {
-        const l = await client.envList({ params: { project: a.project, app: a.app, kind: a.environment }, signal });
-        return read(l, `${plural(l.items.length, "variable")} for ${a.environment}${l.items.length ? `: ${l.items.map((v) => `${v.key}${v.secret ? " (secret)" : ""}`).join(", ")}` : ""}.`);
+        const all = await client.envList({ params: { project: a.project, app: a.app, kind: a.environment }, signal });
+        const l = a.branch ? { ...all, items: all.items.filter((v) => v.branch === a.branch) } : all;
+        return read(l, `${plural(l.items.length, "variable")} for ${a.environment}${l.items.length ? `: ${l.items.map((v) => `${v.key}${v.branch ? ` (branch ${v.branch})` : ""}${v.secret ? " (secret)" : ""}`).join(", ")}` : ""}.`);
       },
     }),
     tool({
       name: "set_env_vars", title: "Set environment variables", ops: ["envSetMany"], idempotent: true,
       input: z.object({
         project, app, environment: environmentKind,
+        branch: branchName.optional().describe("Preview only: set these for the preview of this git branch. A preview of that branch gets them in place of the general preview variables of the same name; other previews do not. Leave out for general variables. Refused for production."),
         variables: z.array(z.object({
           key: z.string().min(1).describe("Letters, digits and underscores; not starting with a digit. `PORT` is reserved."),
           value: z.string(),
@@ -244,14 +246,14 @@ export function createTools(opts: McpOptions = {}): ToolDef[] {
       }),
       description: "Create or replace one or several variables, all or none. Variables not listed are kept. Mark credentials `secret: true`. The answer does not echo values. Takes effect on the next deploy, not on the running app: call redeploy afterwards. Needs the `deploy` scope, which also replaces an existing secret without reading it (the old value is never shown).",
       run: async (a, { client, signal }) => {
-        const res = await client.envSetMany({ params: { project: a.project, app: a.app, kind: a.environment }, body: { variables: a.variables.map((v) => dropUndefined({ key: v.key, value: v.value, secret: v.secret })) }, dryRun: dry(a), signal });
-        return written(res, (r) => `Set ${plural(a.variables.length, "variable")} for ${a.environment}: ${a.variables.map((v) => v.key).join(", ")}. ${r.note}`, (r) => ({ ...r, items: r.items.map((v) => ({ ...v, value: null })) }));
+        const res = await client.envSetMany({ params: { project: a.project, app: a.app, kind: a.environment }, body: { variables: a.variables.map((v) => dropUndefined({ key: v.key, value: v.value, secret: v.secret, branch: a.branch })) }, dryRun: dry(a), signal });
+        return written(res, (r) => `Set ${plural(a.variables.length, "variable")} for ${a.environment}${a.branch ? ` (branch ${a.branch})` : ""}: ${a.variables.map((v) => v.key).join(", ")}. ${r.note}`, (r) => ({ ...r, items: r.items.map((v) => ({ ...v, value: null })) }));
       },
     }),
     tool({
-      name: "delete_env_var", title: "Delete an environment variable", ops: ["envDelete"], destructive: true, idempotent: true, input: z.object({ project, app, environment: environmentKind, key: z.string().min(1) }),
-      description: "Delete one variable. The running app keeps it until the next deploy. Deleting a secret needs a project admin, the owner, or `secrets:read`. Call with `dry_run: true` first.",
-      run: async (a, { client, signal }) => written(await client.envDelete({ params: { project: a.project, app: a.app, kind: a.environment, key: a.key }, dryRun: dry(a), signal }), (r) => `Deleted ${r.key} from ${r.kind}. ${r.note}`),
+      name: "delete_env_var", title: "Delete an environment variable", ops: ["envDelete"], destructive: true, idempotent: true, input: z.object({ project, app, environment: environmentKind, key: z.string().min(1), branch: branchName.optional().describe("Delete the variable for this git branch (preview only). Leave out for the general variable of that name.") }),
+      description: "Delete one variable: the general one, or with `branch` the one for that git branch. The running app keeps it until the next deploy. Deleting a secret needs a project admin, the owner, or `secrets:read`. Call with `dry_run: true` first.",
+      run: async (a, { client, signal }) => written(await client.envDelete({ params: { project: a.project, app: a.app, kind: a.environment, key: a.key }, ...(a.branch && { query: { branch: a.branch } }), dryRun: dry(a), signal }), (r) => `Deleted ${r.key} from ${r.kind}${r.branch ? ` (branch ${r.branch})` : ""}. ${r.note}`),
     }),
 
     // ---- Shared (account-level) environment variables

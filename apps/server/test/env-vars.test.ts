@@ -8,6 +8,7 @@ import { routes } from "@onenomad/schema/routes/registry";
 import { auditEvent, envVar, project, projectMember } from "../src/db/schema.ts";
 import { serverLoggerOptions } from "../src/logger.ts";
 import { envVarsFor } from "../src/projects/env-vars.ts";
+import { idPrefixes, newId } from "@onenomad/schema/ids";
 import { decrypt } from "../src/crypto.ts";
 import { seedProject, seedServer } from "./db.ts";
 import { withTestApp, type Credentials, type SignedIn } from "./app.ts";
@@ -33,7 +34,7 @@ async function seed() {
   return { owner, project: p, appId: created.json().id as string, member };
 }
 const params = (kind: EnvironmentKind = "production") => ({ project: "shop", app: "web", kind });
-const set = (as: Credentials, body: { key: string; value: string; secret?: boolean }, kind: EnvironmentKind = "production", query: { dryRun?: boolean } = {}) =>
+const set = (as: Credentials, body: { key: string; value: string; secret?: boolean; branch?: string }, kind: EnvironmentKind = "production", query: { dryRun?: boolean } = {}) =>
   t.call(routes.envSet, { as, params: params(kind), body, query });
 const setMany = (as: Credentials, variables: { key: string; value: string; secret?: boolean }[], kind: EnvironmentKind = "production") =>
   t.call(routes.envSetMany, { as, params: params(kind), body: { variables } });
@@ -42,7 +43,7 @@ const list = async (as: Credentials, kind: EnvironmentKind = "production") => {
   expect(res.statusCode, res.body).toBe(200);
   return envVarListSchema.parse(res.json()).items;
 };
-const remove = (as: Credentials, key: string, kind: EnvironmentKind = "production", query: { dryRun?: boolean } = {}) =>
+const remove = (as: Credentials, key: string, kind: EnvironmentKind = "production", query: { dryRun?: boolean; branch?: string } = {}) =>
   t.call(routes.envDelete, { as, params: { ...params(kind), key }, query });
 
 describe("environment variables", () => {
@@ -243,6 +244,78 @@ describe("environment variables", () => {
       await t.app.inject({ method: "POST", url: "/v1/projects/shop/apps/web/env/production", headers: { ...owner.headers, "content-type": "application/json" }, payload: `{"key":"A","value":"${SECRET}` });
       expect(logLines.length).toBeGreaterThan(0);
       expect(logLines.join("\n")).not.toContain(SECRET);
+    });
+  });
+
+  describe("variables for one branch", () => {
+    it("set, list and delete address a variable by name and branch; old calls without a branch work as before", async () => {
+      const { owner } = await seed();
+      await set(owner, { key: "API", value: "general" }, "preview");
+      expect((await set(owner, { key: "API", value: "feature", branch: "feature/x" }, "preview")).statusCode).toBe(200);
+      await set(owner, { key: "API", value: "general-2" }, "preview"); // replaces the general one only
+      const items = await list(owner, "preview");
+      expect(items.map((i) => [i.key, i.branch, i.value])).toEqual([["API", null, "general-2"], ["API", "feature/x", "feature"]]);
+      // an unrelated variable of production has no branch
+      await set(owner, { key: "P", value: "1" });
+      expect((await list(owner))[0]!.branch).toBeNull();
+
+      const gone = envVarDeletedSchema.parse((await remove(owner, "API", "preview", { branch: "feature/x" })).json());
+      expect(gone).toMatchObject({ key: "API", branch: "feature/x" });
+      expect((await list(owner, "preview")).map((i) => [i.branch, i.value])).toEqual([[null, "general-2"]]);
+      expect((await remove(owner, "API", "preview", { branch: "feature/x" })).statusCode).toBe(404);
+      expect(envVarDeletedSchema.parse((await remove(owner, "API", "preview")).json()).branch).toBeNull();
+    });
+
+    it("set-many takes a branch per variable; the same name for two branches is fine, twice for one is not", async () => {
+      const { owner } = await seed();
+      const body = (variables: object[]) => t.call(routes.envSetMany, { as: owner, params: params("preview"), body: { variables } as never });
+      expect((await body([{ key: "A", value: "1" }, { key: "A", value: "2", branch: "b1" }, { key: "A", value: "3", branch: "b2" }])).statusCode).toBe(200);
+      expect((await list(owner, "preview")).map((i) => i.branch)).toEqual([null, "b1", "b2"]);
+      expect((await body([{ key: "A", value: "1", branch: "b1" }, { key: "A", value: "2", branch: "b1" }])).statusCode).toBe(400);
+    });
+
+    it("refuses a branch on a production variable, and an invalid branch name, with a message that names the problem", async () => {
+      const { owner } = await seed();
+      const res = await set(owner, { key: "A", value: SECRET, branch: "feature/x" }, "production");
+      expect(res.statusCode).toBe(400);
+      expect(res.body).toContain("must be a preview variable");
+      expect(res.body).not.toContain(SECRET);
+      const many = await t.call(routes.envSetMany, { as: owner, params: params(), body: { variables: [{ key: "A", value: "1" }, { key: "B", value: "2", branch: "feature/x" }] } as never });
+      expect(many.statusCode).toBe(400);
+      expect(many.json().detail.issues).toEqual([expect.objectContaining({ path: "variables.1.branch" })]);
+      expect((await set(owner, { key: "A", value: "1", branch: "bad branch" }, "preview")).statusCode).toBe(400);
+      expect(await t.db.select().from(envVar)).toHaveLength(0);
+    });
+
+    it("the database keeps one row per name and branch, and treats no branch as a value of its own", async () => {
+      const { owner, appId } = await seed();
+      const row = (branch: string | null, key = "K") => t.db.insert(envVar).values({ id: newId(idPrefixes.envVar), organisationId: owner.organisationId, appId, kind: "preview", key, branch, value: "v", secret: false, actorType: "user", actorUserId: owner.userId });
+      await row(null);
+      await row("b1");
+      await expect(row(null)).rejects.toThrow();
+      await expect(row("b1")).rejects.toThrow();
+      await row(null, "OTHER");
+    });
+
+    it("a preview of a branch gets the general preview variables and its own, its own winning; production ignores branches", async () => {
+      const { owner, appId } = await seed();
+      await setMany(owner, [{ key: "SAME", value: "prod" }, { key: "PROD_ONLY", value: "p" }]);
+      await t.call(routes.envSetMany, { as: owner, params: params("preview"), body: { variables: [
+        { key: "SAME", value: "general" }, { key: "GENERAL_ONLY", value: "g" },
+        { key: "SAME", value: "branch-x", branch: "feature/x" }, { key: "X_ONLY", value: "x", branch: "feature/x" },
+        { key: "SAME", value: "branch-y", branch: "feature/y" }, { key: "SECRET", value: SECRET, secret: true, branch: "feature/x" },
+      ] } as never });
+      const pairs = async (kind: EnvironmentKind, branch?: string | null) => Object.fromEntries((await envVarsFor(t.db, t.deps.key, appId, kind, {}, branch)).vars.map((v) => [v.key, v.value]));
+      expect(await pairs("preview", "feature/x")).toEqual({ SAME: "branch-x", GENERAL_ONLY: "g", X_ONLY: "x", SECRET });
+      expect(await pairs("preview", "feature/y")).toEqual({ SAME: "branch-y", GENERAL_ONLY: "g" });
+      expect(await pairs("preview", "other")).toEqual({ SAME: "general", GENERAL_ONLY: "g" });
+      expect(await pairs("preview", null)).toEqual({ SAME: "general", GENERAL_ONLY: "g" });
+      expect(await pairs("preview")).toEqual({ SAME: "general", GENERAL_ONLY: "g" });
+      expect(await pairs("production", "feature/x")).toEqual({ SAME: "prod", PROD_ONLY: "p" });
+      // each variable once, hash follows the merged set
+      const x = await envVarsFor(t.db, t.deps.key, appId, "preview", {}, "feature/x");
+      expect(x.vars.filter((v) => v.key === "SAME")).toHaveLength(1);
+      expect(x.hash).not.toBe((await envVarsFor(t.db, t.deps.key, appId, "preview")).hash);
     });
   });
 

@@ -200,7 +200,7 @@ Calls: `GET /v1/projects/{project}/apps`.
 
 ### get_app
 
-Get one app: its live url (null when nothing is live), source (an upload, or a GitHub repository and branch), port, health check path, cpu and memory limits, build settings and whether previews from forks are on.
+Get one app: its live url (null when nothing is live), source (an upload, or a GitHub repository and its production branch), port, health check path, cpu and memory limits, build settings, which branches get previews (`previewBranches`) and whether previews from forks are on.
 
 Kind: reads.
 
@@ -496,7 +496,7 @@ Calls: `PATCH /v1/projects/{project}/apps/{app}/analytics`.
 
 ### update_app
 
-Change an app's name, port, health check path, cpu and memory limits, build settings, or whether previews are built from forks. Fields left out are kept. Port, health path, limits and build settings only reach the running app with the next deploy: call redeploy afterwards (the answer's `appliesOnNextDeploy` says so). Needs the `deploy` scope.
+Change an app's name, port, health check path, cpu and memory limits, build settings, production branch, which branches get previews, or whether previews are built from forks. Fields left out are kept. Port, health path, limits and build settings only reach the running app with the next deploy: call redeploy afterwards (the answer's `appliesOnNextDeploy` says so). The production branch and previews apply at once. Needs the `deploy` scope.
 
 Kind: changes state.
 
@@ -510,6 +510,10 @@ Inputs:
 - `cpu_limit` (number): CPU cores.
 - `memory_limit_mb` (integer)
 - `previews_from_forks` (boolean): Whether a pull request from a fork gets a preview. A fork's code is built with the preview variables, so this needs a project admin.
+- `production_branch` (string): GitHub apps: the branch that deploys to production. Deploys nothing by itself: the next push to it, or sync_from_git, does. Needs the owner or a project admin.
+- `preview_branches` (object): Which branches get a preview. Fields left out are kept. Needs the owner or a project admin. Applies at once.
+  - `preview_branches.enabled` (boolean): Whether a push to another branch, or a pull request, deploys a preview. Off: only a branch with a domain gets one.
+  - `preview_branches.patterns` (array of string): Which branches get a preview. Empty: every branch. `*` matches anything, including `/`; `!` leaves branches out, for example ["*", "!dependabot/*"].
 - `build_settings` (object): Build settings. Fields left out are kept.
   - `build_settings.builder` ("auto" | "dockerfile")
   - `build_settings.root_directory` (string): Folder to build, relative to the source root; `.` for the top.
@@ -556,7 +560,7 @@ Calls: `POST /v1/projects/{project}/apps`.
 
 ### list_env_vars
 
-List an app's variables for production or for previews, by name. A plain variable's value is shown; a secret's `value` is null unless the caller is an owner, a project admin, or holds `secrets:read`. The text summary never contains a value. Needs the developer role.
+List an app's variables for production or for previews, by name. A preview variable may be for one git branch (`branch`; null for a general one): a preview of that branch gets it in place of the general preview variable of the same name. A plain variable's value is shown; a secret's `value` is null unless the caller is an owner, a project admin, or holds `secrets:read`. The text summary never contains a value. Needs the developer role.
 
 Kind: reads.
 
@@ -565,6 +569,7 @@ Inputs:
 - `project` (string, required): Project slug or id.
 - `app` (string, required): App slug or id, within the project.
 - `environment` ("production" | "preview", required): `production`, or `preview` (the variables every preview of the app uses).
+- `branch` (string): Only the variables set for this git branch (preview only). Leave out for all, general and per-branch.
 
 Calls: `GET /v1/projects/{project}/apps/{app}/env/{kind}`.
 
@@ -579,6 +584,7 @@ Inputs:
 - `project` (string, required): Project slug or id.
 - `app` (string, required): App slug or id, within the project.
 - `environment` ("production" | "preview", required): `production`, or `preview` (the variables every preview of the app uses).
+- `branch` (string): Preview only: set these for the preview of this git branch. A preview of that branch gets them in place of the general preview variables of the same name; other previews do not. Leave out for general variables. Refused for production.
 - `variables` (array of object, required): One or many variables; all are set or none.
   - `variables[].key` (string, required): Letters, digits and underscores; not starting with a digit. `PORT` is reserved.
   - `variables[].value` (string, required)
@@ -589,7 +595,7 @@ Calls: `PATCH /v1/projects/{project}/apps/{app}/env/{kind}`.
 
 ### delete_env_var
 
-Delete one variable. The running app keeps it until the next deploy. Deleting a secret needs a project admin, the owner, or `secrets:read`. Call with `dry_run: true` first.
+Delete one variable: the general one, or with `branch` the one for that git branch. The running app keeps it until the next deploy. Deleting a secret needs a project admin, the owner, or `secrets:read`. Call with `dry_run: true` first.
 
 Kind: changes state, destructive (dry-run it first).
 
@@ -599,6 +605,7 @@ Inputs:
 - `app` (string, required): App slug or id, within the project.
 - `environment` ("production" | "preview", required): `production`, or `preview` (the variables every preview of the app uses).
 - `key` (string, required)
+- `branch` (string): Delete the variable for this git branch (preview only). Leave out for the general variable of that name.
 - `dry_run` (boolean): Say what would happen and change nothing. The answer has `dryRun: true` and a `plan`.
 
 Calls: `DELETE /v1/projects/{project}/apps/{app}/env/{kind}/{key}`.
@@ -2380,7 +2387,7 @@ Inputs:
 - `project` (string, required): Project slug or id.
 - `repository` (string, required): The repository as `owner/name`, from list_github_repositories.
 - `name` (string): The app's name. Default: the repository's name.
-- `branch` (string): The production branch. Default: the repository's default branch.
+- `branch` (string): The production branch. Default: `main` when the repository has it, else the repository's default branch.
 - `root_directory` (string): The folder of the repository to build, relative to its root. Default `.`; inspect_github_repository lists the candidates in a monorepo.
 - `install_command` (string)
 - `build_command` (string)
@@ -2412,7 +2419,7 @@ Inputs:
 - `project_name` (string): The new project's name. Default: the repository's name.
 - `repository` (string, required): The repository as `owner/name`, from list_github_repositories.
 - `name` (string): The app's name. Default: the repository's name.
-- `branch` (string): The production branch. Default: the repository's default branch.
+- `branch` (string): The production branch. Default: `main` when the repository has it, else the repository's default branch.
 - `root_directory` (string): The folder of the repository to build, relative to its root. Default `.`; inspect_github_repository lists the candidates in a monorepo.
 - `install_command` (string)
 - `build_command` (string)

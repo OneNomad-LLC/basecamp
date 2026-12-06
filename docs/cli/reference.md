@@ -740,7 +740,7 @@ Add --json for one JSON document on stdout; errors are `{"error":{code,message,h
 
 #### `camp apps set`
 
-Change an app's settings: port, health check path, CPU, memory and build settings. Takes effect on the next deploy
+Change an app's settings. Port, health check path, CPU, memory and build settings take effect on the next deploy; the production branch and previews at once
 
 Usage: `camp apps set [options] <app>`
 
@@ -753,6 +753,9 @@ Options:
 - `--name <name>`: rename the app (its slug does not change)
 - `--skew-window <minutes>`: Next.js apps: keep the previous version running this long after a deploy so open browser tabs keep working (0 to 1440, default 60; 0 turns it off)
 - `--fork-previews <on|off>`: whether a pull request from a fork gets a preview (default off: a fork's code is built with the preview variables, so only a project admin can turn it on). Applies at once
+- `--production-branch <branch>`: GitHub apps: the branch that deploys to production. Deploys nothing now: the next push to it, or `apps sync`, does. Owner or project admin
+- `--previews <on|off>`: whether a push to another branch, or a pull request, deploys a preview (default on). Off: only a branch with a domain gets one. Owner or project admin; applies at once
+- `--preview-branches <patterns>`: which branches get a preview, comma-separated: * matches anything, including /; !pattern leaves branches out, for example "*,!dependabot/*". "" means every branch
 - `--port <n>`: the port the app listens on (1 to 65535, default 3000). The app is given it as PORT
 - `--health-path <path>`: the path the health check requests; it must answer 200 (starts with /, at most 2048 characters, default /)
 - `--cpu <cores>`: CPU limit in cores, for example 0.5 or 2 (0.01 to 256, default 1)
@@ -771,8 +774,10 @@ Examples:
   camp apps set web --memory 1024
   camp apps set web --build-memory 2048 --build-timeout 45
   camp apps set web --health-path /health --dry-run
+  camp apps set web --production-branch release
+  camp apps set web --preview-branches "*,!dependabot/*"
 
-Only the settings you give are sent; the rest are kept. A change does not touch the running app: it applies on the next deploy.
+Only the settings you give are sent; the rest are kept. A change does not touch the running app: it applies on the next deploy. The production branch and the preview settings apply at once, and changing the production branch deploys nothing.
 The project comes from --project, then CAMP_PROJECT; with neither, the only project you can see is used.
 
 Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
@@ -796,7 +801,7 @@ Arguments:
 Options:
 
 - `--app <name>`: the app's name (default: the repository's name); its slug comes from it
-- `--branch <branch>`: the production branch (default: the repository's default branch)
+- `--branch <branch>`: the production branch (default: main when the repository has it, else the repository's default branch)
 - `--root <dir>`: the folder of the repository to build: relative, with / between folders, no .. (default .)
 - `--port <n>`: the port the app listens on (1 to 65535, default 3000)
 - `--install-command <cmd>`: install command (default: what the automatic build detects)
@@ -954,11 +959,13 @@ Options:
 - `--environments <list>`: with --shared: where it applies, production and/or preview, comma separated (default production)
 - `--secret`: mark it secret: encrypted at rest, and its value shown only to those who may read secrets
 - `--from-file <path>`: read the value from this file instead of standard input
+- `--branch <name>`: with --preview: make it the value for the preview of this git branch only
 
 ````text
 Examples:
   printf %s "$VALUE" | camp env set KEY --secret
   printf %s "$VALUE" | camp env set LOG_LEVEL --preview
+  printf %s "$VALUE" | camp env set API_URL --preview --branch feature/x
   camp env set TLS_KEY --secret --from-file ./key.pem --dry-run
 
 Values come in one way for every variable, secret or not: from standard input or from --from-file, never from the command line (a value on the command line lands in shell history and in the logs of anything that copies the command). Example: `printf %s "$VALUE" | camp env set KEY --secret`. Values are never printed back, and are hidden from errors and --debug output.
@@ -968,6 +975,7 @@ Which app: --app <slug>, else the one linked to this folder by `deploy`; at a te
 Which environment: production, or --preview (every preview of the app shares one set).
 A change takes effect on the next deploy; the running version is not touched.
 With --shared the variable is account-level (the owner's): set once, linked to the projects named by --projects (comma separated slugs; it replaces the current links) and applied to production, preview or both (--environments production,preview; default production). Every app of a linked project gets it at its next deploy; an app's own variable of the same name wins. A shared secret's value is never shown again. --app, --project and --preview do not apply to it.
+--branch <name> (with --preview): the variable is for the preview of that git branch only. A preview of the branch gets this value; other previews get the general preview value of the same name. The branch's own value wins when both exist.
 --dry-run checks the value and shows what would change; nothing is saved.
 
 Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
@@ -996,6 +1004,7 @@ Options:
 - `--projects <slugs>`: with --shared: the projects it is linked to, comma separated (replaces the current links)
 - `--environments <list>`: with --shared: where it applies, production and/or preview, comma separated (default production)
 - `--secret`: mark every variable in the file secret
+- `--branch <name>`: with --preview: make them the values for the preview of this git branch only
 
 ````text
 Examples:
@@ -1005,6 +1014,7 @@ Examples:
 Reads KEY=value lines, blank lines, # comments, an `export ` prefix, "double quoted" values (with \n \" \\ escapes, possibly over several lines), 'single quoted' values (literal), and a trailing ` # comment` on an unquoted value. A name that appears twice keeps its last value. Sent as one call: if any variable is refused, none is set. Variables not in the file are kept. At most 500.
 Without --secret the variables are plain, or keep what they are now if they exist. With --secret every one is a secret. Replacing a secret needs no right to read it. Needs the `deploy` scope.
 The file's values are never printed, and a bad line is reported by its number only.
+--branch <name> (with --preview): the variable is for the preview of that git branch only. A preview of the branch gets this value; other previews get the general preview value of the same name. The branch's own value wins when both exist.
 Which app: --app <slug>, else the one linked to this folder by `deploy`; at a terminal, else the project's only app (it says so). With no terminal it never guesses for a change. The project comes from --project, then CAMP_PROJECT.
 Which environment: production, or --preview (every preview of the app shares one set).
 A change takes effect on the next deploy; the running version is not touched.
@@ -1036,11 +1046,13 @@ Options:
 - `--projects <slugs>`: with --shared: the projects it is linked to, comma separated (replaces the current links)
 - `--environments <list>`: with --shared: where it applies, production and/or preview, comma separated (default production)
 - `--yes`: do not ask first (a terminal asks you to type the name; with no terminal it never asks)
+- `--branch <name>`: with --preview: remove the variable for this git branch (without it, the general one)
 
 ````text
 Examples:
   camp env rm OLD_KEY
   camp env rm OLD_KEY --preview --yes
+  camp env rm API_URL --preview --branch feature/x --yes
   camp env rm OLD_KEY --dry-run
 
 Removing a variable cannot be undone (its value is gone). A terminal asks you to type the name; with no terminal, or with --json, it never asks and needs --yes (without it: usage error, exit 2). Removing a secret needs a project admin, the owner, or a token with `secrets:read`. Needs the `deploy` scope.
