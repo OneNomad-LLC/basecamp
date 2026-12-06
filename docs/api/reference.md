@@ -6775,7 +6775,7 @@ Body (JSON):
 - `url` (string (uri)): A webhook's address. Required for `webhook`.
 - `format` ("slack" | "discord" | "json"): A webhook's message format. Default `json`.
 - `to` (array of string (email)): An email channel's recipients. Required for `email`; needs the owner's SMTP settings.
-- `events` (array of "deploy.failed" | "app.down" | "cron.failed" | "backup.failed" | "domain.misconfigured"): The events it hears about. Default: all four.
+- `events` (array of "deploy.failed" | "app.down" | "cron.failed" | "backup.failed" | "domain.misconfigured"): The events it hears about. Default: every event.
 
 Answer (status 201):
 
@@ -7013,7 +7013,7 @@ Body (JSON):
 - `url` (string (uri)): A webhook's address. Required for `webhook`.
 - `format` ("slack" | "discord" | "json"): A webhook's message format. Default `json`.
 - `to` (array of string (email)): An email channel's recipients. Required for `email`; needs the owner's SMTP settings.
-- `events` (array of "deploy.failed" | "app.down" | "cron.failed" | "backup.failed" | "domain.misconfigured"): The events it hears about. Default: all four.
+- `events` (array of "deploy.failed" | "app.down" | "cron.failed" | "backup.failed" | "domain.misconfigured"): The events it hears about. Default: every event.
 
 Answer (status 201):
 

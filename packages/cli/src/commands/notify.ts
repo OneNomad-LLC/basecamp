@@ -16,7 +16,7 @@ interface Flags {
 }
 
 const scopeHelp = "The project comes from --project, then CAMP_PROJECT; with --platform it is the server's own channels (owner only). Needs a project admin (or the owner) and, for a token, the `deploy` scope.";
-const eventsHelp = `Events: ${notificationEvents.join(", ")}. \`app.down\` also sends the recovery message. Each channel hears about all four unless --events says otherwise.`;
+const eventsHelp = `Events: ${notificationEvents.join(", ")}. \`app.down\` also sends the recovery message. Each channel hears about every event unless --events says otherwise.`;
 
 async function readStdin(stream: NodeJS.ReadableStream): Promise<string> {
   let text = "";

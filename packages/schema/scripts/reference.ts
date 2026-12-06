@@ -6,8 +6,9 @@ import { routeExtras } from "../../../apps/server/src/api-docs.ts";
 import { errorStatus } from "../src/errors.ts";
 import { type AnyRoute, routeList } from "../src/routes/registry.ts";
 import { scanCliCommands } from "./cli-commands.ts";
+import { errorsPath, renderErrors } from "./errors.ts";
 
-// Generates docs/api/reference.md from the route registry, and src/cli-commands.ts (which `camp` command calls which route, for the served OpenAPI document).
+// Generates docs/api/reference.md and (scripts/errors.ts) docs/api/errors.md from the route registry, and src/cli-commands.ts (which `camp` command calls which route, for the served OpenAPI document).
 // Run it with `pnpm --filter @onenomad/schema reference`. A test regenerates both in memory and fails when a file differs.
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -31,7 +32,7 @@ export const renderCliCommands = (map: Record<string, string[]>): string =>
 type Json = { [k: string]: unknown };
 const asJson = (v: unknown): Json => (v && typeof v === "object" ? (v as Json) : {});
 
-function jsonSchema(schema: z.ZodType, io: "input" | "output"): Json {
+export function jsonSchema(schema: z.ZodType, io: "input" | "output"): Json {
   try {
     return asJson(z.toJSONSchema(schema, { io, unrepresentable: "any" }));
   } catch {
@@ -61,7 +62,7 @@ function typeOf(raw: Json, root: Json): string {
 }
 
 /** The fields of an object schema as lines, nested ones with a dotted name, down to three levels. */
-function fieldLines(raw: Json, root: Json, prefix = "", depth = 0, seen: readonly string[] = []): string[] {
+export function fieldLines(raw: Json, root: Json, prefix = "", depth = 0, seen: readonly string[] = []): string[] {
   const node = deref(raw, root);
   const ref = typeof raw["$ref"] === "string" ? raw["$ref"] : "";
   if (ref && seen.includes(ref)) return [];
@@ -207,5 +208,6 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   mkdirSync(dirname(referencePath), { recursive: true });
   writeFileSync(referencePath, renderReference(cli), "utf8");
   writeFileSync(cliCommandsPath, renderCliCommands(cli), "utf8");
-  console.log(`wrote ${referencePath} and ${cliCommandsPath}`);
+  writeFileSync(errorsPath, renderErrors(), "utf8");
+  console.log(`wrote ${referencePath}, ${errorsPath} and ${cliCommandsPath}`);
 }
