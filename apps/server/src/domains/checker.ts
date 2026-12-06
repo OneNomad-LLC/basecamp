@@ -13,7 +13,7 @@ import type { AppRow } from "../projects/lookup.ts";
 import { refreshProtection } from "../protection/refresh.ts";
 import { sleep } from "../sleep.ts";
 import { DAY_MS, HOUR_MS, MINUTE_MS } from "../usage/maths.ts";
-import { checkDomain, systemResolver, type DomainCheck, type Resolver } from "./dns.ts";
+import { checkDomain, domainResolver, type DomainCheck, type Resolver } from "./dns.ts";
 import { syncDomainRoutes } from "./routes.ts";
 import { dnsTargets, type DnsTargets } from "./view.ts";
 
@@ -93,7 +93,7 @@ export async function checkPointsHere(r: Resolver, hostname: string, targets: Dn
  */
 export async function runDomainCheck(d: DomainCheckDeps, { row, theApp, proj }: CheckSubject, o: { by: Principal | ServerOrigin; ip?: string | null; manual: boolean }): Promise<{ row: Row; check: DomainCheck; targets: DnsTargets }> {
   const targets = await dnsTargets(d.db, d.config, theApp);
-  const check = await checkPointsHere(d.resolver ?? systemResolver, row.hostname, targets);
+  const check = await checkPointsHere(d.resolver ?? domainResolver, row.hostname, targets);
   const now = d.clock();
   const verifies = check.passed && row.status !== "verified";
   const flags = !check.passed && !check.unreadable && row.status === "verified";

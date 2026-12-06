@@ -12,6 +12,40 @@ export interface Resolver {
 /** The machine's own DNS. A name with no such record rejects with ENODATA or ENOTFOUND, which `checkDomain` reads as "none". */
 export const systemResolver: Resolver = { resolve4: (n) => dns.resolve4(n), resolveCname: (n) => dns.resolveCname(n), resolveNs: (n) => dns.resolveNs(n) };
 
+/**
+ * Asks the name's own nameservers, so a record just changed is seen at once and a cached old answer on this machine (a cloud
+ * resolver can keep one for many minutes past its TTL) never marks a working domain invalid. The zone is the closest parent with NS
+ * records; its nameservers are found, and their addresses read, through `system`. When that or the nameservers fail, `system`
+ * answers instead, so a check is never worse than before.
+ */
+export function authoritativeResolver(system: Resolver & { resolveNs(name: string): Promise<string[]> }, at: (servers: string[]) => Resolver): Resolver {
+  const nameservers = async (name: string): Promise<string[]> => {
+    const labels = name.replace(/\.$/, "").split(".");
+    for (let i = 0; i < labels.length - 1; i++) {
+      const ns = await system.resolveNs(labels.slice(i).join(".")).catch(() => []);
+      if (ns.length > 0) return (await Promise.all(ns.map((n) => system.resolve4(n).catch(() => [])))).flat();
+    }
+    return [];
+  };
+  const ask = <K extends "resolve4" | "resolveCname">(kind: K) => async (name: string): Promise<string[]> => {
+    const servers = await nameservers(name);
+    if (servers.length > 0) {
+      try { return await at(servers)[kind](name); } catch (e) {
+        if (NONE.has((e as { code?: string }).code ?? "")) throw e; // the zone's own "no such record" is the answer
+      }
+    }
+    return system[kind](name);
+  };
+  return { resolve4: ask("resolve4"), resolveCname: ask("resolveCname"), resolveNs: system.resolveNs };
+}
+
+/** What custom-domain checks use: the zone's own nameservers, falling back to the machine's DNS. */
+export const domainResolver: Resolver = authoritativeResolver(systemResolver as Resolver & { resolveNs(name: string): Promise<string[]> }, (servers) => {
+  const r = new dns.Resolver({ timeout: 3000, tries: 2 });
+  r.setServers(servers);
+  return { resolve4: (n) => r.resolve4(n), resolveCname: (n) => r.resolveCname(n) };
+});
+
 export interface DomainCheck {
   passed: boolean;
   expected: string;

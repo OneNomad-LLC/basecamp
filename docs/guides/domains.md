@@ -94,6 +94,8 @@ When the name's zone is one a DNS connection holds (`camp dns connect`), adding 
 
 The server checks every domain's DNS on its own; you do not have to press Verify.
 
+Every check, automatic or from Verify, asks the domain's own nameservers (those of the closest zone above the name), not the server's resolver. A record you just changed counts at once, and an old answer a cloud resolver keeps cached for minutes past its TTL cannot mark a working domain invalid. If the nameservers cannot be found or do not answer, the server's resolver answers instead.
+
 - A **pending** domain is checked every minute for the first hour, every 15 minutes for the next 14 days and hourly after that, and verifies itself as soon as the record is right.
 - A **verified** domain is checked hourly. If its DNS no longer points at this server (the record was deleted, or moved to another host), the domain shows **Invalid configuration**: `camp domains list` says `invalid configuration` in its status, and one `domain.misconfigured` notification is sent. The domain keeps its route and keeps serving, so a short DNS mishap is not an outage on this side; but visitors are probably being sent elsewhere, so fix the record.
 - When the record is right again, the flag clears by itself and one `domain.recovered` notification follows.
@@ -115,7 +117,7 @@ The record is the only thing that moves traffic, so do everything else first.
 
    Add a redirect, a branch or a wildcard the same way if the Vercel project had them. The domains are `pending` and serve nothing; Vercel keeps answering.
 4. **Switch DNS.** Replace the records with the ones the command printed: an A record to the server's address for each name. Keep the other records (mail, verification) as they are.
-5. **Let it verify itself.** Within a minute or so of the new record reaching the server's resolver, the checker verifies each domain, adds its route and asks for its certificate. `camp domains verify example.com` checks at once. Visitors whose DNS has the new record reach Basecamp; the others still reach Vercel, which still answers, so there is no gap. The certificate is requested on the first visits, so the very first request may take a moment.
+5. **Let it verify itself.** Within a minute or so of the change at your DNS host, the checker verifies each domain, adds its route and asks for its certificate. `camp domains verify example.com` checks at once. Visitors whose DNS has the new record reach Basecamp; the others still reach Vercel, which still answers, so there is no gap. The certificate is requested on the first visits, so the very first request may take a moment.
 6. **Check** with `camp domains list` (status `verified`, certificate issued), then remove the domain from the Vercel project when you are happy, and raise the TTL again.
 
 If something is wrong, put the old record back: Vercel was never switched off.
