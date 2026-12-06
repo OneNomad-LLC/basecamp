@@ -23,7 +23,10 @@ COPY design/prototype/fonts design/prototype/fonts
 COPY packages/schema/src packages/schema/src
 COPY packages/sdk/src packages/sdk/src
 COPY apps/dashboard apps/dashboard
+COPY docs docs
 RUN pnpm --filter @onenomad/dashboard build
+# The Docs section bundles the guides from docs/: fail the image if they did not make it in.
+RUN grep -rqF "from an installed server to an app that is live" apps/dashboard/dist/assets
 
 # The country database for the edge gate (task 10.1): DB-IP Lite, CC BY 4.0 (credit in LICENSING.md and on the dashboard). Fetched here, at build time, from a pinned file and
 # checked against its SHA-256: a different file under that name fails the build (ADD --checksum), so nothing unverified reaches the image, and the running server downloads nothing.
