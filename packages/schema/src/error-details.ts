@@ -75,6 +75,7 @@ export const conflictReasons = [
   "dns_zone_read_only", // the provider lets this token see the zone but not change it
   "dns_record_read_only", // the record is an apex NS, an SOA or a type that is not edited from here
   "dns_record_clash", // a CNAME beside other records of its name, or a record at a name that has a CNAME
+  "domain_dns_unmanaged", // no connected DNS zone can change the domain's name: make its record at the provider by hand
   "firewall_limit", // the project already has the most firewall rules or blocked addresses it may (`limit`)
   "firewall_duplicate", // the address or range is already on the block list
   "gate_unavailable", // the server has no edge gate (installed before it): a firewall cannot be switched on until it is upgraded

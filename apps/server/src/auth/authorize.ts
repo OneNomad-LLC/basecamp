@@ -113,6 +113,8 @@ export const routeRoles: Record<OperationId, NeededRole | null> = {
   domainsVerify: "admin",
   domainsUpdate: "admin",
   domainsRemove: "admin",
+  domainsDnsCheck: "owner", // reads the account's DNS connections and zones, which are the owner's
+  domainsDnsRecord: "owner", // changes the account's DNS
   environmentsList: "viewer",
   auditList: null, // owner, or a project admin for their projects: decided in the handler, which narrows the list
   environmentsRemove: "developer", // SOW: a developer may delete a preview; production goes with the app (admin)

@@ -148,7 +148,25 @@ describe("domains add with a redirect or the www pair", () => {
     stdin.end("www-to-apex\n");
     const asked = await s.cli(["domains", "add", "example.com", "--app", "web"], { tty: true, stdin });
     expect(asked.code, asked.stderr).toBe(0);
-    expect(s.calls[1]!.body).toEqual({ hostname: "example.com", pair: "www-to-apex" });
+    expect(s.calls.at(-1)!.body).toEqual({ hostname: "example.com", pair: "www-to-apex" });
+  });
+
+  it("at a terminal, shows what is at a managed name and replaces it only on yes", async () => {
+    const item = { hostname: "shop.example.com", state: "conflict", zone: "example.com", provider: "digitalocean", connection: "droplet", record: { type: "A", name: "shop.example.com", value: "203.0.113.10" }, found: ["CNAME old.example.net"], note: null };
+    const s = await fake((c) => c.path.endsWith("/dns-check") ? [200, { items: [item], checkedAt: stamp }] : [201, domainOf()]);
+    const run = async (answer: string) => {
+      const stdin = Object.assign(new PassThrough(), { isTTY: true });
+      stdin.end(answer);
+      const r = await s.cli(["domains", "add", "shop.example.com", "--app", "web"], { tty: true, stdin });
+      expect(r.code, r.stderr).toBe(0);
+      return r;
+    };
+    const yes = await run("yes\n");
+    expect(yes.stderr + yes.stdout).toContain("it has CNAME old.example.net. Replacing makes A shop.example.com -> 203.0.113.10");
+    expect(s.calls.find((c) => c.path.endsWith("/dns-check"))!.query.get("hostname")).toBe("shop.example.com");
+    expect(s.calls.at(-1)!.body).toEqual({ hostname: "shop.example.com", replaceDnsRecord: true });
+    await run("\n");
+    expect(s.calls.at(-1)!.body).toEqual({ hostname: "shop.example.com" });
   });
 
   it("refuses a bad status, a bad mode, both flags together and a name with no www pair, before sending", async () => {
@@ -330,5 +348,26 @@ describe("domains list across projects", () => {
     expect(r.stdout).toContain("Invalid configuration: old.example.com keeps serving, but old.example.com points to 198.51.100.7, not to this server (203.0.113.10).");
     expect(s.calls[0]).toMatchObject({ method: "GET", path: "/v1/domains" });
     expect(s.calls[0]!.query.get("project")).toBe("site"); // the fake always passes --project site
+  });
+});
+
+describe("domains dns-check and dns-record", () => {
+  it("prints where each name stands, and makes an added domain's record with --replace", async () => {
+    const want = { type: "A", name: "example.com", value: "203.0.113.10" };
+    const items = [
+      { hostname: "example.com", state: "missing", zone: "example.com", provider: "digitalocean", connection: "droplet", record: want, found: [], note: null },
+      { hostname: "www.example.com", state: "unmanaged", zone: null, provider: null, connection: null, record: { ...want, name: "www.example.com" }, found: [], note: "None of the connected DNS providers holds this name's zone." },
+    ];
+    const rec = { name: "shop.example.com", type: "A", value: "203.0.113.10" };
+    const s = await fake((c) => c.path.endsWith("/dns-check") ? [200, { items, checkedAt: stamp }] : [200, { domain: domainOf(), dnsRecords: { zone: "example.com", provider: "digitalocean", created: [rec], kept: [], replaced: [{ ...rec, was: ["CNAME old.example.net"] }], conflicts: [], warning: null } }]);
+    const c = await s.cli(["domains", "dns-check", "example.com", "--www", "--app", "web"]);
+    expect(c.code, c.stderr).toBe(0);
+    expect(s.calls[0]!.query.get("pair")).toBe("true");
+    expect(c.stdout).toContain("example.com: managed here (zone example.com, connection droplet). Basecamp can create A example.com -> 203.0.113.10.");
+    expect(c.stdout).toContain("www.example.com: not managed here. None of the connected DNS providers holds this name's zone.");
+    const r = await s.cli(["domains", "dns-record", "shop.example.com", "--replace", "--app", "web"]);
+    expect(r.code, r.stderr).toBe(0);
+    expect(s.calls[1]).toMatchObject({ method: "POST", path: `${base}/shop.example.com/dns-record`, body: { replace: true } });
+    expect(r.stdout).toContain("Created A shop.example.com -> 203.0.113.10 at your DNS provider (zone example.com). It replaced CNAME old.example.net.");
   });
 });

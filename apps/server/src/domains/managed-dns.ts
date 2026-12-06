@@ -1,13 +1,14 @@
 import { and, eq, inArray } from "drizzle-orm";
 import { dnsProviderLabel } from "@onenomad/schema/entities/dns";
-import { isWildcard, type DomainDns, type DomainDnsOutcome, type DomainDnsRemoval } from "@onenomad/schema/entities/domain";
+import { isWildcard, type DomainDns, type DomainDnsCheck, type DomainDnsCheckItem, type DomainDnsOutcome, type DomainDnsRemoval } from "@onenomad/schema/entities/domain";
 import { idPrefixes, newId } from "@onenomad/schema/ids";
 import { routeAuditAction, recordAudit } from "../audit.ts";
 import type { Principal } from "../auth/authorize.ts";
 import type { Db } from "../db/client.ts";
 import { dnsConnection, domainDnsRecord } from "../db/schema.ts";
 import { absolute, DnsProviderError, relative, type DnsAdapter, type DnsRecord as ProviderRecord } from "../dns/adapter.ts";
-import { adapterFor, readCredentials, UnreadableCredentialsError } from "../dns/index.ts";
+import { adapterFor, reachZones, readCredentials, UnreadableCredentialsError } from "../dns/index.ts";
+import type { Resolver } from "./dns.ts";
 import type { Config } from "../http/deps.ts";
 import { logError, type Logger } from "../logger.ts";
 
@@ -22,7 +23,8 @@ type Conn = typeof dnsConnection.$inferSelect;
 type Remembered = typeof domainDnsRecord.$inferSelect;
 
 export interface Managed { conn: Conn; zone: string }
-export interface Env { db: Db; key: Buffer; config: Pick<Config, "dnsApiUrls">; by: Principal; ip: string | null; log?: Logger | undefined }
+export interface Env { db: Db; key: Buffer; config: Pick<Config, "dnsApiUrls">; by: Principal; ip: string | null; log?: Logger | undefined; resolver?: Resolver | undefined }
+type ReadEnv = Pick<Env, "db" | "key" | "config" | "log" | "resolver">;
 
 /** The record a domain needs: its name in the zone and where it is whole. */
 export interface Want { host: string; name: string; type: "A"; value: string }
@@ -49,6 +51,37 @@ const shown = (w: Want) => ({ name: w.host, type: w.type, value: w.value });
 const text = (r: Pick<ProviderRecord, "type" | "value">) => `${r.type} ${r.value}`;
 
 export const connectionsOf = (db: Db, organisationId: string): Promise<Conn[]> => db.select().from(dnsConnection).where(eq(dnsConnection.organisationId, organisationId));
+
+/** How old the stored zone list may be before a name it does not hold makes Basecamp ask the providers again. */
+export const ZONES_FRESH_MS = 60_000;
+
+/**
+ * The connections, with their zones read again from the providers when one of `hostnames` is in no zone Basecamp may change and the list is older than ZONES_FRESH_MS: a zone added at
+ * the provider after it was connected, or one whose nameservers moved there since, is then found. A provider that cannot be asked keeps its stored list and gets `lastError`.
+ */
+export async function freshConnections(env: ReadEnv, organisationId: string, hostnames: readonly string[], now = new Date()): Promise<Conn[]> {
+  const conns = await connectionsOf(env.db, organisationId);
+  const stale = conns.filter((c) => !c.zonesCheckedAt || now.getTime() - c.zonesCheckedAt.getTime() > ZONES_FRESH_MS);
+  if (!stale.length || hostnames.every((h) => managedZone(conns, h))) return conns;
+  await Promise.all(stale.map(async (c) => {
+    let reached: { zones: Conn["zones"]; error: string | null };
+    try { reached = await reachZones(readCredentials(c.credentials, env.key), env); }
+    catch (e) {
+      if (!(e instanceof UnreadableCredentialsError)) throw e;
+      reached = { zones: [], error: e.message };
+    }
+    await env.db.update(dnsConnection).set({ lastError: reached.error, ...(reached.error === null ? { zones: reached.zones, zonesCheckedAt: now } : {}) }).where(eq(dnsConnection.id, c.id));
+  }));
+  return connectionsOf(env.db, organisationId);
+}
+
+/** The zone that holds a name at any connection, changeable or not (a provider that does not answer for it, a zone the token may only read): to say why a name is not managed. */
+function heldZone(conns: readonly Conn[], hostname: string): { conn: Conn; zone: Conn["zones"][number] } | null {
+  const base = isWildcard(hostname) ? hostname.slice(2) : hostname;
+  let best: { conn: Conn; zone: Conn["zones"][number] } | null = null;
+  for (const conn of conns) for (const z of conn.zones) if ((base === z.name || base.endsWith(`.${z.name}`)) && (!best || z.name.length > best.zone.name.length)) best = { conn, zone: z };
+  return best;
+}
 
 /** For each domain whose zone is managed: the zone, the provider and how many records Basecamp made for it. Domains outside a managed zone are not in the map. */
 export async function dnsViews(db: Db, organisationId: string, domains: readonly { id: string; hostname: string }[]): Promise<Map<string, DomainDns>> {
@@ -82,8 +115,8 @@ const adapterOf = (m: Managed, env: Pick<Env, "key" | "config">): DnsAdapter => 
 };
 
 /** The records the names need, planned zone by zone; a name no managed zone holds has no plan. A zone that cannot be read is planned with its `error`, not thrown: the domain is added anyway. */
-export async function planZones(env: Pick<Env, "db" | "key" | "config" | "log">, organisationId: string, hostnames: readonly string[], serverIp: string): Promise<ZonePlan[]> {
-  const conns = await connectionsOf(env.db, organisationId);
+export async function planZones(env: ReadEnv, organisationId: string, hostnames: readonly string[], serverIp: string, known?: readonly Conn[]): Promise<ZonePlan[]> {
+  const conns = known ?? await freshConnections(env, organisationId, hostnames);
   const by = new Map<string, { m: Managed; wants: Want[] }>();
   for (const host of hostnames) {
     const m = managedZone(conns, host);
@@ -166,6 +199,31 @@ async function unmade(adapter: DnsAdapter, m: Managed, want: Want, made: Provide
   const lead = `The record ${text(want)} for ${want.host} was made at ${dnsProviderLabel(m.conn.provider)}, but Basecamp could not remember it`;
   try { await adapter.deleteRecord(m.zone, made.id); return `${lead}, so it was deleted again. The domain is added; create the record by hand.`; }
   catch { return `${lead}, and it could not be deleted again. It is still there (record id ${made.id} in ${m.zone}): delete it by hand, or keep it as the domain's record.`; }
+}
+
+/** Where each name stands at the connected providers: the record it needs, what is at the name now, and whether Basecamp can make it. Reads only. */
+export async function checkNames(env: ReadEnv, organisationId: string, hostnames: readonly string[], serverIp: string, now = new Date()): Promise<DomainDnsCheck> {
+  const conns = await freshConnections(env, organisationId, hostnames, now);
+  const plans = await planZones(env, organisationId, hostnames, serverIp, conns);
+  const checked = conns.map((c) => c.zonesCheckedAt?.getTime() ?? 0);
+  const items = hostnames.map((host): DomainDnsCheckItem => {
+    const record = { name: host, type: "A", value: serverIp };
+    const m = managedZone(conns, host);
+    const plan = m && plans.find((p) => p.m.conn.id === m.conn.id && p.m.zone === m.zone);
+    if (!plan) {
+      const held = heldZone(conns, host);
+      const note = !conns.length ? "No DNS provider is connected: create the record at your DNS provider."
+        : held ? held.zone.note ?? `${held.zone.name} is at ${dnsProviderLabel(held.conn.provider)}, but Basecamp may not change it.`
+        : `None of the connected DNS providers holds this name's zone: create the record where its DNS is served.`;
+      return { hostname: host, state: "unmanaged", zone: held?.zone.name ?? null, provider: (held?.conn.provider ?? null) as DomainDnsCheckItem["provider"], connection: held?.conn.name ?? null, record, found: [], note };
+    }
+    const at = { zone: plan.m.zone, provider: plan.m.conn.provider as DomainDnsCheckItem["provider"], connection: plan.m.conn.name };
+    if (plan.error !== null) return { hostname: host, state: "unreadable", ...at, record, found: [], note: plan.error };
+    const item = plan.items.find((i) => i.want.host === host)!;
+    const found = item.found.map(text);
+    return { hostname: host, state: found.length ? "conflict" : item.exact ? "right" : "missing", ...at, record, found, note: null };
+  });
+  return { items, checkedAt: new Date(Math.max(0, ...checked) || now.getTime()).toISOString() };
 }
 
 /** What an add would do at the providers, in words for a dry run. */

@@ -1,4 +1,4 @@
-import { defaultRedirectStatus, domainPairs, domainProblem, isWildcard, redirectStatuses, wildcardNote, wwwPair, type Domain, type DomainDnsOutcome, type DomainDnsRemoval } from "@onenomad/schema/entities/domain";
+import { defaultRedirectStatus, domainPairs, domainProblem, isWildcard, redirectStatuses, wildcardNote, wwwPair, type Domain, type DomainDnsCheckItem, type DomainDnsOutcome, type DomainDnsRemoval } from "@onenomad/schema/entities/domain";
 import type { Command } from "commander";
 import { askLine, canPrompt, confirmByName, needsPrompt } from "../confirm.ts";
 import { exitCodes, usageError } from "../errors.ts";
@@ -15,7 +15,8 @@ interface Flags {
   yes?: boolean;
   redirectTo?: string;
   status?: string;
-  www?: string;
+  www?: string | boolean; // a mode for `add`, a switch for `dns-check`
+  replace?: boolean;
   serve?: boolean;
   branch?: string;
   production?: boolean;
@@ -91,13 +92,37 @@ async function askPair(ctx: Context, hostname: string): Promise<(typeof domainPa
 
 const recordLine = (r: { name: string; type: string; value: string }) => `${r.type} ${r.name} -> ${r.value}`;
 
+/** One name's place at the connected DNS providers, in a line. */
+function checkLine(i: DomainDnsCheckItem): string {
+  const at = i.zone ? ` (zone ${i.zone}${i.connection ? `, connection ${i.connection}` : ""})` : "";
+  const want = recordLine(i.record);
+  switch (i.state) {
+    case "missing": return `${i.hostname}: managed here${at}. Basecamp can create ${want}.`;
+    case "right": return `${i.hostname}: managed here${at}, and ${want} is already there.`;
+    case "conflict": return `${i.hostname}: managed here${at}, but it has ${i.found.join(", ")}. Replacing makes ${want} and deletes those.`;
+    case "unreadable": return `${i.hostname}: the provider could not be asked${at}. ${i.note ?? ""}`.trim();
+    default: return `${i.hostname}: not managed here${at}. ${i.note ?? ""} Create ${want} where its DNS is served.`.replace(/ {2,}/g, " ");
+  }
+}
+
+/** At a terminal, before adding: when the name's zone is managed here and the name has other records, ask whether to replace them. Anyone but the owner, or any failure, asks nothing. */
+async function askReplace(ctx: Context, project: string, app: string, hostname: string, pair: boolean): Promise<boolean> {
+  let items: DomainDnsCheckItem[];
+  try { items = (await ctx.client().domainsDnsCheck({ params: { project, app }, query: { hostname, ...(pair && { pair: true }) }, signal: ctx.signal })).items; }
+  catch { return false; }
+  const clashing = items.filter((i) => i.state === "conflict");
+  if (!clashing.length) return false;
+  const answer = await askLine(ctx, `${clashing.map(checkLine).join("\n")}\nReplace ${clashing.length === 1 ? "it" : "them"}? Type yes to replace, or press Enter to add the domain and leave DNS as it is:`);
+  return answer.trim().toLowerCase() === "yes" || answer.trim().toLowerCase() === "y";
+}
+
 /** What adding the domain did at the DNS provider, one line a record (nothing when the zone is not managed here). */
 function dnsOutcomeLines(o: DomainDnsOutcome | null): string[] {
   if (!o) return [];
   return [
     ...o.created.map((r) => `Created ${recordLine(r)} at your DNS provider (zone ${o.zone}).${o.replaced.some((x) => x.name === r.name) ? ` It replaced ${o.replaced.find((x) => x.name === r.name)!.was.join(", ")}.` : ""}`),
     ...o.kept.map((r) => `Kept ${recordLine(r)}: the zone already has it. Removing the domain will not remove it.`),
-    ...o.conflicts.map((r) => `Did not create ${recordLine(r)}: ${r.name} already has ${r.found.join(", ")}. Change it with \`${nd} dns change\`, or remove this domain and add it again with --replace-dns-record.`),
+    ...o.conflicts.map((r) => `Did not create ${recordLine(r)}: ${r.name} already has ${r.found.join(", ")}. To replace that with this record: \`${nd} domains dns-record ${r.name} --replace\`.`),
     ...(o.warning ? [`Warning: ${o.warning}`] : []),
   ];
 }
@@ -133,8 +158,9 @@ export default function register(program: Command, ctx: Context): void {
       if (pair && !wwwPair(hostname)) throw usageError(`${hostname} has no www pair, so nothing was sent.`, "--www is for an apex (example.com) or its www (www.example.com).");
       const { project, app } = await resolveAppOrOnly(ctx, opts.app, { guess: canPrompt(ctx) });
       if (!pair && !redirectTo && !ctx.dryRun && wwwPair(hostname) && canPrompt(ctx)) pair = await askPair(ctx, hostname);
+      const replace = !!opts.replaceDnsRecord || (!ctx.dryRun && opts.dnsRecord !== false && canPrompt(ctx) && await askReplace(ctx, project, app, hostname, !!pair));
       const body = { hostname, ...(redirectTo && { redirectTo }), ...(redirectStatus && { redirectStatus }), ...(opts.branch !== undefined && { branch: branchFlag(opts.branch) }), ...(pair && { pair }),
-        ...(opts.dnsRecord !== undefined && { dnsRecord: opts.dnsRecord }), ...(opts.replaceDnsRecord && { replaceDnsRecord: true }) };
+        ...(opts.dnsRecord !== undefined && { dnsRecord: opts.dnsRecord }), ...(replace && { replaceDnsRecord: true }) };
       const res = await ctx.client().domainsAdd({ params: { project, app }, body, dryRun: ctx.dryRun, signal: ctx.signal });
       if ("dryRun" in res) return ctx.out.plan(res);
       const { companion } = res;
@@ -161,7 +187,7 @@ export default function register(program: Command, ctx: Context): void {
       "A name serves one app on this server: adding one that another app has is refused (exit 11). An IP address and the server's own names (and a wildcard that would cover them) are refused (exit 6).",
       "A wildcard such as \"*.example.com\" (quote it, so the shell leaves the star alone) serves the app on every name one label below example.com. It needs a wildcard DNS record (`*` at the DNS provider), each name gets a certificate on its first visit, and a domain added on its own wins over it. A wildcard can redirect (--redirect-to) but cannot be a redirect target, and has no www pair.",
       `--redirect-to makes the name redirect (${defaultRedirectStatus} unless --status says otherwise, keeping the path and query) to another domain of the same app that serves it. The proxy answers it, the app is never reached. A domain of another app, the name itself, a redirecting domain and an unknown name are refused (exit 6).`,
-      "When the name's zone is managed in Basecamp (a DNS connection holds it, `dns connect`), the DNS record is created at the provider as well: A to this server's IPv4 address, `*` for a wildcard, both names for --www. A record the zone already has with the right value is kept and left out when the domain is removed; one with another value, or a CNAME at the name, is reported and left unless --replace-dns-record. --no-dns-record skips it. If the provider refuses, the domain is still added and the answer says so. Only the account owner changes DNS records.",
+      "When the name's zone is managed in Basecamp (a DNS connection holds it, `dns connect`), the DNS record is created at the provider as well: A to this server's IPv4 address, `*` for a wildcard, both names for --www. A record the zone already has with the right value is kept and left out when the domain is removed; one with another value, or a CNAME at the name, is reported and left unless --replace-dns-record (at a terminal it asks first, showing what is there). --no-dns-record skips it. A zone added at the provider since it was connected is found: the providers are asked again when the name is in none of the zones Basecamp knows. If the provider refuses, the domain is still added and the answer says so. Only the account owner changes DNS records.",
       "--www adds an apex and its www together: apex-to-www makes the apex redirect to www (Vercel's default), www-to-apex the reverse, both serves the app on both. At a terminal, adding an apex or a www alone asks which; with no terminal it adds just the name.",
       targetHelp,
     ].join("\n"),
@@ -195,6 +221,48 @@ export default function register(program: Command, ctx: Context): void {
     [
       "--branch serves a git branch's preview (its live version, followed on every deploy of the branch; protected as a preview address) and --production goes back to production. A redirect stays in the environment of its target, so a domain others redirect to cannot move without them (exit 6).",
       `Makes the domain redirect to another domain of the same app (${defaultRedirectStatus} by default, keeping the path and query), or serve the app again with --serve. The target must serve the app: not the domain itself, not a redirecting domain, not another app's (exit 6). A domain that other domains redirect to cannot become a redirect: point them elsewhere first (exit 6). A verified domain changes at once.`,
+      targetHelp,
+    ].join("\n"),
+  );
+
+  const dnsCheck = target(domains.command("dns-check").description("Show whether a connected DNS provider holds the name's zone and what is at the name now"))
+    .argument("<name>", "the domain, added or not yet")
+    .option("--www", "also check its apex or www half")
+    .action(async (raw: string, opts: Flags) => {
+      const hostname = nameArg(raw);
+      const { project, app } = await resolveAppOrOnly(ctx, opts.app, { guess: canPrompt(ctx) });
+      const res = await ctx.client().domainsDnsCheck({ params: { project, app }, query: { hostname, ...(opts.www && { pair: true }) }, signal: ctx.signal });
+      const next = res.items.some((i) => i.state === "conflict") ? [`To replace what is there once the domain is added: \`${nd} domains dns-record <name> --replace\`.`] : [];
+      ctx.out.result(res, [...res.items.map(checkLine), ...next].join("\n"));
+    });
+  helpAfter(
+    dnsCheck,
+    [`${nd} domains dns-check shop.example.com`, `${nd} domains dns-check example.com --www`],
+    [exitCodes.usage, exitCodes.forbidden, exitCodes.notFound, exitCodes.validation],
+    [
+      "Reads the connected DNS providers (`dns connect`) and changes nothing. Each name is: managed here with no record (Basecamp can create it), managed with the record already right, managed with other records at the name (they are only replaced when asked), not managed (and why, for example a zone whose nameservers are elsewhere), or a provider that could not be asked.",
+      "When the name is in none of the zones Basecamp knows, the providers are asked again, so a zone added there since it was connected is found. Only the account owner reads DNS connections (exit 3 for anyone else).",
+      targetHelp,
+    ].join("\n"),
+  );
+
+  const dnsRecord = target(domains.command("dns-record").description("Create an added domain's DNS record at the connected provider that holds its zone"))
+    .argument("<name>", "the domain")
+    .option("--replace", "delete the other A, AAAA or CNAME records at the name first")
+    .action(async (raw: string, opts: Flags) => {
+      const hostname = nameArg(raw);
+      const { project, app } = await resolveAppOrOnly(ctx, opts.app, { guess: canPrompt(ctx) });
+      const res = await ctx.client().domainsDnsRecord({ params: { project, app, domain: hostname }, body: { ...(opts.replace && { replace: true }) }, dryRun: ctx.dryRun, signal: ctx.signal });
+      if ("dryRun" in res) return ctx.out.plan(res);
+      ctx.out.result(res, [...dnsOutcomeLines(res.dnsRecords), `${res.domain.hostname} is ${res.domain.status}.${res.domain.status === "pending" ? ` The server checks again on its own; \`${nd} domains verify ${res.domain.hostname}\` checks now.` : ""}`].join("\n"));
+    });
+  ctx.supportsDryRun(dnsRecord);
+  helpAfter(
+    dnsRecord,
+    [`${nd} domains dns-record shop.example.com`, `${nd} domains dns-record shop.example.com --replace --dry-run`],
+    [exitCodes.usage, exitCodes.forbidden, exitCodes.notFound, exitCodes.conflict],
+    [
+      "For a domain added before its zone was connected, or one whose name had other records: creates its A record to this server at the provider and checks the domain right after. Other records at the name are reported and left unless --replace, which deletes them after the new record is made. A name no connected zone can change is refused (exit 11), with the record to create by hand. Only the account owner changes DNS.",
       targetHelp,
     ].join("\n"),
   );

@@ -67,6 +67,8 @@ const requests: Partial<Record<keyof typeof routes, (x: Seeded) => Req>> = {
   domainsUpdate: (x) => ({ params: { ...appParams(x), domain: "shop.example.com" }, body: { redirectTo: null } }),
   domainsVerify: (x) => ({ params: { ...appParams(x), domain: "shop.example.com" } }),
   domainsRemove: (x) => ({ params: { ...appParams(x), domain: "shop.example.com" } }),
+  domainsDnsCheck: (x) => ({ params: appParams(x), query: { hostname: "shop.example.com" } }),
+  domainsDnsRecord: (x) => ({ params: { ...appParams(x), domain: "shop.example.com" }, body: {} }),
   environmentsList: (x) => ({ params: appParams(x) }),
   servicesList: (x) => ({ params: { project: x.s.project.slug } }),
   servicesCreate: (x) => ({ params: { project: x.s.project.slug }, body: { kind: "postgres", name: "main" } }),

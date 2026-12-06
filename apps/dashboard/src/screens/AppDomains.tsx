@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { dnsProviderLabel } from "@onenomad/schema/entities/dns";
-import type { Domain, DomainAdded, DnsRecord } from "@onenomad/schema/entities/domain";
+import type { Domain, DomainAdded, DomainDnsCheckItem, DnsRecord } from "@onenomad/schema/entities/domain";
 import { defaultRedirectStatus, domainPairs, domainProblem, isWildcard, redirectsHere, redirectStatuses, wildcardNote, wwwPair } from "@onenomad/schema/entities/domain";
 import { api, problemOf, useLoad, type Problem } from "../api.ts";
 import { agoInline } from "../format.ts";
@@ -107,6 +107,54 @@ export function RemoveDomainDialog({ project, app, domain, onClose, onRemoved }:
   );
 }
 
+/** The ask before Basecamp replaces records it did not make: what is at each name now, and the record that would take its place. Unticked until the person says so. */
+function ReplaceChoice({ items, checked, onChange }: { items: DomainDnsCheckItem[]; checked: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <label className="choice"><input className="check" type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+      <span className="choice-text">
+        <span className="choice-title">Update {items.length === 1 ? "the existing record" : "the existing records"}</span>
+        {items.map((i) => <span className="help" key={i.hostname}><span className="mono">{i.hostname}</span> has <span className="mono">{i.found.join(", ")}</span> at {i.provider ? dnsProviderLabel(i.provider) : "the provider"}. Ticked, {i.found.length === 1 ? "it is" : "they are"} replaced by <span className="mono">{i.record.type} {i.record.value}</span>; unticked, DNS is left as it is.</span>)}
+      </span>
+    </label>
+  );
+}
+
+/** For a domain already added: check the connected providers for its zone and make its record there, asking before anything at the name is replaced. */
+export function DnsRecordDialog({ project, app, domain, onClose, onDone }: { project: string; app: string; domain: { id: string; hostname: string }; onClose: () => void; onDone: () => void }) {
+  const check = useLoad((signal) => api.domainsDnsCheck({ params: { project, app }, query: { hostname: domain.hostname }, signal }), [project, app, domain.hostname]);
+  const [replace, setReplace] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<Problem>();
+  const item = check.data?.items[0];
+  const can = item?.state === "missing" || (item?.state === "conflict" && replace);
+  const go = async () => {
+    setBusy(true);
+    setProblem(undefined);
+    try {
+      const r = await api.domainsDnsRecord({ params: { project, app, domain: domain.id }, body: { ...(replace && { replace: true }) } });
+      toast(r.dnsRecords.warning ?? `${domain.hostname} has its DNS record at ${dnsProviderLabel(r.dnsRecords.provider)}. It is ${r.domain.status}.`);
+      onDone();
+    } catch (e) { setProblem(problemOf(e)); setBusy(false); }
+  };
+  return (
+    <Dialog title="DNS Record" onClose={onClose} onSubmit={() => { if (can && !busy) void go(); }}
+      lede={<>Where <span className="mono">{domain.hostname}</span> stands at your connected DNS providers.</>}
+      foot={<><button className="btn" type="button" onClick={onClose}>{can ? "Cancel" : "Close"}</button>{(item?.state === "missing" || item?.state === "conflict") && <button className="btn btn-primary" type="submit" disabled={!can || busy}>{busy ? "Saving…" : item.state === "conflict" ? "Replace Record" : "Create Record"}</button>}</>}>
+      {check.loading && !check.data && <div className="fg-2">Checking your DNS providers…</div>}
+      {check.error && <ProblemNote problem={check.error} />}
+      {item && (
+        <div className="stack-2">
+          {item.state === "missing" && <div className="well-note well-note-solo"><Icon name="info" className="icon-sm" /><span><span className="mono">{item.zone}</span> is managed here at {dnsProviderLabel(item.provider!)}. Basecamp creates <span className="mono">{item.record.type} {item.record.name} {item.record.value}</span>.</span></div>}
+          {item.state === "right" && <div className="well-note well-note-solo"><Icon name="check" className="icon-sm" /><span><span className="mono">{item.record.type} {item.record.name} {item.record.value}</span> is already in <span className="mono">{item.zone}</span>. The server verifies the domain on its own once DNS has caught up.</span></div>}
+          {item.state === "conflict" && <ReplaceChoice items={[item]} checked={replace} onChange={setReplace} />}
+          {(item.state === "unmanaged" || item.state === "unreadable") && <div className="well-note well-note-solo"><Icon name={item.state === "unreadable" ? "circle-alert" : "info"} className="icon-sm" />{item.note} Create <span className="mono">&nbsp;{item.record.type} {item.record.name} {item.record.value}&nbsp;</span> where its DNS is served.</div>}
+        </div>
+      )}
+      {problem && <ProblemNote problem={problem} />}
+    </Dialog>
+  );
+}
+
 export function AddDomainDialog({ project, app, onClose, onAdded }: { project: string; app: string; onClose: () => void; onAdded: () => void }) {
   const [host, setHost] = useState("");
   const [redirects, setRedirects] = useState(false);
@@ -118,31 +166,53 @@ export function AddDomainDialog({ project, app, onClose, onAdded }: { project: s
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<Problem>();
   const [added, setAdded] = useState<DomainAdded>();
-  // Only the owner reads the DNS connections, so only the owner is offered the record; for anyone else the zones list is empty and the dialog is as it was.
+  const [replacing, setReplacing] = useState<string | null>(null);
+  // Only the owner reads the DNS connections, so only the owner is offered the record; for anyone else nothing is checked and the dialog is as it was.
   const { user } = useSession();
-  const zones = useLoad(async (signal) => (user.isOwner ? (await api.dnsZonesList({ signal })).items : []), [user.isOwner]);
   const [makeRecord, setMakeRecord] = useState(true);
   const [replaceRecord, setReplaceRecord] = useState(false);
   const existing = useLoad((signal) => api.domainsList({ params: { project, app }, signal }), [project, app]);
   const typed = host.trim().toLowerCase().replace(/\.$/, "");
   const local = typed ? domainProblem(typed) : null;
   const names = typed && !local ? wwwPair(typed) : null;
-  const base = isWildcard(typed) ? typed.slice(2) : typed;
-  const managed = typed && !local ? (zones.data ?? []).filter((z) => z.writable && (base === z.name || base.endsWith(`.${z.name}`))).sort((a, b) => b.name.length - a.name.length)[0] : undefined;
   const have = new Set(existing.data?.items.map((d) => d.hostname));
   const targets = (existing.data?.items ?? []).filter((d) => !d.redirect && !isWildcard(d.hostname)).map((d) => d.hostname);
   // The other half is offered only while it is free: one already added is changed from its own menu.
   const offerPair = !!names && !redirects && !have.has(names.added === "apex" ? names.www : names.apex);
   const pairRedirects = offerPair && (pair === "apex-to-www" || pair === "www-to-apex");
+  // What the connected providers hold at the name (and its other half), asked once typing pauses. The server reads the providers again when the name is in no zone it knows.
+  const withPair = offerPair && pair !== "none";
+  const [asked, setAsked] = useState<{ hostname: string; pair: boolean } | null>(null);
+  useEffect(() => {
+    const t = setTimeout(() => setAsked(user.isOwner && typed && !local ? { hostname: typed, pair: withPair } : null), 400);
+    return () => clearTimeout(t);
+  }, [user.isOwner, typed, local, withPair]);
+  const dnsCheck = useLoad(async (signal) => (asked ? (await api.domainsDnsCheck({ params: { project, app }, query: { hostname: asked.hostname, ...(asked.pair && { pair: true }) }, signal })).items : []), [project, app, asked?.hostname, asked?.pair]);
+  const checked = asked?.hostname === typed ? dnsCheck.data ?? [] : [];
+  const managed = checked.filter((i) => i.state === "missing" || i.state === "right" || i.state === "conflict");
+  const clashing = checked.filter((i) => i.state === "conflict");
   const add = async () => {
     setBusy(true);
     setProblem(undefined);
     const redirect = redirects ? { redirectTo: to, redirectStatus: status } : pairRedirects ? { redirectStatus: status } : {};
-    try { setAdded(await api.domainsAdd({ params: { project, app }, body: { hostname: host, ...redirect, ...(!redirects && branch && { branch }), ...(offerPair && pair !== "none" && { pair }), ...(managed && { dnsRecord: makeRecord, ...(makeRecord && replaceRecord && { replaceDnsRecord: true }) }) } })); onAdded(); } catch (e) { setProblem(problemOf(e)); }
+    try { setAdded(await api.domainsAdd({ params: { project, app }, body: { hostname: host, ...redirect, ...(!redirects && branch && { branch }), ...(offerPair && pair !== "none" && { pair }), ...(managed.length > 0 && { dnsRecord: makeRecord, ...(makeRecord && replaceRecord && clashing.length > 0 && { replaceDnsRecord: true }) }) } })); onAdded(); } catch (e) { setProblem(problemOf(e)); }
     setBusy(false);
   };
   if (added) {
     const both = [added, ...(added.companion ? [added.companion] : [])];
+    // A name that had other records: replacing them now, without removing the domain and adding it again.
+    const replaceAfter = async (hostname: string) => {
+      const d = both.find((x) => x.hostname === hostname);
+      if (!d) return;
+      setReplacing(hostname);
+      try {
+        const r = await api.domainsDnsRecord({ params: { project, app, domain: d.id }, body: { replace: true } });
+        const o = added.dnsRecords!;
+        setAdded({ ...added, dnsRecords: { ...o, created: [...o.created, ...r.dnsRecords.created], kept: [...o.kept, ...r.dnsRecords.kept], replaced: [...o.replaced, ...r.dnsRecords.replaced], conflicts: o.conflicts.filter((c) => c.name !== hostname), warning: r.dnsRecords.warning ?? o.warning } });
+        onAdded();
+      } catch (e) { setProblem(problemOf(e)); }
+      setReplacing(null);
+    };
     // A record Basecamp made, or found right, needs no instructions: only the names without one show the record to create by hand.
     const o = added.dnsRecords;
     const done = (d: Domain) => !!o && [...o.created, ...o.kept].some((r) => r.name === d.hostname);
@@ -155,11 +225,12 @@ export function AddDomainDialog({ project, app, onClose, onAdded }: { project: s
           : <>{names} {both.length > 1 ? "are" : "is"} added, and the DNS {both.length > 1 ? "records are" : "record is"} in place at {dnsProviderLabel(o!.provider)}. The server has already checked once and verifies {both.length > 1 ? "them" : "it"} on its own as soon as DNS has caught up.</>}
         foot={<><span /><button className="btn btn-primary" type="submit">Done</button></>}>
         {added.warning && <div className="well-note well-note-solo"><Icon name="circle-alert" className="icon-sm" />{added.warning}</div>}
+        {problem && <ProblemNote problem={problem} />}
         {o && (
           <div className="stack-2">
             {o.created.map((r) => <div className="well-note well-note-solo" key={`c${r.name}`}><Icon name="check" className="icon-sm" />Created <span className="mono">{r.type} {r.name} {r.value}</span> in {o.zone}.{o.replaced.find((x) => x.name === r.name) && ` It replaced ${o.replaced.find((x) => x.name === r.name)!.was.join(", ")}.`}</div>)}
             {o.kept.map((r) => <div className="well-note well-note-solo" key={`k${r.name}`}><Icon name="info" className="icon-sm" /><span className="mono">{r.type} {r.name} {r.value}</span> was already in {o.zone}. It is kept, and removing the domain will not remove it.</div>)}
-            {o.conflicts.map((r) => <div className="well-note well-note-solo" key={`x${r.name}`}><Icon name="circle-alert" className="icon-sm" /><span className="mono">{r.name}</span> already has <span className="mono">{r.found.join(", ")}</span>, so the record was not created. Change it on the DNS page, or remove this domain and add it again with “Replace” ticked.</div>)}
+            {o.conflicts.map((r) => <div className="well-note well-note-solo" key={`x${r.name}`}><Icon name="circle-alert" className="icon-sm" /><span><span className="mono">{r.name}</span> already has <span className="mono">{r.found.join(", ")}</span>, so the record was not created. <button className="btn btn-sm" type="button" disabled={replacing !== null} onClick={() => void replaceAfter(r.name)}>{replacing === r.name ? "Replacing…" : `Replace with ${r.type} ${r.value}`}</button></span></div>)}
             {o.warning && <div className="well-note well-note-solo"><Icon name="circle-alert" className="icon-sm" />{o.warning}</div>}
           </div>
         )}
@@ -208,12 +279,14 @@ export function AddDomainDialog({ project, app, onClose, onAdded }: { project: s
         </div>
       )}
       {(redirects || pairRedirects) && <StatusSelect id="domain-status" value={status} onChange={setStatus} />}
-      {managed && (
+      {asked && dnsCheck.loading && !dnsCheck.data && <div className="help">Checking your DNS providers…</div>}
+      {managed.length > 0 && (
         <div className="field">
-          <label className="choice"><input className="check" type="checkbox" checked={makeRecord} onChange={(e) => setMakeRecord(e.target.checked)} /><span className="choice-text"><span className="choice-title">Create the DNS record</span><span className="help"><span className="mono">{managed.name}</span> is managed here at {dnsProviderLabel(managed.provider)}, so Basecamp adds the A record{offerPair && pair !== "none" ? "s" : ""} pointing at this server.</span></span></label>
-          {makeRecord && <label className="choice"><input className="check" type="checkbox" checked={replaceRecord} onChange={(e) => setReplaceRecord(e.target.checked)} /><span className="choice-text"><span className="choice-title">Replace what the name already has</span><span className="help">Another A or AAAA record, or a CNAME, at the name is shown and left unless this is ticked.</span></span></label>}
+          <label className="choice"><input className="check" type="checkbox" checked={makeRecord} onChange={(e) => setMakeRecord(e.target.checked)} /><span className="choice-text"><span className="choice-title">Create the DNS record</span><span className="help"><span className="mono">{managed[0]!.zone}</span> is managed here at {dnsProviderLabel(managed[0]!.provider!)}, so Basecamp adds the A record{managed.length > 1 ? "s" : ""} pointing at this server.{managed.filter((i) => i.state === "right").map((i) => <span key={i.hostname}> <span className="mono">{i.hostname}</span> already points here.</span>)}</span></span></label>
+          {makeRecord && clashing.length > 0 && <ReplaceChoice items={clashing} checked={replaceRecord} onChange={setReplaceRecord} />}
         </div>
       )}
+      {checked.filter((i) => (i.state === "unmanaged" && i.zone) || i.state === "unreadable").map((i) => <div className="well-note well-note-solo" key={i.hostname}><Icon name={i.state === "unreadable" ? "circle-alert" : "info"} className="icon-sm" />{i.note}</div>)}
       {problem && <ProblemNote problem={problem} />}
     </Dialog>
   );
@@ -264,7 +337,7 @@ export function EditRedirectDialog({ project, app, domain, onClose, onSaved }: {
 
 interface Check { expected?: string; found: string[]; message: string }
 
-function DomainCard({ d, onVerify, onEdit, onRemove, check: fresh, verifying }: { d: Domain; onVerify: () => void; onEdit: () => void; onRemove: () => void; check?: Check; verifying: boolean }) {
+function DomainCard({ d, onVerify, onEdit, onRemove, onDns, check: fresh, verifying }: { d: Domain; onVerify: () => void; onEdit: () => void; onRemove: () => void; onDns?: () => void; check?: Check; verifying: boolean }) {
   const pending = d.status !== "verified";
   const invalid = !pending && d.misconfiguredSince !== null;
   // What Verify just found, else what the server's own last check found.
@@ -276,7 +349,7 @@ function DomainCard({ d, onVerify, onEdit, onRemove, check: fresh, verifying }: 
         <div className="card-actions">
           {(pending || invalid) && <button className="btn" type="button" onClick={onVerify} disabled={verifying}><Icon name="refresh-cw" />{verifying ? "Checking…" : pending ? "Verify" : "Check Again"}</button>}
           {!pending && !isWildcard(d.hostname) && <a className="btn" href={d.url} target="_blank" rel="noreferrer">Visit<Icon name="arrow-up-right" className="icon-sm" /></a>}
-          <Menu label={`Actions for ${d.hostname}`} items={[{ label: "Edit", icon: "link", onSelect: onEdit }, { label: "Remove", icon: "trash-2", onSelect: onRemove, danger: true }]} />
+          <Menu label={`Actions for ${d.hostname}`} items={[{ label: "Edit", icon: "link", onSelect: onEdit }, ...(onDns && (pending || invalid) ? [{ label: "DNS Record", icon: "globe", onSelect: onDns }] : []), { label: "Remove", icon: "trash-2", onSelect: onRemove, danger: true }]} />
         </div>
       </div>
       <div className="card-body stack-4">
@@ -326,6 +399,8 @@ export function AppDomains({ projectRef, appRef }: { projectRef: string; appRef:
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<Domain | null>(null);
   const [removing, setRemoving] = useState<Domain | null>(null);
+  const [dnsFor, setDnsFor] = useState<Domain | null>(null);
+  const { user } = useSession();
   const [checks, setChecks] = useState<Record<string, Check>>({});
   const [verifying, setVerifying] = useState<string | null>(null);
   const [problem, setProblem] = useState<Problem>();
@@ -348,6 +423,7 @@ export function AppDomains({ projectRef, appRef }: { projectRef: string; appRef:
     <Shell nav="Domains" project={project} app={app} title="Domains">
       {adding && <AddDomainDialog project={projectRef} app={appRef} onClose={() => { setAdding(false); list.reload(); }} onAdded={list.reload} />}
       {editing && <EditRedirectDialog project={projectRef} app={appRef} domain={editing} onClose={() => setEditing(null)} onSaved={list.reload} />}
+      {dnsFor && <DnsRecordDialog project={projectRef} app={appRef} domain={dnsFor} onClose={() => setDnsFor(null)} onDone={() => { setDnsFor(null); list.reload(); }} />}
       {removing && <RemoveDomainDialog project={projectRef} app={appRef} domain={removing} onClose={() => setRemoving(null)} onRemoved={() => { setRemoving(null); list.reload(); }} />}
       <div className="page-head">
         <div><h1 className="h1">Domains</h1><p className="lede">Serve the app on your own names. Each one is checked against DNS from this server, then gets its certificate. <Learn topic="domains" /></p></div>
@@ -358,7 +434,7 @@ export function AppDomains({ projectRef, appRef }: { projectRef: string; appRef:
         <div className="empty">No custom domains. The app answers only at {app?.url ? <a className="ulink" href={app.url} target="_blank" rel="noreferrer">{new URL(app.url).host}</a> : "its automatic address once it is live"}.</div>
       ) : (
         <div className="stack-4">
-          {list.data.items.map((d) => <DomainCard key={d.id} d={d} check={checks[d.id]} verifying={verifying === d.id} onVerify={() => void verify(d)} onEdit={() => setEditing(d)} onRemove={() => setRemoving(d)} />)}
+          {list.data.items.map((d) => <DomainCard key={d.id} d={d} check={checks[d.id]} verifying={verifying === d.id} onVerify={() => void verify(d)} onEdit={() => setEditing(d)} onRemove={() => setRemoving(d)} {...(user.isOwner && { onDns: () => setDnsFor(d) })} />)}
         </div>
       )}
     </Shell>

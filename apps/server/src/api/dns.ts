@@ -10,8 +10,7 @@ import { encrypt } from "../crypto.ts";
 import type { Db, DbOrTx } from "../db/client.ts";
 import { dnsConnection } from "../db/schema.ts";
 import type { DnsZoneInfo } from "../dns/adapter.ts";
-import { adapterFor, markServedElsewhere, reasonOf, readCredentials, UnreadableCredentialsError } from "../dns/index.ts";
-import { systemResolver } from "../domains/dns.ts";
+import { reachZones, readCredentials, UnreadableCredentialsError, withServed } from "../dns/index.ts";
 import type { Ctx, Registrar } from "../http/handle.ts";
 import { logError } from "../logger.ts";
 
@@ -34,24 +33,9 @@ const toConnection = (r: Row): DnsConnection => ({
   lastError: r.lastError, createdAt: iso(r.createdAt), updatedAt: iso(r.updatedAt),
 });
 
-/** A stored zone, with `servedElsewhere` for zones stored before it existed. */
-const withServed = (z: DnsZoneInfo) => ({ ...z, servedElsewhere: z.servedElsewhere ?? null });
-
-/** Where a zone's nameservers are looked up: a test's own resolver, or the machine's; none when the provider is a test's fake and no resolver says otherwise. */
-function nameserverLookup(ctx: C, provider: DnsCredentialsInput["provider"]): ((name: string) => Promise<string[]>) | null {
-  const own = ctx.deps.resolver?.resolveNs?.bind(ctx.deps.resolver);
-  if (own) return own;
-  return ctx.deps.resolver || ctx.deps.config.dnsApiUrls?.[provider] ? null : systemResolver.resolveNs!;
-}
 
 /** What the provider says to these credentials: its zones, each marked when another provider answers for it, or why not. */
-async function reach(ctx: C, c: DnsCredentialsInput): Promise<{ zones: DnsZoneInfo[]; error: null } | { zones: []; error: string }> {
-  let zones: DnsZoneInfo[];
-  try { zones = await adapterFor(c, { baseUrl: ctx.deps.config.dnsApiUrls?.[c.provider] }).listZones(); }
-  catch (e) { return { zones: [], error: reasonOf(e, c.provider) }; }
-  const lookup = nameserverLookup(ctx, c.provider);
-  return { zones: lookup ? await markServedElsewhere(zones, c.provider, lookup) : zones.map(withServed), error: null };
-}
+const reach = (ctx: C, c: DnsCredentialsInput) => reachZones(c, ctx.deps);
 
 /** The first zone of `zones` that another connection already reaches, with that connection's name. A zone another provider answers for, on either side, never clashes. */
 function clash(zones: readonly DnsZoneInfo[], others: readonly Row[]): { zone: string; connection: string } | null {

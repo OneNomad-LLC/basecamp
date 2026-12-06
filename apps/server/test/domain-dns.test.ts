@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { dnsConnectionSchema } from "@onenomad/schema/entities/dns";
-import { domainAddedSchema, domainListSchema, accountDomainListSchema, domainRemovedSchema } from "@onenomad/schema/entities/domain";
+import { domainAddedSchema, domainDnsCheckSchema, domainDnsRecordChangedSchema, domainListSchema, accountDomainListSchema, domainRemovedSchema } from "@onenomad/schema/entities/domain";
 import { dryRunPlanSchema } from "@onenomad/schema/routes/define";
 import { routes } from "@onenomad/schema/routes/registry";
 import { eq } from "drizzle-orm";
-import { auditEvent, domain, domainDnsRecord, projectMember } from "../src/db/schema.ts";
+import { auditEvent, dnsConnection, domain, domainDnsRecord, projectMember } from "../src/db/schema.ts";
 import type { DnsRecord } from "../src/dns/adapter.ts";
 import type { Resolver } from "../src/domains/dns.ts";
 import { managedZone, nameIn, planRecords } from "../src/domains/managed-dns.ts";
@@ -260,5 +260,100 @@ describe("removing a domain", () => {
     const body = domainRemovedSchema.parse(res.json());
     expect(body.dns!.left).toHaveLength(1);
     expect(await t.db.select().from(domain)).toHaveLength(0);
+  });
+});
+
+const check = (as: Credentials, params: Params, hostname: string, pair = false) => t.call(routes.domainsDnsCheck, { as, params, query: { hostname, ...(pair && { pair: true }) } as never });
+const makeRecord = (as: Credentials, params: Params, name: string, body: { replace?: boolean } = {}, dryRun = false) => t.call(routes.domainsDnsRecord, { as, params: { ...params, domain: name }, body: body as never, query: { dryRun } });
+/** As if the zones were read from the providers a while ago, so a name in none of them makes Basecamp read them again. */
+const ageZones = () => t.db.update(dnsConnection).set({ zonesCheckedAt: new Date(Date.now() - 5 * 60_000) });
+
+describe("checking a name at the connected providers", () => {
+  it("says what each name needs and what is there: missing, right, conflict, and the www half with pair", async () => {
+    const { owner, params } = await setup();
+    const states = async (name: string, pair = false) => {
+      const res = await check(owner, params, name, pair);
+      expect(res.statusCode, res.body).toBe(200);
+      return domainDnsCheckSchema.parse(res.json()).items.map((i) => [i.hostname, i.state, i.found, i.zone]);
+    };
+    expect(await states("shop.example.com")).toEqual([["shop.example.com", "missing", [], "example.com"]]);
+    expect(await states("keep.example.com")).toEqual([["keep.example.com", "right", [], "example.com"]]);
+    expect(await states("docs.example.com")).toEqual([["docs.example.com", "conflict", ["CNAME example.github.io"], "example.com"]]);
+    expect(await states("example.com", true)).toEqual([["example.com", "missing", [], "example.com"], ["www.example.com", "conflict", ["A 203.0.113.1"], "example.com"]]);
+  });
+
+  it("says why a name is not managed: no zone holds it, or the token may only read the zone", async () => {
+    const { owner, params } = await setup();
+    const items = async (name: string) => domainDnsCheckSchema.parse((await check(owner, params, name)).json()).items[0]!;
+    expect(await items("shop.elsewhere.net")).toMatchObject({ state: "unmanaged", zone: null, note: expect.stringContaining("None of the connected DNS providers") });
+    expect(await items("closed.org")).toMatchObject({ state: "unmanaged", zone: "closed.org", provider: "porkbun" });
+  });
+
+  it("finds a zone added at the provider after it was connected, and remembers it", async () => {
+    const { owner, digitalocean, params } = await setup();
+    digitalocean.zones.set("late.net", []);
+    // Read moments ago: the stored list is trusted.
+    expect(domainDnsCheckSchema.parse((await check(owner, params, "app.late.net")).json()).items[0]!.state).toBe("unmanaged");
+    await ageZones();
+    expect(domainDnsCheckSchema.parse((await check(owner, params, "app.late.net")).json()).items[0]).toMatchObject({ state: "missing", zone: "late.net", provider: "digitalocean" });
+    const [conn] = await t.db.select().from(dnsConnection).where(eq(dnsConnection.name, "droplet"));
+    expect(conn!.zones.map((z) => z.name)).toContain("late.net");
+  });
+
+  it("makes the record when a domain is added in a zone added at the provider since", async () => {
+    const { owner, digitalocean, params } = await setup();
+    digitalocean.zones.set("late.net", []);
+    await ageZones();
+    const res = await added(owner, params, { hostname: "app.late.net" });
+    expect(res.dnsRecords).toMatchObject({ zone: "late.net", created: [{ name: "app.late.net", type: "A", value: IP }] });
+    expect(digitalocean.zones.get("late.net")!.find((r) => r.name === "app")).toMatchObject({ type: "A", data: IP });
+  });
+
+  it("is the owner's only: a project admin is refused and nothing is read", async () => {
+    const { owner, digitalocean, s, params } = await setup();
+    const admin = await t.signedIn({ organisationId: owner.organisationId, isOwner: false });
+    await t.db.insert(projectMember).values({ organisationId: owner.organisationId, projectId: s.project.id, userId: admin.userId, role: "admin" });
+    const before = digitalocean.seen.length;
+    expect((await check(admin, params, "shop.example.com")).statusCode).toBe(403);
+    expect((await makeRecord(admin, params, "shop.example.com")).statusCode).toBe(403);
+    expect(digitalocean.seen.length).toBe(before);
+  });
+});
+
+describe("making an added domain's record", () => {
+  it("makes it for a domain added without one, remembers it and checks the domain", async () => {
+    const { owner, digitalocean, params } = await setup();
+    await added(owner, params, { hostname: "shop.example.com", dnsRecord: false });
+    expect(doRecords(digitalocean).some((r) => r.name === "shop")).toBe(false);
+    const dry = await makeRecord(owner, params, "shop.example.com", {}, true);
+    expect(dryRunPlanSchema.parse(dry.json()).wouldDo).toEqual([expect.objectContaining({ action: "create DNS record", target: "shop.example.com" })]);
+    expect(doRecords(digitalocean).some((r) => r.name === "shop")).toBe(false);
+    const res = await makeRecord(owner, params, "shop.example.com");
+    expect(res.statusCode, res.body).toBe(200);
+    const body = domainDnsRecordChangedSchema.parse(res.json());
+    expect(body.dnsRecords.created).toEqual([{ name: "shop.example.com", type: "A", value: IP }]);
+    expect(body.domain.dns).toMatchObject({ zone: "example.com", records: 1 });
+    expect(body.domain.check).toMatchObject({ passed: false });
+    expect(doRecords(digitalocean).find((r) => r.name === "shop")).toMatchObject({ type: "A", data: IP });
+  });
+
+  it("leaves what the name has unless asked to replace it, then replaces it", async () => {
+    const { owner, digitalocean, params } = await setup();
+    await added(owner, params, { hostname: "docs.example.com" });
+    const writesBefore = writes(digitalocean);
+    const left = domainDnsRecordChangedSchema.parse((await makeRecord(owner, params, "docs.example.com")).json());
+    expect(left.dnsRecords).toMatchObject({ created: [], conflicts: [{ name: "docs.example.com", found: ["CNAME example.github.io"] }] });
+    expect(writes(digitalocean)).toBe(writesBefore);
+    const replaced = domainDnsRecordChangedSchema.parse((await makeRecord(owner, params, "docs.example.com", { replace: true })).json());
+    expect(replaced.dnsRecords).toMatchObject({ created: [{ name: "docs.example.com" }], replaced: [{ name: "docs.example.com", was: ["CNAME example.github.io"] }], conflicts: [] });
+    expect(doRecords(digitalocean).filter((r) => r.name === "docs").map((r) => `${r.type} ${r.data}`)).toEqual([`A ${IP}`]);
+  });
+
+  it("refuses a domain no connected zone can change, with the record to create by hand", async () => {
+    const { owner, params } = await setup();
+    await added(owner, params, { hostname: "shop.elsewhere.net" });
+    const res = await makeRecord(owner, params, "shop.elsewhere.net");
+    expect(res.statusCode).toBe(409);
+    expect(res.json()).toMatchObject({ code: "conflict", detail: { reason: "domain_dns_unmanaged" }, hint: expect.stringContaining(`A shop.elsewhere.net ${IP}`) });
   });
 });

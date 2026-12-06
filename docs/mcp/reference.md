@@ -2,7 +2,7 @@
 
 <!-- Generated from the tool definitions by `pnpm --filter @onenomad/mcp reference`. Do not edit by hand: a test fails when this file is out of date. -->
 
-Every tool of the MCP server (150 in all, counting `deploy_folder`, which only `camp mcp` offers). Each is one or two calls of the API, so a token's scopes, project list and the person's role apply: a refused call answers `isError` with the code `missing_scope` or `forbidden`. Every tool that changes something also takes `dry_run: true`, which answers with a plan and changes nothing. How to connect a client is in [agents/MCP.md](../agents/MCP.md); the routes are in the [API reference](../api/reference.md).
+Every tool of the MCP server (152 in all, counting `deploy_folder`, which only `camp mcp` offers). Each is one or two calls of the API, so a token's scopes, project list and the person's role apply: a refused call answers `isError` with the code `missing_scope` or `forbidden`. Every tool that changes something also takes `dry_run: true`, which answers with a plan and changes nothing. How to connect a client is in [agents/MCP.md](../agents/MCP.md); the routes are in the [API reference](../api/reference.md).
 
 ## Tools
 
@@ -43,6 +43,8 @@ Every tool of the MCP server (150 in all, counting `deploy_folder`, which only `
 - [`add_domain`](#add_domain): Add a custom domain
 - [`update_domain`](#update_domain): Change what a custom domain does
 - [`verify_domain`](#verify_domain): Verify a custom domain
+- [`check_domain_dns`](#check_domain_dns): Check a domain's DNS at the connected providers
+- [`set_domain_dns_record`](#set_domain_dns_record): Make an added domain's DNS record
 - [`remove_domain`](#remove_domain): Remove a custom domain
 - [`remove_preview`](#remove_preview): Remove a preview
 - [`list_cron_jobs`](#list_cron_jobs): List cron jobs
@@ -723,6 +725,37 @@ Inputs:
 
 Calls: `POST /v1/projects/{project}/apps/{app}/domains/{domain}/verify`.
 
+### check_domain_dns
+
+Before add_domain (or for a domain already added): whether a connected DNS provider holds the name's zone and what is at the name now. Each name is `missing` (Basecamp can make the A record), `right` (already there), `conflict` (other records are at the name, listed in `found`: ask the person before replacing them), `unmanaged` (no connected zone can change it; `note` says why, for example a zone whose nameservers are elsewhere) or `unreadable`. A name in no known zone makes Basecamp ask the providers again, so a zone added there since is found. Changes nothing. Only the account owner.
+
+Kind: reads.
+
+Inputs:
+
+- `project` (string, required): Project slug or id.
+- `app` (string, required): App slug or id, within the project.
+- `hostname` (string, required): The domain name, added or not yet, for example shop.example.com.
+- `pair` (boolean): Also check its apex or www half, as add_domain with `pair` would add it.
+
+Calls: `GET /v1/projects/{project}/apps/{app}/domains/dns-check`.
+
+### set_domain_dns_record
+
+Make the A record of a domain that is already added, at the connected provider that holds its zone: for a domain added before the zone was connected, or one whose name had other records. Without `replace` a name that has others is left alone and reported in `dnsRecords.conflicts`. The domain is checked right after. A name no connected zone can change answers `conflict` (`domain_dns_unmanaged`). Only the account owner. Call with `dry_run: true` first.
+
+Kind: changes state.
+
+Inputs:
+
+- `project` (string, required): Project slug or id.
+- `app` (string, required): App slug or id, within the project.
+- `domain` (string, required): The domain name, or its id.
+- `replace` (boolean): Delete the other A, AAAA or CNAME records at the name first. Only with the person's yes: check_domain_dns shows what would go.
+- `dry_run` (boolean): Say what would happen and change nothing. The answer has `dryRun: true` and a `plan`.
+
+Calls: `POST /v1/projects/{project}/apps/{app}/domains/{domain}/dns-record`.
+
 ### remove_domain
 
 Remove a custom domain: it stops answering at once. The app's automatic address is not affected. The DNS records Basecamp made for it at the provider (when its zone is managed here) are deleted too and no others; the answer's `dns` lists what was deleted and what was left and why (dns_records false leaves them all). Needs the `domains` scope. Call with `dry_run: true` first.
@@ -1072,6 +1105,7 @@ Inputs:
 - `name` (string, required): What to call it; the slug made from it is also its host name on the private network.
 - `version` (string): The major: 16, 17 or 18 for Postgres (default 18); 9 for Redis.
 - `memory_mb` (integer): Memory limit in MiB. Default 256 (Redis 128).
+- `extensions` (array of "vector"): Postgres only: `["vector"]` runs the pgvector image and makes the `vector` extension in the database. Fixed at creation: it cannot be added or removed later.
 - `dry_run` (boolean): Say what would happen and change nothing. The answer has `dryRun: true` and a `plan`.
 
 Calls: `POST /v1/storage/services`.
@@ -2322,7 +2356,7 @@ Calls: `GET /v1/github/branches`.
 
 ### inspect_github_repository
 
-Read a repository without cloning it and say what it is: the framework, the folders worth offering as root directory in a monorepo, whether a Dockerfile will be used, the package manager, and the install, build and start commands and port worth setting (null where the build's own default is right). Use it before import_github_app or import_github_project. Needs the owner or a project admin.
+Read a repository without cloning it and say what it is: the framework, the folders worth offering as root directory in a monorepo, whether a Dockerfile will be used, the package manager, the install, build and start commands and port worth setting (null where the build's own default is right), and what it needs around it: `services` (databases and buckets to pass to the import) and `variables` (each with `source`: `generate` and `appUrl` go to the import as `generate`, `default` with its value, `provide` are the person's to give: ask for them). Use it before import_github_app or import_github_project. Needs the owner or a project admin.
 
 Kind: reads.
 
@@ -2355,9 +2389,14 @@ Inputs:
 - `health_check_path` (string): Path that answers 200 when the app is healthy, starting with /.
 - `env` (array of object): Variables to set before the first deploy is queued, so the first build sees them. Values are never repeated in the answer's text.
   - `env[].key` (string, required)
-  - `env[].value` (string, required)
+  - `env[].value` (string): The value; leave it out when `generate` is given.
+  - `env[].generate` ("secret" | "appUrl"): Instead of a value: `secret` makes a random secret (a variable inspect_github_repository marks `generate`), `appUrl` the app's production address (marked `appUrl`).
   - `env[].secret` (boolean): Encrypted at rest and hidden from the build log. Default false.
   - `env[].target` (array of "production" | "preview"): `production`, `preview` or both (the default).
+- `services` (array of object): Databases and buckets to create for the app and attach before its first deploy: pass inspect_github_repository's `services` back. The owner only.
+  - `services[].kind` ("postgres" | "redis" | "bucket", required)
+  - `services[].variable` (string): The variable (Postgres, Redis) or the prefix (a bucket) it is attached as.
+  - `services[].extensions` (array of "vector"): Postgres only: `vector` for pgvector.
 - `dry_run` (boolean): Say what would happen and change nothing. The answer has `dryRun: true` and a `plan`.
 
 Calls: `POST /v1/projects/{project}/apps/import`.
@@ -2382,9 +2421,14 @@ Inputs:
 - `health_check_path` (string): Path that answers 200 when the app is healthy, starting with /.
 - `env` (array of object): Variables to set before the first deploy is queued, so the first build sees them. Values are never repeated in the answer's text.
   - `env[].key` (string, required)
-  - `env[].value` (string, required)
+  - `env[].value` (string): The value; leave it out when `generate` is given.
+  - `env[].generate` ("secret" | "appUrl"): Instead of a value: `secret` makes a random secret (a variable inspect_github_repository marks `generate`), `appUrl` the app's production address (marked `appUrl`).
   - `env[].secret` (boolean): Encrypted at rest and hidden from the build log. Default false.
   - `env[].target` (array of "production" | "preview"): `production`, `preview` or both (the default).
+- `services` (array of object): Databases and buckets to create for the app and attach before its first deploy: pass inspect_github_repository's `services` back. The owner only.
+  - `services[].kind` ("postgres" | "redis" | "bucket", required)
+  - `services[].variable` (string): The variable (Postgres, Redis) or the prefix (a bucket) it is attached as.
+  - `services[].extensions` (array of "vector"): Postgres only: `vector` for pgvector.
 - `dry_run` (boolean): Say what would happen and change nothing. The answer has `dryRun: true` and a `plan`.
 
 Calls: `POST /v1/projects/import`.

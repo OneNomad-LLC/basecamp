@@ -157,6 +157,29 @@ export const domainDnsOutcomeSchema = z.object({
 }).meta({ id: "DomainDnsOutcome" });
 export type DomainDnsOutcome = z.infer<typeof domainDnsOutcomeSchema>;
 
+/** Where a name stands at the DNS providers connected here, before or after it is added. */
+export const domainDnsCheckStates = ["missing", "right", "conflict", "unmanaged", "unreadable"] as const;
+export const domainDnsCheckItemSchema = z.object({
+  hostname: z.string(),
+  state: openEnum(domainDnsCheckStates).describe("`missing`: the zone is managed here and has no record at the name, so Basecamp can make it. `right`: the record is already there. `conflict`: the name has other records (`found`), which are only replaced when asked. `unmanaged`: no connected zone can change the name (`note` says why when a provider holds the zone but does not answer for it). `unreadable`: the provider could not be asked (`note`)."),
+  zone: z.string().nullable().describe("The connected zone that holds the name, or null."),
+  provider: openEnum(dnsProviders).nullable(),
+  connection: z.string().nullable().describe("The name of the DNS connection that holds the zone."),
+  record: domainDnsRecordSchema.describe("The record the name needs: an A record to this server's IPv4 address."),
+  found: z.array(z.string()).describe("Other A, AAAA or CNAME records at the name now, for example `A 76.76.21.21`. Replacing deletes these."),
+  note: z.string().nullable(),
+}).meta({ id: "DomainDnsCheckItem" });
+export type DomainDnsCheckItem = z.infer<typeof domainDnsCheckItemSchema>;
+export const domainDnsCheckSchema = z.object({
+  items: z.array(domainDnsCheckItemSchema).describe("One per name asked about: the name, then its apex or www half when `pair` is set."),
+  checkedAt: timestamp.describe("When the zones were last read from the providers, UTC with milliseconds. The list is read again when a name is in none of them."),
+}).meta({ id: "DomainDnsCheck" });
+export type DomainDnsCheck = z.infer<typeof domainDnsCheckSchema>;
+
+export const domainDnsRecordInputSchema = z.object({
+  replace: z.boolean().optional().describe("Delete the other A, AAAA or CNAME records at the name (they are listed in the answer) and make the A record. Without it, a name that has others is left alone and reported in `conflicts`."),
+}).meta({ id: "DomainDnsRecordInput" });
+
 /** What removing a domain did, or would do, to the records Basecamp made for it. */
 export const domainDnsRemovalSchema = z.object({
   removed: z.array(domainDnsRecordSchema).describe("Records deleted at the provider."),
@@ -195,6 +218,13 @@ export type DomainAdded = z.infer<typeof domainAddedSchema>;
 /** The answer to changing a domain: the domain, and a note about its branch. */
 export const domainChangedSchema = domainSchema.extend({ warning: branchWarning }).meta({ id: "DomainChanged" });
 export type DomainChanged = z.infer<typeof domainChangedSchema>;
+
+/** The answer to making an added domain's DNS record: what happened at the provider, and the domain after the check that follows. */
+export const domainDnsRecordChangedSchema = z.object({
+  domain: domainSchema.describe("The domain, checked once right after a record was made or found right."),
+  dnsRecords: domainDnsOutcomeSchema,
+}).meta({ id: "DomainDnsRecordChanged" });
+export type DomainDnsRecordChanged = z.infer<typeof domainDnsRecordChangedSchema>;
 
 export const domainListSchema = z.object({ items: z.array(domainSchema) }).meta({ id: "DomainList" });
 

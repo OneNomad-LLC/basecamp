@@ -331,6 +331,26 @@ export function createTools(opts: McpOptions = {}): ToolDef[] {
       run: async (a, { client, signal }) => written(await client.domainsVerify({ params: { project: a.project, app: a.app, domain: a.domain }, dryRun: dry(a), signal }), (r) => `${r.domain.hostname} is ${r.domain.status}. ${r.check.message}`),
     }),
     tool({
+      name: "check_domain_dns", title: "Check a domain's DNS at the connected providers", ops: ["domainsDnsCheck"], input: z.object({
+        project, app, hostname: z.string().min(1).describe("The domain name, added or not yet, for example shop.example.com."),
+        pair: z.boolean().optional().describe("Also check its apex or www half, as add_domain with `pair` would add it."),
+      }),
+      description: "Before add_domain (or for a domain already added): whether a connected DNS provider holds the name's zone and what is at the name now. Each name is `missing` (Basecamp can make the A record), `right` (already there), `conflict` (other records are at the name, listed in `found`: ask the person before replacing them), `unmanaged` (no connected zone can change it; `note` says why, for example a zone whose nameservers are elsewhere) or `unreadable`. A name in no known zone makes Basecamp ask the providers again, so a zone added there since is found. Changes nothing. Only the account owner.",
+      run: async (a, { client, signal }) => {
+        const r = await client.domainsDnsCheck({ params: { project: a.project, app: a.app }, query: { hostname: a.hostname, ...(a.pair && { pair: true }) }, signal });
+        return read(r, r.items.map((i) => `${i.hostname}: ${i.state}${i.zone ? ` (zone ${i.zone}${i.provider ? ` at ${i.provider}` : ""})` : ""}${i.found.length ? `, has ${i.found.join(", ")}` : ""}; needs ${i.record.type} ${i.record.value}.${i.note ? ` ${i.note}` : ""}`).join(" "));
+      },
+    }),
+    tool({
+      name: "set_domain_dns_record", title: "Make an added domain's DNS record", ops: ["domainsDnsRecord"], idempotent: true, input: z.object({
+        project, app, domain: z.string().min(1).describe("The domain name, or its id."),
+        replace: z.boolean().optional().describe("Delete the other A, AAAA or CNAME records at the name first. Only with the person's yes: check_domain_dns shows what would go."),
+      }),
+      description: "Make the A record of a domain that is already added, at the connected provider that holds its zone: for a domain added before the zone was connected, or one whose name had other records. Without `replace` a name that has others is left alone and reported in `dnsRecords.conflicts`. The domain is checked right after. A name no connected zone can change answers `conflict` (`domain_dns_unmanaged`). Only the account owner. Call with `dry_run: true` first.",
+      run: async (a, { client, signal }) => written(await client.domainsDnsRecord({ params: { project: a.project, app: a.app, domain: a.domain }, body: { ...(a.replace && { replace: true }) }, dryRun: dry(a), signal }),
+        (r) => `${r.domain.hostname} is ${r.domain.status}. DNS at ${r.dnsRecords.provider}: created ${r.dnsRecords.created.length}, kept ${r.dnsRecords.kept.length}, replaced ${r.dnsRecords.replaced.length}${r.dnsRecords.conflicts.length ? `; not made because the name has other records: ${r.dnsRecords.conflicts.map((c) => `${c.name} (${c.found.join(", ")})`).join(", ")}` : ""}.${r.dnsRecords.warning ? ` Warning: ${r.dnsRecords.warning}` : ""}`),
+    }),
+    tool({
       name: "remove_domain", title: "Remove a custom domain", ops: ["domainsRemove"], destructive: true, idempotent: true, input: z.object({
         project, app, domain: z.string().min(1).describe("The domain name, or its id."),
         dns_records: z.boolean().optional().describe("Also delete the DNS records Basecamp made for the domain at the provider (default true). Records it did not make are never deleted; one changed at the provider since is left, with a note. False keeps them all."),

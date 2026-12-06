@@ -83,7 +83,9 @@ camp domains add www.example.com --project shop --app web
 - An **A record** to this server's IPv4 address is made for a name or an apex, `*` for a wildcard, and both names for `--www`.
 - **A domain gets A records only, never an AAAA**: the server has no IPv6 address on record, and an AAAA to anywhere else would send visitors to the wrong place. If the name already has an AAAA record, it is reported as in the next point.
 - The domain verifies at its next check; Basecamp also checks once right after the record is made.
-- A record the zone already has with another value, or a CNAME at the name, is shown and left alone until you pass `--replace-dns-record`. `--no-dns-record` makes none.
+- A record the zone already has with another value, or a CNAME at the name, is shown and left alone until you pass `--replace-dns-record`. At a terminal, `camp domains add` shows what is there and asks first; the dashboard shows it as you type the name and asks with a checkbox. `--no-dns-record` makes none.
+- A zone added at the provider after you connected it is found: when a name is in none of the zones Basecamp knows, it reads the provider's zones again (at most once a minute).
+- `camp domains dns-check <name>` shows where a name stands before you add it, and changes nothing. `camp domains dns-record <name>` makes the record of a domain that is already added, for example one added before its zone was connected; add `--replace` to replace what the name has.
 - Basecamp remembers which records it made. `camp domains rm` removes those, and only those (`--keep-dns-records` removes none).
 
 If the provider refuses, the domain is still added and the answer says so and shows the record to create by hand. The domains guide has the rest.

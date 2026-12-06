@@ -98,6 +98,8 @@ export const routeList = [
   domains.verify,
   domains.update,
   domains.remove,
+  domains.dnsCheck,
+  domains.dnsRecord,
   environments.list,
   environments.remove,
   audit.list,

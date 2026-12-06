@@ -105,6 +105,8 @@ export const routeAuditAction = {
   domainsVerify: "domain.verify",
   domainsUpdate: "domain.update",
   domainsRemove: "domain.remove",
+  domainsDnsCheck: null,
+  domainsDnsRecord: null, // each record made or deleted is audited as a DNS record change, with the domain
   environmentsList: null,
   environmentsRemove: "environment.remove",
   auditList: null,

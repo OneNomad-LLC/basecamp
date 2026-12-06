@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { accountDomainListSchema, addDomainInputSchema, domainAddedSchema, domainChangedSchema, domainListSchema, domainRemovedSchema, domainVerifiedSchema, updateDomainInputSchema } from "../entities/domain.ts";
+import { accountDomainListSchema, addDomainInputSchema, domainAddedSchema, domainChangedSchema, domainDnsCheckSchema, domainDnsRecordChangedSchema, domainDnsRecordInputSchema, domainListSchema, domainRemovedSchema, domainVerifiedSchema, updateDomainInputSchema } from "../entities/domain.ts";
 import { access, defineRoute, queryBoolean } from "./define.ts";
 import { appParams } from "./apps.ts";
 
@@ -71,5 +71,31 @@ export const remove = defineRoute({
   params: domainParams,
   query: z.object({ dnsRecords: queryBoolean("Also delete the DNS records Basecamp made for the domain (default true). Records it did not make are never deleted.").optional() }),
   response: domainRemovedSchema,
+  errors: ["conflict"],
+});
+
+export const dnsCheck = defineRoute({
+  operationId: "domainsDnsCheck",
+  method: "GET",
+  path: `${base}/dns-check`,
+  summary: "Before or after adding a domain: whether a connected DNS provider holds the name's zone, and what is at the name now. Each name comes back `missing` (Basecamp can make the record), `right`, `conflict` (other records are there: ask before replacing them), `unmanaged` or `unreadable`. When the name is in none of the zones Basecamp knows, the providers are asked again, so a zone added there since is found. Changes nothing. Only the account owner reads DNS connections.",
+  access: access.scope("domains"),
+  params: appParams,
+  query: z.object({
+    hostname: z.string().min(1).max(253).describe("The domain name, for example shop.example.com or *.example.com."),
+    pair: queryBoolean("Also check its apex or www half (example.com and www.example.com), as adding with `pair` would.").optional(),
+  }),
+  response: domainDnsCheckSchema,
+});
+
+export const dnsRecord = defineRoute({
+  operationId: "domainsDnsRecord",
+  method: "POST",
+  path: `${base}/{domain}/dns-record`,
+  summary: "Make an added domain's A record at the connected DNS provider that holds its zone: for a domain added before its zone was connected, or one whose name had other records. Other A, AAAA or CNAME records at the name are left alone and reported unless `replace` is set; then they are deleted first. The domain is checked right after. Only the account owner changes DNS.",
+  access: access.scope("domains"),
+  params: domainParams,
+  body: domainDnsRecordInputSchema,
+  response: domainDnsRecordChangedSchema,
   errors: ["conflict"],
 });

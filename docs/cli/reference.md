@@ -697,7 +697,7 @@ Options:
 - `--install-command <cmd>`: install command, at most 4096 characters; an empty string goes back to the detected one
 - `--build-command <cmd>`: build command, at most 4096 characters; an empty string goes back to the detected one
 - `--start-command <cmd>`: start command, at most 4096 characters; an empty string goes back to the detected one
-- `--build-memory <mb>`: memory limit for building, in MB (256 to 65536, default 1024); separate from --memory. An empty string goes back to the default
+- `--build-memory <mb>`: memory limit for building, in MB (256 to 65536, default 2048); separate from --memory. An empty string goes back to the default
 - `--build-timeout <minutes>`: a build still running after this many minutes is stopped (1 to 360, default 30). An empty string goes back to the default
 
 ````text
@@ -762,7 +762,7 @@ Options:
 - `--install-command <cmd>`: install command, at most 4096 characters; an empty string goes back to the detected one
 - `--build-command <cmd>`: build command, at most 4096 characters; an empty string goes back to the detected one
 - `--start-command <cmd>`: start command, at most 4096 characters; an empty string goes back to the detected one
-- `--build-memory <mb>`: memory limit for building, in MB (256 to 65536, default 1024); separate from --memory. An empty string goes back to the default
+- `--build-memory <mb>`: memory limit for building, in MB (256 to 65536, default 2048); separate from --memory. An empty string goes back to the default
 - `--build-timeout <minutes>`: a build still running after this many minutes is stopped (1 to 360, default 30). An empty string goes back to the default
 
 ````text
@@ -804,6 +804,8 @@ Options:
 - `--start-command <cmd>`: start command (default: what the automatic build detects)
 - `--env-file <file>`: a .env file: its variables are set for production and preview before the first build, so the build uses them
 - `--secret`: with --env-file: mark every variable secret
+- `--detect`: read the repository first and create what it needs: its databases and buckets, generated secrets, the app's address and the framework's defaults; the variables you must give are listed
+- `--service <kind>`: create and attach a database or bucket: postgres, postgres+vector, redis or bucket, with =NAME for the variable (a bucket: the prefix). Repeat for more
 - `--no-wait`: return as soon as the deployment is created; print its id and how to check on it
 - `--timeout <duration>`: stop waiting for the deployment after this long: 90s, 15m, 2h; the deployment itself carries on (default: `15m`)
 
@@ -813,6 +815,8 @@ Examples:
   camp apps import acme/monorepo --app admin --root apps/admin --branch release --no-wait --json
   camp apps import acme/web --env-file .env.production --secret --dry-run
   camp apps import acme/web --build-command "npm run build:prod"
+  camp apps import acme/web --detect --dry-run
+  camp apps import acme/web --service postgres+vector --service bucket
 
 Needs a project admin (or the owner) and the `deploy` scope. The repository must be one the server's GitHub app can see (`camp github repos` lists them); one it cannot see is exit 5 (not found), with the reason in --json. `camp github status` says whether GitHub is connected.
 It creates the app and deploys the latest commit of the production branch to production, then follows the build as `deploy` does. The deployment records the commit (see `deployments get`). Later, `apps sync` deploys the branch's newest commit.
@@ -1093,7 +1097,7 @@ For an app imported from GitHub, a --branch the repository does not have (and wi
 A name serves one app on this server: adding one that another app has is refused (exit 11). An IP address and the server's own names (and a wildcard that would cover them) are refused (exit 6).
 A wildcard such as "*.example.com" (quote it, so the shell leaves the star alone) serves the app on every name one label below example.com. It needs a wildcard DNS record (`*` at the DNS provider), each name gets a certificate on its first visit, and a domain added on its own wins over it. A wildcard can redirect (--redirect-to) but cannot be a redirect target, and has no www pair.
 --redirect-to makes the name redirect (308 unless --status says otherwise, keeping the path and query) to another domain of the same app that serves it. The proxy answers it, the app is never reached. A domain of another app, the name itself, a redirecting domain and an unknown name are refused (exit 6).
-When the name's zone is managed in Basecamp (a DNS connection holds it, `dns connect`), the DNS record is created at the provider as well: A to this server's IPv4 address, `*` for a wildcard, both names for --www. A record the zone already has with the right value is kept and left out when the domain is removed; one with another value, or a CNAME at the name, is reported and left unless --replace-dns-record. --no-dns-record skips it. If the provider refuses, the domain is still added and the answer says so. Only the account owner changes DNS records.
+When the name's zone is managed in Basecamp (a DNS connection holds it, `dns connect`), the DNS record is created at the provider as well: A to this server's IPv4 address, `*` for a wildcard, both names for --www. A record the zone already has with the right value is kept and left out when the domain is removed; one with another value, or a CNAME at the name, is reported and left unless --replace-dns-record (at a terminal it asks first, showing what is there). --no-dns-record skips it. A zone added at the provider since it was connected is found: the providers are asked again when the name is in none of the zones Basecamp knows. If the provider refuses, the domain is still added and the answer says so. Only the account owner changes DNS records.
 --www adds an apex and its www together: apex-to-www makes the apex redirect to www (Vercel's default), www-to-apex the reverse, both serves the app on both. At a terminal, adding an apex or a www alone asks which; with no terminal it adds just the name.
 Which app: --app <slug>, else the one linked to this folder by `deploy`; at a terminal, else the project's only app (it says so). With no terminal it never guesses for a change. The project comes from --project, then CAMP_PROJECT.
 Needs a project admin (or the owner) and, for a token, the `domains` scope.
@@ -1144,6 +1148,71 @@ Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
   4  refused: the token lacks a scope or your role does not allow it
   5  not found
   6  validation: the request is not valid; fix the input and run it again
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp domains dns-check`
+
+Show whether a connected DNS provider holds the name's zone and what is at the name now
+
+Usage: `camp domains dns-check [options] <name>`
+
+Arguments:
+
+- `<name>`: the domain, added or not yet
+
+Options:
+
+- `--app <app>`: app slug or id (default: the app linked to this folder)
+- `--www`: also check its apex or www half
+
+````text
+Examples:
+  camp domains dns-check shop.example.com
+  camp domains dns-check example.com --www
+
+Reads the connected DNS providers (`dns connect`) and changes nothing. Each name is: managed here with no record (Basecamp can create it), managed with the record already right, managed with other records at the name (they are only replaced when asked), not managed (and why, for example a zone whose nameservers are elsewhere), or a provider that could not be asked.
+When the name is in none of the zones Basecamp knows, the providers are asked again, so a zone added there since it was connected is found. Only the account owner reads DNS connections (exit 3 for anyone else).
+Which app: --app <slug>, else the one linked to this folder by `deploy`; at a terminal, else the project's only app (it says so). With no terminal it never guesses for a change. The project comes from --project, then CAMP_PROJECT.
+Needs a project admin (or the owner) and, for a token, the `domains` scope.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+  6  validation: the request is not valid; fix the input and run it again
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp domains dns-record`
+
+Create an added domain's DNS record at the connected provider that holds its zone
+
+Usage: `camp domains dns-record [options] <name>`
+
+Arguments:
+
+- `<name>`: the domain
+
+Options:
+
+- `--app <app>`: app slug or id (default: the app linked to this folder)
+- `--replace`: delete the other A, AAAA or CNAME records at the name first
+
+````text
+Examples:
+  camp domains dns-record shop.example.com
+  camp domains dns-record shop.example.com --replace --dry-run
+
+For a domain added before its zone was connected, or one whose name had other records: creates its A record to this server at the provider and checks the domain right after. Other records at the name are reported and left unless --replace, which deletes them after the new record is made. A name no connected zone can change is refused (exit 11), with the record to create by hand. Only the account owner changes DNS.
+Which app: --app <slug>, else the one linked to this folder by `deploy`; at a terminal, else the project's only app (it says so). With no terminal it never guesses for a change. The project comes from --project, then CAMP_PROJECT.
+Needs a project admin (or the owner) and, for a token, the `domains` scope.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+  11  conflict: the request clashes with the current state (already live, a newer deployment won, nothing running). Read the state, then decide; repeating it unchanged will not help
 Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
 ````
 
@@ -2303,12 +2372,14 @@ Options:
 - `--kind <kind>`: postgres or redis (default: `postgres`)
 - `--major <n>`: the major: Postgres 16, 17, 18 (default 18), Redis 9 (default 9, runs Valkey)
 - `--memory <mib>`: memory limit in MiB, 128 to 16384 (default 256, Redis 128)
+- `--extension <name>`: Postgres only: create it with an extension, vector (pgvector). Cannot be added or removed later
 
 ````text
 Examples:
   camp db create main
   camp db create analytics --major 17 --memory 512
   camp db create sessions --kind redis
+  camp db create embeddings --extension vector
   camp db create main --dry-run
 
 It is created in the background (`creating`, then `running`; `failed` says why). Nothing can reach it from outside the server unless the owner turns on public access.

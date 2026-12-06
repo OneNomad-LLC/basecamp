@@ -1,6 +1,6 @@
 import { and, asc, eq, inArray, or } from "drizzle-orm";
 import type { DomainDnsOutcome } from "@onenomad/schema/entities/domain";
-import { branchProblem, defaultRedirectStatus, isWildcard, redirectProblem, redirectsHere, wildcardNote, wildcardOf, wwwPair } from "@onenomad/schema/entities/domain";
+import { branchProblem, defaultRedirectStatus, domainProblem, isWildcard, redirectProblem, redirectsHere, wildcardNote, wildcardOf, wwwPair } from "@onenomad/schema/entities/domain";
 import { ApiException, apiError } from "@onenomad/schema/errors";
 import { idPrefixes, newId } from "@onenomad/schema/ids";
 import type { RouteBody } from "@onenomad/schema/routes/define";
@@ -11,7 +11,7 @@ import type { Db } from "../db/client.ts";
 import { app as appTable, domain, environment, project as projectTable } from "../db/schema.ts";
 import { githubSourceOf, hasBranch } from "../github/source.ts";
 import { publicCheck, runDomainCheck } from "../domains/checker.ts";
-import { createRecords, describeAdd, dnsViews, keepRecords, planZones, removeRecords, rememberedFor, type Env as DnsEnv } from "../domains/managed-dns.ts";
+import { checkNames, createRecords, describeAdd, dnsViews, freshConnections, keepRecords, managedZone, planZones, removeRecords, rememberedFor, type Env as DnsEnv } from "../domains/managed-dns.ts";
 import { syncDomainRoutes } from "../domains/routes.ts";
 import { checkOf, dnsTargets, redirectOf, toDomain } from "../domains/view.ts";
 import { urlFor } from "../projects/address.ts";
@@ -26,7 +26,7 @@ type DomainRow = typeof domain.$inferSelect;
 type DomainAddBody = RouteBody<typeof routes.domainsAdd>;
 type DomainUpdateBody = RouteBody<typeof routes.domainsUpdate>;
 type RedirectStatus = NonNullable<DomainRow["redirectStatus"]>;
-type DomainRoute = typeof routes.domainsList | typeof routes.domainsAdd | typeof routes.domainsUpdate | typeof routes.domainsVerify | typeof routes.domainsRemove;
+type DomainRoute = typeof routes.domainsList | typeof routes.domainsAdd | typeof routes.domainsUpdate | typeof routes.domainsVerify | typeof routes.domainsRemove | typeof routes.domainsDnsCheck | typeof routes.domainsDnsRecord;
 
 /** The app and the caller. Authorises before anything is read or written. */
 async function open(ctx: Ctx<DomainRoute>) {
@@ -38,7 +38,7 @@ async function open(ctx: Ctx<DomainRoute>) {
 const notFound = () => new ApiException(apiError("not_found"));
 
 /** A domain of this app by its name or id. Another app's domain is not found: its existence is not told. */
-async function findDomain(ctx: Ctx<typeof routes.domainsVerify | typeof routes.domainsUpdate | typeof routes.domainsRemove>, appId: string) {
+async function findDomain(ctx: Ctx<typeof routes.domainsVerify | typeof routes.domainsUpdate | typeof routes.domainsRemove | typeof routes.domainsDnsRecord>, appId: string) {
   const ref = ctx.params.domain.toLowerCase().replace(/\.$/, "");
   const [row] = await ctx.deps.db.select().from(domain).where(and(eq(domain.appId, appId), or(eq(domain.hostname, ref), eq(domain.id, ctx.params.domain))));
   if (!row) throw notFound();
@@ -74,7 +74,7 @@ function dnsEnv(deps: Deps, principal: Principal, ip: string | null, wanted: boo
     if (wanted) throw new ApiException(denialToError({ code: "forbidden", needs: "owner" }));
     return null;
   }
-  return { db: deps.db, key: deps.key, config: deps.config, by: principal, ip, log: deps.log };
+  return { db: deps.db, key: deps.key, config: deps.config, by: principal, ip, log: deps.log, resolver: deps.resolver };
 }
 
 const viewOf = async (db: Db, organisationId: string, row: { id: string; hostname: string }) => (await dnsViews(db, organisationId, [row])).get(row.id) ?? null;
@@ -325,6 +325,47 @@ export default (handle: Registrar) => {
       : secure ? "A certificate is requested from Let's Encrypt for this name; the first visits may wait a moment for it."
       : "This server has no domain, so the name is served over plain http.";
     return { domain: toDomain(after, targets, config, dns), check: { ...publicCheck(check), message: `${check.message} ${note}` } };
+  });
+
+  // Owner only (routeRoles), like every DNS route: the zones and their records are the account's.
+  handle(routes.domainsDnsCheck, async (ctx) => {
+    const { db, config, clock } = ctx.deps;
+    const { app, principal } = await open(ctx);
+    const hostname = ctx.query.hostname.trim().toLowerCase().replace(/\.$/, "");
+    const problem = domainProblem(hostname);
+    if (problem) throw validationFailed([{ in: "query", path: "hostname", message: problem }]);
+    const pair = ctx.query.pair ? wwwPair(hostname) : null;
+    const names = pair ? [hostname, pair.added === "apex" ? pair.www : pair.apex] : [hostname];
+    const targets = await dnsTargets(db, config, app);
+    return checkNames(dnsEnv(ctx.deps, principal, ctx.ip, true)!, app.organisationId, names, targets.serverIp, clock());
+  });
+
+  handle(routes.domainsDnsRecord, async (ctx) => {
+    const { db, config, clock } = ctx.deps;
+    const { proj, app, principal } = await open(ctx);
+    const row = await findDomain(ctx, app.id);
+    const env = dnsEnv(ctx.deps, principal, ctx.ip, true)!;
+    const targets = await dnsTargets(db, config, app);
+    const conns = await freshConnections(env, app.organisationId, [row.hostname], clock());
+    if (!managedZone(conns, row.hostname)) {
+      const [item] = (await checkNames(env, app.organisationId, [row.hostname], targets.serverIp, clock())).items;
+      throw new ApiException(apiError("conflict", { reason: "domain_dns_unmanaged" }, {
+        message: `Basecamp cannot change DNS for ${row.hostname}. ${item?.note ?? ""}`.trim(),
+        hint: `Create ${row.hostname}'s record by hand where its DNS is served: A ${row.hostname} ${targets.serverIp}. Nothing was changed.`,
+      }));
+    }
+    const plans = await planZones(env, app.organisationId, [row.hostname], targets.serverIp, conns);
+    const replace = ctx.body.replace ?? false;
+    if (ctx.dryRun) {
+      const planned = describeAdd(plans, replace);
+      return ctx.plan({ summary: `Would make the DNS record of ${row.hostname} (${proj.slug}/${app.slug}).`, wouldDo: planned.wouldDo, warnings: planned.warnings });
+    }
+    const dnsRecords = await createRecords(env, plans, replace, new Map([[row.hostname, row.id]]));
+    let after = row;
+    if (dnsRecords.created.length || dnsRecords.kept.length) {
+      after = await runDomainCheck({ db, config, clock, resolver: ctx.deps.resolver, log: ctx.deps.log }, { row, theApp: app, proj }, { by: principal, ip: ctx.ip, manual: false }).then((c) => c.row, () => row);
+    }
+    return { domain: toDomain(after, targets, config, await viewOf(db, app.organisationId, after)), dnsRecords };
   });
 
   handle(routes.domainsRemove, async (ctx) => {

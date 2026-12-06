@@ -2,7 +2,7 @@
 
 <!-- Generated from the route registry by `pnpm --filter @onenomad/schema reference`. Do not edit by hand: a test fails when this file is out of date. -->
 
-Every route of the API (211 in all), grouped by area. The same facts, as an OpenAPI 3.1 document stamped with the server's version, are at `GET /v1/openapi.json` on every server, with no sign-in.
+Every route of the API (213 in all), grouped by area. The same facts, as an OpenAPI 3.1 document stamped with the server's version, are at `GET /v1/openapi.json` on every server, with no sign-in.
 
 ## Using the API
 
@@ -23,7 +23,7 @@ Every route of the API (211 in all), grouped by area. The same facts, as an Open
 - [Deployments](#deployments) (6)
 - [Environment variables](#environment-variables) (8)
 - [GitHub](#github) (7)
-- [Domains](#domains) (6)
+- [Domains](#domains) (8)
 - [Environments](#environments) (2)
 - [Audit](#audit) (1)
 - [Cron jobs](#cron-jobs) (8)
@@ -656,9 +656,14 @@ Body (JSON):
 - `healthCheckPath` (string)
 - `env` (array of object): Environment variables to set before the first deploy is queued.
   - `env[].key` (string, required)
-  - `env[].value` (string, required)
+  - `env[].value` (string): The value. Leave it out when `generate` is given.
+  - `env[].generate` ("secret" | "appUrl"): Instead of `value`: `secret` makes a random 32-byte secret (base64url) and stores it as a secret; `appUrl` sets the app's production address (production only).
   - `env[].secret` (boolean): A secret is encrypted at rest and hidden from the log of the build. Default: `false`.
   - `env[].target` (array of "production" | "preview"): `production`, `preview`, or both (the default). Default: `["production","preview"]`.
+- `services` (array of object): Databases and buckets to create for the app (named after it) and attach before the first deploy: pass back what the inspection's `services` suggests. The owner only, since creating storage is the owner's.
+  - `services[].kind` ("postgres" | "redis" | "bucket", required)
+  - `services[].variable` (string): Postgres and Redis: the variable it is attached as (default DATABASE_URL or REDIS_URL). A bucket: the prefix of its variables (default S3), at most 30 characters.
+  - `services[].extensions` (array of "vector"): Postgres only: `vector` creates the database with pgvector.
 - `projectName` (string): The new project's name. Defaults to the repository's name. Its slug comes from it.
 
 Answer (status 201):
@@ -1228,9 +1233,14 @@ Body (JSON):
 - `healthCheckPath` (string)
 - `env` (array of object): Environment variables to set before the first deploy is queued.
   - `env[].key` (string, required)
-  - `env[].value` (string, required)
+  - `env[].value` (string): The value. Leave it out when `generate` is given.
+  - `env[].generate` ("secret" | "appUrl"): Instead of `value`: `secret` makes a random 32-byte secret (base64url) and stores it as a secret; `appUrl` sets the app's production address (production only).
   - `env[].secret` (boolean): A secret is encrypted at rest and hidden from the log of the build. Default: `false`.
   - `env[].target` (array of "production" | "preview"): `production`, `preview`, or both (the default). Default: `["production","preview"]`.
+- `services` (array of object): Databases and buckets to create for the app (named after it) and attach before the first deploy: pass back what the inspection's `services` suggests. The owner only, since creating storage is the owner's.
+  - `services[].kind` ("postgres" | "redis" | "bucket", required)
+  - `services[].variable` (string): Postgres and Redis: the variable it is attached as (default DATABASE_URL or REDIS_URL). A bucket: the prefix of its variables (default S3), at most 30 characters.
+  - `services[].extensions` (array of "vector"): Postgres only: `vector` creates the database with pgvector.
 
 Answer (status 201):
 
@@ -2577,7 +2587,18 @@ Answer (status 200):
 - `buildCommand` (string or null, required)
 - `startCommand` (string or null, required)
 - `port` (integer or null, required): The port the app listens on when that can be told (a Dockerfile's EXPOSE, a script's --port); null: leave the default.
-- `notes` (array of string, required): Sentences to show next to the settings: why a command is left empty, a missing lockfile, what was not read.
+- `services` (array of object, required): Databases and buckets the app needs, from its compose file, env example and dependencies. Pass the ones to create back to the import as `services`.
+  - `services[].kind` ("postgres" | "redis" | "bucket", required)
+  - `services[].variable` (string, required): Postgres and Redis: the variable to attach it as, the one the app already uses. A bucket: the prefix of its variables (`S3` gives S3_ENDPOINT, S3_BUCKET ...).
+  - `services[].extensions` (array of "vector", required): Postgres extensions the app needs, for example `vector` when it uses pgvector.
+  - `services[].because` (array of string, required): What in the repository says so, as sentences to show.
+- `variables` (array of object, required): Variables the app expects, from its env example and its framework, each with where its value comes from. Services' own variables and PORT are left out.
+  - `variables[].key` (string, required)
+  - `variables[].source` ("generate" | "appUrl" | "default" | "provide", required): `generate`: a random secret made at import. `appUrl`: the app's own address. `default`: `value` as given. `provide`: the person's to give; `value` is the example's, if it is one worth offering.
+  - `variables[].value` (string or null, required)
+  - `variables[].secret` (boolean, required): Store it as a secret.
+  - `variables[].because` (string, required)
+- `notes` (array of string, required): Sentences to show next to the settings: why a command is left empty, a missing lockfile, what was not read, what the app needs that Basecamp does not run.
 - `truncated` (boolean, required): True when the repository is so large that GitHub cut its file list short: root directories may be missing.
 
 Errors, each with the HTTP status it comes with:
@@ -2591,7 +2612,7 @@ curl "$SERVER_URL/v1/github/inspect?repository=%3Crepository%3E" \
   -H "Authorization: Bearer $TOKEN"
 ````
 
-CLI: none. MCP: `inspect_github_repository`.
+CLI: `camp apps import`. MCP: `inspect_github_repository`.
 
 #### `DELETE /v1/github/connection`
 
@@ -3058,6 +3079,144 @@ curl -X DELETE "$SERVER_URL/v1/projects/<project>/apps/<app>/domains/<domain>" \
 ````
 
 CLI: `camp domains rm`. MCP: `remove_domain`.
+
+#### `GET /v1/projects/{project}/apps/{app}/domains/dns-check`
+
+Before or after adding a domain: whether a connected DNS provider holds the name's zone, and what is at the name now. Each name comes back `missing` (Basecamp can make the record), `right`, `conflict` (other records are there: ask before replacing them), `unmanaged` or `unreadable`. When the name is in none of the zones Basecamp knows, the providers are asked again, so a zone added there since is found. Changes nothing. Only the account owner reads DNS connections.
+
+Operation id: `domainsDnsCheck`.
+
+Access: A session, or a token with the `domains` scope. Role: owner only.
+
+Path parameters:
+
+- `project` (string, required): Project id or slug.
+- `app` (string, required): App slug or id.
+
+Query:
+
+- `hostname` (string, required): The domain name, for example shop.example.com or *.example.com.
+- `pair` (boolean): Also check its apex or www half (example.com and www.example.com), as adding with `pair` would.
+
+Answer (status 200):
+
+- `items` (array of object, required): One per name asked about: the name, then its apex or www half when `pair` is set.
+  - `items[].hostname` (string, required)
+  - `items[].state` (string, required): `missing`: the zone is managed here and has no record at the name, so Basecamp can make it. `right`: the record is already there. `conflict`: the name has other records (`found`), which are only replaced when asked. `unmanaged`: no connected zone can change the name (`note` says why when a provider holds the zone but does not answer for it). `unreadable`: the provider could not be asked (`note`).
+  - `items[].zone` (string or null, required): The connected zone that holds the name, or null.
+  - `items[].provider` (string or null, required)
+  - `items[].connection` (string or null, required): The name of the DNS connection that holds the zone.
+  - `items[].record` (object, required): The record the name needs: an A record to this server's IPv4 address.
+    - `items[].record.name` (string, required): The whole name the record is at, for example www.example.com.
+    - `items[].record.type` (string, required)
+    - `items[].record.value` (string, required)
+  - `items[].found` (array of string, required): Other A, AAAA or CNAME records at the name now, for example `A 76.76.21.21`. Replacing deletes these.
+  - `items[].note` (string or null, required)
+- `checkedAt` (string (date-time), required): When the zones were last read from the providers, UTC with milliseconds. The list is read again when a name is in none of them.
+
+Errors, each with the HTTP status it comes with:
+
+`auth_required` (401), `session_expired` (401), `token_invalid` (401), `missing_scope` (403), `forbidden` (403), `not_found` (404), `validation_failed` (400), `internal` (500)
+
+Example:
+
+````sh
+curl "$SERVER_URL/v1/projects/<project>/apps/<app>/domains/dns-check?hostname=%3Chostname%3E" \
+  -H "Authorization: Bearer $TOKEN"
+````
+
+CLI: `camp domains dns-check`. MCP: `check_domain_dns`.
+
+#### `POST /v1/projects/{project}/apps/{app}/domains/{domain}/dns-record`
+
+Make an added domain's A record at the connected DNS provider that holds its zone: for a domain added before its zone was connected, or one whose name had other records. Other A, AAAA or CNAME records at the name are left alone and reported unless `replace` is set; then they are deleted first. The domain is checked right after. Only the account owner changes DNS.
+
+Operation id: `domainsDnsRecord`.
+
+Access: A session, or a token with the `domains` scope. Role: owner only.
+
+Takes `?dryRun=true`: the answer is then status 200 with a plan of what would happen, and nothing changes.
+
+Path parameters:
+
+- `project` (string, required): Project id or slug.
+- `app` (string, required): App slug or id.
+- `domain` (string, required): The domain name, for example shop.example.com (its id also works).
+
+Body (JSON):
+
+- `replace` (boolean): Delete the other A, AAAA or CNAME records at the name (they are listed in the answer) and make the A record. Without it, a name that has others is left alone and reported in `conflicts`.
+
+Answer (status 200):
+
+- `domain` (object, required): The domain, checked once right after a record was made or found right.
+  - `domain.id` (string, required)
+  - `domain.appId` (string, required)
+  - `domain.hostname` (string, required)
+  - `domain.status` (string, required): `pending` until the name has been checked to point at this server (the server checks on its own, or verify it by hand); then `verified`, and it serves the app's live version.
+  - `domain.record` (object, required): The DNS record to create at your DNS provider: an A record to the server's IPv4 address.
+    - `domain.record.type` ("A" | "CNAME", required)
+    - `domain.record.name` (string, required): The name the record is created for.
+    - `domain.record.value` (string, required): What the record points to.
+  - `domain.alternative` (object or null, required): Where the name is a subdomain and the server has a domain: a CNAME to the app's automatic address, which also works and follows the server if its address changes. Null otherwise.
+    - `domain.alternative.type` ("A" | "CNAME", required)
+    - `domain.alternative.name` (string, required): The name the record is created for.
+    - `domain.alternative.value` (string, required): What the record points to.
+  - `domain.url` (string, required): Where the app answers once verified: https when the server is in domain mode (a certificate is requested on its own), plain http when it is not.
+  - `domain.branch` (string or null, required): The git branch whose preview this domain serves (Vercel's Git branch setting): it routes to that branch's live deployment, follows each new deploy of the branch, and has no route while the branch has nothing live. Null: it serves production.
+  - `domain.redirect` (object or null, required): Null when the domain serves the app; otherwise where every request to it is sent, by the proxy, without reaching the app.
+    - `domain.redirect.to` (string, required): The domain visitors are sent to: another domain of this app that serves it.
+    - `domain.redirect.status` (301 | 302 | 307 | 308, required): The HTTP status of the redirect: 301 or 308 are permanent, 302 or 307 temporary; 307 and 308 keep the request's method.
+  - `domain.check` (object or null, required): The last DNS check of this name, by the server or by hand. Null before the first.
+    - `domain.check.at` (string (date-time), required): A moment in UTC with milliseconds, for example 2026-12-03T10:00:00.123Z. Fixed width, so two of them compare as strings.
+    - `domain.check.passed` (boolean, required): Whether the name pointed at this server.
+    - `domain.check.found` (array of string, required): What DNS answered, for example `A 203.0.113.5`; empty when there was no answer.
+    - `domain.check.message` (string, required): In words: what was found and, when it was wrong, the record to fix.
+  - `domain.misconfiguredSince` (string (date-time) or null, required): When it went wrong, UTC with milliseconds. Set when the domain is verified but its DNS no longer points at this server ("Invalid configuration"): it keeps serving from its route, and the owner is notified once. Null when it is right, and while it is pending.
+  - `domain.dns` (object or null, required): Set when the name's zone is managed in Basecamp (a DNS connection holds it): the zone, the provider and how many records Basecamp made for the domain. Null otherwise.
+    - `domain.dns.zone` (string, required): The managed zone the name is in: the longest one that matches.
+    - `domain.dns.provider` (string, required): One of the known values (digitalocean, porkbun, cloudflare). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
+    - `domain.dns.connection` (string, required): The name of the DNS connection.
+    - `domain.dns.records` (integer, required): How many records Basecamp made for this domain. Removing the domain offers to remove these, and never any other.
+  - `domain.verifiedAt` (string (date-time) or null, required)
+  - `domain.createdAt` (string (date-time), required): A moment in UTC with milliseconds, for example 2026-12-03T10:00:00.123Z. Fixed width, so two of them compare as strings.
+- `dnsRecords` (object, required)
+  - `dnsRecords.zone` (string, required)
+  - `dnsRecords.provider` (string, required): One of the known values (digitalocean, porkbun, cloudflare). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
+  - `dnsRecords.created` (array of object, required): Records made at the provider and remembered for these domains.
+    - `dnsRecords.created[].name` (string, required): The whole name the record is at, for example www.example.com.
+    - `dnsRecords.created[].type` (string, required)
+    - `dnsRecords.created[].value` (string, required)
+  - `dnsRecords.kept` (array of object, required): Records the zone already had with the right value: left alone and not remembered, so removing the domain does not remove them.
+    - `dnsRecords.kept[].name` (string, required): The whole name the record is at, for example www.example.com.
+    - `dnsRecords.kept[].type` (string, required)
+    - `dnsRecords.kept[].value` (string, required)
+  - `dnsRecords.replaced` (array of object, required): Records that were there with another value and were replaced because `replaceDnsRecord` was set.
+    - `dnsRecords.replaced[].name` (string, required): The whole name the record is at, for example www.example.com.
+    - `dnsRecords.replaced[].type` (string, required)
+    - `dnsRecords.replaced[].value` (string, required)
+    - `dnsRecords.replaced[].was` (array of string, required): What was at the name, for example `A 198.51.100.4`; deleted for it.
+  - `dnsRecords.conflicts` (array of object, required): Records not made because the name already has others; each is the record that was wanted. Set `replaceDnsRecord` to replace what is there.
+    - `dnsRecords.conflicts[].name` (string, required): The whole name the record is at, for example www.example.com.
+    - `dnsRecords.conflicts[].type` (string, required)
+    - `dnsRecords.conflicts[].value` (string, required)
+    - `dnsRecords.conflicts[].found` (array of string, required): What is at the name, for example `CNAME example.github.io`.
+  - `dnsRecords.warning` (string or null, required): Why records were not made, or not all of them: the provider refused, or only the account owner may change DNS. The domain is added all the same.
+
+Errors, each with the HTTP status it comes with:
+
+`auth_required` (401), `session_expired` (401), `token_invalid` (401), `missing_scope` (403), `forbidden` (403), `not_found` (404), `validation_failed` (400), `conflict` (409), `internal` (500)
+
+Example:
+
+````sh
+curl -X POST "$SERVER_URL/v1/projects/<project>/apps/<app>/domains/<domain>/dns-record" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{}'
+````
+
+CLI: `camp domains dns-record`. MCP: `set_domain_dns_record`.
 
 ## Environments
 
@@ -4213,6 +4372,7 @@ Answer (status 200):
   - `items[].status` (string, required): One of the known values (creating, running, stopped, failed, deleting). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
   - `items[].statusReason` (string or null, required): Why it is `failed`; null otherwise.
   - `items[].memoryMb` (integer, required): The container's memory limit.
+  - `items[].extensions` (array of string, required): The Postgres extensions it was created with, for example `vector`; empty for a plain database and for Redis. Fixed for the database's life.
   - `items[].publicAccess` (boolean, required): Whether the database's port is published on the server (off by default).
   - `items[].projects` (array of object, required): The projects it is connected to: those with an app attached to it.
     - `items[].projects[].id` (string, required)
@@ -4266,6 +4426,7 @@ Body (JSON):
 - `name` (string, required)
 - `version` (string): The major version: 16, 17 or 18 for Postgres (default 18); 9 for Redis (default 9).
 - `memoryMb` (integer): The container's memory limit in MiB, 128 to 16384. Default 256 (128 for Redis).
+- `extensions` (array of "vector"): Postgres only: extensions to create the database with. `vector` runs the pgvector image and makes the `vector` extension in the database. Cannot be added to or removed from the database later.
 
 Answer (status 202):
 
@@ -4277,6 +4438,7 @@ Answer (status 202):
 - `status` (string, required): One of the known values (creating, running, stopped, failed, deleting). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
 - `statusReason` (string or null, required): Why it is `failed`; null otherwise.
 - `memoryMb` (integer, required): The container's memory limit.
+- `extensions` (array of string, required): The Postgres extensions it was created with, for example `vector`; empty for a plain database and for Redis. Fixed for the database's life.
 - `publicAccess` (boolean, required): Whether the database's port is published on the server (off by default).
 - `projects` (array of object, required): The projects it is connected to: those with an app attached to it.
   - `projects[].id` (string, required)
@@ -4335,6 +4497,7 @@ Answer (status 200):
 - `status` (string, required): One of the known values (creating, running, stopped, failed, deleting). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
 - `statusReason` (string or null, required): Why it is `failed`; null otherwise.
 - `memoryMb` (integer, required): The container's memory limit.
+- `extensions` (array of string, required): The Postgres extensions it was created with, for example `vector`; empty for a plain database and for Redis. Fixed for the database's life.
 - `publicAccess` (boolean, required): Whether the database's port is published on the server (off by default).
 - `projects` (array of object, required): The projects it is connected to: those with an app attached to it.
   - `projects[].id` (string, required)
@@ -4405,6 +4568,7 @@ Answer (status 202):
 - `status` (string, required): One of the known values (creating, running, stopped, failed, deleting). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
 - `statusReason` (string or null, required): Why it is `failed`; null otherwise.
 - `memoryMb` (integer, required): The container's memory limit.
+- `extensions` (array of string, required): The Postgres extensions it was created with, for example `vector`; empty for a plain database and for Redis. Fixed for the database's life.
 - `publicAccess` (boolean, required): Whether the database's port is published on the server (off by default).
 - `projects` (array of object, required): The projects it is connected to: those with an app attached to it.
   - `projects[].id` (string, required)
@@ -4506,6 +4670,7 @@ Answer (status 201):
   - `service.status` (string, required): One of the known values (creating, running, stopped, failed, deleting). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
   - `service.statusReason` (string or null, required): Why it is `failed`; null otherwise.
   - `service.memoryMb` (integer, required): The container's memory limit.
+  - `service.extensions` (array of string, required): The Postgres extensions it was created with, for example `vector`; empty for a plain database and for Redis. Fixed for the database's life.
   - `service.publicAccess` (boolean, required): Whether the database's port is published on the server (off by default).
   - `service.projects` (array of object, required): The projects it is connected to: those with an app attached to it.
     - `service.projects[].id` (string, required)
@@ -4613,6 +4778,7 @@ Answer (status 202):
 - `status` (string, required): One of the known values (creating, running, stopped, failed, deleting). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
 - `statusReason` (string or null, required): Why it is `failed`; null otherwise.
 - `memoryMb` (integer, required): The container's memory limit.
+- `extensions` (array of string, required): The Postgres extensions it was created with, for example `vector`; empty for a plain database and for Redis. Fixed for the database's life.
 - `publicAccess` (boolean, required): Whether the database's port is published on the server (off by default).
 - `projects` (array of object, required): The projects it is connected to: those with an app attached to it.
   - `projects[].id` (string, required)
@@ -4676,6 +4842,7 @@ Answer (status 202):
   - `service.status` (string, required): One of the known values (creating, running, stopped, failed, deleting). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
   - `service.statusReason` (string or null, required): Why it is `failed`; null otherwise.
   - `service.memoryMb` (integer, required): The container's memory limit.
+  - `service.extensions` (array of string, required): The Postgres extensions it was created with, for example `vector`; empty for a plain database and for Redis. Fixed for the database's life.
   - `service.publicAccess` (boolean, required): Whether the database's port is published on the server (off by default).
   - `service.projects` (array of object, required): The projects it is connected to: those with an app attached to it.
     - `service.projects[].id` (string, required)
@@ -5335,6 +5502,7 @@ Answer (status 200):
   - `services[].status` (string, required): One of the known values (creating, running, stopped, failed, deleting). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
   - `services[].statusReason` (string or null, required): Why it is `failed`; null otherwise.
   - `services[].memoryMb` (integer, required): The container's memory limit.
+  - `services[].extensions` (array of string, required): The Postgres extensions it was created with, for example `vector`; empty for a plain database and for Redis. Fixed for the database's life.
   - `services[].publicAccess` (boolean, required): Whether the database's port is published on the server (off by default).
   - `services[].projects` (array of object, required): The projects it is connected to: those with an app attached to it.
     - `services[].projects[].id` (string, required)
@@ -5410,6 +5578,7 @@ Body (JSON):
 - `name` (string, required)
 - `version` (string): The major version: 16, 17 or 18 for Postgres (default 18); 9 for Redis (default 9).
 - `memoryMb` (integer): The container's memory limit in MiB, 128 to 16384. Default 256 (128 for Redis).
+- `extensions` (array of "vector"): Postgres only: extensions to create the database with. `vector` runs the pgvector image and makes the `vector` extension in the database. Cannot be added to or removed from the database later.
 
 Answer (status 202):
 
@@ -5421,6 +5590,7 @@ Answer (status 202):
 - `status` (string, required): One of the known values (creating, running, stopped, failed, deleting). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
 - `statusReason` (string or null, required): Why it is `failed`; null otherwise.
 - `memoryMb` (integer, required): The container's memory limit.
+- `extensions` (array of string, required): The Postgres extensions it was created with, for example `vector`; empty for a plain database and for Redis. Fixed for the database's life.
 - `publicAccess` (boolean, required): Whether the database's port is published on the server (off by default).
 - `projects` (array of object, required): The projects it is connected to: those with an app attached to it.
   - `projects[].id` (string, required)
@@ -5478,6 +5648,7 @@ Answer (status 200):
 - `status` (string, required): One of the known values (creating, running, stopped, failed, deleting). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
 - `statusReason` (string or null, required): Why it is `failed`; null otherwise.
 - `memoryMb` (integer, required): The container's memory limit.
+- `extensions` (array of string, required): The Postgres extensions it was created with, for example `vector`; empty for a plain database and for Redis. Fixed for the database's life.
 - `publicAccess` (boolean, required): Whether the database's port is published on the server (off by default).
 - `projects` (array of object, required): The projects it is connected to: those with an app attached to it.
   - `projects[].id` (string, required)
@@ -5547,6 +5718,7 @@ Answer (status 202):
 - `status` (string, required): One of the known values (creating, running, stopped, failed, deleting). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
 - `statusReason` (string or null, required): Why it is `failed`; null otherwise.
 - `memoryMb` (integer, required): The container's memory limit.
+- `extensions` (array of string, required): The Postgres extensions it was created with, for example `vector`; empty for a plain database and for Redis. Fixed for the database's life.
 - `publicAccess` (boolean, required): Whether the database's port is published on the server (off by default).
 - `projects` (array of object, required): The projects it is connected to: those with an app attached to it.
   - `projects[].id` (string, required)
@@ -5647,6 +5819,7 @@ Answer (status 201):
   - `service.status` (string, required): One of the known values (creating, running, stopped, failed, deleting). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
   - `service.statusReason` (string or null, required): Why it is `failed`; null otherwise.
   - `service.memoryMb` (integer, required): The container's memory limit.
+  - `service.extensions` (array of string, required): The Postgres extensions it was created with, for example `vector`; empty for a plain database and for Redis. Fixed for the database's life.
   - `service.publicAccess` (boolean, required): Whether the database's port is published on the server (off by default).
   - `service.projects` (array of object, required): The projects it is connected to: those with an app attached to it.
     - `service.projects[].id` (string, required)
@@ -5756,6 +5929,7 @@ Answer (status 202):
 - `status` (string, required): One of the known values (creating, running, stopped, failed, deleting). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
 - `statusReason` (string or null, required): Why it is `failed`; null otherwise.
 - `memoryMb` (integer, required): The container's memory limit.
+- `extensions` (array of string, required): The Postgres extensions it was created with, for example `vector`; empty for a plain database and for Redis. Fixed for the database's life.
 - `publicAccess` (boolean, required): Whether the database's port is published on the server (off by default).
 - `projects` (array of object, required): The projects it is connected to: those with an app attached to it.
   - `projects[].id` (string, required)
@@ -5818,6 +5992,7 @@ Answer (status 202):
   - `service.status` (string, required): One of the known values (creating, running, stopped, failed, deleting). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
   - `service.statusReason` (string or null, required): Why it is `failed`; null otherwise.
   - `service.memoryMb` (integer, required): The container's memory limit.
+  - `service.extensions` (array of string, required): The Postgres extensions it was created with, for example `vector`; empty for a plain database and for Redis. Fixed for the database's life.
   - `service.publicAccess` (boolean, required): Whether the database's port is published on the server (off by default).
   - `service.projects` (array of object, required): The projects it is connected to: those with an app attached to it.
     - `service.projects[].id` (string, required)
