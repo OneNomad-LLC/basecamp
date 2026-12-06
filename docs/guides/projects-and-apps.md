@@ -60,7 +60,7 @@ camp apps set web --build-memory 2048 --build-timeout 45 --project my-site
 camp apps set web --dry-run --port 8080 --project my-site
 ```
 
-A build of a Next.js app needs about 1 GB, so the default build memory is enough for a small one and a large one needs more. Builds run on the same server as the apps.
+A build of a small Next.js app peaks a little over 1 GB, so the default build memory (2,048 MB) is enough for a small one and a large one needs more. Builds run on the same server as the apps.
 
 ### The skew window
 

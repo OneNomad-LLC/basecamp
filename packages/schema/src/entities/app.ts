@@ -72,7 +72,7 @@ const command = z
   .nullable();
 // A build's own limits, separate from the running app's. null means "use the server default" below, so an app saved
 // before these existed (its stored settings lack them) behaves the same as one that never set them.
-export const defaultBuildMemoryLimitMb = 1024;
+export const defaultBuildMemoryLimitMb = 2048; // a one-page Next.js app with pnpm peaks just over 1,024 MB (measured on the droplet, 2026-12-06)
 export const defaultBuildTimeoutMinutes = 30;
 export const buildMemoryLimitBounds = { min: 256, max: 65536 } as const; // MB
 export const buildTimeoutBounds = { min: 1, max: 360 } as const; // minutes

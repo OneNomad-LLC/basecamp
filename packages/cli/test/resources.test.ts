@@ -271,7 +271,7 @@ describe("apps and which project", () => {
     const s = await fake({ ...base(), [`GET /v1/projects/my-site/apps/${web.id}`]: () => [200, web] });
     const text = (await s.cli(["apps", "get", "web", "--project", "my-site"])).stdout;
     expect(text).toContain("health check: /");
-    expect(text).toContain("build memory: 1024 MB (default)");
+    expect(text).toContain("build memory: 2048 MB (default)");
     expect(text).toContain("build limit:  30 minutes (default)");
     expect(text).toContain("url:          (not live)");
     expect((await s.cli(["apps", "get", web.id, "--project", "my-site", "--json"])).json()).toEqual(web);

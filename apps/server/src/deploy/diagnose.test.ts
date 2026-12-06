@@ -494,7 +494,7 @@ describe("build failures", () => {
   it("build_out_of_memory: a Dockerfile step killed with exit code 137, and the default limit when none is recorded", () => {
     const d = diagnose(build("Step 3/4 : RUN make", ["The command '/bin/sh -c make' returned a non-zero code: 137"]));
     expect(d.kind).toBe("build_out_of_memory");
-    expect(d.reason).toContain("1024 MB");
+    expect(d.reason).toContain("2048 MB");
   });
 
   it("build_out_of_memory: the raised limit never goes past the largest allowed", () => {

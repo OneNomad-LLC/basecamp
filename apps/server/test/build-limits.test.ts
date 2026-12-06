@@ -121,7 +121,7 @@ describe("the build time limit", () => {
     expect(r.failure!.reason).toContain(`Production is unaffected: ${live.id} is still serving traffic.`);
     expect(r.failure!.nextAction).toMatch(/short of memory/);
     expect(r.failure!.nextAction).toMatch(/waiting for input or for the network/);
-    expect(r.failure!.nextAction).toContain(`${nd} apps set web --build-memory 2048 && ${nd} deploy --prod`);
+    expect(r.failure!.nextAction).toContain(`${nd} apps set web --build-memory 4096 && ${nd} deploy --prod`);
     expect(r.failure!.lastLines.join("\n")).toContain("started");
     expectValidEntity(r);
     // The deployment it was meant to replace still serves.
@@ -243,7 +243,7 @@ describe("the build memory limit", () => {
     expect(r.status).toBe("starting");
     expect(r.image).toBe(imageTag(s.app.id, id));
     // An app saved without the build settings (the seed has none) gets the server defaults, and the snapshot says so.
-    expect(r.configSnapshot).toMatchObject({ memoryLimitMb: 64, buildLimits: { memoryLimitMb: 1024, timeoutMinutes: 30 } });
+    expect(r.configSnapshot).toMatchObject({ memoryLimitMb: 64, buildLimits: { memoryLimitMb: 2048, timeoutMinutes: 30 } });
     expectValidEntity(r);
   }, 240_000);
 
@@ -278,7 +278,7 @@ describe("the build memory limit", () => {
     console.log(`nextjs build under default limits: ${seconds}s, builder peak usage ${Math.round(peakUsage / 1048576)} MiB, peak anonymous ${Math.round(peakAnon / 1048576)} MiB, status ${r.status}`);
     expect(r.failure).toBeNull();
     expect(r.status).toBe("starting");
-    expect(r.configSnapshot).toMatchObject({ buildLimits: { memoryLimitMb: 1024, timeoutMinutes: 30 } });
+    expect(r.configSnapshot).toMatchObject({ buildLimits: { memoryLimitMb: 2048, timeoutMinutes: 30 } });
     expectValidEntity(r);
   }, 600_000);
 });
