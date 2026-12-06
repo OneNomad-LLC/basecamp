@@ -47,6 +47,8 @@ Tried and not needed here: `umount`, `setdomainname`, and the newer mount calls 
 
 Package and image registries still work: all other outbound traffic is allowed.
 
+A build may also reach this server's own web entrance, the way anyone on the internet does: a connection to ports 80 or 443 that Docker forwards to a published port (Caddy) is let through before the private-range drops (`--ctstate DNAT`, ports 80 and 443). Without it, a build that fetches from another app on the same server (a site whose build reads its content from a CMS hosted here) times out, because Caddy's container address is in 172.16/12.
+
 Not privileged, no Docker socket, no host mounts, and the limits are unchanged (memory, CPU, 4096 processes, time).
 
 ## What is still relaxed, and why

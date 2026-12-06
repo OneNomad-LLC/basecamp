@@ -986,6 +986,9 @@ rule DOCKER-USER -i "\$BR" -d 169.254.0.0/16 -j DROP
 rule DOCKER-USER -i "\$BR" -d 192.168.0.0/16 -j DROP
 rule DOCKER-USER -i "\$BR" -d 172.16.0.0/12 -j DROP
 rule DOCKER-USER -i "\$BR" -d 10.0.0.0/8 -j DROP
+# This server's own web entrance, as anyone on the internet reaches it: a connection a build made to ports 80 or 443 that Docker
+# forwarded to a published port (Caddy). Without it a build cannot fetch from another app on the same server (its content API, say).
+rule DOCKER-USER -i "\$BR" -p tcp -m conntrack --ctstate DNAT -m multiport --dports 80,443 -j RETURN
 rule DOCKER-USER -i "\$BR" -d "\$NET" -j RETURN
 rule INPUT -i "\$BR" -j DROP
 EOF
