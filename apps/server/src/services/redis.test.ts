@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { kinds } from "./kinds.ts";
 import { redis, settings } from "./redis.ts";
 
-const input = (memoryMb: number, version = "9") => ({ id: "svc_x", slug: "cache", version, memoryMb, credentials: redis.newCredentials(), network: { subnet: "172.20.0.0/16", gateway: "172.20.0.1" } });
+const input = (memoryMb: number, version = "9") => ({ id: "svc_x", slug: "cache", version, memoryMb, credentials: redis.newCredentials(), network: { subnet: "172.20.0.0/16", gateway: "172.20.0.1" }, extensions: [] });
 
 describe("the redis kind", () => {
   it("is registered, with one major, REDIS_URL, 6379 and 128 MiB by default", () => {

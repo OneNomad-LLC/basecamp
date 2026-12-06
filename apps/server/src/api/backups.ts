@@ -167,7 +167,7 @@ export default (handle: Registrar) => {
     const c = readCredentials(svc.credentials, key);
     const started = Date.now();
     try {
-      await restoreService({ image: postgresImage(svc.version), network: serviceNetworkName(svc.id), host: svc.slug, user: c.user!, password: c.password!, database: c.database! }, file);
+      await restoreService({ image: postgresImage(svc.version, svc.extensions), network: serviceNetworkName(svc.id), host: svc.slug, user: c.user!, password: c.password!, database: c.database! }, file);
     } catch (e) {
       throw new ApiException(apiError("internal", { cause: "restore_failed" }, { message: `The restore failed and changed nothing: ${e instanceof Error ? e.message : "unknown error"}`, hint: "Check that the service is running and the backup file is intact, then try again." }));
     }

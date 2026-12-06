@@ -27,6 +27,7 @@ import registerProvisionJob from "../src/services/provision.job.ts";
 import { readCredentials } from "../src/services/env.ts";
 import { withTestApp, type Credentials } from "./app.ts";
 import { seedDeployable, type Deployable } from "./deploy-seed.ts";
+import { slowIt } from "./slow.ts";
 
 // Data services on a real Docker daemon (task 6.2): a service becomes running on its own network and volume, is not reachable from outside, keeps its
 // data across a memory change and a restart, uses the right volume path for its major, can be published with TLS, goes away completely, and an app
@@ -187,6 +188,23 @@ describe("a Postgres service", () => {
     expect(d.version).toBe("16");
     expect((await inspect(d.id)).Mounts.map((m) => m.Destination)).toEqual(["/var/lib/postgresql/data"]);
     expect((await psql(serviceNetworkName(d.id), d.connection!.url, "show server_version")).out).toMatch(/^16\./);
+  }, 300_000);
+
+  slowIt("runs pgvector's image with the vector extension made when asked for it, and keeps it through a restart", async () => {
+    await ensureImagePulled("pgvector/pgvector:0.8.7-pg17-bookworm");
+    const d = await createService("Vectors", { version: "17", extensions: ["vector"] });
+    expect(d.extensions).toEqual(["vector"]);
+    expect((await inspect(d.id)).Config.Image).toBe("pgvector/pgvector:0.8.7-pg17-bookworm");
+    const url = d.connection!.url;
+    const network = serviceNetworkName(d.id);
+    expect((await psql(network, url, "select extversion from pg_extension where extname = 'vector'")).out).toBe("0.8.7");
+    // An app's migration that makes it again, and one that just uses the type, both work.
+    const used = await psql(network, url, "set client_min_messages = warning; create extension if not exists vector; create table items(e vector(3)); insert into items values ('[1,2,3]'); select e <-> '[1,2,4]' from items");
+    expect(used.code, used.out).toBe(0);
+    expect(used.out.split("\n").at(-1)).toBe("1"); // the distance, after the tags of the commands before it
+    expect((await t.call(routes.servicesRestart, { as: owner, params: { ...params, service: "vectors" } })).statusCode).toBe(202);
+    await running("vectors");
+    expect((await psql(network, url, "select count(*) from items")).out).toBe("1");
   }, 300_000);
 
   it("is published only when the owner says so, then needs TLS from outside, and unpublishes again", async () => {

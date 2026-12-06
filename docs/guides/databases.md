@@ -27,7 +27,18 @@ camp db create main --dry-run
 
 The answer comes at once with the status `creating`. Run `camp db get main` or `camp db list` until it says `running`. A `failed` database says why; `camp db restart main` tries again. The first database of a version pulls an image, which takes longer.
 
-In the dashboard: **Storage**, then **Create Storage**, pick Postgres or Valkey, give it a name. For an agent: `create_database` with `kind`, `name` and optionally `version` and `memory_mb`.
+In the dashboard: **Storage**, then **Create Storage**, pick Postgres or Valkey, give it a name. For an agent: `create_database` with `kind`, `name` and optionally `version`, `memory_mb` and `extensions`.
+
+### pgvector
+
+```sh
+camp db create embeddings --extension vector
+camp db create embeddings --major 17 --extension vector
+```
+
+A Postgres created with `--extension vector` (the **pgvector** box in the dashboard, `extensions: ["vector"]` in the API and `create_database`) runs the official pgvector image for its major instead of the plain one, and the `vector` extension already exists in its database. An app can use the `vector` type at once, and a migration that runs `CREATE EXTENSION IF NOT EXISTS vector` (what Prisma, Rails and Django write) passes. A bare `CREATE EXTENSION vector` fails with "already exists": add `IF NOT EXISTS` to it. `vector` is the only extension offered, and only for Postgres.
+
+The extension is chosen when the database is created and cannot be added to or removed from it later: the two images sort text differently, and moving a database's data from one to the other could corrupt its indexes. To move a plain database to pgvector, create a new one with `--extension vector`, then load your data into it (`pg_dump` from the old one, `pg_restore` into the new). Backups of a pgvector database are taken and restored with its own image. `camp db get` and `camp db list` show the extension, and the API's `extensions` field lists it (empty for a plain database).
 
 ## Connect it to an app
 

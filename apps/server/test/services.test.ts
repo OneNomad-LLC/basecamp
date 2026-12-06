@@ -68,6 +68,32 @@ describe("creating", () => {
     expect(serviceSchema.parse((await create(owner)).json()).slug).toBe("main-2");
   });
 
+  it("keeps the extensions a database is created with, and none for a plain one", async () => {
+    const { owner } = await seed();
+    const plain = serviceSchema.parse((await create(owner)).json());
+    expect(plain.extensions).toEqual([]);
+    const res = await create(owner, { kind: "postgres", name: "Vectors", version: "17", extensions: ["vector"] });
+    expect(res.statusCode, res.body).toBe(202);
+    const vec = serviceSchema.parse(res.json());
+    expect(vec).toMatchObject({ slug: "vectors", version: "17", extensions: ["vector"] });
+    await settle(vec.id);
+    expect(serviceDetailSchema.parse((await t.call(routes.storageServicesGet, { as: owner, params: { service: "vectors" } })).json()).extensions).toEqual(["vector"]);
+    expect(storageListSchema.parse((await t.call(routes.storageList, { as: owner })).json()).services.map((s) => [s.slug, s.extensions])).toEqual([["main", []], ["vectors", ["vector"]]]);
+    const [row] = await t.db.select().from(service).where(eq(service.id, vec.id));
+    expect(row!.extensions).toEqual(["vector"]);
+  });
+
+  it.each([
+    ["an extension that is not offered", { kind: "postgres", name: "x", extensions: ["postgis"] }],
+    ["an extension on Redis", { kind: "redis", name: "x", extensions: ["vector"] }],
+  ])("refuses %s", async (_what, b) => {
+    const { owner } = await seed();
+    const res = await create(owner, b);
+    expect(res.statusCode, res.body).toBe(400);
+    expect(res.json().detail.issues.map((i: { path: string }) => i.path).join()).toMatch(/^extensions/);
+    expect(await t.db.select().from(service)).toEqual([]);
+  });
+
   it.each([
     ["a version that is not offered", { kind: "postgres", name: "x", version: "15" }, "version"],
     ["a kind that does not exist", { kind: "mysql", name: "x" }, "kind"],

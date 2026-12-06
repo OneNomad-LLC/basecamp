@@ -237,7 +237,7 @@ async function restoreServices(env: RestoreEnv, set: BackupSet, key: Buffer, rep
     if (!dump) { out.data = "empty"; report.needsPerson.push(`There is no backup of ${s.slug} in the set: its database is running but empty.`); continue; }
     const c = readCredentials(s.credentials, key);
     try {
-      await restoreService({ image: postgresImage(s.version), network: serviceNetworkName(s.id), host: s.slug, user: c.user!, password: c.password!, database: c.database! }, dump.file);
+      await restoreService({ image: postgresImage(s.version, s.extensions), network: serviceNetworkName(s.id), host: s.slug, user: c.user!, password: c.password!, database: c.database! }, dump.file);
       out.data = "restored";
     } catch (e) {
       out.data = "failed";

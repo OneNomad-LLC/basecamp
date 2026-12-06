@@ -1,4 +1,5 @@
 import { idSchema } from "@onenomad/schema/entities/common";
+import { postgresExtensions } from "@onenomad/schema/entities/service";
 import { idPrefixes } from "@onenomad/schema/ids";
 import { z } from "zod";
 import { project, storageApp, appProject, connectionEnvironments, connectionSensitive, limit, cursor, tool, written, read, dry, plural, more, dropUndefined, type ToolDef } from "./kit.ts";
@@ -18,11 +19,12 @@ export const storageTools: ToolDef[] = [
       input: z.object({
         kind: z.enum(["postgres", "redis"]).describe("`postgres`, or `redis` (runs Valkey 9, same protocol)."), name: z.string().min(1).max(100).describe("What to call it; the slug made from it is also its host name on the private network."),
         version: z.string().optional().describe("The major: 16, 17 or 18 for Postgres (default 18); 9 for Redis."), memory_mb: z.number().int().min(128).max(16384).optional().describe("Memory limit in MiB. Default 256 (Redis 128)."),
+        extensions: z.array(z.enum(postgresExtensions)).max(1).optional().describe("Postgres only: `[\"vector\"]` runs the pgvector image and makes the `vector` extension in the database. Fixed at creation: it cannot be added or removed later."),
       }),
       description: "Create a database in its own container on a private network, with a generated password; it is not reachable from the internet. Returns at once with status `creating`: poll get_database until `running` (a `failed` one says why). Needs the owner and the `deploy` scope. Then attach_database gives an app its connection string.",
       run: async (a, { client, signal }) => written(
-        await client.storageServicesCreate({ body: dropUndefined({ kind: a.kind, name: a.name, version: a.version, memoryMb: a.memory_mb }), dryRun: dry(a), signal }),
-        (s) => `Creating ${s.slug} (${s.kind} ${s.version}): ${s.status}. Poll get_database until it is running.`),
+        await client.storageServicesCreate({ body: dropUndefined({ kind: a.kind, name: a.name, version: a.version, memoryMb: a.memory_mb, extensions: a.extensions }), dryRun: dry(a), signal }),
+        (s) => `Creating ${s.slug} (${s.kind} ${s.version}${s.extensions.length > 0 ? ` with ${s.extensions.join(", ")}` : ""}): ${s.status}. Poll get_database until it is running.`),
     }),
     tool({
       name: "get_database", title: "Get a database", ops: ["storageServicesGet"], input: z.object({ database: z.string().min(1).describe("The database's slug or id (`svc_...`).") }),

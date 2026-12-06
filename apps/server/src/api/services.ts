@@ -80,6 +80,11 @@ export default (handle: Registrar) => {
     if (!kind.versions.includes(version)) {
       throw validationFailed([{ in: "body", path: "version", message: `${kindName} comes in ${kind.versions.join(", ")}: ${version} is not offered.` }]);
     }
+    const extensions = body.extensions ?? [];
+    const unknown = extensions.filter((e) => !kind.extensions?.includes(e));
+    if (unknown.length > 0) {
+      throw validationFailed([{ in: "body", path: "extensions", message: `${kindName} has no extension ${unknown.join(", ")}.${kind.extensions ? ` It offers ${kind.extensions.join(", ")}.` : ""}` }]);
+    }
     const existing = await db.select({ slug: service.slug }).from(service).where(eq(service.organisationId, principal.organisationId));
     if (existing.length >= serviceLimits.perAccount) {
       throw new ApiException(apiError("conflict", { reason: "too_many_services", limit: serviceLimits.perAccount }, {
@@ -92,7 +97,7 @@ export default (handle: Registrar) => {
       return ctx.plan({
         summary: `Would create the ${kindName} ${version} service ${slug}.`,
         wouldDo: [
-          { action: "create service", target: slug, detail: { kind: kindName, version, memoryMb } },
+          { action: "create service", target: slug, detail: { kind: kindName, version, memoryMb, extensions } },
           { action: "create volume and private network", target: slug },
           { action: "start container", target: slug, detail: { published: false } },
         ],
@@ -102,10 +107,10 @@ export default (handle: Registrar) => {
     const now = clock();
     const row = await db.transaction(async (tx) => {
       const [created] = await tx.insert(service).values({
-        id: newId(idPrefixes.service), organisationId: principal.organisationId, kind: kindName, name, slug, version, memoryMb,
+        id: newId(idPrefixes.service), organisationId: principal.organisationId, kind: kindName, name, slug, version, memoryMb, extensions,
         credentials: encrypt(JSON.stringify(kind.newCredentials()), key), createdAt: now, updatedAt: now, ...actorOf(principal),
       }).returning();
-      await recordAudit(tx, { by: principal, action: routeAuditAction.servicesCreate!, target: { type: "service", id: created!.id }, organisationId: principal.organisationId, projectId: proj?.id ?? null, ip: ctx.ip, detail: { name, slug, kind: kindName, version, memoryMb, ...(proj && { project: proj.slug }) } });
+      await recordAudit(tx, { by: principal, action: routeAuditAction.servicesCreate!, target: { type: "service", id: created!.id }, organisationId: principal.organisationId, projectId: proj?.id ?? null, ip: ctx.ip, detail: { name, slug, kind: kindName, version, memoryMb, extensions, ...(proj && { project: proj.slug }) } });
       await enqueue(tx, { organisationId: principal.organisationId, type: PROVISION_JOB_TYPE, payload: { serviceId: created!.id } });
       return created!;
     }).catch((e: unknown) => { throw isUniqueViolation(e) ? slugConflict("service", slug) : e; });

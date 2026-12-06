@@ -29,7 +29,7 @@ export async function toServices(db: DbOrTx, rows: ServiceRow[], seen: ReadonlyS
     const mine = attached.filter((a) => a.serviceId === r.id && (!seen || seen.has(a.projectId)));
     return {
       id: r.id as Service["id"], kind: r.kind, name: r.name, slug: r.slug, version: r.version,
-      status: r.status, statusReason: r.statusReason, memoryMb: r.memoryMb, publicAccess: r.publicAccess,
+      status: r.status, statusReason: r.statusReason, memoryMb: r.memoryMb, extensions: r.extensions, publicAccess: r.publicAccess,
       projects: projectsOf(mine),
       attachments: mine.sort((a, b) => (a.project + a.slug < b.project + b.slug ? -1 : 1)).map((a) => ({ appId: a.appId as ServiceAttachment["appId"], app: a.slug, projectId: a.projectId as ServiceAttachment["projectId"], project: a.project, variable: a.variable, environments: environmentsOf(a), sensitive: a.sensitive })),
       createdAt: r.createdAt.toISOString(), updatedAt: r.updatedAt.toISOString(), updatedBy: toActor(r, labels),

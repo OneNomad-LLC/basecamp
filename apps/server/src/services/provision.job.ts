@@ -34,7 +34,7 @@ export async function provisionService(ctx: ProvisionContext, serviceId: string,
     const network = await serviceNetworkRange(row.id);
     if (!network) throw new Error("The service's network has no IPv4 range to allow the apps from.");
     await runServiceContainer(kind.container({
-      id: row.id, slug: row.slug, version: row.version, memoryMb: row.memoryMb, credentials, network,
+      id: row.id, slug: row.slug, version: row.version, memoryMb: row.memoryMb, credentials, network, extensions: row.extensions,
       ...(row.publicAccess && row.publicPort ? { hostPort: row.publicPort } : {}),
     }));
     const end = Date.now() + (ctx.healthyWaitMs ?? HEALTHY_WAIT_MS);

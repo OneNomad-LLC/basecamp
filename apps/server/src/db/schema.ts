@@ -561,6 +561,8 @@ export const service = pgTable("service", {
   status: text("status").notNull().default("creating"),
   statusReason: text("status_reason"),
   memoryMb: integer("memory_mb").notNull(),
+  // Set at create time and never changed: it picks the image, and a volume never moves between images (collation).
+  extensions: text("extensions").array().notNull().default([]),
   publicAccess: boolean("public_access").notNull().default(false),
   publicPort: integer("public_port"),
   credentials: text("credentials").notNull(),

@@ -21,7 +21,7 @@ const projId = newId(idPrefixes.project);
 const attachment = { appId, app: "web", projectId: projId, project: "site", variable: "DATABASE_URL", environments: ["production", "preview"], sensitive: true };
 const serviceOf = (over: Record<string, unknown> = {}) => ({
   id: svcId, projects: [{ id: projId, slug: "site", name: "Site" }], kind: "postgres", name: "Main", slug: "main", version: "18", status: "running", statusReason: null, memoryMb: 256,
-  publicAccess: false, attachments: [attachment], createdAt: stamp, updatedAt: stamp, updatedBy: actor, ...over,
+  extensions: [], publicAccess: false, attachments: [attachment], createdAt: stamp, updatedAt: stamp, updatedBy: actor, ...over,
 });
 const connection = (over: Record<string, unknown> = {}) => ({ host: "main", port: 5432, database: "app", user: "app", password: PASSWORD, url: `postgresql://app:${PASSWORD}@main:5432/app`, publicUrl: null, ...over });
 const plan = { dryRun: true, summary: "Would do it.", wouldDo: [{ action: "x", target: "site/main" }], warnings: [] };
@@ -84,6 +84,16 @@ describe("db create", () => {
     expect(r.code, r.stderr).toBe(0);
     expect(s.calls[0]!.body).toEqual({ kind: "redis", name: "Cache" });
     expect(r.stdout).toContain("Creating cache (redis 9)");
+  });
+
+  it("sends --extension vector, and says the database has it", async () => {
+    const s = await fake(() => [202, serviceOf({ status: "creating", attachments: [], extensions: ["vector"] })]);
+    const r = await s.cli(["db", "create", "Main", "--extension", "vector"]);
+    expect(r.code, r.stderr).toBe(0);
+    expect(s.calls[0]!.body).toEqual({ kind: "postgres", name: "Main", extensions: ["vector"] });
+    expect(r.stdout).toContain("Creating main (postgres 18 with vector)");
+    expect((await s.cli(["db", "create", "x", "--extension", "postgis"])).code).toBe(2);
+    expect(s.calls).toHaveLength(1);
   });
 
   it("refuses a bad memory or an unknown kind before sending; a dry run shows the plan; a name clash is exit 11", async () => {

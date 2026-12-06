@@ -351,7 +351,7 @@ describe("calls", () => {
   });
 
   it("the data tools call the services, backups and buckets routes with the API's own shapes, and keep the password out of the text", async () => {
-    const svc = { id: newId(idPrefixes.service), projects: [], kind: "postgres", name: "main", slug: "main", version: "18", status: "running", statusReason: null, memoryMb: 256, publicAccess: false, attachments: [], createdAt: T, updatedAt: T, updatedBy: { type: "user", userId: user, label: "o@example.com" } };
+    const svc = { id: newId(idPrefixes.service), projects: [], kind: "postgres", name: "main", slug: "main", version: "18", status: "running", statusReason: null, memoryMb: 256, extensions: [], publicAccess: false, attachments: [], createdAt: T, updatedAt: T, updatedBy: { type: "user", userId: user, label: "o@example.com" } };
     const detail = { ...svc, connection: { host: "main", port: 5432, database: "main", user: "main", password: SECRET, url: `postgresql://main:${SECRET}@main:5432/main`, publicUrl: null } };
     const { client, seen } = stub((s) => (s.path.endsWith("/services/main") && s.method === "GET" ? [200, detail] : [200, svc]));
     const mcp = await connect(client);
@@ -378,6 +378,8 @@ describe("calls", () => {
     expect(seen[6]).toMatchObject({ method: "GET", path: "/v1/backups" });
     expect(seen[6]!.query.get("service")).toBe(svc.id);
     expect(seen[6]!.query.get("status")).toBe("failed");
+    await mcp.callTool({ name: "create_database", arguments: { kind: "postgres", name: "vectors", extensions: ["vector"] } });
+    expect(seen[7]).toMatchObject({ method: "POST", path: "/v1/storage/services", body: { kind: "postgres", name: "vectors", extensions: ["vector"] } });
   });
 
   it("the bucket tools send the API's bodies and queries, and list_objects pages by folder", async () => {
