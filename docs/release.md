@@ -30,8 +30,9 @@ Two things this assumes, to confirm as you go:
 5. **Create the repository** `onenomad/basecamp` under the OneNomad organisation, **public** (npm provenance, which the workflow uses, only
    works for a public repository), with no files in it.
 6. **Push the branch and open the pull request.** From this checkout:
-   `git remote add origin git@github.com:onenomad/basecamp.git`, `git push -u origin build/phase-1-core-loop`, then open a pull request into
-   `main` (the repository is new, so the pull request carries the whole history).
+   `git remote add origin git@github.com:onenomad/basecamp.git`, `git push -u origin development`, then open a pull request from `development` into
+   `main` (the repository is new, so the pull request carries the whole history). Work lands on `development` and a release promotes it
+   into `main` ([CONTRIBUTING.md](../CONTRIBUTING.md)).
 7. **Wait for CI to be green** on the pull request: `ci.yml` (lint, typecheck, the full tests) and `e2e.yml` (the core loop on a runner).
    Neither workflow has ever run, so expect to fix something here; send the failing log to whoever is building. Then merge.
 8. **Organisation settings.** In the organisation: Settings, Actions, General, Workflow permissions: allow the workflows to run (the
@@ -56,7 +57,8 @@ Two things this assumes, to confirm as you go:
 
 ## 5. Release
 
-13. **Tag and push.** The tag must be `v` plus the version in `package.json`, or the workflow stops at its first step.
+13. **Promote, tag and push.** First merge a pull request from `development` into `main` (for the first release, the one from step 6).
+    The tag must be `v` plus the version in `package.json`, or the workflow stops at its first step.
     ```sh
     git checkout main && git pull
     git tag -a v0.1.0 -m "Nomad Basecamp 0.1.0"
