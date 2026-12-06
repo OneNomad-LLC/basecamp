@@ -1,12 +1,15 @@
 import { z } from "zod";
 import { brand } from "../brand.ts";
 import { idPrefixes } from "../ids.ts";
-import { idSchema, slug, timestamp } from "./common.ts";
+import { branchNameSchema, idSchema, slug, timestamp } from "./common.ts";
 import { deploymentSchema } from "./deployment.ts";
 import { envVarInputSchema, envVarLimits } from "./env-var.ts";
 import { environmentKindSchema, environmentKinds } from "./environment.ts";
 import { detectedServiceKinds } from "./git-connection.ts";
 import { postgresExtensions } from "./service.ts";
+
+// Defined in common.ts (env-var.ts needs it too, and app.ts imports env-var.ts); still exported from here.
+export { branchNameSchema };
 
 export const appSourceSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("upload") }),
@@ -176,11 +179,6 @@ export const appUpdatedSchema = appSchema.extend({
   note: z.string().nullable(),
 }).meta({ id: "AppUpdated" });
 export type AppUpdated = z.infer<typeof appUpdatedSchema>;
-
-/** A git branch name as far as this API goes: no spaces, control characters, backslash or the characters git forbids, and no leading dash or slash. */
-export const branchNameSchema = z.string().min(1).max(250)
-  .refine((b) => !controlCharacter.test(b) && !/[\s~^:?*[\\]/.test(b), "A branch name has no spaces, control characters, backslash or any of ~ ^ : ? * [")
-  .refine((b) => !b.startsWith("-") && !b.startsWith("/") && !b.endsWith("/") && !b.includes("..") && !b.includes("//") && !b.endsWith(".lock"), "Not a valid branch name.");
 
 /** The build settings an import sets. A field left out keeps the default (`null` commands: what the automatic build detects). */
 export const importBuildSettingsSchema = z.object({

@@ -17,8 +17,8 @@ const appId = newId(idPrefixes.app);
 const depId = newId(idPrefixes.deployment);
 const T = "2026-12-03T10:00:00.000Z";
 
-const envVar = (key: string, value: string | null, secret: boolean) => ({
-  id: newId(idPrefixes.envVar), appId, kind: "production", key, value, secret, createdAt: T, updatedAt: T, updatedBy: { type: "user", userId: user, label: "o@example.com" },
+const envVar = (key: string, value: string | null, secret: boolean, branch: string | null = null) => ({
+  id: newId(idPrefixes.envVar), appId, kind: "production", key, branch, value, secret, createdAt: T, updatedAt: T, updatedBy: { type: "user", userId: user, label: "o@example.com" },
 });
 
 const deployment = (over: Record<string, unknown> = {}) => ({
@@ -108,7 +108,7 @@ describe("calls", () => {
   });
 
   it("a changing tool sends dryRun only when asked, and the body it was given", async () => {
-    const { client, seen } = stub(() => [200, { id: newId(idPrefixes.envVar), key: "K", kind: "production", deleted: true, appliesOnNextDeploy: true, note: "Next deploy." }]);
+    const { client, seen } = stub(() => [200, { id: newId(idPrefixes.envVar), key: "K", branch: null, kind: "production", deleted: true, appliesOnNextDeploy: true, note: "Next deploy." }]);
     const mcp = await connect(client);
     const r = await mcp.callTool({ name: "delete_env_var", arguments: { project: "p", app: "a", environment: "production", key: "K" } });
     expect(r.isError).toBeFalsy();
@@ -441,6 +441,29 @@ describe("calls", () => {
     expect(text(listed)).toContain("API_KEY (secret)");
     expect(JSON.stringify(set.structuredContent)).not.toContain(SECRET);
     expect(listed.structuredContent).toMatchObject({ items: [{ value: "visible" }, { value: SECRET }] }); // as the API returned it to this caller
+  });
+
+  it("the env tools take a branch: set sends it on every variable, delete sends it as the query, list can filter by it", async () => {
+    const { client, seen } = stub((s) => (s.method === "GET"
+      ? [200, { items: [envVar("A", "g", false), envVar("A", "x", false, "feature/x"), envVar("B", "y", false, "feature/y")] }]
+      : s.method === "DELETE"
+        ? [200, { id: newId(idPrefixes.envVar), key: "A", branch: "feature/x", kind: "preview", deleted: true, appliesOnNextDeploy: true, note: "Next deploy." }]
+        : [200, { items: [], appliesOnNextDeploy: true, note: "Next deploy." }]));
+    const mcp = await connect(client);
+    const set = await mcp.callTool({ name: "set_env_vars", arguments: { project: "p", app: "a", environment: "preview", branch: "feature/x", variables: [{ key: "A", value: "x" }, { key: "B", value: "z" }] } });
+    expect(set.isError).toBeFalsy();
+    expect(seen[0]).toMatchObject({ method: "PATCH", path: "/v1/projects/p/apps/a/env/preview", body: { variables: [{ key: "A", value: "x", branch: "feature/x" }, { key: "B", value: "z", branch: "feature/x" }] } });
+    const del = await mcp.callTool({ name: "delete_env_var", arguments: { project: "p", app: "a", environment: "preview", key: "A", branch: "feature/x" } });
+    expect(del.isError).toBeFalsy();
+    expect(seen[1]!.query.get("branch")).toBe("feature/x");
+    const all = await mcp.callTool({ name: "list_env_vars", arguments: { project: "p", app: "a", environment: "preview" } });
+    expect(text(all)).toContain("A (branch feature/x)");
+    const some = await mcp.callTool({ name: "list_env_vars", arguments: { project: "p", app: "a", environment: "preview", branch: "feature/x" } });
+    expect(some.structuredContent).toMatchObject({ items: [{ key: "A", branch: "feature/x" }] });
+    expect((some.structuredContent as { items: unknown[] }).items).toHaveLength(1);
+    const general = await mcp.callTool({ name: "set_env_vars", arguments: { project: "p", app: "a", environment: "preview", variables: [{ key: "A", value: "g" }] } });
+    expect(general.isError).toBeFalsy();
+    expect(seen.at(-1)!.body).toEqual({ variables: [{ key: "A", value: "g" }] });
   });
 
   it("explains a failed deployment in its text", async () => {

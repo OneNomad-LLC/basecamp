@@ -56,6 +56,22 @@ Every variable in the file is set in one call: all or none. Variables not in the
 
 An uploaded folder never carries your `.env` files: `camp deploy` leaves out `.env` and `.env.*` unless you pass `--include-secrets`. Set variables with the commands above, not by shipping the file.
 
+## Preview variables for one branch
+
+A preview variable can be for one git branch, as in Vercel. The preview of that branch gets the variable; every other preview gets the general preview variable of the same name, if there is one.
+
+```sh
+printf %s "$VALUE" | camp env set API_BASE --preview --branch feature/x --project my-site --app web
+camp env list --preview --project my-site --app web      # a BRANCH column appears when any variable has one
+camp env rm API_BASE --preview --branch feature/x --yes --project my-site --app web
+```
+
+- A preview of branch `X` builds with the general preview variables plus those for `X`. For the same name, the one for `X` wins.
+- Production ignores branch variables, and a build that is not tied to a branch (for example an upload with no branch) uses only the general ones. Only a preview variable can name a branch; one for production is refused.
+- A name can exist once per branch, and once with no branch. `camp env set`, `rm` and `import` take `--branch` (with `--preview`); without it they work on the general variable, as before.
+- **Dashboard:** with **Preview** chosen, **Add Variable** has an optional **Branch** field, and a variable for a branch shows a branch badge in the list. **MCP:** `set_env_vars`, `list_env_vars` and `delete_env_var` take `branch`; over the API a variable carries `branch` (null for a general one), and `DELETE .../env/preview/{key}?branch=feature/x` removes one.
+- Like any change, it applies from the next build of that branch's preview. Shared (account-level) variables have no branch.
+
 ## When a change applies
 
 Setting, changing or removing a variable does not touch what is running. A deployment reads the variables once when its build starts and keeps that set, so:

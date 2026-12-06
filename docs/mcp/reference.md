@@ -554,7 +554,7 @@ Calls: `POST /v1/projects/{project}/apps`.
 
 ### list_env_vars
 
-List an app's variables for production or for previews, by name. A plain variable's value is shown; a secret's `value` is null unless the caller is an owner, a project admin, or holds `secrets:read`. The text summary never contains a value. Needs the developer role.
+List an app's variables for production or for previews, by name. A preview variable may be for one git branch (`branch`; null for a general one): a preview of that branch gets it in place of the general preview variable of the same name. A plain variable's value is shown; a secret's `value` is null unless the caller is an owner, a project admin, or holds `secrets:read`. The text summary never contains a value. Needs the developer role.
 
 Kind: reads.
 
@@ -563,6 +563,7 @@ Inputs:
 - `project` (string, required): Project slug or id.
 - `app` (string, required): App slug or id, within the project.
 - `environment` ("production" | "preview", required): `production`, or `preview` (the variables every preview of the app uses).
+- `branch` (string): Only the variables set for this git branch (preview only). Leave out for all, general and per-branch.
 
 Calls: `GET /v1/projects/{project}/apps/{app}/env/{kind}`.
 
@@ -577,6 +578,7 @@ Inputs:
 - `project` (string, required): Project slug or id.
 - `app` (string, required): App slug or id, within the project.
 - `environment` ("production" | "preview", required): `production`, or `preview` (the variables every preview of the app uses).
+- `branch` (string): Preview only: set these for the preview of this git branch. A preview of that branch gets them in place of the general preview variables of the same name; other previews do not. Leave out for general variables. Refused for production.
 - `variables` (array of object, required): One or many variables; all are set or none.
   - `variables[].key` (string, required): Letters, digits and underscores; not starting with a digit. `PORT` is reserved.
   - `variables[].value` (string, required)
@@ -587,7 +589,7 @@ Calls: `PATCH /v1/projects/{project}/apps/{app}/env/{kind}`.
 
 ### delete_env_var
 
-Delete one variable. The running app keeps it until the next deploy. Deleting a secret needs a project admin, the owner, or `secrets:read`. Call with `dry_run: true` first.
+Delete one variable: the general one, or with `branch` the one for that git branch. The running app keeps it until the next deploy. Deleting a secret needs a project admin, the owner, or `secrets:read`. Call with `dry_run: true` first.
 
 Kind: changes state, destructive (dry-run it first).
 
@@ -597,6 +599,7 @@ Inputs:
 - `app` (string, required): App slug or id, within the project.
 - `environment` ("production" | "preview", required): `production`, or `preview` (the variables every preview of the app uses).
 - `key` (string, required)
+- `branch` (string): Delete the variable for this git branch (preview only). Leave out for the general variable of that name.
 - `dry_run` (boolean): Say what would happen and change nothing. The answer has `dryRun: true` and a `plan`.
 
 Calls: `DELETE /v1/projects/{project}/apps/{app}/env/{kind}/{key}`.
@@ -1072,6 +1075,7 @@ Inputs:
 - `name` (string, required): What to call it; the slug made from it is also its host name on the private network.
 - `version` (string): The major: 16, 17 or 18 for Postgres (default 18); 9 for Redis.
 - `memory_mb` (integer): Memory limit in MiB. Default 256 (Redis 128).
+- `extensions` (array of "vector"): Postgres only: `["vector"]` runs the pgvector image and makes the `vector` extension in the database. Fixed at creation: it cannot be added or removed later.
 - `dry_run` (boolean): Say what would happen and change nothing. The answer has `dryRun: true` and a `plan`.
 
 Calls: `POST /v1/storage/services`.
@@ -2322,7 +2326,7 @@ Calls: `GET /v1/github/branches`.
 
 ### inspect_github_repository
 
-Read a repository without cloning it and say what it is: the framework, the folders worth offering as root directory in a monorepo, whether a Dockerfile will be used, the package manager, and the install, build and start commands and port worth setting (null where the build's own default is right). Use it before import_github_app or import_github_project. Needs the owner or a project admin.
+Read a repository without cloning it and say what it is: the framework, the folders worth offering as root directory in a monorepo, whether a Dockerfile will be used, the package manager, the install, build and start commands and port worth setting (null where the build's own default is right), and what it needs around it: `services` (databases and buckets to pass to the import) and `variables` (each with `source`: `generate` and `appUrl` go to the import as `generate`, `default` with its value, `provide` are the person's to give: ask for them). Use it before import_github_app or import_github_project. Needs the owner or a project admin.
 
 Kind: reads.
 
@@ -2355,9 +2359,14 @@ Inputs:
 - `health_check_path` (string): Path that answers 200 when the app is healthy, starting with /.
 - `env` (array of object): Variables to set before the first deploy is queued, so the first build sees them. Values are never repeated in the answer's text.
   - `env[].key` (string, required)
-  - `env[].value` (string, required)
+  - `env[].value` (string): The value; leave it out when `generate` is given.
+  - `env[].generate` ("secret" | "appUrl"): Instead of a value: `secret` makes a random secret (a variable inspect_github_repository marks `generate`), `appUrl` the app's production address (marked `appUrl`).
   - `env[].secret` (boolean): Encrypted at rest and hidden from the build log. Default false.
   - `env[].target` (array of "production" | "preview"): `production`, `preview` or both (the default).
+- `services` (array of object): Databases and buckets to create for the app and attach before its first deploy: pass inspect_github_repository's `services` back. The owner only.
+  - `services[].kind` ("postgres" | "redis" | "bucket", required)
+  - `services[].variable` (string): The variable (Postgres, Redis) or the prefix (a bucket) it is attached as.
+  - `services[].extensions` (array of "vector"): Postgres only: `vector` for pgvector.
 - `dry_run` (boolean): Say what would happen and change nothing. The answer has `dryRun: true` and a `plan`.
 
 Calls: `POST /v1/projects/{project}/apps/import`.
@@ -2382,9 +2391,14 @@ Inputs:
 - `health_check_path` (string): Path that answers 200 when the app is healthy, starting with /.
 - `env` (array of object): Variables to set before the first deploy is queued, so the first build sees them. Values are never repeated in the answer's text.
   - `env[].key` (string, required)
-  - `env[].value` (string, required)
+  - `env[].value` (string): The value; leave it out when `generate` is given.
+  - `env[].generate` ("secret" | "appUrl"): Instead of a value: `secret` makes a random secret (a variable inspect_github_repository marks `generate`), `appUrl` the app's production address (marked `appUrl`).
   - `env[].secret` (boolean): Encrypted at rest and hidden from the build log. Default false.
   - `env[].target` (array of "production" | "preview"): `production`, `preview` or both (the default).
+- `services` (array of object): Databases and buckets to create for the app and attach before its first deploy: pass inspect_github_repository's `services` back. The owner only.
+  - `services[].kind` ("postgres" | "redis" | "bucket", required)
+  - `services[].variable` (string): The variable (Postgres, Redis) or the prefix (a bucket) it is attached as.
+  - `services[].extensions` (array of "vector"): Postgres only: `vector` for pgvector.
 - `dry_run` (boolean): Say what would happen and change nothing. The answer has `dryRun: true` and a `plan`.
 
 Calls: `POST /v1/projects/import`.

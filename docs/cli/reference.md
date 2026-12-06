@@ -697,7 +697,7 @@ Options:
 - `--install-command <cmd>`: install command, at most 4096 characters; an empty string goes back to the detected one
 - `--build-command <cmd>`: build command, at most 4096 characters; an empty string goes back to the detected one
 - `--start-command <cmd>`: start command, at most 4096 characters; an empty string goes back to the detected one
-- `--build-memory <mb>`: memory limit for building, in MB (256 to 65536, default 1024); separate from --memory. An empty string goes back to the default
+- `--build-memory <mb>`: memory limit for building, in MB (256 to 65536, default 2048); separate from --memory. An empty string goes back to the default
 - `--build-timeout <minutes>`: a build still running after this many minutes is stopped (1 to 360, default 30). An empty string goes back to the default
 
 ````text
@@ -762,7 +762,7 @@ Options:
 - `--install-command <cmd>`: install command, at most 4096 characters; an empty string goes back to the detected one
 - `--build-command <cmd>`: build command, at most 4096 characters; an empty string goes back to the detected one
 - `--start-command <cmd>`: start command, at most 4096 characters; an empty string goes back to the detected one
-- `--build-memory <mb>`: memory limit for building, in MB (256 to 65536, default 1024); separate from --memory. An empty string goes back to the default
+- `--build-memory <mb>`: memory limit for building, in MB (256 to 65536, default 2048); separate from --memory. An empty string goes back to the default
 - `--build-timeout <minutes>`: a build still running after this many minutes is stopped (1 to 360, default 30). An empty string goes back to the default
 
 ````text
@@ -804,6 +804,8 @@ Options:
 - `--start-command <cmd>`: start command (default: what the automatic build detects)
 - `--env-file <file>`: a .env file: its variables are set for production and preview before the first build, so the build uses them
 - `--secret`: with --env-file: mark every variable secret
+- `--detect`: read the repository first and create what it needs: its databases and buckets, generated secrets, the app's address and the framework's defaults; the variables you must give are listed
+- `--service <kind>`: create and attach a database or bucket: postgres, postgres+vector, redis or bucket, with =NAME for the variable (a bucket: the prefix). Repeat for more
 - `--no-wait`: return as soon as the deployment is created; print its id and how to check on it
 - `--timeout <duration>`: stop waiting for the deployment after this long: 90s, 15m, 2h; the deployment itself carries on (default: `15m`)
 
@@ -813,6 +815,8 @@ Examples:
   camp apps import acme/monorepo --app admin --root apps/admin --branch release --no-wait --json
   camp apps import acme/web --env-file .env.production --secret --dry-run
   camp apps import acme/web --build-command "npm run build:prod"
+  camp apps import acme/web --detect --dry-run
+  camp apps import acme/web --service postgres+vector --service bucket
 
 Needs a project admin (or the owner) and the `deploy` scope. The repository must be one the server's GitHub app can see (`camp github repos` lists them); one it cannot see is exit 5 (not found), with the reason in --json. `camp github status` says whether GitHub is connected.
 It creates the app and deploys the latest commit of the production branch to production, then follows the build as `deploy` does. The deployment records the commit (see `deployments get`). Later, `apps sync` deploys the branch's newest commit.
@@ -950,11 +954,13 @@ Options:
 - `--environments <list>`: with --shared: where it applies, production and/or preview, comma separated (default production)
 - `--secret`: mark it secret: encrypted at rest, and its value shown only to those who may read secrets
 - `--from-file <path>`: read the value from this file instead of standard input
+- `--branch <name>`: with --preview: make it the value for the preview of this git branch only
 
 ````text
 Examples:
   printf %s "$VALUE" | camp env set KEY --secret
   printf %s "$VALUE" | camp env set LOG_LEVEL --preview
+  printf %s "$VALUE" | camp env set API_URL --preview --branch feature/x
   camp env set TLS_KEY --secret --from-file ./key.pem --dry-run
 
 Values come in one way for every variable, secret or not: from standard input or from --from-file, never from the command line (a value on the command line lands in shell history and in the logs of anything that copies the command). Example: `printf %s "$VALUE" | camp env set KEY --secret`. Values are never printed back, and are hidden from errors and --debug output.
@@ -964,6 +970,7 @@ Which app: --app <slug>, else the one linked to this folder by `deploy`; at a te
 Which environment: production, or --preview (every preview of the app shares one set).
 A change takes effect on the next deploy; the running version is not touched.
 With --shared the variable is account-level (the owner's): set once, linked to the projects named by --projects (comma separated slugs; it replaces the current links) and applied to production, preview or both (--environments production,preview; default production). Every app of a linked project gets it at its next deploy; an app's own variable of the same name wins. A shared secret's value is never shown again. --app, --project and --preview do not apply to it.
+--branch <name> (with --preview): the variable is for the preview of that git branch only. A preview of the branch gets this value; other previews get the general preview value of the same name. The branch's own value wins when both exist.
 --dry-run checks the value and shows what would change; nothing is saved.
 
 Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
@@ -992,6 +999,7 @@ Options:
 - `--projects <slugs>`: with --shared: the projects it is linked to, comma separated (replaces the current links)
 - `--environments <list>`: with --shared: where it applies, production and/or preview, comma separated (default production)
 - `--secret`: mark every variable in the file secret
+- `--branch <name>`: with --preview: make them the values for the preview of this git branch only
 
 ````text
 Examples:
@@ -1001,6 +1009,7 @@ Examples:
 Reads KEY=value lines, blank lines, # comments, an `export ` prefix, "double quoted" values (with \n \" \\ escapes, possibly over several lines), 'single quoted' values (literal), and a trailing ` # comment` on an unquoted value. A name that appears twice keeps its last value. Sent as one call: if any variable is refused, none is set. Variables not in the file are kept. At most 500.
 Without --secret the variables are plain, or keep what they are now if they exist. With --secret every one is a secret. Replacing a secret needs no right to read it. Needs the `deploy` scope.
 The file's values are never printed, and a bad line is reported by its number only.
+--branch <name> (with --preview): the variable is for the preview of that git branch only. A preview of the branch gets this value; other previews get the general preview value of the same name. The branch's own value wins when both exist.
 Which app: --app <slug>, else the one linked to this folder by `deploy`; at a terminal, else the project's only app (it says so). With no terminal it never guesses for a change. The project comes from --project, then CAMP_PROJECT.
 Which environment: production, or --preview (every preview of the app shares one set).
 A change takes effect on the next deploy; the running version is not touched.
@@ -1032,11 +1041,13 @@ Options:
 - `--projects <slugs>`: with --shared: the projects it is linked to, comma separated (replaces the current links)
 - `--environments <list>`: with --shared: where it applies, production and/or preview, comma separated (default production)
 - `--yes`: do not ask first (a terminal asks you to type the name; with no terminal it never asks)
+- `--branch <name>`: with --preview: remove the variable for this git branch (without it, the general one)
 
 ````text
 Examples:
   camp env rm OLD_KEY
   camp env rm OLD_KEY --preview --yes
+  camp env rm API_URL --preview --branch feature/x --yes
   camp env rm OLD_KEY --dry-run
 
 Removing a variable cannot be undone (its value is gone). A terminal asks you to type the name; with no terminal, or with --json, it never asks and needs --yes (without it: usage error, exit 2). Removing a secret needs a project admin, the owner, or a token with `secrets:read`. Needs the `deploy` scope.
@@ -2303,12 +2314,14 @@ Options:
 - `--kind <kind>`: postgres or redis (default: `postgres`)
 - `--major <n>`: the major: Postgres 16, 17, 18 (default 18), Redis 9 (default 9, runs Valkey)
 - `--memory <mib>`: memory limit in MiB, 128 to 16384 (default 256, Redis 128)
+- `--extension <name>`: Postgres only: create it with an extension, vector (pgvector). Cannot be added or removed later
 
 ````text
 Examples:
   camp db create main
   camp db create analytics --major 17 --memory 512
   camp db create sessions --kind redis
+  camp db create embeddings --extension vector
   camp db create main --dry-run
 
 It is created in the background (`creating`, then `running`; `failed` says why). Nothing can reach it from outside the server unless the owner turns on public access.

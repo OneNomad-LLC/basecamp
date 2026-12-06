@@ -1,5 +1,5 @@
 import { createHmac } from "node:crypto";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, isNull, or, sql } from "drizzle-orm";
 import type { EnvironmentKind } from "@onenomad/schema/entities/environment";
 import type { DbOrTx } from "../db/client.ts";
 import { CRON_SECRET_ENV } from "@onenomad/schema/entities/cron";
@@ -28,14 +28,23 @@ export interface EnvEntry {
   shared?: true;
 }
 
+/** One row per name: a row with a branch replaces the general row of the same name. */
+function mergeBranchRows<R extends { key: string; branch: string | null }>(rows: readonly R[]): R[] {
+  const byKey = new Map<string, R>();
+  for (const r of rows) if (!byKey.has(r.key) || r.branch !== null) byKey.set(r.key, r);
+  return [...byKey.values()];
+}
+
 /**
  * What a deploy gives the app: every variable of this app and kind with its secrets decrypted, sorted by name, and a stable hash of the set
  * (an HMAC under the install key, so a hash kept on a deployment cannot be used to guess a secret). The same set always has the same hash;
  * any change to a name, a value or whether it is secret changes it.
  */
-export async function envVarsFor(db: DbOrTx, encryptionKey: Buffer, appId: string, kind: EnvironmentKind, urls: EnvUrls = {}): Promise<{ vars: EnvEntry[]; hash: string }> {
-  const rows = await db.select().from(envVar).where(and(eq(envVar.appId, appId), eq(envVar.kind, kind)));
-  const entries = rows.map((r): EnvEntry => ({ key: r.key, value: r.secret ? decrypt(r.value, encryptionKey) : r.value, secret: r.secret }));
+export async function envVarsFor(db: DbOrTx, encryptionKey: Buffer, appId: string, kind: EnvironmentKind, urls: EnvUrls = {}, branch: string | null = null): Promise<{ vars: EnvEntry[]; hash: string }> {
+  // A preview of branch X gets the general preview variables and X's own; for one name X's wins. Production, and a build with no branch, use only the general ones.
+  const branchWanted = kind === "preview" && branch !== null ? or(isNull(envVar.branch), eq(envVar.branch, branch)) : isNull(envVar.branch);
+  const rows = await db.select().from(envVar).where(and(eq(envVar.appId, appId), eq(envVar.kind, kind), branchWanted));
+  const entries = mergeBranchRows(rows).map((r): EnvEntry => ({ key: r.key, value: r.secret ? decrypt(r.value, encryptionKey) : r.value, secret: r.secret }));
   // The app's cron secret (task 5.4) rides along as CRON_SECRET, unless the user has a variable of that name: theirs wins, so an app that
   // already checks its own secret keeps working. It is not a user variable: the env API never lists it. Production only: cron calls production.
   if (kind === "production" && !entries.some((e) => e.key === CRON_SECRET_ENV)) {
@@ -68,11 +77,11 @@ export async function envVarsFor(db: DbOrTx, encryptionKey: Buffer, appId: strin
  * (`deployment.envSnapshot`), so the deploy job starts the container with exactly this set and a rollback can start the old image with
  * the variables it had. A variable changed after this read applies to the next deploy.
  */
-export async function snapshotEnv(db: DbOrTx, encryptionKey: Buffer, appId: string, kind: EnvironmentKind, urls: EnvUrls = {}): Promise<{ vars: EnvEntry[]; hash: string; stored: string }> {
+export async function snapshotEnv(db: DbOrTx, encryptionKey: Buffer, appId: string, kind: EnvironmentKind, urls: EnvUrls = {}, branch: string | null = null): Promise<{ vars: EnvEntry[]; hash: string; stored: string }> {
   // The flags token is made here, before the read, so the read itself changes nothing.
   const [owner] = urls.flagsBaseUrl ? await db.select({ id: app.id, organisationId: app.organisationId, projectId: app.projectId }).from(app).where(eq(app.id, appId)) : [];
   const flagsToken = owner ? (await ensureFlagsToken(db, encryptionKey, owner, kind, new Date())).token : undefined;
-  const { vars, hash } = await envVarsFor(db, encryptionKey, appId, kind, { ...urls, flagsToken });
+  const { vars, hash } = await envVarsFor(db, encryptionKey, appId, kind, { ...urls, flagsToken }, branch);
   return { vars, hash, stored: encrypt(JSON.stringify(vars), encryptionKey) };
 }
 

@@ -656,9 +656,14 @@ Body (JSON):
 - `healthCheckPath` (string)
 - `env` (array of object): Environment variables to set before the first deploy is queued.
   - `env[].key` (string, required)
-  - `env[].value` (string, required)
+  - `env[].value` (string): The value. Leave it out when `generate` is given.
+  - `env[].generate` ("secret" | "appUrl"): Instead of `value`: `secret` makes a random 32-byte secret (base64url) and stores it as a secret; `appUrl` sets the app's production address (production only).
   - `env[].secret` (boolean): A secret is encrypted at rest and hidden from the log of the build. Default: `false`.
   - `env[].target` (array of "production" | "preview"): `production`, `preview`, or both (the default). Default: `["production","preview"]`.
+- `services` (array of object): Databases and buckets to create for the app (named after it) and attach before the first deploy: pass back what the inspection's `services` suggests. The owner only, since creating storage is the owner's.
+  - `services[].kind` ("postgres" | "redis" | "bucket", required)
+  - `services[].variable` (string): Postgres and Redis: the variable it is attached as (default DATABASE_URL or REDIS_URL). A bucket: the prefix of its variables (default S3), at most 30 characters.
+  - `services[].extensions` (array of "vector"): Postgres only: `vector` creates the database with pgvector.
 - `projectName` (string): The new project's name. Defaults to the repository's name. Its slug comes from it.
 
 Answer (status 201):
@@ -1228,9 +1233,14 @@ Body (JSON):
 - `healthCheckPath` (string)
 - `env` (array of object): Environment variables to set before the first deploy is queued.
   - `env[].key` (string, required)
-  - `env[].value` (string, required)
+  - `env[].value` (string): The value. Leave it out when `generate` is given.
+  - `env[].generate` ("secret" | "appUrl"): Instead of `value`: `secret` makes a random 32-byte secret (base64url) and stores it as a secret; `appUrl` sets the app's production address (production only).
   - `env[].secret` (boolean): A secret is encrypted at rest and hidden from the log of the build. Default: `false`.
   - `env[].target` (array of "production" | "preview"): `production`, `preview`, or both (the default). Default: `["production","preview"]`.
+- `services` (array of object): Databases and buckets to create for the app (named after it) and attach before the first deploy: pass back what the inspection's `services` suggests. The owner only, since creating storage is the owner's.
+  - `services[].kind` ("postgres" | "redis" | "bucket", required)
+  - `services[].variable` (string): Postgres and Redis: the variable it is attached as (default DATABASE_URL or REDIS_URL). A bucket: the prefix of its variables (default S3), at most 30 characters.
+  - `services[].extensions` (array of "vector"): Postgres only: `vector` creates the database with pgvector.
 
 Answer (status 201):
 
@@ -1969,7 +1979,7 @@ CLI: `camp logs`. MCP: none.
 
 #### `GET /v1/projects/{project}/apps/{app}/env/{kind}`
 
-List an app's variables for one environment kind, by name. Needs at least the developer role. A plain value is shown to anyone who may list. A secret's `value` is null unless the caller is an owner, a project admin, or holds `secrets:read`.
+List an app's variables for one environment kind, by name (a preview list can hold a general variable and a branch's variable of the same name; `branch` tells them apart). Needs at least the developer role. A plain value is shown to anyone who may list. A secret's `value` is null unless the caller is an owner, a project admin, or holds `secrets:read`.
 
 Operation id: `envList`.
 
@@ -1988,6 +1998,7 @@ Answer (status 200):
   - `items[].appId` (string, required)
   - `items[].kind` ("production" | "preview", required)
   - `items[].key` (string, required)
+  - `items[].branch` (string or null, required): The git branch this variable is for. Null for a general variable. Only a preview variable has one: a preview of that branch gets this value in place of the general preview value of the same name.
   - `items[].value` (string or null, required): The value. Null for a secret the caller may not read: the variable exists, its value is hidden.
   - `items[].secret` (boolean, required): A secret is encrypted at rest and its value is returned only to an owner, a project admin, or a token with the scope `secrets:read`.
   - `items[].createdAt` (string (date-time), required): A moment in UTC with milliseconds, for example 2026-12-03T10:00:00.123Z. Fixed width, so two of them compare as strings.
@@ -2012,7 +2023,7 @@ CLI: `camp env list`. MCP: `list_env_vars`.
 
 #### `POST /v1/projects/{project}/apps/{app}/env/{kind}`
 
-Set one variable: create it, or replace the one with that name. Developers may create and replace variables, secrets too: replacing a secret never shows its old value, and it stays secret unless `secret: false` is sent. Takes effect on the next deploy (see appliesOnNextDeploy).
+Set one variable: create it, or replace the one with that name (and `branch`: a preview variable may be for one git branch, which wins over the general preview variable of the same name for that branch's preview). Developers may create and replace variables, secrets too: replacing a secret never shows its old value, and it stays secret unless `secret: false` is sent. Takes effect on the next deploy (see appliesOnNextDeploy).
 
 Operation id: `envSet`.
 
@@ -2030,6 +2041,7 @@ Body (JSON):
 
 - `key` (string, required)
 - `value` (string, required)
+- `branch` (string): Preview only: the git branch this variable is for. Leave out for a general variable. A preview of this branch gets this value; other previews get the general one.
 - `secret` (boolean): Leave out to keep what the variable is now (a new one is plain).
 
 Answer (status 200):
@@ -2039,6 +2051,7 @@ Answer (status 200):
   - `items[].appId` (string, required)
   - `items[].kind` ("production" | "preview", required)
   - `items[].key` (string, required)
+  - `items[].branch` (string or null, required): The git branch this variable is for. Null for a general variable. Only a preview variable has one: a preview of that branch gets this value in place of the general preview value of the same name.
   - `items[].value` (string or null, required): The value. Null for a secret the caller may not read: the variable exists, its value is hidden.
   - `items[].secret` (boolean, required): A secret is encrypted at rest and its value is returned only to an owner, a project admin, or a token with the scope `secrets:read`.
   - `items[].createdAt` (string (date-time), required): A moment in UTC with milliseconds, for example 2026-12-03T10:00:00.123Z. Fixed width, so two of them compare as strings.
@@ -2086,6 +2099,7 @@ Body (JSON):
 - `variables` (array of object, required)
   - `variables[].key` (string, required)
   - `variables[].value` (string, required)
+  - `variables[].branch` (string): Preview only: the git branch this variable is for. Leave out for a general variable. A preview of this branch gets this value; other previews get the general one.
   - `variables[].secret` (boolean): Leave out to keep what the variable is now (a new one is plain).
 
 Answer (status 200):
@@ -2095,6 +2109,7 @@ Answer (status 200):
   - `items[].appId` (string, required)
   - `items[].kind` ("production" | "preview", required)
   - `items[].key` (string, required)
+  - `items[].branch` (string or null, required): The git branch this variable is for. Null for a general variable. Only a preview variable has one: a preview of that branch gets this value in place of the general preview value of the same name.
   - `items[].value` (string or null, required): The value. Null for a secret the caller may not read: the variable exists, its value is hidden.
   - `items[].secret` (boolean, required): A secret is encrypted at rest and its value is returned only to an owner, a project admin, or a token with the scope `secrets:read`.
   - `items[].createdAt` (string (date-time), required): A moment in UTC with milliseconds, for example 2026-12-03T10:00:00.123Z. Fixed width, so two of them compare as strings.
@@ -2123,7 +2138,7 @@ CLI: `camp env import`. MCP: `set_env_vars`.
 
 #### `DELETE /v1/projects/{project}/apps/{app}/env/{kind}/{key}`
 
-Delete one variable. Deleting a secret needs a project admin, the owner, or a token with `secrets:read`. Takes effect on the next deploy.
+Delete one variable, the general one or (with `branch`) the one for that git branch. Deleting a secret needs a project admin, the owner, or a token with `secrets:read`. Takes effect on the next deploy.
 
 Operation id: `envDelete`.
 
@@ -2138,10 +2153,15 @@ Path parameters:
 - `kind` ("production" | "preview", required): `production`, or `preview` (applies to every preview of the app).
 - `key` (string, required): The variable's name.
 
+Query:
+
+- `branch` (string): Delete the variable for this git branch. Leave out for the general variable of that name.
+
 Answer (status 200):
 
 - `id` (string, required)
 - `key` (string, required)
+- `branch` (string or null, required)
 - `kind` ("production" | "preview", required)
 - `deleted` (true, required)
 - `appliesOnNextDeploy` (true, required)
@@ -2577,7 +2597,18 @@ Answer (status 200):
 - `buildCommand` (string or null, required)
 - `startCommand` (string or null, required)
 - `port` (integer or null, required): The port the app listens on when that can be told (a Dockerfile's EXPOSE, a script's --port); null: leave the default.
-- `notes` (array of string, required): Sentences to show next to the settings: why a command is left empty, a missing lockfile, what was not read.
+- `services` (array of object, required): Databases and buckets the app needs, from its compose file, env example and dependencies. Pass the ones to create back to the import as `services`.
+  - `services[].kind` ("postgres" | "redis" | "bucket", required)
+  - `services[].variable` (string, required): Postgres and Redis: the variable to attach it as, the one the app already uses. A bucket: the prefix of its variables (`S3` gives S3_ENDPOINT, S3_BUCKET ...).
+  - `services[].extensions` (array of "vector", required): Postgres extensions the app needs, for example `vector` when it uses pgvector.
+  - `services[].because` (array of string, required): What in the repository says so, as sentences to show.
+- `variables` (array of object, required): Variables the app expects, from its env example and its framework, each with where its value comes from. Services' own variables and PORT are left out.
+  - `variables[].key` (string, required)
+  - `variables[].source` ("generate" | "appUrl" | "default" | "provide", required): `generate`: a random secret made at import. `appUrl`: the app's own address. `default`: `value` as given. `provide`: the person's to give; `value` is the example's, if it is one worth offering.
+  - `variables[].value` (string or null, required)
+  - `variables[].secret` (boolean, required): Store it as a secret.
+  - `variables[].because` (string, required)
+- `notes` (array of string, required): Sentences to show next to the settings: why a command is left empty, a missing lockfile, what was not read, what the app needs that Basecamp does not run.
 - `truncated` (boolean, required): True when the repository is so large that GitHub cut its file list short: root directories may be missing.
 
 Errors, each with the HTTP status it comes with:
@@ -2591,7 +2622,7 @@ curl "$SERVER_URL/v1/github/inspect?repository=%3Crepository%3E" \
   -H "Authorization: Bearer $TOKEN"
 ````
 
-CLI: none. MCP: `inspect_github_repository`.
+CLI: `camp apps import`. MCP: `inspect_github_repository`.
 
 #### `DELETE /v1/github/connection`
 
@@ -4213,6 +4244,7 @@ Answer (status 200):
   - `items[].status` (string, required): One of the known values (creating, running, stopped, failed, deleting). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
   - `items[].statusReason` (string or null, required): Why it is `failed`; null otherwise.
   - `items[].memoryMb` (integer, required): The container's memory limit.
+  - `items[].extensions` (array of string, required): The Postgres extensions it was created with, for example `vector`; empty for a plain database and for Redis. Fixed for the database's life.
   - `items[].publicAccess` (boolean, required): Whether the database's port is published on the server (off by default).
   - `items[].projects` (array of object, required): The projects it is connected to: those with an app attached to it.
     - `items[].projects[].id` (string, required)
@@ -4266,6 +4298,7 @@ Body (JSON):
 - `name` (string, required)
 - `version` (string): The major version: 16, 17 or 18 for Postgres (default 18); 9 for Redis (default 9).
 - `memoryMb` (integer): The container's memory limit in MiB, 128 to 16384. Default 256 (128 for Redis).
+- `extensions` (array of "vector"): Postgres only: extensions to create the database with. `vector` runs the pgvector image and makes the `vector` extension in the database. Cannot be added to or removed from the database later.
 
 Answer (status 202):
 
@@ -4277,6 +4310,7 @@ Answer (status 202):
 - `status` (string, required): One of the known values (creating, running, stopped, failed, deleting). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
 - `statusReason` (string or null, required): Why it is `failed`; null otherwise.
 - `memoryMb` (integer, required): The container's memory limit.
+- `extensions` (array of string, required): The Postgres extensions it was created with, for example `vector`; empty for a plain database and for Redis. Fixed for the database's life.
 - `publicAccess` (boolean, required): Whether the database's port is published on the server (off by default).
 - `projects` (array of object, required): The projects it is connected to: those with an app attached to it.
   - `projects[].id` (string, required)
@@ -4335,6 +4369,7 @@ Answer (status 200):
 - `status` (string, required): One of the known values (creating, running, stopped, failed, deleting). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
 - `statusReason` (string or null, required): Why it is `failed`; null otherwise.
 - `memoryMb` (integer, required): The container's memory limit.
+- `extensions` (array of string, required): The Postgres extensions it was created with, for example `vector`; empty for a plain database and for Redis. Fixed for the database's life.
 - `publicAccess` (boolean, required): Whether the database's port is published on the server (off by default).
 - `projects` (array of object, required): The projects it is connected to: those with an app attached to it.
   - `projects[].id` (string, required)
@@ -4405,6 +4440,7 @@ Answer (status 202):
 - `status` (string, required): One of the known values (creating, running, stopped, failed, deleting). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
 - `statusReason` (string or null, required): Why it is `failed`; null otherwise.
 - `memoryMb` (integer, required): The container's memory limit.
+- `extensions` (array of string, required): The Postgres extensions it was created with, for example `vector`; empty for a plain database and for Redis. Fixed for the database's life.
 - `publicAccess` (boolean, required): Whether the database's port is published on the server (off by default).
 - `projects` (array of object, required): The projects it is connected to: those with an app attached to it.
   - `projects[].id` (string, required)
@@ -4506,6 +4542,7 @@ Answer (status 201):
   - `service.status` (string, required): One of the known values (creating, running, stopped, failed, deleting). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
   - `service.statusReason` (string or null, required): Why it is `failed`; null otherwise.
   - `service.memoryMb` (integer, required): The container's memory limit.
+  - `service.extensions` (array of string, required): The Postgres extensions it was created with, for example `vector`; empty for a plain database and for Redis. Fixed for the database's life.
   - `service.publicAccess` (boolean, required): Whether the database's port is published on the server (off by default).
   - `service.projects` (array of object, required): The projects it is connected to: those with an app attached to it.
     - `service.projects[].id` (string, required)
@@ -4613,6 +4650,7 @@ Answer (status 202):
 - `status` (string, required): One of the known values (creating, running, stopped, failed, deleting). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
 - `statusReason` (string or null, required): Why it is `failed`; null otherwise.
 - `memoryMb` (integer, required): The container's memory limit.
+- `extensions` (array of string, required): The Postgres extensions it was created with, for example `vector`; empty for a plain database and for Redis. Fixed for the database's life.
 - `publicAccess` (boolean, required): Whether the database's port is published on the server (off by default).
 - `projects` (array of object, required): The projects it is connected to: those with an app attached to it.
   - `projects[].id` (string, required)
@@ -4676,6 +4714,7 @@ Answer (status 202):
   - `service.status` (string, required): One of the known values (creating, running, stopped, failed, deleting). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
   - `service.statusReason` (string or null, required): Why it is `failed`; null otherwise.
   - `service.memoryMb` (integer, required): The container's memory limit.
+  - `service.extensions` (array of string, required): The Postgres extensions it was created with, for example `vector`; empty for a plain database and for Redis. Fixed for the database's life.
   - `service.publicAccess` (boolean, required): Whether the database's port is published on the server (off by default).
   - `service.projects` (array of object, required): The projects it is connected to: those with an app attached to it.
     - `service.projects[].id` (string, required)
@@ -5335,6 +5374,7 @@ Answer (status 200):
   - `services[].status` (string, required): One of the known values (creating, running, stopped, failed, deleting). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
   - `services[].statusReason` (string or null, required): Why it is `failed`; null otherwise.
   - `services[].memoryMb` (integer, required): The container's memory limit.
+  - `services[].extensions` (array of string, required): The Postgres extensions it was created with, for example `vector`; empty for a plain database and for Redis. Fixed for the database's life.
   - `services[].publicAccess` (boolean, required): Whether the database's port is published on the server (off by default).
   - `services[].projects` (array of object, required): The projects it is connected to: those with an app attached to it.
     - `services[].projects[].id` (string, required)
@@ -5410,6 +5450,7 @@ Body (JSON):
 - `name` (string, required)
 - `version` (string): The major version: 16, 17 or 18 for Postgres (default 18); 9 for Redis (default 9).
 - `memoryMb` (integer): The container's memory limit in MiB, 128 to 16384. Default 256 (128 for Redis).
+- `extensions` (array of "vector"): Postgres only: extensions to create the database with. `vector` runs the pgvector image and makes the `vector` extension in the database. Cannot be added to or removed from the database later.
 
 Answer (status 202):
 
@@ -5421,6 +5462,7 @@ Answer (status 202):
 - `status` (string, required): One of the known values (creating, running, stopped, failed, deleting). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
 - `statusReason` (string or null, required): Why it is `failed`; null otherwise.
 - `memoryMb` (integer, required): The container's memory limit.
+- `extensions` (array of string, required): The Postgres extensions it was created with, for example `vector`; empty for a plain database and for Redis. Fixed for the database's life.
 - `publicAccess` (boolean, required): Whether the database's port is published on the server (off by default).
 - `projects` (array of object, required): The projects it is connected to: those with an app attached to it.
   - `projects[].id` (string, required)
@@ -5478,6 +5520,7 @@ Answer (status 200):
 - `status` (string, required): One of the known values (creating, running, stopped, failed, deleting). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
 - `statusReason` (string or null, required): Why it is `failed`; null otherwise.
 - `memoryMb` (integer, required): The container's memory limit.
+- `extensions` (array of string, required): The Postgres extensions it was created with, for example `vector`; empty for a plain database and for Redis. Fixed for the database's life.
 - `publicAccess` (boolean, required): Whether the database's port is published on the server (off by default).
 - `projects` (array of object, required): The projects it is connected to: those with an app attached to it.
   - `projects[].id` (string, required)
@@ -5547,6 +5590,7 @@ Answer (status 202):
 - `status` (string, required): One of the known values (creating, running, stopped, failed, deleting). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
 - `statusReason` (string or null, required): Why it is `failed`; null otherwise.
 - `memoryMb` (integer, required): The container's memory limit.
+- `extensions` (array of string, required): The Postgres extensions it was created with, for example `vector`; empty for a plain database and for Redis. Fixed for the database's life.
 - `publicAccess` (boolean, required): Whether the database's port is published on the server (off by default).
 - `projects` (array of object, required): The projects it is connected to: those with an app attached to it.
   - `projects[].id` (string, required)
@@ -5647,6 +5691,7 @@ Answer (status 201):
   - `service.status` (string, required): One of the known values (creating, running, stopped, failed, deleting). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
   - `service.statusReason` (string or null, required): Why it is `failed`; null otherwise.
   - `service.memoryMb` (integer, required): The container's memory limit.
+  - `service.extensions` (array of string, required): The Postgres extensions it was created with, for example `vector`; empty for a plain database and for Redis. Fixed for the database's life.
   - `service.publicAccess` (boolean, required): Whether the database's port is published on the server (off by default).
   - `service.projects` (array of object, required): The projects it is connected to: those with an app attached to it.
     - `service.projects[].id` (string, required)
@@ -5756,6 +5801,7 @@ Answer (status 202):
 - `status` (string, required): One of the known values (creating, running, stopped, failed, deleting). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
 - `statusReason` (string or null, required): Why it is `failed`; null otherwise.
 - `memoryMb` (integer, required): The container's memory limit.
+- `extensions` (array of string, required): The Postgres extensions it was created with, for example `vector`; empty for a plain database and for Redis. Fixed for the database's life.
 - `publicAccess` (boolean, required): Whether the database's port is published on the server (off by default).
 - `projects` (array of object, required): The projects it is connected to: those with an app attached to it.
   - `projects[].id` (string, required)
@@ -5818,6 +5864,7 @@ Answer (status 202):
   - `service.status` (string, required): One of the known values (creating, running, stopped, failed, deleting). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
   - `service.statusReason` (string or null, required): Why it is `failed`; null otherwise.
   - `service.memoryMb` (integer, required): The container's memory limit.
+  - `service.extensions` (array of string, required): The Postgres extensions it was created with, for example `vector`; empty for a plain database and for Redis. Fixed for the database's life.
   - `service.publicAccess` (boolean, required): Whether the database's port is published on the server (off by default).
   - `service.projects` (array of object, required): The projects it is connected to: those with an app attached to it.
     - `service.projects[].id` (string, required)

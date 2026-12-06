@@ -24,13 +24,14 @@ function VariableDialog({ params, existing, onClose, onSaved }: { params: Params
   const [key, setKey] = useState(existing?.key ?? "");
   const [value, setValue] = useState(existing?.value ?? "");
   const [secret, setSecret] = useState(existing?.secret ?? false);
+  const [branch, setBranch] = useState(existing?.branch ?? "");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<Problem>();
   const save = async () => {
     setBusy(true);
     setProblem(undefined);
     try {
-      const res = await api.envSet({ params, body: { key: key.trim(), value, secret } });
+      const res = await api.envSet({ params, body: { key: key.trim(), value, secret, ...(params.kind === "preview" && branch.trim() ? { branch: branch.trim() } : {}) } });
       toast(`${key.trim()} saved. ${res.note}`);
       onSaved();
     } catch (e) { setProblem(validationProblem(e)); setBusy(false); }
@@ -43,6 +44,13 @@ function VariableDialog({ params, existing, onClose, onSaved }: { params: Params
         <label className="label" htmlFor="var-key">Name</label>
         <input className="input mono" id="var-key" autoComplete="off" spellCheck={false} placeholder="DATABASE_URL" maxLength={envVarLimits.keyMaxLength} value={key} disabled={!!existing} onChange={(e) => setKey(e.target.value)} />
       </div>
+      {params.kind === "preview" && (
+        <div className="field">
+          <label className="label" htmlFor="var-branch">Branch <span className="fg-3">(optional)</span></label>
+          <input className="input mono" id="var-branch" autoComplete="off" spellCheck={false} placeholder="feature/checkout" maxLength={250} value={branch} disabled={!!existing} onChange={(e) => setBranch(e.target.value)} />
+          <span className="help">Leave empty for every preview. With a branch, only the preview of that branch gets this value, in place of the general one of the same name.</span>
+        </div>
+      )}
       <div className="field">
         <label className="label" htmlFor="var-value">Value</label>
         <textarea className="textarea" id="var-value" rows={4} autoComplete="off" spellCheck={false} placeholder={existing?.secret && existing.value === null ? "Enter a new value" : ""} value={value} onChange={(e) => setValue(e.target.value)} />
@@ -101,7 +109,10 @@ function VarRow({ v, revealed, onReveal, onEdit, onDelete }: { v: EnvVar; reveal
   const locked = v.secret && v.value === null;
   return (
     <div className="list-row var-row">
-      <div className="truncate"><span className="row-title mono truncate block">{v.key}</span></div>
+      <div className="truncate">
+        <span className="row-title mono truncate block">{v.key}</span>
+        {v.branch && <span className="badge badge-neutral" title={`Only the preview of ${v.branch} gets this value`}><Icon name="git-branch" className="icon-xs" /><span className="mono">{v.branch}</span></span>}
+      </div>
       <div data-c="value">
         {v.secret ? (
           <>
@@ -150,9 +161,9 @@ export function AppVariables({ projectRef, appRef }: { projectRef: string; appRe
       {dialog?.type === "import" && <ImportDialog params={params} onClose={() => setDialog(null)} onSaved={done} />}
       {dialog?.type === "delete" && (
         <PlanDialog title="Delete Variable" danger submitLabel="Delete Variable" busyLabel="Deleting…" onClose={() => setDialog(null)}
-          lede={<>Remove <span className="mono">{dialog.v.key}</span> from {kindLabel(kind).toLowerCase()}. It stays in versions that are already running.</>}
-          plan={(signal) => api.envDelete({ params: { ...params, key: dialog.v.key }, dryRun: true, signal })}
-          run={async () => { const r = await api.envDelete({ params: { ...params, key: dialog.v.key } }); toast(`${r.key} deleted. ${r.note}`); done(); }} />
+          lede={<>Remove <span className="mono">{dialog.v.key}</span>{dialog.v.branch && <> for the branch <span className="mono">{dialog.v.branch}</span></>} from {kindLabel(kind).toLowerCase()}. It stays in versions that are already running.</>}
+          plan={(signal) => api.envDelete({ params: { ...params, key: dialog.v.key }, query: dialog.v.branch ? { branch: dialog.v.branch } : {}, dryRun: true, signal })}
+          run={async () => { const r = await api.envDelete({ params: { ...params, key: dialog.v.key }, query: dialog.v.branch ? { branch: dialog.v.branch } : {} }); toast(`${r.key} deleted. ${r.note}`); done(); }} />
       )}
       <div className="page-head">
         <div><h1 className="h1">Variables</h1><p className="lede">{envVarChangeNote} Run <span className="mono">{redeployCommand}</span> to apply them now. <Learn topic="variables" /></p></div>

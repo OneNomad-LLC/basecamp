@@ -26,3 +26,10 @@ export const slug = z
   .min(1)
   .max(63)
   .regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "Use lowercase letters, digits and single dashes");
+
+const branchControlCharacter = /[\u0000-\u001f\u007f]/; // eslint-disable-line no-control-regex
+
+/** A git branch name as far as this API goes: no spaces, control characters, backslash or the characters git forbids, and no leading dash or slash. */
+export const branchNameSchema = z.string().min(1).max(250)
+  .refine((b) => !branchControlCharacter.test(b) && !/[\s~^:?*[\\]/.test(b), "A branch name has no spaces, control characters, backslash or any of ~ ^ : ? * [")
+  .refine((b) => !b.startsWith("-") && !b.startsWith("/") && !b.endsWith("/") && !b.includes("..") && !b.includes("//") && !b.endsWith(".lock"), "Not a valid branch name.");

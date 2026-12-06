@@ -87,6 +87,7 @@ export const cliCommands: Record<string, readonly string[]> = {
   flagsGet: ["camp flags get","camp flags set"],
   flagsList: ["camp flags ls"],
   flagsUnarchive: ["camp flags archive"],
+  githubInspect: ["camp apps import"],
   githubInstallStart: ["camp github install"],
   githubRepositories: ["camp github repos"],
   githubStatus: ["camp github status","camp github repos"],
