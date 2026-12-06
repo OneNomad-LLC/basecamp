@@ -125,6 +125,7 @@ const describe = (a: App): string =>
     `  build limit:  ${a.buildSettings.buildTimeoutMinutes ?? defaultBuildTimeoutMinutes} minutes${a.buildSettings.buildTimeoutMinutes === null ? " (default)" : ""}`,
     `  skew window:  ${a.skewProtectionMinutes} minutes (Next.js: how long the previous version is kept)`,
     ...(a.source.type === "github" ? [
+      `  deploy on push: ${a.deployOnPush ? "on" : `off (deploy with \`${nd} apps sync\`)`}`,
       `  previews:     ${a.previewBranches.enabled ? `on, ${a.previewBranches.patterns.join(", ") || "every branch"}` : "off (only branches with a domain)"}`,
       `  fork previews: ${a.previewsFromForks ? "on" : "off"}`,
     ] : []),
@@ -241,10 +242,11 @@ export default function register(program: Command, ctx: Context): void {
       .option("--name <name>", "rename the app (its slug does not change)")
       .option("--skew-window <minutes>", `Next.js apps: keep the previous version running this long after a deploy so open browser tabs keep working (${appLimits.skewProtectionMinutes.min} to ${appLimits.skewProtectionMinutes.max}, default ${defaultSkewProtectionMinutes}; 0 turns it off)`)
       .option("--fork-previews <on|off>", "whether a pull request from a fork gets a preview (default off: a fork's code is built with the preview variables, so only a project admin can turn it on). Applies at once")
+      .option("--deploy-on-push <on|off>", "GitHub apps: whether a push to the production branch deploys it (default on). Off: deploy with `apps sync`. Owner or project admin; applies at once")
       .option("--production-branch <branch>", "GitHub apps: the branch that deploys to production. Deploys nothing now: the next push to it, or `apps sync`, does. Owner or project admin")
       .option("--previews <on|off>", "whether a push to another branch, or a pull request, deploys a preview (default on). Off: only a branch with a domain gets one. Owner or project admin; applies at once")
       .option("--preview-branches <patterns>", "which branches get a preview, comma-separated: * matches anything, including /; !pattern leaves branches out, for example \"*,!dependabot/*\". \"\" means every branch"),
-  ).action(async (appRef: string, opts: SettingFlags & { name?: string; forkPreviews?: string; skewWindow?: string; productionBranch?: string; previews?: string; previewBranches?: string }) => {
+  ).action(async (appRef: string, opts: SettingFlags & { name?: string; forkPreviews?: string; skewWindow?: string; productionBranch?: string; deployOnPush?: string; previews?: string; previewBranches?: string }) => {
     const body = settingsBody(opts);
     if (opts.name !== undefined) body.name = opts.name;
     if (opts.skewWindow !== undefined) body.skewProtectionMinutes = whole("--skew-window", opts.skewWindow, appLimits.skewProtectionMinutes.min, appLimits.skewProtectionMinutes.max, " (minutes)");
@@ -253,6 +255,10 @@ export default function register(program: Command, ctx: Context): void {
       body.previewsFromForks = opts.forkPreviews === "on";
     }
     if (opts.productionBranch !== undefined) body.productionBranch = opts.productionBranch;
+    if (opts.deployOnPush !== undefined) {
+      if (opts.deployOnPush !== "on" && opts.deployOnPush !== "off") throw usageError(`--deploy-on-push must be on or off, not "${opts.deployOnPush}".`, "For example --deploy-on-push off.");
+      body.deployOnPush = opts.deployOnPush === "on";
+    }
     if (opts.previews !== undefined && opts.previews !== "on" && opts.previews !== "off") throw usageError(`--previews must be on or off, not "${opts.previews}".`, "For example --previews off.");
     if (opts.previews !== undefined || opts.previewBranches !== undefined) {
       body.previewBranches = {

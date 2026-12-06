@@ -54,6 +54,7 @@ An app's settings are on its **Settings** tab, and `camp apps set web` (for the 
 | Minutes the previous version keeps running (Next.js apps), see below | `--skew-window` | 60 |
 | Whether a pull request from a fork gets a preview, see [GitHub](github.md) | `--fork-previews` | off |
 | GitHub apps: the branch that deploys to production. Applies at once and deploys nothing | `--production-branch` | `main` when the repository has it |
+| GitHub apps: whether a push to the production branch deploys it. Applies at once | `--deploy-on-push` | on |
 | GitHub apps: whether other branches get previews, and which. Applies at once | `--previews`, `--preview-branches` | on, every branch |
 
 ```sh

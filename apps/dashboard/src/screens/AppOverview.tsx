@@ -105,7 +105,7 @@ export function AppOverview({ projectRef, appRef }: { projectRef: string; appRef
                   <div><dt className="fact-label">Live commit</dt><dd className="fact-value">{live?.commit ? <span className="truncate" title={live.commit.message}><span className="mono">{live.commit.sha.slice(0, 7)}</span> <span className="fg-2">{live.commit.message}</span></span> : <span className="fg-2">None yet</span>}</dd></div>
                 </dl>
               </div>
-              <div className="card-foot"><span>Sync deploys the latest commit of the production branch. Other branches get previews.</span><Link className="link" to={`${appPath(project, app)}/previews`}>Previews</Link></div>
+              <div className="card-foot"><span>{app.deployOnPush ? "A push to the production branch deploys it; Sync deploys its latest commit now." : "Deploy on push is off: a push to the production branch builds nothing until you Sync."} Other branches get previews.</span><Link className="link" to={`${appPath(project, app)}/previews`}>Previews</Link></div>
             </section>
           )}
 

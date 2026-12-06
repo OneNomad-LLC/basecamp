@@ -31,6 +31,7 @@ const fromApp = (a: App): Draft => ({
   buildMemoryLimitMb: a.buildSettings.buildMemoryLimitMb == null ? "" : String(a.buildSettings.buildMemoryLimitMb),
   buildTimeoutMinutes: a.buildSettings.buildTimeoutMinutes == null ? "" : String(a.buildSettings.buildTimeoutMinutes),
   productionBranch: a.source.type === "github" ? a.source.branch : "",
+  deployOnPush: a.deployOnPush ? "on" : "off",
   previewsEnabled: a.previewBranches.enabled ? "on" : "off",
   previewPatterns: a.previewBranches.patterns.join(", "),
 });
@@ -56,8 +57,8 @@ const groups: { key: string; title: string; lede: string; fields: string[]; body
     } }),
   },
   {
-    key: "git", title: "Production Branch", github: true, fields: ["productionBranch"], body: (d) => ({ productionBranch: d.productionBranch!.trim() }),
-    lede: "A push to this branch deploys to production. Every other branch is a preview. Changing it deploys nothing: the next push to it, or a sync, does. Only a project admin can change it.",
+    key: "git", title: "Production Branch", github: true, fields: ["productionBranch", "deployOnPush"], body: (d) => ({ productionBranch: d.productionBranch!.trim(), deployOnPush: d.deployOnPush === "on" }),
+    lede: "A push to this branch deploys to production. Every other branch is a preview. Changing the branch deploys nothing: the next push to it, or a sync, does. Only a project admin can change these.",
   },
   {
     key: "previews", title: "Preview Deployments", github: true, fields: ["previewsEnabled", "previewPatterns"],
@@ -148,6 +149,12 @@ export function AppSettings({ projectRef, appRef }: { projectRef: string; appRef
     buildMemoryLimitMb: <Field id="buildMemoryLimitMb" label="Build memory (MB)" help={`Empty means ${defaultBuildMemoryLimitMb.toLocaleString("en-US")} MB. The server needs this much free while it builds.`} error={errors.buildMemoryLimitMb}>{input("buildMemoryLimitMb", { mono: true, numeric: true, placeholder: String(defaultBuildMemoryLimitMb) })}</Field>,
     buildTimeoutMinutes: <Field id="buildTimeoutMinutes" label="Build timeout (minutes)" help={`Empty means ${defaultBuildTimeoutMinutes} minutes.`} error={errors.buildTimeoutMinutes}>{input("buildTimeoutMinutes", { mono: true, numeric: true, placeholder: String(defaultBuildTimeoutMinutes) })}</Field>,
     productionBranch: <Field id="productionBranch" label="Branch" error={errors.productionBranch}>{input("productionBranch", { mono: true, placeholder: "main" })}</Field>,
+    deployOnPush: (
+      <label className="choice-row" htmlFor="deployOnPush">
+        <span className="choice-text"><span className="label">Deploy on push</span><span className="help">Off: a push to the production branch builds nothing. Deploy it with Sync on the app's overview.</span></span>
+        <input className="switch" id="deployOnPush" type="checkbox" role="switch" checked={draft.deployOnPush === "on"} onChange={(e) => set("deployOnPush")({ target: { value: e.target.checked ? "on" : "off" } })} />
+      </label>
+    ),
     previewsEnabled: (
       <label className="choice-row" htmlFor="previewsEnabled">
         <span className="choice-text"><span className="label">Branch previews</span><span className="help">Off: only a branch with its own domain gets a preview.</span></span>
@@ -169,7 +176,7 @@ export function AppSettings({ projectRef, appRef }: { projectRef: string; appRef
               <form className="card" key={g.key} aria-labelledby={`${g.key}-title`} onSubmit={(e) => { e.preventDefault(); void save(g); }}>
                 <div className="card-body stack-4">
                   <div><h2 className="settings-title" id={`${g.key}-title`}>{g.title}</h2><p className="help">{g.lede}</p></div>
-                  <div className={g.fields.length > 1 ? "field-grid" : ""}>{g.fields.map((f) => <div key={f} className={f.endsWith("Command") || f === "builder" || f === "rootDirectory" || f.startsWith("preview") ? "field-wide" : ""}>{fields[f]}</div>)}</div>
+                  <div className={g.fields.length > 1 ? "field-grid" : ""}>{g.fields.map((f) => <div key={f} className={f.endsWith("Command") || f === "builder" || f === "rootDirectory" || f.startsWith("preview") || f === "deployOnPush" ? "field-wide" : ""}>{fields[f]}</div>)}</div>
                   {problem?.group === g.key && <ProblemNote problem={problem.problem} />}
                   {notes[g.key] && <div className="note-info"><Icon name="info" className="icon-sm" /><span>{notes[g.key]} Run <span className="mono">{redeployCommand}</span> to apply it now.</span></div>}
                 </div>

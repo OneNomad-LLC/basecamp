@@ -116,6 +116,8 @@ export const app = pgTable("app", {
   // Whether a pull request from a fork gets a preview (task 2.10). Off: a fork's build could read the preview variables.
   previewsFromForks: boolean("previews_from_forks").notNull().default(false),
   // Which branches other than production get a preview from a push or a pull request (patterns: schema/entities/app.ts). Empty patterns: every branch.
+  // Whether a push to the production branch deploys it (GitHub apps). Off: only a sync or a redeploy does.
+  deployOnPush: boolean("deploy_on_push").notNull().default(true),
   previewBranches: jsonb("preview_branches").$type<PreviewBranches>().notNull().default({ enabled: true, patterns: [] }),
   // Next.js skew protection (task 5.3): minutes the previous version keeps running after a switch. 0: off.
   skewProtectionMinutes: integer("skew_protection_minutes").notNull().default(60),

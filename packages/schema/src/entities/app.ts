@@ -168,6 +168,7 @@ export const appSchema = z.object({
   ...appConfigShape,
   // Where the app answers now: a full URL, null when no deployment is live. Fetch it as it is.
   url: z.url().nullable(),
+  deployOnPush: z.boolean().default(true).describe("GitHub apps: whether a push to the production branch deploys it at once. On by default. Off: a push builds nothing for production; deploy with a sync. Previews have their own switch, `previewBranches.enabled`."),
   previewBranches: previewBranchesSchema.prefault({}).describe("Which branches other than the production branch get a preview deployment. Default: every branch."),
   previewsFromForks: z.boolean().default(false).describe("Whether a pull request from a fork gets a preview. Off by default: a fork's code is built with the preview variables, which can hold secrets. Only a project admin turns it on."),
   skewProtectionMinutes: skewProtectionMinutes.default(defaultSkewProtectionMinutes).describe("Next.js apps only: how many minutes the previous version keeps running after a deploy so tabs opened on it keep working (0 turns it off, at most 1440). Default 60. Only the immediately previous version is kept."),
@@ -201,6 +202,7 @@ export const updateAppInputSchema = z.object({
   previewsFromForks: z.boolean().optional().describe("Turning it on needs the project admin role (a fork's build can read the preview variables)."),
   previewBranches: z.object({ enabled: previewEnabled.optional(), patterns: previewPatterns.optional() }).optional()
     .describe("Which branches get a preview: send `enabled`, `patterns` or both; what is left out stays. Needs the owner or a project admin. Applies at once."),
+  deployOnPush: z.boolean().optional().describe("GitHub apps only: whether a push to the production branch deploys it. Needs the owner or a project admin. Applies at once."),
   productionBranch: branchNameSchema.optional().describe("GitHub apps only: the branch that deploys to production. Needs the owner or a project admin. Deploys nothing by itself: the next push to the branch, or a sync, does."),
 }).meta({ id: "UpdateAppInput" });
 export type UpdateAppInput = z.infer<typeof updateAppInputSchema>;

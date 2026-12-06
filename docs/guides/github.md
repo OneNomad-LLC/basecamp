@@ -57,7 +57,7 @@ camp apps import acme/web --env-file .env.production --secret --project my-site
 
 | What happens on GitHub | What Basecamp does |
 |---|---|
-| A push to the app's production branch | Deploys that commit to production. Skipped when that commit is already live or already building |
+| A push to the app's production branch | Deploys that commit to production. Skipped when that commit is already live or already building, or when the app's **Deploy on push** is off |
 | A push to any other branch | Deploys that branch's preview (made on the first push), when the app's [preview branches](#branch-previews) take the branch. Otherwise nothing |
 | A push to a branch that has a [branch domain](domains.md) | Deploys that branch's preview, whatever the preview settings say; the domain serves it |
 | A pull request opened, reopened, or pushed to | Makes the branch's preview if it is not there and deploys the pull request's head commit to it. A branch the preview settings leave out gets no preview, and the comment says why |
@@ -89,8 +89,9 @@ camp apps set web --production-branch release --project my-site
 - `--preview-branches` takes patterns, comma-separated. `*` matches anything, including `/`. A pattern that starts with `!` leaves branches out. Empty (`""`) means every branch.
 - `--previews off` stops branch and pull request previews. A branch with a [branch domain](domains.md) still deploys.
 - `--production-branch` changes which branch deploys to production. It deploys nothing by itself: the next push to it, or `camp apps sync`, does. The old production branch is a preview branch from then on.
+- `--deploy-on-push off` stops pushes to the production branch from deploying it. Deploy it yourself with `camp apps sync` (the dashboard's **Sync**). Previews keep their own switch, `--previews`.
 - These apply at once. Only the owner or a project admin can change them.
-- **Dashboard:** the app's **Settings**, **Production Branch** and **Preview Deployments**. **MCP:** `update_app` (`production_branch`, `preview_branches`); `get_app` shows them.
+- **Dashboard:** the app's **Settings**, **Production Branch** (with the **Deploy on push** switch) and **Preview Deployments**. **MCP:** `update_app` (`production_branch`, `deploy_on_push`, `preview_branches`); `get_app` shows them.
 
 ## Pull request previews
 
@@ -142,7 +143,7 @@ Only the owner can: **Settings**, **GitHub**, **Disconnect**. It removes the con
 | `camp github status` says `needsHttps` | the server has no public HTTPS address yet |
 | `camp github repos` exits 5 | GitHub is not connected, or you are not a project admin or the owner |
 | a repository is missing from the list | the app is not installed on it: install on the account, or add the repository on GitHub |
-| a push does nothing | the push was to a branch that is not the production branch and has no branch domain; or the commit is already live or building; or the delivery failed (the app's Advanced tab on GitHub lists recent deliveries; UNVERIFIED wording) |
+| a push does nothing | the push was to the production branch and the app's Deploy on push is off; or to another branch that the app's preview branches leave out (or previews are off) and that has no branch domain; or the commit is already live or building; or the delivery failed (the app's Advanced tab on GitHub lists recent deliveries; UNVERIFIED wording) |
 | `github_access_removed`, exit 11 | the app was uninstalled from the owner of the repository: install it again |
 | `github_error`, exit 7 | GitHub did not answer: try again in a moment |
 | a pull request from a fork has no preview | fork previews are off |

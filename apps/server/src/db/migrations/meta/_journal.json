@@ -281,6 +281,13 @@
       "when": 1796592443888,
       "tag": "0039_env_var_branch",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1796596892991,
+      "tag": "0040_deploy_on_push",
+      "breakpoints": true
     }
   ]
 }

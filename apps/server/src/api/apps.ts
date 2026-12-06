@@ -38,6 +38,12 @@ function changesOf(row: AppRow, input: UpdateAppInput): { set: Partial<typeof ap
   if (input.skewProtectionMinutes !== undefined) note("skewProtectionMinutes", row.skewProtectionMinutes, input.skewProtectionMinutes);
   if (input.previewsFromForks !== undefined) note("previewsFromForks", row.previewsFromForks, input.previewsFromForks);
   if (input.previewBranches !== undefined) note("previewBranches", row.previewBranches, { ...row.previewBranches, ...Object.fromEntries(Object.entries(input.previewBranches).filter(([, v]) => v !== undefined)) });
+  if (input.deployOnPush !== undefined) {
+    if (row.source.type !== "github") {
+      throw new ApiException(apiError("validation_failed", { reason: "invalid_request", issues: [{ in: "body", path: "deployOnPush", message: "Only an app from a GitHub repository is deployed by a push." }] }, { message: "Only an app from a GitHub repository is deployed by a push.", hint: "An uploaded app deploys what `camp deploy` sends." }));
+    }
+    note("deployOnPush", row.deployOnPush, input.deployOnPush);
+  }
   if (input.productionBranch !== undefined) {
     if (row.source.type !== "github") {
       throw new ApiException(apiError("validation_failed", { reason: "invalid_request", issues: [{ in: "body", path: "productionBranch", message: "Only an app from a GitHub repository has a production branch." }] }, { message: "Only an app from a GitHub repository has a production branch.", hint: "An uploaded app deploys what `camp deploy` sends." }));
@@ -135,11 +141,11 @@ export default (handle: Registrar) => {
       throw new ApiException(apiError("forbidden", { reason: "role_too_low", needs: "admin" }, { message: "Only a project admin can allow previews from forks.", hint: "A fork's code is built with the app's preview variables, which can hold secrets. Ask an admin of the project to turn it on." }));
     }
     // Which branches get previews, and which branch is production, are for the owner and project admins: they decide what is built and where it is shown.
-    if ((changes.previewBranches || changes.productionBranch) && !principal.isOwner && (await loadMemberRole(db, principal, proj.id)) !== "admin") {
-      throw new ApiException(apiError("forbidden", { reason: "role_too_low", needs: "admin" }, { message: "Only a project admin can change the production branch or which branches get previews.", hint: "Ask an admin of the project to change it." }));
+    if ((changes.previewBranches || changes.productionBranch || changes.deployOnPush) && !principal.isOwner && (await loadMemberRole(db, principal, proj.id)) !== "admin") {
+      throw new ApiException(apiError("forbidden", { reason: "role_too_low", needs: "admin" }, { message: "Only a project admin can change the production branch, whether a push deploys it, or which branches get previews.", hint: "Ask an admin of the project to change it." }));
     }
     // Only a new deployment picks up settings; a rename, the fork switch, the preview branches and the production branch are immediate.
-    const later = changed.some((k) => !["name", "previewsFromForks", "previewBranches", "productionBranch"].includes(k));
+    const later = changed.some((k) => !["name", "previewsFromForks", "previewBranches", "productionBranch", "deployOnPush"].includes(k));
     const answer = (r: AppRow, url: string | null) => ({
       ...toApp(r, url), appliesOnNextDeploy: later,
       note: later ? NEXT_DEPLOY : changes.productionBranch ? "The production branch is changed. Nothing is deployed now: the next push to it, or a sync, deploys it to production." : null,

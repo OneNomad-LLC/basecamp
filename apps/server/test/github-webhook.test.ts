@@ -349,6 +349,22 @@ describe("push to a branch without a domain (preview branches)", () => {
     expect(await deploymentsOf(w.theApp.id)).toHaveLength(2);
   });
 
+  it("deploys nothing for production when deploy on push is off, still deploys previews, and a sync still deploys production", async () => {
+    const w = await world();
+    const off = await t.call(routes.appsUpdate, { as: asPerson(w.owner), params: { project: w.project.slug, app: w.theApp.slug }, body: { deployOnPush: false } as never });
+    expect(off.statusCode, off.body).toBe(200);
+    expect(off.json()).toMatchObject({ deployOnPush: false, appliesOnNextDeploy: false });
+    await send(pushed(w, "main").event);
+    await send(pushed(w, "feature").event);
+    await settle();
+    const [prod] = await envOf(w.theApp.id, "production");
+    const deps = await deploymentsOf(w.theApp.id);
+    expect(deps.filter((d) => d.environmentId === prod!.id)).toHaveLength(1); // the seeded one: the push made none
+    expect(await envOf(w.theApp.id, "preview")).toHaveLength(1);
+    const sync = await t.call(routes.appsSync, { as: asPerson(w.owner), params: { project: w.project.slug, app: w.theApp.slug }, body: {} as never });
+    expect([200, 201, 202], sync.body).toContain(sync.statusCode);
+  });
+
   it("refuses a push past the cap, and logs it", async () => {
     const w = await world();
     for (let i = 0; i < MAX_PREVIEWS_PER_APP; i++) {
@@ -702,6 +718,7 @@ describe("production branch and preview branches settings", () => {
     expect((await update(asPerson(w.owner), w, { productionBranch: "a b" })).statusCode).toBe(400);
     await t.db.update(app).set({ source: { type: "upload" } }).where(eq(app.id, w.theApp.id));
     expect((await update(asPerson(w.owner), w, { productionBranch: "main" })).statusCode).toBe(400);
+    expect((await update(asPerson(w.owner), w, { deployOnPush: false })).statusCode).toBe(400);
   });
 
   it("is for the owner and project admins: a developer is refused, even on a dry run", async () => {
@@ -712,7 +729,7 @@ describe("production branch and preview branches settings", () => {
       return asPerson(u);
     };
     const dev = await member("developer");
-    for (const body of [{ previewBranches: { enabled: false } }, { productionBranch: "release" }]) {
+    for (const body of [{ previewBranches: { enabled: false } }, { productionBranch: "release" }, { deployOnPush: false }]) {
       expect((await update(dev, w, body)).statusCode).toBe(403);
       expect((await update(dev, w, body, { dryRun: "true" })).statusCode).toBe(403);
     }

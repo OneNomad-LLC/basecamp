@@ -753,6 +753,7 @@ Options:
 - `--name <name>`: rename the app (its slug does not change)
 - `--skew-window <minutes>`: Next.js apps: keep the previous version running this long after a deploy so open browser tabs keep working (0 to 1440, default 60; 0 turns it off)
 - `--fork-previews <on|off>`: whether a pull request from a fork gets a preview (default off: a fork's code is built with the preview variables, so only a project admin can turn it on). Applies at once
+- `--deploy-on-push <on|off>`: GitHub apps: whether a push to the production branch deploys it (default on). Off: deploy with `apps sync`. Owner or project admin; applies at once
 - `--production-branch <branch>`: GitHub apps: the branch that deploys to production. Deploys nothing now: the next push to it, or `apps sync`, does. Owner or project admin
 - `--previews <on|off>`: whether a push to another branch, or a pull request, deploys a preview (default on). Off: only a branch with a domain gets one. Owner or project admin; applies at once
 - `--preview-branches <patterns>`: which branches get a preview, comma-separated: * matches anything, including /; !pattern leaves branches out, for example "*,!dependabot/*". "" means every branch

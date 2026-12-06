@@ -690,6 +690,7 @@ Answer (status 201):
   - `app.cpuLimit` (number, required): Default: `1`.
   - `app.memoryLimitMb` (integer, required): Default: `512`.
   - `app.url` (string (uri) or null, required)
+  - `app.deployOnPush` (boolean, required): GitHub apps: whether a push to the production branch deploys it at once. On by default. Off: a push builds nothing for production; deploy with a sync. Previews have their own switch, `previewBranches.enabled`. Default: `true`.
   - `app.previewBranches` (object, required): Which branches other than the production branch get a preview deployment. Default: every branch.
     - `app.previewBranches.enabled` (boolean, required): Whether a push to a branch, or a pull request, makes a preview. Off: only a branch with a domain of its own is deployed. Default: `true`.
     - `app.previewBranches.patterns` (array of string, required): Which branches get a preview. Empty means every branch. `*` matches any characters, including `/`. A pattern that starts with `!` leaves branches out, for example `["*", "!dependabot/*"]`. Default: `[]`.
@@ -962,6 +963,7 @@ Answer (status 201):
 - `cpuLimit` (number, required): Default: `1`.
 - `memoryLimitMb` (integer, required): Default: `512`.
 - `url` (string (uri) or null, required)
+- `deployOnPush` (boolean, required): GitHub apps: whether a push to the production branch deploys it at once. On by default. Off: a push builds nothing for production; deploy with a sync. Previews have their own switch, `previewBranches.enabled`. Default: `true`.
 - `previewBranches` (object, required): Which branches other than the production branch get a preview deployment. Default: every branch.
   - `previewBranches.enabled` (boolean, required): Whether a push to a branch, or a pull request, makes a preview. Off: only a branch with a domain of its own is deployed. Default: `true`.
   - `previewBranches.patterns` (array of string, required): Which branches get a preview. Empty means every branch. `*` matches any characters, including `/`. A pattern that starts with `!` leaves branches out, for example `["*", "!dependabot/*"]`. Default: `[]`.
@@ -1026,6 +1028,7 @@ Answer (status 200):
   - `items[].cpuLimit` (number, required): Default: `1`.
   - `items[].memoryLimitMb` (integer, required): Default: `512`.
   - `items[].url` (string (uri) or null, required)
+  - `items[].deployOnPush` (boolean, required): GitHub apps: whether a push to the production branch deploys it at once. On by default. Off: a push builds nothing for production; deploy with a sync. Previews have their own switch, `previewBranches.enabled`. Default: `true`.
   - `items[].previewBranches` (object, required): Which branches other than the production branch get a preview deployment. Default: every branch.
     - `items[].previewBranches.enabled` (boolean, required): Whether a push to a branch, or a pull request, makes a preview. Off: only a branch with a domain of its own is deployed. Default: `true`.
     - `items[].previewBranches.patterns` (array of string, required): Which branches get a preview. Empty means every branch. `*` matches any characters, including `/`. A pattern that starts with `!` leaves branches out, for example `["*", "!dependabot/*"]`. Default: `[]`.
@@ -1084,6 +1087,7 @@ Answer (status 200):
 - `cpuLimit` (number, required): Default: `1`.
 - `memoryLimitMb` (integer, required): Default: `512`.
 - `url` (string (uri) or null, required)
+- `deployOnPush` (boolean, required): GitHub apps: whether a push to the production branch deploys it at once. On by default. Off: a push builds nothing for production; deploy with a sync. Previews have their own switch, `previewBranches.enabled`. Default: `true`.
 - `previewBranches` (object, required): Which branches other than the production branch get a preview deployment. Default: every branch.
   - `previewBranches.enabled` (boolean, required): Whether a push to a branch, or a pull request, makes a preview. Off: only a branch with a domain of its own is deployed. Default: `true`.
   - `previewBranches.patterns` (array of string, required): Which branches get a preview. Empty means every branch. `*` matches any characters, including `/`. A pattern that starts with `!` leaves branches out, for example `["*", "!dependabot/*"]`. Default: `[]`.
@@ -1140,6 +1144,7 @@ Body (JSON):
 - `previewBranches` (object): Which branches get a preview: send `enabled`, `patterns` or both; what is left out stays. Needs the owner or a project admin. Applies at once.
   - `previewBranches.enabled` (boolean): Whether a push to a branch, or a pull request, makes a preview. Off: only a branch with a domain of its own is deployed.
   - `previewBranches.patterns` (array of string)
+- `deployOnPush` (boolean): GitHub apps only: whether a push to the production branch deploys it. Needs the owner or a project admin. Applies at once.
 - `productionBranch` (string): GitHub apps only: the branch that deploys to production. Needs the owner or a project admin. Deploys nothing by itself: the next push to the branch, or a sync, does.
 
 Answer (status 200):
@@ -1165,6 +1170,7 @@ Answer (status 200):
 - `cpuLimit` (number, required): Default: `1`.
 - `memoryLimitMb` (integer, required): Default: `512`.
 - `url` (string (uri) or null, required)
+- `deployOnPush` (boolean, required): GitHub apps: whether a push to the production branch deploys it at once. On by default. Off: a push builds nothing for production; deploy with a sync. Previews have their own switch, `previewBranches.enabled`. Default: `true`.
 - `previewBranches` (object, required): Which branches other than the production branch get a preview deployment. Default: every branch.
   - `previewBranches.enabled` (boolean, required): Whether a push to a branch, or a pull request, makes a preview. Off: only a branch with a domain of its own is deployed. Default: `true`.
   - `previewBranches.patterns` (array of string, required): Which branches get a preview. Empty means every branch. `*` matches any characters, including `/`. A pattern that starts with `!` leaves branches out, for example `["*", "!dependabot/*"]`. Default: `[]`.
@@ -1285,6 +1291,7 @@ Answer (status 201):
   - `app.cpuLimit` (number, required): Default: `1`.
   - `app.memoryLimitMb` (integer, required): Default: `512`.
   - `app.url` (string (uri) or null, required)
+  - `app.deployOnPush` (boolean, required): GitHub apps: whether a push to the production branch deploys it at once. On by default. Off: a push builds nothing for production; deploy with a sync. Previews have their own switch, `previewBranches.enabled`. Default: `true`.
   - `app.previewBranches` (object, required): Which branches other than the production branch get a preview deployment. Default: every branch.
     - `app.previewBranches.enabled` (boolean, required): Whether a push to a branch, or a pull request, makes a preview. Off: only a branch with a domain of its own is deployed. Default: `true`.
     - `app.previewBranches.patterns` (array of string, required): Which branches get a preview. Empty means every branch. `*` matches any characters, including `/`. A pattern that starts with `!` leaves branches out, for example `["*", "!dependabot/*"]`. Default: `[]`.

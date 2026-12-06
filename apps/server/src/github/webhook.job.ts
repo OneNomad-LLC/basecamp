@@ -19,7 +19,8 @@ import { deployFromGit } from "./source.ts";
 // What a verified webhook delivery does (task 2.10). The route (webhooks.ts) only records the delivery and queues this job, so GitHub is
 // answered at once and a slow `git fetch` or build is never waited for.
 //
-//   push to an app's production branch     deploy production at the commit pushed, unless it is live or already on its way
+//   push to an app's production branch     deploy production at the commit pushed, unless it is live or already on its way, or the app's
+//                                          deployOnPush is off
 //   push to another branch                 the same, to that branch's preview (made if it is not there), when the app's preview branches allow
 //                                          the branch, or the branch has a domain (a domain always deploys, whatever the setting says)
 //   push that deletes a branch             remove that branch's preview, as a closed pull request does
@@ -108,7 +109,7 @@ async function onPush(deps: Deps, by: ServerOrigin, p: Extract<Payload, { event:
   for (const row of await appsOf(deps, by.organisationId, p.repositoryId)) {
     if (row.source.type !== "github" || (p.deleted && row.source.branch === branch)) continue; // a push never removes production
     if (p.deleted) await removePreview(deps, row, branch, { by, projectId: row.projectId, detail: { trigger: "push", deleted: true, sender: p.sender } });
-    else if (row.source.branch === branch) await pushToProduction(deps, by, p, row);
+    else if (row.source.branch === branch) { if (row.deployOnPush) await pushToProduction(deps, by, p, row); }
     else if (previewBranchAllowed(row.previewBranches, branch) || await hasBranchDomain(deps, row.id, branch)) await pushToPreview(deps, by, p, row, branch);
   }
 }

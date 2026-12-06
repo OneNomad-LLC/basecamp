@@ -1,0 +1,1 @@
+ALTER TABLE "app" ADD COLUMN "deploy_on_push" boolean DEFAULT true NOT NULL;

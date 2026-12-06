@@ -28,7 +28,7 @@ const listed = (p: Record<string, unknown>) => ({ ...p, apps: [] });
 const appOf = (projectId: string, over: Record<string, unknown> = {}) => ({
   id: newId(idPrefixes.app), organisationId: org, projectId, serverId: newId(idPrefixes.server), name: "Web", slug: "web",
   source: { type: "upload" }, buildSettings: { builder: "auto", rootDirectory: ".", installCommand: null, buildCommand: null, startCommand: null, buildMemoryLimitMb: null, buildTimeoutMinutes: null },
-  port: 3000, healthCheckPath: "/", cpuLimit: 1, memoryLimitMb: 512, url: null, rollbackVersionsKept: 10, previewBranches: { enabled: true, patterns: [] }, previewsFromForks: false, skewProtectionMinutes: 60, createdAt: stamp, ...over,
+  port: 3000, healthCheckPath: "/", cpuLimit: 1, memoryLimitMb: 512, url: null, rollbackVersionsKept: 10, deployOnPush: true, previewBranches: { enabled: true, patterns: [] }, previewsFromForks: false, skewProtectionMinutes: 60, createdAt: stamp, ...over,
 });
 const tokenOf = (over: Record<string, unknown> = {}) => ({
   id: newId(idPrefixes.token), organisationId: org, userId: newId(idPrefixes.user), name: "ci", scopes: ["deploy", "logs:read", "rollback"],
@@ -347,9 +347,15 @@ describe("apps and which project", () => {
       expect(bad.code).not.toBe(0);
       expect(bad.stderr).toContain("--previews must be on or off");
       expect(s.calls).toHaveLength(4);
+      await s.cli(["apps", "set", "web", "--project", "my-site", "--deploy-on-push", "off"]);
+      expect(s.calls[4]!.body).toEqual({ deployOnPush: false });
+      expect((await s.cli(["apps", "set", "web", "--project", "my-site", "--deploy-on-push", "no"])).stderr).toContain("--deploy-on-push must be on or off");
+      expect(s.calls).toHaveLength(5);
       const source = { type: "github", repo: "o/r", branch: "main", repositoryId: 1, installationId: 2 };
       const gh = await fake({ ...base(), "GET /v1/projects/my-site/apps/web": () => [200, { ...web, source, previewBranches: { enabled: true, patterns: ["*", "!dependabot/*"] } }] });
       expect((await gh.cli(["apps", "get", "web", "--project", "my-site"])).stdout).toContain("previews:     on, *, !dependabot/*");
+      const offPush = await fake({ ...base(), "GET /v1/projects/my-site/apps/web": () => [200, { ...web, source, deployOnPush: false }] });
+      expect((await offPush.cli(["apps", "get", "web", "--project", "my-site"])).stdout).toContain("deploy on push: off (deploy with `camp apps sync`)");
     });
 
     it("an empty command goes back to the detected one, and --name renames", async () => {
