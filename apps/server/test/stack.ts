@@ -53,8 +53,9 @@ export function newStack(root: string, onHost: boolean): Stack {
     // other test runs that breaks their builds (B19). The compose file passes this to the server (install/compose.yml:
     // `CAMP_PRUNE_IMAGE_LAYERS: ${CAMP_PRUNE_IMAGE_LAYERS:-true}`); a server whose compose file lacks the line ignores it.
     CAMP_PRUNE_IMAGE_LAYERS: "false",
-    // The installer runs inside a container here, where it cannot load an AppArmor profile or add host firewall rules (task 1.52).
-    CAMP_INSTALL_BUILDER_HOST_RULES: "skip",
+    // In the installer container it cannot load an AppArmor profile or add host firewall rules (task 1.52). On a CI runner it runs on the
+    // host as on a real server and does both: without the profile Ubuntu's AppArmor stops the automatic builder.
+    ...(onHost ? {} : { CAMP_INSTALL_BUILDER_HOST_RULES: "skip" }),
     // On a CI runner camp-admin goes under the stack's own directory, so it is removed with it; in the installer container it goes to /usr/local/bin there.
     ...(onHost ? { CAMP_INSTALL_BIN: `${hostDir}/bin` } : {}),
   };
