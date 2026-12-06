@@ -546,6 +546,8 @@ describe("project settings, people, the server and GitHub", () => {
     ["import_github_app", { project: "p", repository: "acme/shop", root_directory: "apps/web", build_command: "pnpm build", port: 3000, env: [{ key: "K", value: "v", secret: true }], dry_run: true }, "POST", "/v1/projects/p/apps/import", { dryRun: "true" },
       { repository: "acme/shop", rootDirectory: "apps/web", port: 3000, buildSettings: { buildCommand: "pnpm build" }, env: [{ key: "K", value: "v", secret: true }] }],
     ["import_github_project", { project_name: "Shop", repository: "acme/shop" }, "POST", "/v1/projects/import", {}, { projectName: "Shop", repository: "acme/shop" }],
+    ["import_github_project", { repository: "acme/shop", services: [{ kind: "postgres", extensions: ["vector"] }, { kind: "bucket", variable: "MEDIA" }], env: [{ key: "AUTH_SECRET", generate: "secret" }] }, "POST", "/v1/projects/import", {},
+      { repository: "acme/shop", services: [{ kind: "postgres", extensions: ["vector"] }, { kind: "bucket", variable: "MEDIA" }], env: [{ key: "AUTH_SECRET", generate: "secret" }] }],
   ];
 
   it.each(rows)("%s sends the API's own request", async (name, args, method, path, query, body) => {

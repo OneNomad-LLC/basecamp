@@ -116,6 +116,40 @@ describe("apps import", () => {
     expect(s.calls).toHaveLength(0);
   });
 
+  it("--detect reads the repository and sends its services and the variables Basecamp can fill; lists the rest; the env file wins", async () => {
+    const file = join(makeTempDir(), ".env");
+    writeFileSync(file, "REDIS_URL=redis://mine\nSTRIPE_SECRET_KEY=sk_live_hidden\n");
+    const inspection = {
+      repository: "acme/web", ref: "main", rootDirectory: ".", framework: "nextjs", frameworkName: "Next.js", rootDirectories: [], hasDockerfile: false, packageManager: "pnpm",
+      installCommand: null, buildCommand: null, startCommand: null, port: null, truncated: false, notes: ["The compose file also runs a mail catcher for development."],
+      services: [{ kind: "postgres", variable: "DATABASE_URL", extensions: ["vector"], because: [] }, { kind: "redis", variable: "REDIS_URL", extensions: [], because: [] }],
+      variables: [
+        { key: "AUTH_SECRET", source: "generate", value: null, secret: true, because: "" }, { key: "APP_URL", source: "appUrl", value: null, secret: false, because: "" },
+        { key: "NEXT_TELEMETRY_DISABLED", source: "default", value: "1", secret: false, because: "" }, { key: "RESEND_API_KEY", source: "provide", value: null, secret: true, because: "" },
+        { key: "STRIPE_SECRET_KEY", source: "provide", value: null, secret: true, because: "" },
+      ],
+    };
+    const s = await fake({ "GET /v1/github/inspect": [200, inspection], [importPath]: [201, { app: made, deployment: queued }] });
+    const r = await s.cli(["apps", "import", "acme/web", "--detect", "--env-file", file, "--service", "bucket=MEDIA", "--no-wait"]);
+    expect(r.code, r.stderr).toBe(0);
+    expect(s.calls[0]!.query.get("repository")).toBe("acme/web");
+    const body = s.calls[1]!.body as { services: unknown; env: { key: string }[] };
+    // REDIS_URL is the person's own (in the file), so no Redis is made.
+    expect(body.services).toEqual([{ kind: "bucket", variable: "MEDIA" }, { kind: "postgres", variable: "DATABASE_URL", extensions: ["vector"] }]);
+    expect(body.env).toEqual([
+      { key: "REDIS_URL", value: "redis://mine", secret: false, target: ["production", "preview"] },
+      { key: "STRIPE_SECRET_KEY", value: "sk_live_hidden", secret: false, target: ["production", "preview"] },
+      { key: "AUTH_SECRET", generate: "secret", secret: true, target: ["production", "preview"] },
+      { key: "APP_URL", generate: "appUrl", secret: false, target: ["production"] },
+      { key: "NEXT_TELEMETRY_DISABLED", value: "1", secret: false, target: ["production", "preview"] },
+    ]);
+    expect(r.stderr).toMatch(/Set these yourself.*RESEND_API_KEY\./);
+    expect(r.stderr).toMatch(/mail catcher/);
+    expect(r.stdout + r.stderr).not.toContain("sk_live_hidden");
+    const bad = await s.cli(["apps", "import", "acme/web", "--service", "redis+vector"]);
+    expect(bad.code).toBe(exitCodes.usage);
+  });
+
   it("refuses a root directory that leaves the repository before sending anything", async () => {
     const s = await fake({ [importPath]: [201, { app: made, deployment: queued }] });
     const r = await s.cli(["apps", "import", "acme/web", "--root", "../x"]);

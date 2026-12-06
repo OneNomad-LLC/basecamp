@@ -1,11 +1,13 @@
 import { useEffect, useId, useMemo, useRef, useState, type ClipboardEvent, type ReactNode } from "react";
 import type { ImportAppInput } from "@onenomad/schema/entities/app";
+import type { GithubDetectedService, GithubInspection } from "@onenomad/schema/entities/git-connection";
 import { envVarLimits } from "@onenomad/schema/entities/env-var";
 import type { Project } from "@onenomad/schema/entities/project";
 import { api, useLoad, validationProblem, type Problem } from "../api.ts";
 import { parseDotenv } from "../dotenv.ts";
 import { commandHint, frameworkIcon, frameworkLabel, frameworkOptions, importEnv, repositoryName, type CommandKind, type EnvRow } from "../new-project.ts";
 import { Link, navigate, useLocation } from "../router.tsx";
+import { useSession } from "../session.tsx";
 import { appPath, Shell } from "../shell.tsx";
 import { Dialog, Icon, ProblemNote, Skeleton, Status } from "../ui.tsx";
 import { deploymentPath, FailureDiagnosis, Steps, useAppScope, useLiveDeployment } from "./parts.tsx";
@@ -17,6 +19,15 @@ import "../new-project.css";
 
 const commandLabels: Record<CommandKind, string> = { install: "Install Command", build: "Build Command", start: "Start Command" };
 const commandKinds: CommandKind[] = ["install", "build", "start"];
+const serviceLabels: Record<GithubDetectedService["kind"], string> = { postgres: "Postgres database", redis: "Redis", bucket: "Bucket" };
+const serviceKey = (s: GithubDetectedService) => `${s.kind}:${s.variable}`;
+const serviceTitle = (s: GithubDetectedService) => (s.kind === "bucket" ? <>Bucket, as <span className="mono">{s.variable}_ENDPOINT</span>, <span className="mono">{s.variable}_BUCKET</span> …</> : <>{serviceLabels[s.kind]} as <span className="mono">{s.variable}</span></>);
+
+/** The variables the person fills in: the ones with a default, and the ones only they can give (empty when the example has nothing worth offering). */
+function detectedRows(insp: GithubInspection): EnvRow[] {
+  const rows = insp.variables.filter((v) => v.source === "default" || v.source === "provide").map((v, i) => ({ id: i + 1, key: v.key, value: v.value ?? "", secret: v.secret }));
+  return rows.length ? rows : [{ id: 0, key: "", value: "", secret: false }];
+}
 
 function Disclosure({ title, summary, children }: { title: string; summary?: ReactNode; children: ReactNode }) {
   const [open, setOpen] = useState(false);
@@ -125,6 +136,17 @@ function Configure({ repository, installation, projectRef }: { repository: strin
   const [overrides, setOverrides] = useState<Record<CommandKind, { on: boolean; value: string }>>({ install: { on: false, value: "" }, build: { on: false, value: "" }, start: { on: false, value: "" } });
   const [port, setPort] = useState("");
   const [rows, setRows] = useState<EnvRow[]>([{ id: 0, key: "", value: "", secret: false }]);
+  const { user } = useSession();
+  const [unticked, setUnticked] = useState<Set<string>>(new Set());
+  // The detected variables replace the rows only while the person has not touched them (the same array as the last prefill).
+  const prefill = useRef<EnvRow[] | null>(null);
+  useEffect(() => {
+    if (!insp) return;
+    setRows((current) => {
+      if (current !== prefill.current && current.some((r) => r.key.trim())) return current;
+      return (prefill.current = detectedRows(insp));
+    });
+  }, [insp]);
   const [pickingRoot, setPickingRoot] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<Problem>();
@@ -138,6 +160,12 @@ function Configure({ repository, installation, projectRef }: { repository: strin
     const suggested = detected ? insp?.[`${kind}Command`] ?? null : commandHint(framework, insp?.packageManager ?? null, kind);
     return suggested ?? "Automatic";
   };
+  const typed = (key: string) => rows.some((r) => r.key.trim() === key && r.value !== "");
+  const services = insp?.services ?? [];
+  // A Postgres or Redis whose variable is given below is not created: the given value wins.
+  const creating = user.isOwner ? services.filter((s) => !unticked.has(serviceKey(s)) && (s.kind === "bucket" || !typed(s.variable))) : [];
+  const automatic = (insp?.variables ?? []).filter((v) => (v.source === "generate" || v.source === "appUrl") && !rows.some((r) => r.key.trim() === v.key));
+  const leftEmpty = new Set((insp?.variables ?? []).filter((v) => v.source === "provide").map((v) => v.key));
   const rootOptions = [{ path: ".", label: "The top of the repository" }, ...dirs, ...(root !== "." && !dirs.some((d) => d.path === root) ? [{ path: root, label: "Chosen folder" }] : [])];
   const defaultName = repositoryName(repository);
   const chooseRoot = (path: string) => { setPickingRoot(false); if (path !== root) { setRoot(path); setPreset(null); } };
@@ -152,8 +180,14 @@ function Configure({ repository, installation, projectRef }: { repository: strin
       ...(root !== "." ? { rootDirectory: root } : {}),
       ...(Object.keys(commands).length ? { buildSettings: commands } : {}),
       ...(port.trim() ? { port: Number(port) } : {}),
-      ...(rows.some((r) => r.key.trim()) ? { env: importEnv(rows) } : {}),
     };
+    // A variable only the person can give, left empty, is left out rather than set to an empty value.
+    const env = [
+      ...importEnv(rows.filter((r) => r.value !== "" || !leftEmpty.has(r.key.trim()))),
+      ...automatic.map((v) => (v.source === "generate" ? { key: v.key, generate: "secret" as const, secret: true, target: ["production" as const, "preview" as const] } : { key: v.key, generate: "appUrl" as const, secret: false, target: ["production" as const] })),
+    ];
+    if (env.length) body.env = env;
+    if (creating.length) body.services = creating.map((s) => ({ kind: s.kind, variable: s.variable, ...(s.extensions.length ? { extensions: s.extensions } : {}) }));
     try {
       const done = project
         ? { ...(await api.appsImport({ params: { project: project.id }, body: { ...body, ...(name?.trim() ? { name: name.trim() } : {}) } })), project }
@@ -243,7 +277,30 @@ function Configure({ repository, installation, projectRef }: { repository: strin
           </div>
         </Disclosure>
 
-        <Disclosure title="Environment Variables" summary={rows.some((r) => r.key.trim()) ? `${rows.filter((r) => r.key.trim()).length} set` : undefined}>
+        {services.length > 0 && (
+          <section className="card" aria-labelledby="cfg-services">
+            <div className="card-head"><h2 className="card-title" id="cfg-services"><Icon name="database" className="icon-sm" />Databases and Storage</h2></div>
+            <div className="card-body stack-2">
+              {!user.isOwner && <div className="note-info"><Icon name="info" className="icon-sm" /><span>This app needs {services.map((s) => serviceLabels[s.kind].toLowerCase()).join(" and ")}. Only the server's owner can create them: ask them, or connect existing ones to the app after the import.</span></div>}
+              {user.isOwner && services.map((s) => {
+                const given = s.kind !== "bucket" && typed(s.variable);
+                return (
+                  <label className="choice" key={serviceKey(s)}>
+                    <input className="check" type="checkbox" disabled={given} checked={!given && !unticked.has(serviceKey(s))} onChange={(e) => { const next = new Set(unticked); if (e.target.checked) next.delete(serviceKey(s)); else next.add(serviceKey(s)); setUnticked(next); }} />
+                    <span className="choice-text">
+                      <span className="choice-title">{serviceTitle(s)}{s.extensions.includes("vector") && <> <span className="badge">pgvector</span></>}</span>
+                      <span className="help">{given ? <><span className="mono">{s.variable}</span> is set under Environment Variables, so none is created.</> : `${s.because.join(" ")} Created and connected before the first build.`}</span>
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        <Disclosure title="Environment Variables" summary={rows.some((r) => r.key.trim()) || automatic.length ? `${rows.filter((r) => r.key.trim()).length + automatic.length} set` : undefined}>
+          {automatic.length > 0 && <div className="note-info"><Icon name="info" className="icon-sm" /><span>Set automatically: {automatic.map((v, i) => <span key={v.key}>{i ? ", " : ""}<span className="mono">{v.key}</span> ({v.source === "generate" ? "a random secret" : "this app's address"})</span>)}. Add a row with the same name to give your own value.</span></div>}
+          {rows.some((r) => r.value === "" && leftEmpty.has(r.key.trim())) && <div className="note-info"><Icon name="info" className="icon-sm" /><span>The repository's example lists variables only you can fill in. Empty ones are left out; set them later with <span className="mono">camp env set</span> or on the app's Environment Variables page.</span></div>}
           <EnvEditor rows={rows} setRows={setRows} />
         </Disclosure>
 

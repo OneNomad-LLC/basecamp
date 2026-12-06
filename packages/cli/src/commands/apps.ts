@@ -6,6 +6,7 @@ import {
   type App, type UpdateAppInput,
 } from "@onenomad/schema/entities/app";
 import { envVarInputSchema, envVarLimits } from "@onenomad/schema/entities/env-var";
+import { detectedServiceKinds } from "@onenomad/schema/entities/git-connection";
 import type { Command } from "commander";
 import type { Deployment } from "@onenomad/schema/entities/deployment";
 import { canPrompt, confirmByName, needsPrompt } from "../confirm.ts";
@@ -127,6 +128,17 @@ const describe = (a: App): string =>
   ].join("\n");
 
 interface FollowFlags { wait: boolean; timeout: string }
+
+type ImportService = { kind: (typeof detectedServiceKinds)[number]; variable?: string; extensions?: "vector"[] };
+/** `--service postgres`, `postgres+vector`, `redis=KV_URL`, `bucket=MEDIA`. */
+function parseService(spec: string, all: ImportService[] = []): ImportService[] {
+  const m = /^(\w+)(\+vector)?(?:=([A-Z][A-Z0-9_]*))?$/.exec(spec.trim());
+  const kind = m?.[1] as ImportService["kind"] | undefined;
+  if (!m || !kind || !detectedServiceKinds.includes(kind) || (m[2] && kind !== "postgres")) {
+    throw usageError(`--service "${spec}" is not one this command takes.`, `Use ${detectedServiceKinds.join(", ")}; postgres+vector for pgvector; =NAME for the variable (a bucket: the prefix), for example --service redis=KV_URL.`);
+  }
+  return [...all, { kind, ...(m[3] && { variable: m[3] }), ...(m[2] && { extensions: ["vector"] as "vector"[] }) }];
+}
 
 /** The variables of a .env file for `apps import`: each is set for production and preview. Problems name the line or the variable, never a value. */
 function readEnvFile(ctx: Context, file: string, secret: boolean) {
@@ -267,8 +279,10 @@ export default function register(program: Command, ctx: Context): void {
       .option("--build-command <cmd>", "build command (default: what the automatic build detects)")
       .option("--start-command <cmd>", "start command (default: what the automatic build detects)")
       .option("--env-file <file>", "a .env file: its variables are set for production and preview before the first build, so the build uses them")
-      .option("--secret", "with --env-file: mark every variable secret"),
-  ).action(async (repository: string, opts: FollowFlags & { app?: string; branch?: string; root?: string; port?: string; installCommand?: string; buildCommand?: string; startCommand?: string; envFile?: string; secret?: boolean }) => {
+      .option("--secret", "with --env-file: mark every variable secret")
+      .option("--detect", "read the repository first and create what it needs: its databases and buckets, generated secrets, the app's address and the framework's defaults; the variables you must give are listed")
+      .option("--service <kind>", "create and attach a database or bucket: postgres, postgres+vector, redis or bucket, with =NAME for the variable (a bucket: the prefix). Repeat for more", parseService),
+  ).action(async (repository: string, opts: FollowFlags & { app?: string; branch?: string; root?: string; port?: string; installCommand?: string; buildCommand?: string; startCommand?: string; envFile?: string; secret?: boolean; detect?: boolean; service?: ImportService[] }) => {
     if (opts.root !== undefined) {
       const problem = rootDirectoryProblem(opts.root);
       if (problem) throw usageError(`--root "${opts.root}" is not usable. ${problem}`, "For example --root apps/web, or leave it out for the repository's top folder.");
@@ -280,14 +294,36 @@ export default function register(program: Command, ctx: Context): void {
       settings[key] = value || null;
     }
     if (opts.secret && opts.envFile === undefined) throw usageError("--secret needs --env-file: it marks the file's variables secret.", "Add --env-file <file>.");
-    const env = opts.envFile === undefined ? undefined : readEnvFile(ctx, opts.envFile, opts.secret === true);
+    const env: { key: string; value?: string; generate?: "secret" | "appUrl"; secret: boolean; target: Array<"production" | "preview"> }[] = opts.envFile === undefined ? [] : readEnvFile(ctx, opts.envFile, opts.secret === true);
+    const services = [...(opts.service ?? [])];
     const project = await resolveProject(ctx);
+    if (opts.detect) {
+      const found = await ctx.client().githubInspect({ query: { repository, ...(opts.branch !== undefined && { ref: opts.branch }), ...(opts.root !== undefined && { rootDirectory: opts.root }) } as never, signal: ctx.signal });
+      const given = new Set(env.map((v) => v.key));
+      for (const x of found.services) {
+        // A variable the env file gives is the person's own database: no service for it.
+        if (x.kind !== "bucket" && given.has(x.variable)) { ctx.out.info(`${x.variable} is in ${opts.envFile}, so no ${x.kind} is created for it.`); continue; }
+        if (!services.some((s) => s.kind === x.kind)) services.push({ kind: x.kind, variable: x.variable, ...(x.extensions.length && { extensions: x.extensions }) });
+      }
+      const missing: string[] = [];
+      for (const v of found.variables) {
+        if (given.has(v.key)) continue;
+        if (v.source === "generate") env.push({ key: v.key, generate: "secret", secret: true, target: ["production", "preview"] });
+        else if (v.source === "appUrl") env.push({ key: v.key, generate: "appUrl", secret: false, target: ["production"] });
+        else if (v.source === "default" && v.value !== null) env.push({ key: v.key, value: v.value, secret: false, target: ["production", "preview"] });
+        else missing.push(v.key);
+      }
+      if (services.length) ctx.out.info(`Creating: ${services.map((s) => `${s.kind}${s.extensions?.length ? " with pgvector" : ""}${s.variable ? ` as ${s.variable}` : ""}`).join(", ")}.`);
+      for (const n of found.notes) ctx.out.info(n);
+      if (missing.length) ctx.out.warn(`Set these yourself (\`${nd} env set <KEY>\`), then deploy again: ${missing.join(", ")}.`);
+    }
     const body = {
       repository,
       ...(opts.app !== undefined && { name: opts.app }), ...(opts.branch !== undefined && { branch: opts.branch }), ...(opts.root !== undefined && { rootDirectory: opts.root }),
       ...(opts.port !== undefined && { port: whole("--port", opts.port, appLimits.port.min, appLimits.port.max) }),
       ...(Object.keys(settings).length && { buildSettings: settings }),
-      ...(env && { env }),
+      ...(env.length && { env }),
+      ...(services.length && { services }),
     };
     const res = await ctx.client().appsImport({ params: { project }, body, dryRun: ctx.dryRun, signal: ctx.signal });
     if ("dryRun" in res) return ctx.out.plan(res);
@@ -297,7 +333,7 @@ export default function register(program: Command, ctx: Context): void {
   ctx.supportsDryRun(imp);
   helpAfter(
     imp,
-    [`${nd} apps import acme/web`, `${nd} apps import acme/monorepo --app admin --root apps/admin --branch release --no-wait --json`, `${nd} apps import acme/web --env-file .env.production --secret --dry-run`, `${nd} apps import acme/web --build-command "npm run build:prod"`],
+    [`${nd} apps import acme/web`, `${nd} apps import acme/monorepo --app admin --root apps/admin --branch release --no-wait --json`, `${nd} apps import acme/web --env-file .env.production --secret --dry-run`, `${nd} apps import acme/web --build-command "npm run build:prod"`, `${nd} apps import acme/web --detect --dry-run`, `${nd} apps import acme/web --service postgres+vector --service bucket`],
     [exitCodes.usage, exitCodes.forbidden, exitCodes.notFound, exitCodes.validation, exitCodes.operationFailed, exitCodes.timedOut, exitCodes.conflict],
     [
       `Needs a project admin (or the owner) and the \`deploy\` scope. The repository must be one the server's GitHub app can see (\`${nd} github repos\` lists them); one it cannot see is exit 5 (not found), with the reason in --json. \`${nd} github status\` says whether GitHub is connected.`,

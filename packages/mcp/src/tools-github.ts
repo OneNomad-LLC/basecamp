@@ -1,4 +1,6 @@
 import { environmentKinds } from "@onenomad/schema/entities/environment";
+import { detectedServiceKinds } from "@onenomad/schema/entities/git-connection";
+import { postgresExtensions } from "@onenomad/schema/entities/service";
 import { z } from "zod";
 import { project, limit, cursor, tool, written, read, dry, plural, more, dropUndefined, type ToolDef } from "./kit.ts";
 
@@ -14,15 +16,25 @@ const importFields = {
   install_command: z.string().min(1).optional(), build_command: z.string().min(1).optional(), start_command: z.string().min(1).optional(),
   port: z.number().int().min(1).max(65535).optional(), health_check_path: z.string().optional().describe("Path that answers 200 when the app is healthy, starting with /."),
   env: z.array(z.object({
-    key: z.string().min(1), value: z.string(), secret: z.boolean().optional().describe("Encrypted at rest and hidden from the build log. Default false."),
+    key: z.string().min(1), value: z.string().optional().describe("The value; leave it out when `generate` is given."),
+    generate: z.enum(["secret", "appUrl"]).optional().describe("Instead of a value: `secret` makes a random secret (a variable inspect_github_repository marks `generate`), `appUrl` the app's production address (marked `appUrl`)."),
+    secret: z.boolean().optional().describe("Encrypted at rest and hidden from the build log. Default false."),
     target: z.array(z.enum(environmentKinds)).min(1).optional().describe("`production`, `preview` or both (the default)."),
   })).optional().describe("Variables to set before the first deploy is queued, so the first build sees them. Values are never repeated in the answer's text."),
+  services: z.array(z.object({
+    kind: z.enum(detectedServiceKinds), variable: z.string().optional().describe("The variable (Postgres, Redis) or the prefix (a bucket) it is attached as."),
+    extensions: z.array(z.enum(postgresExtensions)).optional().describe("Postgres only: `vector` for pgvector."),
+  })).max(5).optional().describe("Databases and buckets to create for the app and attach before its first deploy: pass inspect_github_repository's `services` back. The owner only."),
 };
-const importBody = (a: { repository: string; name?: string; branch?: string; root_directory?: string; install_command?: string; build_command?: string; start_command?: string; port?: number; health_check_path?: string; env?: { key: string; value: string; secret?: boolean; target?: ("production" | "preview")[] }[] }) =>
+type ImportArgs = { repository: string; name?: string; branch?: string; root_directory?: string; install_command?: string; build_command?: string; start_command?: string; port?: number; health_check_path?: string;
+  env?: { key: string; value?: string; generate?: "secret" | "appUrl"; secret?: boolean; target?: ("production" | "preview")[] }[];
+  services?: { kind: (typeof detectedServiceKinds)[number]; variable?: string; extensions?: (typeof postgresExtensions)[number][] }[] };
+const importBody = (a: ImportArgs) =>
   dropUndefined({
     repository: a.repository, name: a.name, branch: a.branch, rootDirectory: a.root_directory, port: a.port, healthCheckPath: a.health_check_path,
     buildSettings: a.install_command || a.build_command || a.start_command ? dropUndefined({ installCommand: a.install_command, buildCommand: a.build_command, startCommand: a.start_command }) : undefined,
-    env: a.env?.map((v) => dropUndefined({ key: v.key, value: v.value, secret: v.secret, target: v.target })),
+    env: a.env?.map((v) => dropUndefined({ key: v.key, value: v.value, generate: v.generate, secret: v.secret, target: v.target })),
+    services: a.services?.map((v) => dropUndefined({ kind: v.kind, variable: v.variable, extensions: v.extensions })),
   });
 
 export const githubTools: ToolDef[] = [
@@ -60,10 +72,10 @@ export const githubTools: ToolDef[] = [
   tool({
     name: "inspect_github_repository", title: "Inspect a repository", ops: ["githubInspect"],
     input: z.object({ repository, installation, ref: z.string().min(1).optional().describe("A branch or commit. Default: the default branch."), root_directory: z.string().optional().describe("The folder to look at. Default: the top.") }),
-    description: "Read a repository without cloning it and say what it is: the framework, the folders worth offering as root directory in a monorepo, whether a Dockerfile will be used, the package manager, and the install, build and start commands and port worth setting (null where the build's own default is right). Use it before import_github_app or import_github_project. Needs the owner or a project admin.",
+    description: "Read a repository without cloning it and say what it is: the framework, the folders worth offering as root directory in a monorepo, whether a Dockerfile will be used, the package manager, the install, build and start commands and port worth setting (null where the build's own default is right), and what it needs around it: `services` (databases and buckets to pass to the import) and `variables` (each with `source`: `generate` and `appUrl` go to the import as `generate`, `default` with its value, `provide` are the person's to give: ask for them). Use it before import_github_app or import_github_project. Needs the owner or a project admin.",
     run: async (a, { client, signal }) => {
       const i = await client.githubInspect({ query: dropUndefined({ repository: a.repository, installation: a.installation, ref: a.ref, rootDirectory: a.root_directory }) as never, signal });
-      return read(i, `${i.repository} at ${i.ref}, folder ${i.rootDirectory}: ${i.frameworkName}${i.hasDockerfile ? ", builds from its Dockerfile" : ""}${i.packageManager ? `, ${i.packageManager}` : ""}. Install ${i.installCommand ?? "default"}, build ${i.buildCommand ?? "default"}, start ${i.startCommand ?? "default"}, port ${i.port ?? "default"}.${i.rootDirectories.length ? ` Folders that look like apps: ${i.rootDirectories.map((r) => r.path).join(", ")}.` : ""}${i.notes.map((n) => ` ${n}`).join("")}`);
+      return read(i, `${i.repository} at ${i.ref}, folder ${i.rootDirectory}: ${i.frameworkName}${i.hasDockerfile ? ", builds from its Dockerfile" : ""}${i.packageManager ? `, ${i.packageManager}` : ""}. Install ${i.installCommand ?? "default"}, build ${i.buildCommand ?? "default"}, start ${i.startCommand ?? "default"}, port ${i.port ?? "default"}.${i.rootDirectories.length ? ` Folders that look like apps: ${i.rootDirectories.map((r) => r.path).join(", ")}.` : ""}${i.services.length ? ` Needs: ${i.services.map((x) => `${x.kind}${x.extensions.length ? ` with ${x.extensions.join(", ")}` : ""} as ${x.variable}`).join("; ")}.` : ""}${i.variables.length ? ` Variables: ${i.variables.map((v) => `${v.key} (${v.source})`).join(", ")}.` : ""}${i.notes.map((n) => ` ${n}`).join("")}`);
     },
   }),
   tool({
