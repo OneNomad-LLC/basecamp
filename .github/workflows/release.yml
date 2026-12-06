@@ -1,6 +1,7 @@
 name: Release
 
-# Pushing a tag v<version> checks the code, publishes the server image to ghcr.io and the six npm packages, then creates the GitHub
+# Pushing a tag v<version> checks the code, publishes the server image to ghcr.io and the six npm packages (not while the repository is
+# private: see PRIVATE below), then creates the GitHub
 # release with the CHANGELOG section and the install files attached. Run by hand (workflow_dispatch) it does everything except push
 # and publish, whatever the branch: dry_run is on by default, and a run that is not on a tag never publishes even with it off.
 # The maintainer's steps before and after are in docs/release.md. UNVERIFIED: this repository has no remote yet, so the workflow has never run.
@@ -27,6 +28,9 @@ env:
   IMAGE: ghcr.io/onenomad/basecamp-server
   # Publishing happens only on a tag, and only when this is not a dry run (a tag push has no dry_run input, so it publishes).
   PUBLISH: ${{ github.ref_type == 'tag' && !inputs.dry_run }}
+  # While the repository is private a release is the GitHub release alone: npm provenance refuses a private repository, and the image
+  # would be a private package nobody outside could pull. The image is still built once and checked. Servers build from the tagged code.
+  PRIVATE: ${{ github.event.repository.private }}
 
 jobs:
   check:
@@ -93,6 +97,7 @@ jobs:
           test "$label" = "$VERSION" || { echo "::error::The image says version '$label', not $VERSION"; exit 1; }
           docker run --rm --entrypoint node basecamp-server:check -e "const v=require('node:fs').existsSync('/app/apps/dashboard/dist/index.html'); if(!v||process.env.CAMP_VERSION!==process.argv[1]) process.exit(1)" "$VERSION"
       - name: Build for every platform, and push it when this is a release
+        if: ${{ !github.event.repository.private }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -113,6 +118,7 @@ jobs:
 
   npm:
     needs: check
+    if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -159,6 +165,8 @@ jobs:
 
   release:
     needs: [image, npm]
+    # npm is skipped while the repository is private (PRIVATE above); a failed or cancelled job still stops the release.
+    if: ${{ !cancelled() && needs.image.result == 'success' && (needs.npm.result == 'success' || needs.npm.result == 'skipped') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -174,11 +182,20 @@ jobs:
           # From the "## <version>" heading to the next "## " heading.
           awk -v h="## $version" '$0 == h { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
           test -s "$RUNNER_TEMP/notes.md" || { echo "::error::CHANGELOG.md has no section '## $version'"; exit 1; }
-          {
-            echo
-            echo "Install: \`curl -fsSL https://raw.githubusercontent.com/onenomad/basecamp/v$version/install/install.sh | sudo sh -s -- --version $version --public-url https://<server-ip>\`"
-            echo "Command line: \`npm install -g @onenomad/cli\`"
-          } >> "$RUNNER_TEMP/notes.md"
+          if [ "$PRIVATE" = true ]; then
+            {
+              echo
+              echo "A private release: no published image and nothing on npm. Install or upgrade from a copy of the code at this tag:"
+              echo "\`sudo sh install/install.sh --build-from . --public-url https://<server-ip>\` for a new server, \`sudo camp-admin upgrade --version $version --build-from <checkout>\` for an existing one."
+              echo "Command line: \`npm install --global ./packages/cli\` from the same copy."
+            } >> "$RUNNER_TEMP/notes.md"
+          else
+            {
+              echo
+              echo "Install: \`curl -fsSL https://raw.githubusercontent.com/onenomad/basecamp/v$version/install/install.sh | sudo sh -s -- --version $version --public-url https://<server-ip>\`"
+              echo "Command line: \`npm install -g @onenomad/cli\`"
+            } >> "$RUNNER_TEMP/notes.md"
+          fi
           cat "$RUNNER_TEMP/notes.md"
           echo "VERSION=$version" >> "$GITHUB_ENV"
       # The installer checks the files it downloads against this (install/install.sh, fetch_release_files), so it is attached beside them.
