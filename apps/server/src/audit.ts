@@ -20,7 +20,7 @@ export const auditActions = [
   "deployment.create", "deployment.cancel", "deployment.rollback",
   "env.set", "env.delete", "env.shared_set", "env.shared_delete",
   "github.connect_start", "github.connect", "github.install_start", "github.install", "github.uninstall", "github.disconnect",
-  "domain.add", "domain.verify", "domain.update", "domain.remove",
+  "domain.add", "domain.verify", "domain.update", "domain.remove", "domain.dns_record",
   "environment.remove",
   "cron.create", "cron.update", "cron.delete", "cron.run", "cron.secret_reveal", "cron.secret_rotate",
   "flag.create", "flag.update", "flag.archive", "flag.unarchive", "flag.environment_update", "flag.token_reveal", "flag.token_rotate",
@@ -106,7 +106,7 @@ export const routeAuditAction = {
   domainsUpdate: "domain.update",
   domainsRemove: "domain.remove",
   domainsDnsCheck: null,
-  domainsDnsRecord: null, // each record made or deleted is audited as a DNS record change, with the domain
+  domainsDnsRecord: "domain.dns_record", // the ask; each record made or deleted at the provider is audited as well
   environmentsList: null,
   environmentsRemove: "environment.remove",
   auditList: null,

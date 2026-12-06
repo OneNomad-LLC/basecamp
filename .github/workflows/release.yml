@@ -52,9 +52,13 @@ jobs:
       - run: pnpm lint
       - run: pnpm typecheck
       # The same set as ci.yml (the end-to-end test has its own workflow, e2e.yml, which should be green on this commit).
+      # The automatic builder runs rootless BuildKit, which Ubuntu's AppArmor stops under Docker's default profile. Load the profile the
+      # installer loads on a real server, and have the build tests use it.
+      - run: sh scripts/builder-apparmor.sh nomad-builder
       - run: pnpm test --exclude 'e2e/**'
         env:
           CAMP_SLOW_TESTS: "1"
+          CAMP_BUILDER_APPARMOR: nomad-builder
       - name: The third-party licence list is current
         run: node scripts/third-party-licenses.ts --check
 

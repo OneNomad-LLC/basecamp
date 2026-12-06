@@ -32,6 +32,10 @@ jobs:
       # The full set: CAMP_SLOW_TESTS turns on the automatic-builder builds and the real install (see apps/server/test/slow.ts).
       # Not the end-to-end test: e2e.yml runs it on its own, on the host as on a real server. Run here too it would install a
       # second stack beside the real install test and the two would share one runner for 45 minutes.
+      # The automatic builder runs rootless BuildKit, which Ubuntu's AppArmor stops under Docker's default profile. Load the profile the
+      # installer loads on a real server, and have the build tests use it.
+      - run: sh scripts/builder-apparmor.sh nomad-builder
       - run: pnpm test --exclude 'e2e/**'
         env:
           CAMP_SLOW_TESTS: "1"
+          CAMP_BUILDER_APPARMOR: nomad-builder

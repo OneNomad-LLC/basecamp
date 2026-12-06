@@ -361,6 +361,10 @@ export default (handle: Registrar) => {
       return ctx.plan({ summary: `Would make the DNS record of ${row.hostname} (${proj.slug}/${app.slug}).`, wouldDo: planned.wouldDo, warnings: planned.warnings });
     }
     const dnsRecords = await createRecords(env, plans, replace, new Map([[row.hostname, row.id]]));
+    await recordAudit(db, {
+      by: principal, action: routeAuditAction.domainsDnsRecord!, target: { type: "domain", id: row.id }, organisationId: app.organisationId, projectId: proj.id, ip: ctx.ip,
+      detail: { hostname: row.hostname, replace, zone: dnsRecords.zone, created: dnsRecords.created.length, kept: dnsRecords.kept.length, replaced: dnsRecords.replaced.length, conflicts: dnsRecords.conflicts.length },
+    });
     let after = row;
     if (dnsRecords.created.length || dnsRecords.kept.length) {
       after = await runDomainCheck({ db, config, clock, resolver: ctx.deps.resolver, log: ctx.deps.log }, { row, theApp: app, proj }, { by: principal, ip: ctx.ip, manual: false }).then((c) => c.row, () => row);

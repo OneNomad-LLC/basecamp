@@ -123,9 +123,12 @@ describe("one round against real containers", () => {
     const stopped = await deployed("sleep 300", { index: 1 });
     started.push(builder, orphan);
     await docker().getContainer(stopped.id).stop({ t: 1 });
+    await waitFor(async () => !(await docker().getContainer(stopped.id).inspect()).State.Running);
     const x = sampler();
-    expect(await sampleRound(x.deps, x.state)).toBe(1);
+    const taken = await sampleRound(x.deps, x.state);
+    // the deployments first: when this fails, it says which container was taken
     expect((await t.db.select().from(usageSample)).map((r) => r.deploymentId)).toEqual([live.deploymentId]);
+    expect(taken).toBe(1);
     // a container that is not ours at all is not even listed
     const foreign = await docker().createContainer({ Image: BASE, Cmd: ["sleep", "300"], name: `nd-test-foreign-${sfx}`, Labels: { [LABEL_APP]: s.app.id, [LABEL_DEPLOYMENT]: live.deploymentId, ...testRunLabels() } });
     await foreign.start();

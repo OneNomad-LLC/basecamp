@@ -1,4 +1,4 @@
-import { appendFileSync, mkdtempSync, renameSync, rmSync, truncateSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, renameSync, rmSync, statSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -60,6 +60,19 @@ describe("following a log file that Caddy rotates", () => {
     truncateSync(file, 0);
     appendFileSync(file, "y\n");
     expect(texts(await readNext(file, moved.position, 1024))).toEqual(["y"]);
+  });
+
+  it("tells a new file from a deleted one that had its inode (Linux reuses them) by the birth time, and reads on from a position stored as the inode alone", async () => {
+    const file = join(dir(), "access.log");
+    writeFileSync(file, "aa\nbbbb\n");
+    const ino = String(statSync(file, { bigint: true }).ino);
+    const reused = await readNext(file, { inode: `${ino}:1`, offset: 3 }, 1024); // the same inode, born at another time
+    expect(texts(reused)).toEqual(["aa", "bbbb"]);
+    expect(reused.switched).toBe(true);
+    const before = await readNext(file, { inode: ino, offset: 3 }, 1024); // what the server stored before the birth time was part of it
+    expect(texts(before)).toEqual(["bbbb"]);
+    expect(before.switched).toBe(false);
+    expect(before.position.inode).toBe(reused.position.inode);
   });
 
   it("works through a file in chunks, and moves on past a line that is longer than a chunk", async () => {

@@ -88,6 +88,8 @@ beforeAll(async () => {
     const config = JSON.stringify({ admin: { listen: "0.0.0.0:2019", origins: [`127.0.0.1:${adminPort}`] } });
     await run(names.caddy, CADDY_IMAGE, `echo '${config}' > /c.json && exec caddy run --config /c.json`, {
       ExposedPorts: { "2019/tcp": {}, "80/tcp": {} },
+      // Root, as in production, but with this process's group: Caddy writes the log 0640, and on Linux the test must read it.
+      ...(process.getgid ? { User: `0:${process.getgid()}` } : {}),
       HostConfig: { Binds: [`${logDir}:/logs`], PortBindings: { "2019/tcp": [{ HostIp: "127.0.0.1", HostPort: String(adminPort) }], "80/tcp": [{ HostIp: "127.0.0.1", HostPort: String(httpPort) }] } },
     });
     await waitFor(() => fetch(`${adminUrl}/config/`, { headers: { origin: adminUrl } }).then((r) => r.ok || Promise.reject(new Error(`status ${r.status}`))), "Caddy");
