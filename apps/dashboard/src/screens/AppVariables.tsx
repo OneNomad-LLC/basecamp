@@ -49,7 +49,7 @@ function VariableDialog({ params, existing, onClose, onSaved }: { params: Params
         <span className="help">Up to {envVarLimits.valueMaxBytes / 1024} KiB. Line breaks are kept.</span>
       </div>
       <label className="choice-row card" htmlFor="var-secret">
-        <span className="choice-text"><span className="choice-title">Secret</span><span className="help">Encrypted at rest and hidden afterwards. Only an owner or a project admin can read or change it again.</span></span>
+        <span className="choice-text"><span className="choice-title">Secret</span><span className="help">Encrypted at rest and hidden afterwards. Only an owner or a project admin can read or delete it again; anyone who may set variables can replace it.</span></span>
         <input className="switch" id="var-secret" type="checkbox" role="switch" checked={secret} onChange={(e) => setSecret(e.target.checked)} />
       </label>
       {problem && <ProblemNote problem={problem} />}
@@ -116,7 +116,7 @@ function VarRow({ v, revealed, onReveal, onEdit, onDelete }: { v: EnvVar; reveal
       <div data-c="who" className="actor fg-2 nowrap"><span>{ago(v.updatedAt)}</span><ActorMark actor={v.updatedBy} /></div>
       <div data-c="more">
         <Menu label={`Actions for ${v.key}`} items={[
-          { label: "Edit", icon: "settings", onSelect: onEdit, disabled: locked },
+          { label: "Edit", icon: "settings", onSelect: onEdit },
           { label: "Delete", icon: "trash-2", onSelect: onDelete, danger: true, disabled: locked },
         ]} />
       </div>
@@ -178,7 +178,7 @@ export function AppVariables({ projectRef, appRef }: { projectRef: string; appRe
           ))}
         </div>
       )}
-      {anyLocked && <p className="foot-note"><span><Icon name="lock" className="icon-sm" /> A secret's value is shown only to the owner and project admins, and only they can replace or delete a secret. Developers can add new ones.</span></p>}
+      {anyLocked && <p className="foot-note"><span><Icon name="lock" className="icon-sm" /> A secret's value is shown only to the owner and project admins, and only they can delete a secret. Developers can add secrets and replace them without seeing the old value.</span></p>}
       {vars.data && <p className="foot-note"><span>{items.length} of {envVarLimits.perAppAndKind} variables. <span className="mono">PORT</span> is set by the server and cannot be changed here.</span></p>}
     </Shell>
   );

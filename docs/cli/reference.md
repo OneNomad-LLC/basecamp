@@ -959,7 +959,7 @@ Examples:
 
 Values come in one way for every variable, secret or not: from standard input or from --from-file, never from the command line (a value on the command line lands in shell history and in the logs of anything that copies the command). Example: `printf %s "$VALUE" | camp env set KEY --secret`. Values are never printed back, and are hidden from errors and --debug output.
 One line break at the end of the input is dropped (so `echo` works); use `printf %s` to be exact. `KEY=value` or a second argument is refused with a usage error (exit 2).
-Leave --secret out to keep what the variable is now (a new one is plain). Changing an existing secret needs a project admin, the owner, or a token with `secrets:read`. Needs the `deploy` scope.
+Leave --secret out to keep what the variable is now (a new one is plain). Replacing a secret needs no right to read it: the old value is never shown. Needs the `deploy` scope.
 Which app: --app <slug>, else the one linked to this folder by `deploy`; at a terminal, else the project's only app (it says so). With no terminal it never guesses for a change. The project comes from --project, then CAMP_PROJECT.
 Which environment: production, or --preview (every preview of the app shares one set).
 A change takes effect on the next deploy; the running version is not touched.
@@ -999,7 +999,7 @@ Examples:
   camp env import .env --secret --preview --dry-run
 
 Reads KEY=value lines, blank lines, # comments, an `export ` prefix, "double quoted" values (with \n \" \\ escapes, possibly over several lines), 'single quoted' values (literal), and a trailing ` # comment` on an unquoted value. A name that appears twice keeps its last value. Sent as one call: if any variable is refused, none is set. Variables not in the file are kept. At most 500.
-Without --secret the variables are plain, or keep what they are now if they exist. With --secret every one is a secret. Changing an existing secret needs a project admin, the owner, or a token with `secrets:read`. Needs the `deploy` scope.
+Without --secret the variables are plain, or keep what they are now if they exist. With --secret every one is a secret. Replacing a secret needs no right to read it. Needs the `deploy` scope.
 The file's values are never printed, and a bad line is reported by its number only.
 Which app: --app <slug>, else the one linked to this folder by `deploy`; at a terminal, else the project's only app (it says so). With no terminal it never guesses for a change. The project comes from --project, then CAMP_PROJECT.
 Which environment: production, or --preview (every preview of the app shares one set).

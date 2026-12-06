@@ -568,7 +568,7 @@ Calls: `GET /v1/projects/{project}/apps/{app}/env/{kind}`.
 
 ### set_env_vars
 
-Create or replace one or several variables, all or none. Variables not listed are kept. Mark credentials `secret: true`. The answer does not echo values. Takes effect on the next deploy, not on the running app: call redeploy afterwards. Needs the `deploy` scope; changing an existing secret needs a project admin, the owner, or `secrets:read`.
+Create or replace one or several variables, all or none. Variables not listed are kept. Mark credentials `secret: true`. The answer does not echo values. Takes effect on the next deploy, not on the running app: call redeploy afterwards. Needs the `deploy` scope, which also replaces an existing secret without reading it (the old value is never shown).
 
 Kind: changes state.
 

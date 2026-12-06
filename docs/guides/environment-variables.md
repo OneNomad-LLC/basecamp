@@ -101,11 +101,11 @@ camp env rm SENTRY_DSN --shared --yes
 | | Viewer | Developer | Project admin, owner |
 |---|---|---|---|
 | list names and plain values | no | yes | yes |
-| set a plain variable, add a new secret | no | yes | yes |
-| read, replace or delete an existing secret | no | no | yes |
+| set a plain variable, add or replace a secret | no | yes | yes |
+| read or delete an existing secret | no | no | yes |
 | shared variables | no | no | owner only |
 
-A token needs the `deploy` scope to set or remove variables; `secrets:read` lets it read and change secrets as an admin would. An agent on a default token (deploy, logs and rollback) can list names and set variables, but cannot replace an existing secret.
+A token needs the `deploy` scope to set or remove variables; `secrets:read` lets it read and delete secrets as an admin would. An agent on a default token (deploy, logs and rollback) can list names, set variables and replace a secret, without ever seeing a secret's value: replacing writes a new value and the old one is never shown.
 
 ## Gaps and notes
 

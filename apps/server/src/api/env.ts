@@ -57,8 +57,7 @@ export default (handle: Registrar) => {
     const rows = await db.select().from(envVar).where(and(eq(envVar.appId, app.id), eq(envVar.kind, kind)));
     const before = new Map(rows.map((r) => [r.key, r]));
 
-    // Changing an existing secret is above a developer's rights, even to something plain.
-    if (!secrets.ok && inputs.some((i) => before.get(i.key)?.secret)) throw new ApiException(denialToError(secrets.denial));
+    // Replacing a secret needs no right to read it: the old value is never shown, the answer hides the new one, and it stays secret unless the caller says otherwise.
     // shortcut: two requests adding variables at once can pass this check together and end a few over the limit; upgrade if that ever matters.
     if (before.size + inputs.filter((i) => !before.has(i.key)).length > envVarLimits.perAppAndKind) {
       throw validationFailed([{ in: "body", path: "variables", message: `An app has at most ${envVarLimits.perAppAndKind} variables for ${kind}.` }]);

@@ -158,7 +158,7 @@ export default function register(program: Command, ctx: Context): void {
     [
       valueRule,
       "One line break at the end of the input is dropped (so `echo` works); use `printf %s` to be exact. `KEY=value` or a second argument is refused with a usage error (exit 2).",
-      "Leave --secret out to keep what the variable is now (a new one is plain). Changing an existing secret needs a project admin, the owner, or a token with `secrets:read`. Needs the `deploy` scope.",
+      "Leave --secret out to keep what the variable is now (a new one is plain). Replacing a secret needs no right to read it: the old value is never shown. Needs the `deploy` scope.",
       targetHelp,
       sharedHelp,
       "--dry-run checks the value and shows what would change; nothing is saved.",
@@ -206,7 +206,7 @@ export default function register(program: Command, ctx: Context): void {
     [exitCodes.usage, exitCodes.forbidden, exitCodes.notFound, exitCodes.validation],
     [
       "Reads KEY=value lines, blank lines, # comments, an `export ` prefix, \"double quoted\" values (with \\n \\\" \\\\ escapes, possibly over several lines), 'single quoted' values (literal), and a trailing ` # comment` on an unquoted value. A name that appears twice keeps its last value. Sent as one call: if any variable is refused, none is set. Variables not in the file are kept. At most 500.",
-      "Without --secret the variables are plain, or keep what they are now if they exist. With --secret every one is a secret. Changing an existing secret needs a project admin, the owner, or a token with `secrets:read`. Needs the `deploy` scope.",
+      "Without --secret the variables are plain, or keep what they are now if they exist. With --secret every one is a secret. Replacing a secret needs no right to read it. Needs the `deploy` scope.",
       "The file's values are never printed, and a bad line is reported by its number only.",
       targetHelp,
       sharedHelp,

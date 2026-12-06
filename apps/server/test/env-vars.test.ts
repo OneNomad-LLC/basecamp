@@ -136,7 +136,7 @@ describe("environment variables", () => {
   });
 
   describe("who may change what", () => {
-    it("a developer creates variables, secrets too, and changes plain ones, but not an existing secret", async () => {
+    it("a developer creates and replaces variables, secrets too, without reading a secret back, but cannot delete one", async () => {
       const { owner, member } = await seed();
       const dev = await member("developer");
       await set(owner, { key: "OLD", value: "x", secret: true });
@@ -144,28 +144,29 @@ describe("environment variables", () => {
       expect((await set(dev, { key: "NEW", value: SECRET, secret: true })).statusCode).toBe(200);
       expect((await set(dev, { key: "PLAIN", value: "y" })).statusCode).toBe(200);
       expect((await setMany(dev, [{ key: "PLAIN", value: "z" }, { key: "FRESH", value: "1" }])).statusCode).toBe(200);
-      const denied = await set(dev, { key: "OLD", value: "y" });
-      expect(denied.statusCode).toBe(403);
-      expect(denied.json()).toMatchObject({ code: "forbidden", detail: { reason: "role_too_low", needs: "admin" } });
-      expect((await setMany(dev, [{ key: "FRESH", value: "2" }, { key: "OLD", value: "y" }])).statusCode).toBe(403); // all or none
-      expect((await list(owner)).find((i) => i.key === "FRESH")!.value).toBe("1");
+      // Replacing a secret reveals nothing: it stays secret and the answer hides the value.
+      const replaced = await set(dev, { key: "OLD", value: SECRET });
+      expect(replaced.statusCode).toBe(200);
+      expect(replaced.json().items[0]).toMatchObject({ value: null, secret: true });
+      expect(replaced.body).not.toContain(SECRET);
+      expect((await setMany(dev, [{ key: "FRESH", value: "2" }, { key: "OLD", value: "y" }])).statusCode).toBe(200);
+      expect((await list(owner)).find((i) => i.key === "OLD")).toMatchObject({ value: "y", secret: true });
       expect((await remove(dev, "OLD")).statusCode).toBe(403);
       expect((await remove(dev, "PLAIN")).statusCode).toBe(200);
-      // an admin may
-      expect((await set(await member("admin"), { key: "OLD", value: "y" })).statusCode).toBe(200);
+      // an admin may delete it
       expect((await remove(await member("admin"), "OLD")).statusCode).toBe(200);
     });
 
-    it("a viewer cannot change anything; a token needs `deploy`, and `secrets:read` for an existing secret", async () => {
+    it("a viewer cannot change anything; a token needs `deploy`, which replaces a secret, and `secrets:read` to delete one", async () => {
       const { owner, member } = await seed();
       await set(owner, { key: "OLD", value: "x", secret: true });
       expect((await set(await member("viewer"), { key: "A", value: "1" })).statusCode).toBe(403);
       expect((await set(await t.tokenFor(owner, { scopes: ["logs:read"] }), { key: "A", value: "1" })).json().code).toBe("missing_scope");
       const plain = await t.tokenFor(owner);
       expect((await set(plain, { key: "A", value: "1" })).statusCode).toBe(200);
-      expect((await set(plain, { key: "OLD", value: "y" })).json()).toMatchObject({ code: "missing_scope", detail: { scope: "secrets:read" } });
+      expect((await set(plain, { key: "OLD", value: "y" })).json().items[0]).toMatchObject({ value: null, secret: true });
       expect((await remove(plain, "OLD")).statusCode).toBe(403);
-      expect((await set(await t.tokenFor(owner, { scopes: ["deploy", "secrets:read"] }), { key: "OLD", value: "y" })).statusCode).toBe(200);
+      expect((await remove(await t.tokenFor(owner, { scopes: ["deploy", "secrets:read"] }), "OLD")).statusCode).toBe(200);
     });
 
     it("a stranger gets not_found, and a missing variable is not_found", async () => {

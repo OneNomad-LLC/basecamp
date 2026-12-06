@@ -18,7 +18,7 @@ A role belongs to one person on one project. The same person can be an admin of 
 | Role | What it is for |
 |---|---|
 | **Viewer** | See the project: apps, deployments, logs, domains, usage and request figures, flags, firewall rules, who else is in it. Change nothing. A viewer does not see variables. |
-| **Developer** | Everything a viewer does, and deploy, cancel and redeploy, roll back, change an app's settings, set variables, run cron jobs, remove previews, change flags, connect and disconnect databases and buckets, and upload to buckets. Not people, domains, or deleting. A developer cannot read, replace or delete a secret variable that already exists. |
+| **Developer** | Everything a viewer does, and deploy, cancel and redeploy, roll back, change an app's settings, set variables, run cron jobs, remove previews, change flags, connect and disconnect databases and buckets, and upload to buckets. Not people, domains, or deleting. A developer can replace a secret variable without seeing it, but cannot read or delete one that already exists. |
 | **Admin** | Everything a developer does, and create and delete apps, change the project's settings and protection, domains, the firewall, rolling-release settings, notification channels and log drains for the project, who is in the project, the app's cron secret and flags token, delete bucket objects, restore a database, and delete the project. |
 | **Owner** | Everything, on every project, and the things that belong to the whole server: create projects, create and delete databases and buckets, shared variables, backups, DNS connections, email settings and the server's own notification channels, the server's doctor and usage, GitHub's connection, and everyone's users and tokens. |
 

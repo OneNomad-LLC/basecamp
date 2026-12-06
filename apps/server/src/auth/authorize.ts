@@ -93,7 +93,7 @@ export const routeRoles: Record<OperationId, NeededRole | null> = {
   appsLogsStream: "viewer",
   appsRollback: "developer",
   envList: "developer", // SOW: a viewer reads status, deploys and logs, not variables; secret values are decided in the handler (see env.ts)
-  envSet: "developer", // "env vars"; an existing secret needs more, decided in the handler
+  envSet: "developer", // "env vars"; replacing a secret too (it reveals nothing); deleting one needs more, decided in envDelete
   envSetMany: "developer",
   envDelete: "developer",
   envSharedList: null, // any signed-in caller: the handler narrows to the shared variables linked to projects the caller may see

@@ -235,7 +235,7 @@ export function createTools(opts: McpOptions = {}): ToolDef[] {
           secret: z.boolean().optional().describe("Encrypt it and hide its value from most readers. Leave out to keep what it is now (a new variable is plain)."),
         })).min(1).max(500).describe("One or many variables; all are set or none."),
       }),
-      description: "Create or replace one or several variables, all or none. Variables not listed are kept. Mark credentials `secret: true`. The answer does not echo values. Takes effect on the next deploy, not on the running app: call redeploy afterwards. Needs the `deploy` scope; changing an existing secret needs a project admin, the owner, or `secrets:read`.",
+      description: "Create or replace one or several variables, all or none. Variables not listed are kept. Mark credentials `secret: true`. The answer does not echo values. Takes effect on the next deploy, not on the running app: call redeploy afterwards. Needs the `deploy` scope, which also replaces an existing secret without reading it (the old value is never shown).",
       run: async (a, { client, signal }) => {
         const res = await client.envSetMany({ params: { project: a.project, app: a.app, kind: a.environment }, body: { variables: a.variables.map((v) => dropUndefined({ key: v.key, value: v.value, secret: v.secret })) }, dryRun: dry(a), signal });
         return written(res, (r) => `Set ${plural(a.variables.length, "variable")} for ${a.environment}: ${a.variables.map((v) => v.key).join(", ")}. ${r.note}`, (r) => ({ ...r, items: r.items.map((v) => ({ ...v, value: null })) }));

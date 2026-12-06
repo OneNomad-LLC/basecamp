@@ -2012,7 +2012,7 @@ CLI: `camp env list`. MCP: `list_env_vars`.
 
 #### `POST /v1/projects/{project}/apps/{app}/env/{kind}`
 
-Set one variable: create it, or replace the one with that name. Developers may create variables (secrets too) and change plain ones; changing an existing secret needs a project admin, the owner, or a token with `secrets:read`. Takes effect on the next deploy (see appliesOnNextDeploy).
+Set one variable: create it, or replace the one with that name. Developers may create and replace variables, secrets too: replacing a secret never shows its old value, and it stays secret unless `secret: false` is sent. Takes effect on the next deploy (see appliesOnNextDeploy).
 
 Operation id: `envSet`.
 
