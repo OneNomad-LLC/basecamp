@@ -6,7 +6,7 @@ import { Icon } from "../ui.tsx";
 import "../docs.css";
 
 // The guides are the markdown files in the repository's docs/ folder, read at build time: a new file in docs/guides/ shows up here with no change to the code.
-// Nothing is fetched at run time, from this server or any other.
+// No guide is fetched at run time (the API page alone fetches /v1/openapi.json, from this server).
 const files = import.meta.glob(
   ["../../../../docs/guides/**/*.md", "../../../../docs/agents/*.md", "../../../../docs/cli/reference.md", "../../../../docs/mcp/reference.md", "../../../../docs/api/errors.md"],
   { query: "?raw", import: "default", eager: true },

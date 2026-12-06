@@ -40,6 +40,11 @@ export function guideArgv(command: string, serverUrl: string): string[] {
   ).slice(1);
 }
 
+/** CLI stderr that says the command line itself is wrong. */
+export const wrongUsage = /unknown (option|command)|too many arguments|invalid argument|excess arguments/i;
+/** CLI stderr that says an argument is missing: only a fenced command must be complete. */
+export const incompleteUsage = /missing required argument|argument missing|required option/i;
+
 const nonCommandFences = new Set(["text", "json", "sh-future", "yaml", "yml", "ts", "tsx", "js", "dotenv", "env", "toml", "sql", "dockerfile", "conf", "nginx", "ini", "tsv", "diff", "http"]);
 
 /**

@@ -30,9 +30,9 @@ export interface Operation {
 export interface ApiDocs { version: string; operations: Operation[]; areas: { title: string; operations: Operation[] }[] }
 
 // What the area of a route is called, from the first word of its operation id (the document carries no tags). The same names as docs/api/reference.md.
-const areaTitles: Record<string, string> = {
+export const areaTitles: Record<string, string> = {
   health: "Server health and the API document", openapi: "Server health and the API document", auth: "Sign-in and sessions", cli: "Sign-in and sessions",
-  env: "Environment variables", dns: "DNS", cron: "Cron jobs", flags: "Feature flags", usage: "Usage", servers: "Server",
+  env: "Environment variables", dns: "DNS", cron: "Cron jobs", flags: "Feature flags", usage: "Usage", server: "Server",
   invites: "Invites", members: "Members", users: "Users", account: "Your account", uploads: "Uploads", github: "GitHub",
   storage: "Databases and buckets (account level)", services: "Databases (project level)", buckets: "Buckets (project level)",
 };
@@ -43,12 +43,15 @@ export const areaOf = (operationId: string, tags?: unknown): string => {
   return areaTitles[word] ?? `${word[0]?.toUpperCase() ?? ""}${word.slice(1)}`;
 };
 
-const accessText = (access: string, scope: string | null): string =>
-  access === "public" ? "No sign-in needed."
-    : access === "session" ? "A signed-in person only; tokens are refused."
-      : access === "token" ? "A token only (any scopes); a browser session is refused."
-        : access === "scope" ? `A session, or a token with the ${scope} scope.`
-          : "A session or any valid token.";
+function accessText(access: string, scope: string | null): string {
+  switch (access) {
+    case "public": return "No sign-in needed.";
+    case "session": return "A signed-in person only; tokens are refused.";
+    case "token": return "A token only (any scopes); a browser session is refused.";
+    case "scope": return `A session, or a token with the ${scope} scope.`;
+    default: return "A session or any valid token.";
+  }
+}
 
 /** Follows a `#/components/...` reference. A schema that refers to itself is cut off by `seen`. */
 function deref(node: Json, root: Json): Json {

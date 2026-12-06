@@ -3,8 +3,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { generateOpenApi } from "@onenomad/schema/openapi";
-import { filterOperations, parseApi } from "./docs-api.ts";
-import { buildDocs, headingsOf, renderMarkdown, resolveHref, searchDocs, slugify, slugOf } from "./docs-model.ts";
+import { areaTitles, filterOperations, parseApi } from "./docs-api.ts";
+import { buildDocs, headingsOf, renderMarkdown, resolveHref, safeDecode, searchDocs, slugify, slugOf } from "./docs-model.ts";
 
 const guide = (title: string, body = "") => `# ${title}\n\n${body}`;
 const docs = buildDocs({
@@ -39,6 +39,15 @@ describe("docs navigation", () => {
     expect(built.every((d) => d.title.length > 0 && !/\.md$/.test(d.title))).toBe(true);
     expect(new Set(built.map((d) => d.slug)).size).toBe(built.length);
   });
+  it("renders every bundled guide with the same heading ids as its outline", () => {
+    const root = join(dirname(fileURLToPath(import.meta.url)), "../../../docs");
+    const files = Object.fromEntries(["guides", "agents"].flatMap((dir) => readdirSync(join(root, dir)).filter((f) => f.endsWith(".md")).map((f) => [`${dir}/${f}`, readFileSync(join(root, dir, f), "utf8")])));
+    const built = buildDocs(files);
+    for (const doc of built) {
+      const ids = [...renderMarkdown(doc.source, doc.path, built).matchAll(/<h[1-6] id="([^"]*)"/g)].map((m) => m[1]);
+      expect(ids, doc.path).toEqual(doc.headings.map((h) => h.id));
+    }
+  });
 });
 
 describe("headings", () => {
@@ -64,6 +73,11 @@ describe("links between guides", () => {
     expect(resolveHref("missing.md", from, docs)).toEqual({ kind: "dead" });
     expect(resolveHref("../../../../etc/passwd", from, docs)).toEqual({ kind: "dead" });
     expect(resolveHref("/etc/passwd", from, docs)).toEqual({ kind: "dead" });
+  });
+  it("survive a malformed percent sequence", () => {
+    expect(resolveHref("foo%zz.md", from, docs)).toEqual({ kind: "dead" });
+    expect(safeDecode("%E0%A4%A")).toBe("%E0%A4%A");
+    expect(safeDecode("a%20b")).toBe("a b");
   });
   it("refuse a script address and open a web one in a new tab", () => {
     expect(resolveHref("javascript:alert(1)", from, docs)).toEqual({ kind: "dead" });
@@ -123,6 +137,13 @@ describe("the API page", () => {
     expect(api.operations.length).toBeGreaterThan(200);
     expect(api.areas.reduce((n, a) => n + a.operations.length, 0)).toBe(api.operations.length);
     expect(api.areas.map((a) => a.title)).toContain("Apps");
+  });
+  it("has an area title for the first word of every operation id, or one that reads well capitalised", () => {
+    const words = [...new Set(api.operations.map((o) => /^[a-z]+/.exec(o.id)![0]))];
+    // A new first word must either get an areaTitles entry or be added here, as a word that is its own title once capitalised.
+    const selfTitled = ["tokens", "projects", "apps", "deployments", "domains", "environments", "audit", "backups", "server", "notifications", "metrics", "insights", "analytics", "drains", "protection", "firewall", "rollouts"];
+    expect(words.filter((w) => !(w in areaTitles) && !selfTitled.includes(w))).toEqual([]);
+    expect(Object.keys(areaTitles).filter((w) => !words.includes(w))).toEqual([]);
   });
   it("says what a route needs, takes, answers and can fail with", () => {
     expect(create).toMatchObject({ method: "POST", path: "/v1/projects/{project}/apps", dryRun: true, role: "admin", cli: ["camp apps create"], mcp: ["create_app"] });

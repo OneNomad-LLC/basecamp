@@ -1,5 +1,5 @@
 import { useEffect, useMemo, type MouseEvent } from "react";
-import { apiPath, docSections, renderMarkdown } from "../docs-model.ts";
+import { apiPath, docSections, renderMarkdown, safeDecode } from "../docs-model.ts";
 import { Link, navigate } from "../router.tsx";
 import { Icon } from "../ui.tsx";
 import { DocsFrame, docs, pictureUrl } from "./DocsFrame.tsx";
@@ -37,7 +37,7 @@ export function DocsHome() {
 }
 
 const scrollToHash = (hash: string): boolean => {
-  const el = hash ? document.getElementById(decodeURIComponent(hash)) : null;
+  const el = hash ? document.getElementById(safeDecode(hash)) : null;
   el?.scrollIntoView();
   return !!el;
 };

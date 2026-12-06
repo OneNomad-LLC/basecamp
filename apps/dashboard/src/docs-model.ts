@@ -95,6 +95,11 @@ export type Target =
   | { kind: "external"; href: string }
   | { kind: "dead" };
 
+/** `decodeURIComponent` that returns the input when it has a malformed `%` sequence, so a bad link or hash cannot throw. */
+export function safeDecode(s: string): string {
+  try { return decodeURIComponent(s); } catch { return s; }
+}
+
 /** Joins a relative path onto a docs path's folder, resolving `..`; null when it leaves docs/. */
 export function resolvePath(from: string, rel: string): string | null {
   const parts = from.split("/").slice(0, -1);
@@ -111,7 +116,7 @@ export function resolveHref(href: string, from: string, docs: Doc[]): Target {
   if (/^(https?:|mailto:)/i.test(href)) return { kind: "external", href };
   if (/^[a-z][a-z0-9+.-]*:|^\/|^\\/i.test(href)) return { kind: "dead" };
   const [file = "", hash = ""] = href.split("#", 2);
-  const path = resolvePath(from, decodeURI(file.split("?")[0]!));
+  const path = resolvePath(from, safeDecode(file.split("?")[0]!));
   const suffix = hash ? `#${hash}` : "";
   if (path === "api/reference.md") return { kind: "doc", to: apiPath + suffix };
   const doc = path && docs.find((d) => d.path === path);
@@ -120,7 +125,7 @@ export function resolveHref(href: string, from: string, docs: Doc[]): Target {
 
 export const escapeHtml = (s: string): string => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 
-const copyIcon = `<svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true">${icons.copy ?? ""}</svg>`;
+const copyIcon = `<svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true">${icons.copy!}</svg>`;
 
 /**
  * A markdown source as HTML for the article. Raw HTML in the source is shown as text (an HTML comment is dropped), a link only goes where
@@ -145,7 +150,7 @@ export function renderMarkdown(source: string, from: string, docs: Doc[], image:
         const attr = title ? ` title="${escapeHtml(title)}"` : "";
         if (t.kind === "hash") return `<a href="#${escapeHtml(t.hash)}" data-hash="${escapeHtml(t.hash)}"${attr}>${inner}</a>`;
         if (t.kind === "doc") return `<a href="${escapeHtml(t.to)}" data-doc="${escapeHtml(t.to)}"${attr}>${inner}</a>`;
-        if (t.kind === "external") return `<a href="${escapeHtml(t.href)}" target="_blank" rel="noopener noreferrer"${attr}>${inner}</a>`;
+        if (t.kind === "external") return `<a href="${escapeHtml(t.href)}"${/^https?:/i.test(t.href) ? ' target="_blank" rel="noopener noreferrer"' : ""}${attr}>${inner}</a>`;
         return `<span class="doc-dead" title="A source file: it is in the repository, not in these docs">${inner}</span>`;
       },
       image({ href, text, title }) {
