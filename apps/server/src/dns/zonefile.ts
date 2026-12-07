@@ -18,6 +18,7 @@ interface Entry { line: number; blankOwner: boolean; tokens: Token[] }
 const units: Record<string, number> = { s: 1, m: 60, h: 3600, d: 86400, w: 604800 };
 /** `3600`, `1h`, `1h30m`: a TTL in seconds, or null when the text is not one. */
 export function ttlOf(text: string): number | null {
+  if (text.length > 32) return null; // no TTL is this long, and the pattern below takes hours on a long run of digits that ends in a wrong letter
   if (!/^(\d+[smhdw]?)+$/i.test(text)) return null;
   let total = 0;
   for (const [, n, u] of text.matchAll(/(\d+)([smhdw]?)/gi)) total += Number(n) * (units[u!.toLowerCase()] ?? 1);

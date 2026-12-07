@@ -70,7 +70,7 @@ export const attach = defineRoute({
   operationId: "bucketsAttach",
   method: "POST",
   path: `${base}/{bucket}/attachments`,
-  summary: "Attach a bucket to an app in the same project: an access key with read and write on that bucket is made for the app, and `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` (and `S3_PUBLIC_URL` for a public bucket) are injected from the app's next deploy, into production and previews. The bucket's CORS rule then allows the app's addresses. Needs the developer role.",
+  summary: "Attach a bucket to an app in the same project: an access key with read and write on that bucket is made for the app, and `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` (and `S3_PUBLIC_URL` for a public bucket) are injected from the app's next deploy, into production and previews. The bucket's CORS rule then allows the app's addresses. Needs the developer role; anyone but the owner connects only one already connected to a project they belong to (a new one's first connection is the owner's).",
   access: access.scope("deploy"),
   params: bucketParams,
   body: attachBucketInputSchema,

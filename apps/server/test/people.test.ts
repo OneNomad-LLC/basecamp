@@ -311,6 +311,26 @@ describe("members", () => {
     expect(audit).toMatchObject({ actorUserId: admin.userId, projectId: w.a.id, detail: { email: "person@example.test", apiAccessEnded: 1 } });
   });
 
+  it("an invite its maker no longer stands behind stops working: they were removed from the project, stopped being its admin, or their login was removed", async () => {
+    const w = await world();
+    const linkFrom = async (as: Credentials, email: string, proj = w.a) => tokenInLink(json(await invitePost(as, email, [{ project: proj.slug, role: "developer" }])).link);
+    const removed = await memberOf(w, [[w.a, "admin"], [w.b, "admin"]]);
+    const demoted = await memberOf(w, [[w.a, "admin"]]);
+    const gone = await memberOf(w, [[w.a, "admin"]]);
+    const links = {
+      removed: await linkFrom(removed, "second-address@example.test"), elsewhere: await linkFrom(removed, "b@example.test", w.b),
+      demoted: await linkFrom(demoted, "d@example.test"), gone: await linkFrom(gone, "g@example.test"), owner: await linkFrom(w.owner, "o@example.test"),
+    };
+    expect(await status(call(routes.membersRemove, { as: w.owner, params: { project: w.a.slug, user: removed.userId } }))).toBe(200);
+    expect(await status(call(routes.membersSet, { as: w.owner, params: { project: w.a.slug, user: demoted.userId }, body: { role: "developer" } }))).toBe(200);
+    expect(await status(call(routes.usersRemove, { as: w.owner, params: { user: gone.userId } }))).toBe(200);
+    for (const which of ["removed", "demoted", "gone"] as const) expect(json(await accept(links[which], PASSWORD)).code, which).toBe("invite_invalid");
+    expect(await t.db.select().from(projectMember).where(eq(projectMember.projectId, w.a.id))).toHaveLength(1); // the demoted developer, and nobody new
+    // What they still stand behind works, and so does the owner's.
+    expect(await status(accept(links.elsewhere, PASSWORD))).toBe(201);
+    expect(await status(accept(links.owner, PASSWORD))).toBe(201);
+  });
+
   it("an admin cannot remove an admin; the owner can", async () => {
     const w = await world();
     const admin = await memberOf(w, [[w.a, "admin"]]);

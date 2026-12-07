@@ -41,7 +41,7 @@ export const peopleTools: ToolDef[] = [
   tool({
     name: "remove_member", title: "Remove a member from a project", ops: ["membersRemove"], destructive: true, idempotent: true,
     input: z.object({ project, user: member }),
-    description: "Take a person out of a project: from their next request they cannot see it, and a token of theirs limited to it grants nothing. Their login and their other projects are untouched. Removing an admin is the owner's. Needs the elevated `members:manage` scope. Call with `dry_run: true` first.",
+    description: "Take a person out of a project: from their next request they cannot see it, a token of theirs limited to it grants nothing, and the invites they made for it that are still waiting stop working. Their login and their other projects are untouched. Removing an admin is the owner's. Needs the elevated `members:manage` scope. Call with `dry_run: true` first.",
     run: async (a, { client, signal }) => written(await client.membersRemove({ params: { project: a.project, user: a.user }, dryRun: dry(a), signal }), (r) => `Removed ${r.id} from ${a.project}.`),
   }),
   tool({
@@ -80,7 +80,7 @@ export const peopleTools: ToolDef[] = [
   tool({
     name: "remove_user", title: "Remove a user", ops: ["usersRemove"], destructive: true, idempotent: true,
     input: z.object({ user: idSchema(idPrefixes.user).describe("User id (`usr_...`), from list_users.") }),
-    description: "Remove a person's login: their sessions and tokens stop working at once and their memberships go; the audit history stays. The owner cannot be removed. Owner only, and the token needs the elevated `members:manage` scope and no project list. Call with `dry_run: true` first.",
+    description: "Remove a person's login: their sessions and tokens stop working at once, their memberships go and the invites they made that are still waiting stop working; the audit history stays. The owner cannot be removed. Owner only, and the token needs the elevated `members:manage` scope and no project list. Call with `dry_run: true` first.",
     run: async (a, { client, signal }) => written(await client.usersRemove({ params: { user: a.user }, dryRun: dry(a), signal }), (r) => `Removed ${r.id}.`),
   }),
 ];

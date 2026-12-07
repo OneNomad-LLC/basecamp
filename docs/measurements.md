@@ -12,7 +12,7 @@ Measured 2026-12-03 on commit `3d916b8` (the tip of `build/phase-1-core-loop` wh
 - The server's start-up peak is far higher than its steady state: the cgroup high-water mark since start was about 410 MiB (process peak resident 388 MiB), against 80 MiB at rest.
 - After two builds the server process stays about 90 MiB larger (idle 85, then 173 `docker stats`). The platform then reads about 235 (`docker stats`) or about 310 (resident view).
 - **Builds are the tight part.** The build's memory limit is the app's memory limit, default 512 MiB. The smallest Next.js fixture did not finish at 512 MiB (stopped by me after 24 minutes, never out of memory, never done) and finished in 80 s at 1024 MiB. A plain Node app builds in 93 s at 512 MiB.
-- On a 2 GB server (about 1,900 MiB usable) the arithmetic below fits a build at 512 MiB comfortably and a 1,024 MiB build only barely, with 66 to 406 MiB left for running apps. A question for the owner is filed (Q-17).
+- On a 2 GB server (about 1,900 MiB usable) the arithmetic below fits a build at 512 MiB comfortably and a 1,024 MiB build only barely, with 66 to 406 MiB left for running apps.
 - These figures are for the containers. They are **not** a measurement of a 2 GB server. See "What this does not tell you".
 
 ### Environment

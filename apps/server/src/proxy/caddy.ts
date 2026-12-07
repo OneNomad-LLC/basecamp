@@ -233,19 +233,25 @@ async function call(
   const base = opts.adminUrl ?? defaultAdminUrl();
   let res: Response;
   let text: string;
-  try {
-    res = await fetch(`${base}${path}`, {
-      signal: AbortSignal.timeout(opts.timeoutMs ?? ADMIN_TIMEOUT_MS), // also ends a body that stops arriving
-      method,
-      // Caddy refuses requests that carry no Origin, which is how Node's fetch sends them.
-      // "close": Caddy restarts its admin server on every config change and drops idle keep-alive
-      // connections, so a pooled connection fails with "other side closed" when the next call is quick.
-      headers: { origin: new URL(base).origin, connection: "close", ...(body === undefined ? {} : { "content-type": "application/json" }) },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
-    text = await res.text();
-  } catch (e) {
-    throw failure(what, e instanceof Error ? (e.name === "TimeoutError" ? "Caddy did not answer in time." : e.message) : String(e));
+  for (let tries = 1; ; tries++) {
+    try {
+      res = await fetch(`${base}${path}`, {
+        signal: AbortSignal.timeout(opts.timeoutMs ?? ADMIN_TIMEOUT_MS), // also ends a body that stops arriving
+        method,
+        // Caddy refuses requests that carry no Origin, which is how Node's fetch sends them.
+        // "close": Caddy restarts its admin server on every config change and drops idle keep-alive
+        // connections, so a pooled connection fails with "other side closed" when the next call is quick.
+        headers: { origin: new URL(base).origin, connection: "close", ...(body === undefined ? {} : { "content-type": "application/json" }) },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+      text = await res.text();
+      break;
+    } catch (e) {
+      const timedOut = e instanceof Error && e.name === "TimeoutError";
+      // A read that lands while the admin server restarts is tried again. A write is not: it may have been applied before the connection dropped.
+      if (method === "GET" && !timedOut && tries < 3) { await new Promise((r) => setTimeout(r, 200)); continue; }
+      throw failure(what, e instanceof Error ? (timedOut ? "Caddy did not answer in time." : e.message) : String(e));
+    }
   }
   if (!res.ok && !okStatuses.includes(res.status)) throw failure(what, `Caddy answered ${res.status} ${text.trim()}`);
   return { status: res.status, json: res.ok && text ? JSON.parse(text) : null };

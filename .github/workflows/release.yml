@@ -4,7 +4,7 @@ name: Release
 # private: see PRIVATE below), then creates the GitHub
 # release with the CHANGELOG section and the install files attached. Run by hand (workflow_dispatch) it does everything except push
 # and publish, whatever the branch: dry_run is on by default, and a run that is not on a tag never publishes even with it off.
-# The maintainer's steps before and after are in docs/release.md. UNVERIFIED: this repository has no remote yet, so the workflow has never run.
+# The maintainer's steps before and after are in docs/release.md.
 
 on:
   push:
@@ -25,7 +25,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  IMAGE: ghcr.io/onenomad/basecamp-server
+  IMAGE: ghcr.io/onenomad-llc/basecamp-server
   # Publishing happens only on a tag, and only when this is not a dry run (a tag push has no dry_run input, so it publishes).
   PUBLISH: ${{ github.ref_type == 'tag' && !inputs.dry_run }}
   # While the repository is private a release is the GitHub release alone: npm provenance refuses a private repository, and the image
@@ -134,7 +134,7 @@ jobs:
         run: |
           set -euo pipefail
           docker build --build-arg "CAMP_VERSION=$VERSION" \
-            --label "org.opencontainers.image.source=https://github.com/onenomad/basecamp" --label "org.opencontainers.image.version=$VERSION" \
+            --label "org.opencontainers.image.source=https://github.com/OneNomad-LLC/basecamp" --label "org.opencontainers.image.version=$VERSION" \
             -f apps/server/Dockerfile -t "basecamp-server:check" .
           label="$(docker image inspect -f '{{index .Config.Labels "com.nomad-deploy.version"}}' basecamp-server:check)"
           test "$label" = "$VERSION" || { echo "::error::The image says version '$label', not $VERSION"; exit 1; }
@@ -145,8 +145,12 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          docker run --privileged --rm tonistiigi/binfmt:qemu-v9.2.2 --install all
-          docker buildx create --name release --driver docker-container --use
+          # QEMU's emulators (run privileged) and the BuildKit that builds the image, both pinned by digest like every action and base image
+          # here. The digest is the multi-platform index's and is what is pulled; the tag is for the reader. To move one, take the new
+          # tag's "Digest:" line from `docker buildx imagetools inspect <name>:<tag>` and change both together.
+          docker run --privileged --rm tonistiigi/binfmt:qemu-v9.2.2@sha256:1b804311fe87047a4c96d38b4b3ef6f62fca8cd125265917a9e3dc3c996c39e6 --install all
+          docker buildx create --name release --driver docker-container --use \
+            --driver-opt image=moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
           if [ "$PUBLISH" = true ]; then
             echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
             out="--push"
@@ -156,11 +160,13 @@ jobs:
           fi
           # shellcheck disable=SC2086  # $TAGS and $out are several words on purpose
           docker buildx build --platform "$PLATFORMS" --build-arg "CAMP_VERSION=$VERSION" \
-            --label "org.opencontainers.image.source=https://github.com/onenomad/basecamp" --label "org.opencontainers.image.version=$VERSION" \
+            --label "org.opencontainers.image.source=https://github.com/OneNomad-LLC/basecamp" --label "org.opencontainers.image.version=$VERSION" \
             -f apps/server/Dockerfile $TAGS $out .
 
   npm:
-    needs: [check, test]
+    # After the image, not beside it: a version on npm can never be published again, so nothing goes there until the image is built and
+    # pushed. A failed image job skips this one (no status function in `if`, so success() of every need is implied).
+    needs: [check, test, image]
     if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -208,7 +214,8 @@ jobs:
 
   release:
     needs: [image, npm]
-    # npm is skipped while the repository is private (PRIVATE above); a failed or cancelled job still stops the release.
+    # npm is skipped while the repository is private (PRIVATE above); a failed or cancelled job still stops the release. (npm is also
+    # skipped when the image job failed, and then the image's own result stops the release.)
     if: ${{ !cancelled() && needs.image.result == 'success' && (needs.npm.result == 'success' || needs.npm.result == 'skipped') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -235,8 +242,8 @@ jobs:
           else
             {
               echo
-              echo "Install: \`curl -fsSL https://raw.githubusercontent.com/onenomad/basecamp/v$version/install/install.sh | sudo sh -s -- --version $version --public-url https://<server-ip>\`"
-              echo "Command line: \`npm install -g @onenomad/cli\`"
+              echo "Install: \`curl -fsSL https://raw.githubusercontent.com/OneNomad-LLC/basecamp/v$version/install/install.sh | sudo sh -s -- --version $version --public-url https://<server-ip>\`"
+              case "$version" in *-*) echo "Command line: \`npm install -g @onenomad/cli@next\`" ;; *) echo "Command line: \`npm install -g @onenomad/cli\`" ;; esac
             } >> "$RUNNER_TEMP/notes.md"
           fi
           cat "$RUNNER_TEMP/notes.md"

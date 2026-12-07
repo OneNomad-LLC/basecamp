@@ -30,6 +30,8 @@ export interface CreateTokenParams {
   projectIds: string[] | null;
   expiresAt: Date | null;
   createdFrom: "api" | "server";
+  /** The token making this one, when a token does. */
+  createdByTokenId?: string | null;
   /** Pass the request clock so list cursors (millisecond precision) round-trip exactly. */
   createdAt?: Date;
 }
@@ -65,7 +67,7 @@ export async function createToken(db: DbOrTx, input: CreateTokenParams): Promise
   const [row] = await db.insert(token).values({
     id: newId(idPrefixes.token), organisationId: input.organisationId, userId: input.userId, name: input.name,
     tokenHash: hashSecret(secret), scopes: input.scopes as TokenScope[], projectIds: input.projectIds,
-    createdFrom: input.createdFrom, expiresAt: input.expiresAt,
+    createdFrom: input.createdFrom, createdByTokenId: input.createdByTokenId ?? null, expiresAt: input.expiresAt,
     ...(input.createdAt ? { createdAt: input.createdAt } : {}),
   }).returning();
   return { ...toTokenEntity(row!), secret };
@@ -103,14 +105,24 @@ export async function listTokens(db: DbOrTx, input: { organisationId: string; us
   return rows.map(toTokenEntity);
 }
 
-/** Revoking again keeps the first revoked-at. Throws not_found when the token is not this user's. */
+/**
+ * Revoking again keeps the first revoked-at. Throws not_found when the token is not this user's. The tokens it made, and the ones those made, are revoked
+ * with it: otherwise revoking a leaked token with `tokens:manage` would leave whatever it minted working.
+ */
 export async function revokeToken(
   db: DbOrTx, input: { tokenId: string; userId: string; organisationId: string; /** The app clock's now. */ now?: Date },
 ): Promise<Token> {
   const scope = and(eq(token.id, input.tokenId), eq(token.userId, input.userId), eq(token.organisationId, input.organisationId));
-  await db.update(token).set({ revokedAt: sql`coalesce(${token.revokedAt}, ${input.now ?? new Date()})` }).where(scope);
+  const now = input.now ?? new Date();
+  await db.update(token).set({ revokedAt: sql`coalesce(${token.revokedAt}, ${now})` }).where(scope);
   const [row] = await db.select().from(token).where(scope);
   if (!row) throw new ApiException(apiError("not_found"));
+  await db.execute(sql`
+    with recursive made as (
+      select id from "token" where created_by_token_id = ${row.id}
+      union select t.id from "token" t join made on t.created_by_token_id = made.id
+    )
+    update "token" set revoked_at = ${now} where id in (select id from made) and revoked_at is null`);
   return toTokenEntity(row);
 }
 

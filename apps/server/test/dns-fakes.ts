@@ -35,6 +35,9 @@ const paged = <T>(all: T[], url: URL): { page: number; per: number; slice: T[]; 
 
 interface DoRecord { id: number; type: string; name: string; data: string; priority: number | null; port: number | null; ttl: number; weight: number | null; flags: number | null; tag: string | null }
 
+/** A record as DigitalOcean shows it: a hostname in `data` comes back whole and without the dot it was sent with (the store keeps what was sent, for a test to look at). */
+const shownDo = (r: DoRecord): DoRecord => (["CNAME", "MX", "NS", "SRV", "CAA"].includes(r.type) && r.data.length > 1 && r.data.endsWith(".") ? { ...r, data: r.data.slice(0, -1) } : r);
+
 export async function fakeDigitalOcean(token: string, zones: Record<string, Partial<DoRecord>[]>, refuse?: (b: Partial<DoRecord>) => string | null): Promise<FakeProvider & { zones: Map<string, DoRecord[]> }> {
   let next = 1000;
   const store = new Map<string, DoRecord[]>(Object.entries(zones).map(([z, rs]) => [z, rs.map((r) => ({ id: next++, type: "A", name: "@", data: "", priority: null, port: null, ttl: 1800, weight: null, flags: null, tag: null, ...r }))]));
@@ -58,7 +61,7 @@ export async function fakeDigitalOcean(token: string, zones: Record<string, Part
     }
     const records = store.get(zone);
     if (!records) return reply(404, { id: "not_found", message: "The resource you requested could not be found." });
-    if (req.method === "GET") { const { slice, more } = paged(records, url); return reply(200, { domain_records: slice, links: more ? { pages: { next: "x" } } : {}, meta: { total: records.length } }); }
+    if (req.method === "GET") { const { slice, more } = paged(records, url); return reply(200, { domain_records: slice.map(shownDo), links: more ? { pages: { next: "x" } } : {}, meta: { total: records.length } }); }
     if (req.method === "POST") {
       const b = req.body as Partial<DoRecord>;
       if (!b.type || b.data === undefined) return reply(422, { id: "unprocessable_entity", message: "Data needs to be a valid record value" });
@@ -68,11 +71,11 @@ export async function fakeDigitalOcean(token: string, zones: Record<string, Part
       if (here.length && (b.type === "CNAME" || here.some((r) => r.type === "CNAME"))) return reply(422, { id: "unprocessable_entity", message: "CNAME records cannot share a name with other records." });
       const r: DoRecord = { id: next++, priority: null, port: null, weight: null, flags: null, tag: null, ttl: 1800, name: "@", ...b } as DoRecord;
       records.push(r);
-      return reply(201, { domain_record: r });
+      return reply(201, { domain_record: shownDo(r) });
     }
     const at = records.findIndex((r) => String(r.id) === id);
     if (at < 0) return reply(404, { id: "not_found", message: "The resource you requested could not be found." });
-    if (req.method === "PUT") { records[at] = { ...records[at]!, ...(req.body as Partial<DoRecord>) }; return reply(200, { domain_record: records[at] }); }
+    if (req.method === "PUT") { records[at] = { ...records[at]!, ...(req.body as Partial<DoRecord>) }; return reply(200, { domain_record: shownDo(records[at]!) }); }
     records.splice(at, 1);
     reply(204);
   });
@@ -194,7 +197,11 @@ export async function fakeCloudflare(token: string, zones: Record<string, Partia
     const body = (req.body ?? {}) as Partial<CfRecord>;
     const shaped = (b: Partial<CfRecord>): Partial<CfRecord> => {
       const out = { ...b };
-      if (b.type === "TXT" && typeof b.content === "string" && !b.content.startsWith('"')) out.content = `"${b.content}"`; // Cloudflare returns a TXT value in quotes
+      // Cloudflare returns a TXT value as quoted strings of at most 255 bytes each: one it was sent whole and longer comes back as several.
+      if (b.type === "TXT" && typeof b.content === "string") {
+        const one = b.content.startsWith('"') ? b.content : `"${b.content}"`;
+        out.content = one.includes('" "') ? one : (one.slice(1, -1).match(/.{1,255}/g) ?? [""]).map((s) => `"${s}"`).join(" ");
+      }
       if (b.type === "SRV" && b.data) { const d = b.data; out.content = `${String(d.weight)} ${String(d.port)} ${String(d.target)}`; }
       if (b.type === "CAA" && b.data) { const d = b.data; out.content = `${String(d.flags)} ${String(d.tag)} "${String(d.value)}"`; }
       if (b.type === "MX" && b.priority !== undefined) out.priority = b.priority;

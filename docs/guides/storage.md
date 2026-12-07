@@ -7,7 +7,7 @@ Open **Storage** in the dashboard, or use `camp buckets`. The API is under `/v1/
 Who may do what:
 
 - **Create, change, delete a bucket:** the owner. A token needs the `deploy` scope, and `delete` to delete.
-- **Connect and disconnect an app:** a developer of the app's project (a token: `deploy`).
+- **Connect and disconnect an app:** a developer of the app's project (a token: `deploy`). The owner connects any bucket; anyone else connects only one that is already connected to a project they belong to, so the first connection of a new bucket is the owner's.
 - **See a bucket's access keys:** the owner, a project admin of a connected project, or a token with `secrets:read`. For anyone else `credentials` is null.
 - **Browse and download files:** the owner and members of a connected project. **Upload:** the owner or a developer of a connected project. **Delete a file:** the owner or a project admin of a connected project.
 

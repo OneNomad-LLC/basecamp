@@ -59,7 +59,6 @@ Generated from the code; a test fails when one is out of date.
 ## Other references
 
 - [../packages/schema/README.md](../packages/schema/README.md): the API contract and the rules for clients.
-- [api-changes-phase-1-review.md](api-changes-phase-1-review.md): API changes made in the phase 1 closing review.
 - [builder-confinement.md](builder-confinement.md): how the automatic builder is confined.
 - [measurements.md](measurements.md): measured numbers about the platform, with their methods.
 - [release.md](release.md): the maintainer's steps to publish a release (accounts, secrets, the release workflow, verifying it).
@@ -72,9 +71,3 @@ Research and experiments done before building a part. They record what was tried
 - [spikes/https-without-domain.md](spikes/https-without-domain.md): HTTPS for an install that has an IP address and no domain.
 - [spikes/mcp-clients.md](spikes/mcp-clients.md): MCP clients, transports and authentication.
 - [spikes/nextjs.md](spikes/nextjs.md): Next.js in a container, its caches and skew protection.
-
-## Project records
-
-How the product was specified and built.
-
-- [SOW.md](SOW.md): the statement of work: users, features with acceptance criteria, scope.

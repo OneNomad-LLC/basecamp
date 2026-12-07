@@ -223,6 +223,21 @@ describe("a receiver that is dead or slow", () => {
     await stuck; // ends at the 1.5 second timeout
     expect(x.manager.statusOf((await t.db.select().from(logDrain))[0]!.id)!.lastError).toBe("The receiver did not answer in time.");
   });
+
+  it("keeps sending after a drain is changed while a batch is on its way", async () => {
+    const x = await seed({ timeoutMs: 300 });
+    const hang = await https([200], { hang: true });
+    await addDrain(x.owner, https1(hang.url));
+    x.manager.ingestLog(x.dep.id, { timestamp: now.toISOString(), stream: "stdout", step: "runtime", text: "first" });
+    await settle();
+    now = new Date(now.getTime() + 5000);
+    const stuck = x.manager.tick(); // waits for the answer that never comes
+    await settle();
+    await x.manager.reload(); // what every change to any drain does
+    await stuck;
+    await pass(60_000); // the line went back to the buffer: it is sent again
+    expect(hang.hits).toHaveLength(2);
+  });
 });
 
 describe("the runtime follower", () => {

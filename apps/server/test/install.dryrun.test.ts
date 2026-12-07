@@ -55,6 +55,19 @@ describe("install.sh --dry-run", () => {
     expect(r.out).toContain("No such file");
   });
 
+  it("plans the updater where there is systemd, and says the dashboard cannot update the server where there is none", () => {
+    const without = run("debian:12", common);
+    expect(without.code, without.err).toBe(0);
+    expect(without.err).toContain("warning: no systemd here: the dashboard cannot update this server");
+    expect((without.json.plan as string[]).join("\n")).not.toContain("updater");
+    // A host with systemd, as far as the installer looks: the folder systemd keeps while it runs, and a systemctl.
+    const r = run("debian:12", common, { shell: `mkdir -p /run/systemd/system; printf '#!/bin/sh\\n' > /usr/local/bin/systemctl; chmod +x /usr/local/bin/systemctl; sh /install/install.sh ${common.join(" ")}; code=$?; ls /opt/nomad /etc/systemd/system/nomad-updater.path >&2; exit $code` });
+    expect(r.code, r.err).toBe(0);
+    expect((r.json.plan as string[]).join("\n")).toContain("install the updater, which runs this installer's upgrade when the dashboard asks for one: /opt/nomad/updater.sh and the systemd units nomad-updater.path (it watches for /var/lib/nomad/data/update/request) and nomad-updater.service");
+    expect(r.err).not.toContain("no systemd here");
+    expect(r.err.match(/No such file/g), "and the dry run wrote none of it").toHaveLength(2);
+  });
+
   it("works under busybox sh, not only dash", () => {
     // Alpine is an unsupported OS, so the point is that the script parses and fails with the OS code.
     const r = run("alpine:3.20", common);
@@ -752,11 +765,11 @@ chmod +x /usr/local/bin/curl`;
     const r = piped([...flags, "--version", "0.1.0"]);
     expect(r.code, r.err).toBe(0);
     for (const f of ["compose.yml", "camp-admin", "install.sh"]) {
-      expect(r.err).toContain(`https://raw.githubusercontent.com/onenomad/basecamp/v0.1.0/install/${f}`);
+      expect(r.err).toContain(`https://raw.githubusercontent.com/OneNomad-LLC/basecamp/v0.1.0/install/${f}`);
     }
     expect(r.err).toContain("downloaded compose.yml, camp-admin and install.sh for version 0.1.0");
-    expect(r.err).toContain("https://github.com/onenomad/basecamp/releases/download/v0.1.0/SHA256SUMS");
-    expect((r.json.plan as string[]).join("\n")).toContain("pull the server image ghcr.io/onenomad/basecamp-server:0.1.0");
+    expect(r.err).toContain("https://github.com/OneNomad-LLC/basecamp/releases/download/v0.1.0/SHA256SUMS");
+    expect((r.json.plan as string[]).join("\n")).toContain("pull the server image ghcr.io/onenomad-llc/basecamp-server:0.1.0");
     expect(r.json).toMatchObject({ ok: true, dryRun: true });
   });
 
@@ -776,7 +789,7 @@ chmod +x /usr/local/bin/curl`;
   it("exits 20 naming the address when the download fails (no such release), and 2 for a version that is not one", () => {
     const missing = piped([...flags, "--version", "0.1.0"], { CURL_FAIL: "1" });
     expect(missing.code).toBe(20);
-    expect((missing.json.error as { message: string }).message).toContain("raw.githubusercontent.com/onenomad/basecamp/v0.1.0/install/compose.yml");
+    expect((missing.json.error as { message: string }).message).toContain("raw.githubusercontent.com/OneNomad-LLC/basecamp/v0.1.0/install/compose.yml");
     expect(piped([...flags, "--version", "latest"]).code).toBe(2);
   });
 

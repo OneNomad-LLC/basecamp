@@ -9,7 +9,7 @@ let built: { version: string; doc: Record<string, unknown> } | undefined;
 export default (handle: Registrar) => {
   handle(routes.openapiGet, async ({ deps }) => {
     const version = deps.config.version;
-    if (built?.version !== version) built = { version, doc: { ...generateOpenApi(version, routeExtras()) } };
+    if (built?.version !== version) built = { version, doc: { ...generateOpenApi(version, routeExtras(), deps.config.cookie.name) } };
     return built.doc;
   });
 };

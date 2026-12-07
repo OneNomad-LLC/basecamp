@@ -36,10 +36,15 @@ function addressList(values: readonly string[]): BlockList {
   for (const v of values) {
     const parsed = parseAddressOrRange(v);
     if (!parsed) continue; // the API refuses these; a stored one that is bad matches nothing
-    const [addr, bits] = parsed.split("/") as [string, string | undefined];
+    const [written, bits] = parsed.split("/") as [string, string | undefined];
+    const addr = plain(written);
     const type = isIP(addr) === 6 ? "ipv6" : "ipv4";
-    if (bits === undefined) list.addAddress(plain(addr), type);
-    else list.addSubnet(plain(addr), Number(bits), type);
+    // A range written in the mapped form counts its prefix over 128 bits, 96 of them the `::ffff:` in front: one shorter than 96 is no range of IPv4 addresses, and `net` refuses it below.
+    const prefix = Number(bits) - (addr === written ? 0 : 96);
+    try {
+      if (bits === undefined) list.addAddress(addr, type);
+      else list.addSubnet(addr, prefix, type);
+    } catch { /* what `net` refuses matches nothing: one bad entry must not stop every other rule from loading */ }
   }
   return list;
 }

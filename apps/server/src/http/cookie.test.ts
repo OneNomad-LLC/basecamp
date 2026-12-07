@@ -34,9 +34,21 @@ describe("session cookie", () => {
     expect(await setCookieHeader("https://deploy.example.com")).toContain("Secure");
   });
 
+  it("carries the __Host- prefix over https, with what the prefix needs (Secure, Path=/, no Domain), so an app on a subdomain cannot set it", async () => {
+    for (const clear of [false, true]) {
+      const header = await setCookieHeader("https://deploy.example.com", clear);
+      expect(header).toMatch(/^__Host-camp_session=/);
+      expect(header).toContain("Secure");
+      expect(header).toMatch(/Path=\/(;|$)/);
+      expect(header).not.toMatch(/Domain=/i);
+    }
+    expect(cookieSettings("https://deploy.example.com").name).toBe("__Host-camp_session");
+    expect(cookieSettings("http://203.0.113.10").name).toBe("camp_session"); // a browser refuses the prefix without Secure
+  });
+
   it("is cleared with the same attributes", async () => {
     const header = await setCookieHeader("https://deploy.example.com", true);
-    expect(header).toMatch(/^camp_session=;/);
+    expect(header).toMatch(/^__Host-camp_session=;/);
     expect(header).toContain("Expires=Thu, 01 Jan 1970");
     expect(header).toContain("Secure");
   });

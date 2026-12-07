@@ -86,5 +86,16 @@ describe("setupFilesToRead and parseEnvExample", () => {
 
   it("reads KEY=value lines, with export, quotes and trailing comments", () => {
     expect(parseEnvExample('# c\nexport A="1"\nB=\'two\' # note\nC=\n  D = x\nnot a line\n')).toEqual([{ key: "A", value: "1" }, { key: "B", value: "two" }, { key: "C", value: "" }, { key: "D", value: "x" }]);
+    expect(parseEnvExample("A = one   # note\nB=a b#c  \nC= 'x'  #n # m\n")).toEqual([{ key: "A", value: "one" }, { key: "B", value: "a b#c" }, { key: "C", value: "x" }]);
+  });
+
+  it("reads files that are 256 KB of blank lines, or one line with 256 KB of spaces, at once", () => {
+    const blank = "\n".repeat(256 * 1024);
+    const started = Date.now();
+    // The lines that match come first: the slow part was every blank line after the last match.
+    const s = detectSetup(files({ "compose.yaml": `  image: postgres:17${blank}`, "requirements.txt": ` redis==5${blank}`, ".env.example": `A=x${" ".repeat(256 * 1024)}y # note${blank}` }), ".", "python");
+    expect(s.services.map((x) => x.kind)).toEqual(["postgres", "redis"]);
+    expect(detectSetup(files({ Gemfile: `\tgem 'pg'${blank}` }), ".", "ruby").services.map((x) => x.kind)).toEqual(["postgres"]);
+    expect(Date.now() - started).toBeLessThan(2000);
   });
 });

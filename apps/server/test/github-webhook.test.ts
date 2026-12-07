@@ -233,6 +233,29 @@ describe("push", () => {
     expect(await deploymentsOf(w.theApp.id)).toHaveLength(3);
   });
 
+  it("is tried again when GitHub's API fails for a moment, and the commit is deployed once", async () => {
+    const w = await world();
+    await settle();
+    const p = pushed(w);
+    const real = t.deps.config.githubApiUrl;
+    let failures = 0;
+    // GitHub answers 503 once, then is back.
+    const down = createServer((_req, res) => { failures++; t.deps.config.githubApiUrl = real; res.statusCode = 503; res.end("{}"); });
+    await new Promise<void>((ok) => down.listen(0, "127.0.0.1", ok));
+    t.deps.config.githubApiUrl = `http://127.0.0.1:${(down.address() as AddressInfo).port}`;
+    try {
+      expect((await send(p.event)).status).toBe(200);
+      await settle();
+    } finally {
+      t.deps.config.githubApiUrl = real;
+      down.closeAllConnections();
+      down.close();
+    }
+    expect(failures).toBe(1);
+    expect((await deploymentsOf(w.theApp.id)).filter((d) => d.commitSha === p.sha)).toHaveLength(1);
+    expect((await t.db.select().from(job).where(eq(job.type, WEBHOOK_JOB_TYPE)))[0]).toMatchObject({ status: "succeeded", attempts: 2 });
+  });
+
   it("to a tag, or deleting the production branch, deploys nothing", async () => {
     const w = await world();
     const main = pushed(w);

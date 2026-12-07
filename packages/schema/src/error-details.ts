@@ -103,6 +103,10 @@ export const conflictReasons = [
   "protection_needs_password", // the password method is chosen and no shared password is saved
   "insights_unavailable", // Speed Insights cannot be routed: the server was installed before it and does not know its own address for the proxy (run the upgrade)
   "analytics_unavailable", // Web Analytics cannot be routed, for the same reason as Speed Insights (run the upgrade)
+  "update_in_progress", // a server update is already requested or running: wait for it
+  "update_not_offered", // the version is not one of the newer releases the last check found, or there is none newer
+  "update_breaking", // the update crosses releases with breaking changes (`versions`): read their notes, then send `acceptBreaking`
+  "update_no_updater", // the host has no updater, so the update is run on the server (the hint has the command)
 ] as const;
 export type ConflictReason = (typeof conflictReasons)[number];
 
@@ -199,6 +203,7 @@ export const errorDetailSchemas = {
     prefix: str.optional().describe("For `bucket_prefix_taken`: the prefix."),
     apps: z.array(str).optional().describe("For `bucket_attached`: the slugs of the apps it is attached to."),
     redirectedFrom: z.array(str).optional().describe("For `domain_redirect_target`: the domains that redirect to the one being removed."),
+    versions: z.array(str).optional().describe("For `update_breaking`: the releases with breaking changes."),
   }),
   rate_limited: z.object({ retryAfterSeconds: z.number().int().positive() }),
   two_factor_required: z.object({ challenge: str.optional().describe("From a password sign-in: send it back with the code to `authSignInTwoFactor`. Absent when the sign-in step has expired and the password must be entered again.") }),

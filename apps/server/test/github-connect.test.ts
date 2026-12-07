@@ -381,6 +381,9 @@ describe("who may do what", () => {
       expect(res.statusCode, String(role)).toBe(403);
       expect(res.json().detail).toMatchObject({ reason: "role_too_low", needs: "admin" });
     }
+    // A token limited to some projects reads nothing organisation-wide, the owner's too.
+    expect((await t.call(routes.githubRepositories, { as: await t.tokenFor(owner) })).statusCode).toBe(200);
+    expect((await t.call(routes.githubRepositories, { as: await t.tokenFor(owner, { projectIds: [] }) })).statusCode).toBe(403);
     // The status is for anyone signed in, and shows no secret.
     expect((await t.call(routes.githubStatus, { as: asPerson(await person("viewer")) })).statusCode).toBe(200);
     expect((await t.call(routes.githubStatus, {})).statusCode).toBe(401);

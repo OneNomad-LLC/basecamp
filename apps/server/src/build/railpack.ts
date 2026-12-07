@@ -207,7 +207,7 @@ async function prepareBuilderImage(onOutput?: (line: string) => void): Promise<v
 }
 
 /** Pack the build directory for the builder at /src, leaving out .git and what .dockerignore excludes. */
-async function packContext(dir: string): Promise<Readable> {
+export async function packContext(dir: string): Promise<Readable> {
   const text = await readFile(join(dir, ".dockerignore"), "utf8").catch(() => "");
   const ignored = dockerignore(`.git\n${text}`);
   const stream = tar.create(
@@ -220,7 +220,7 @@ async function packContext(dir: string): Promise<Readable> {
         return !rel || rel === "." || !ignored(rel);
       },
     },
-    await readdir(dir),
+    (await readdir(dir)).map((n) => `./${n}`), // "./" in front: `tar` reads a name that starts with "@" as an archive to copy the entries of
   );
   return Readable.fromWeb(stream as import("node:stream/web").ReadableStream<Uint8Array>);
 }

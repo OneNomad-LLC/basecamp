@@ -7,7 +7,7 @@ Open **Storage** in the dashboard, or use `camp db`. The API is under `/v1/stora
 Who may do what:
 
 - **Create, change memory, restart, delete, public access:** the owner. A token needs the `deploy` scope, `delete` to delete, and `secrets:read` too for public access.
-- **Connect and disconnect an app:** a developer of the app's project (a token: `deploy`).
+- **Connect and disconnect an app:** a developer of the app's project (a token: `deploy`). The owner connects any database; anyone else connects only one that is already connected to a project they belong to, so the first connection of a new database is the owner's.
 - **See the connection string:** the owner, a project admin of a connected project, or a token with `secrets:read`. For anyone else `connection` is null.
 - **Restore from a backup:** the owner or a project admin of a connected project (a token: `delete`). See [Backups](backups.md).
 

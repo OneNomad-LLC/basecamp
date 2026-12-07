@@ -28,6 +28,7 @@ import { ACTIVE, IN_PROGRESS, RETIRED } from "./statuses.ts";
 import { appOfRoute, reapRoutes, repointLiveRoutes, routeBackToLive, type RouteOps } from "./routes.ts";
 import { syncDomainRoutes } from "../domains/routes.ts";
 import { tryReport } from "../github/report.ts";
+import { FETCH_JOB_TYPE } from "../github/source.ts";
 import { tryRecordDeployFailed } from "../notify/events.ts";
 import { storedVercelCrons, syncVercelCrons } from "../cron/vercel-json.ts";
 import { diagnose, type ContainerFacts, type Diagnosis, type DiagnoseFacts, type HealthCheckFacts } from "./diagnose.ts";
@@ -754,7 +755,8 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
  * `running`, deployments `building`, `starting` or `checking`, and logs that are never closed. This:
  *  1. fails every job still marked running (nothing can be running yet);
  *  1b. re-queues the build of a `queued` deployment with no queued or running build job (the restart failed the job
- *     that was waiting for the app's lock, or the process died between claiming it and starting): nothing was started;
+ *     that was waiting for the app's lock, or the process died between claiming it and starting): nothing was started.
+ *     One from Git that has no source yet gets its download queued again instead;
  *  2. fails a `building` deployment with no queued job: a build cannot resume. Its log is closed;
  *  3. re-queues the deploy job of a `starting` or `checking` deployment with no queued job: the handler is safe to run again;
  *  4. removes containers of superseded, failed and cancelled deployments (a grace period cut short by the restart), except a
@@ -775,10 +777,12 @@ export async function recoverInterruptedWork(ctx: Pick<DeployContext, "db" | "da
   const requeued: string[] = [];
   for (const d of stuck) {
     const waiting = await db.select({ id: job.id }).from(job)
-      .where(and(inArray(job.type, [BUILD_JOB_TYPE, DEPLOY_JOB_TYPE]), inArray(job.status, ["queued", "running"]), sql`${job.payload}->>'deploymentId' = ${d.id}`));
+      .where(and(inArray(job.type, [FETCH_JOB_TYPE, BUILD_JOB_TYPE, DEPLOY_JOB_TYPE]), inArray(job.status, ["queued", "running"]), sql`${job.payload}->>'deploymentId' = ${d.id}`));
     if (waiting.length > 0) continue; // waiting its turn (or being worked on), not stuck
     if (d.status === "queued") {
-      await enqueueBuild(db, d);
+      // A deployment from Git whose download the restart cut short has no source yet: the download is queued again (it stores a new upload), not a build with nothing to build.
+      if (!d.sourceUploadId && d.commitSha) await enqueue(db, { organisationId: d.organisationId, type: FETCH_JOB_TYPE, payload: { deploymentId: d.id } });
+      else await enqueueBuild(db, d);
       requeued.push(d.id);
       continue;
     }

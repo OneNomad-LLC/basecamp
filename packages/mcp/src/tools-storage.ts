@@ -40,7 +40,7 @@ export const storageTools: ToolDef[] = [
         database: z.string().min(1).describe("The database's slug or id."), app: storageApp, project: appProject,
         variable: z.string().optional().describe("The variable to inject. Default `DATABASE_URL` (Postgres) or `REDIS_URL` (Redis)."), environments: connectionEnvironments, sensitive: connectionSensitive,
       }),
-      description: "Connect a database to an app in any project: the connection string is injected as a secret variable (unless `sensitive` is false), from the app's next deploy, into the environments named (both by default; a preview shares the production database in this version). Redeploy the app afterwards. Needs the developer role on the app's project and the `deploy` scope.",
+      description: "Connect a database to an app in any project: the connection string is injected as a secret variable (unless `sensitive` is false), from the app's next deploy, into the environments named (both by default; a preview shares the production database in this version). Redeploy the app afterwards. Needs the developer role on the app's project and the `deploy` scope; anyone but the owner connects only one already connected to a project they belong to.",
       run: async (a, { client, signal }) => written(
         await client.storageServicesAttach({ params: { service: a.database }, body: dropUndefined({ app: a.app, project: a.project, variable: a.variable, environments: a.environments, sensitive: a.sensitive }), dryRun: dry(a), signal }),
         (r) => `Connected ${r.service.slug} to ${r.attachment.project}/${r.attachment.app} as ${r.attachment.variable}. ${r.note}`),
@@ -106,7 +106,7 @@ export const storageTools: ToolDef[] = [
         bucket: z.string().min(1).describe("The bucket's name or id (`bkt_...`)."), app: storageApp, project: appProject,
         prefix: z.string().optional().describe("What the variables start with, capital letters. Default `S3`."), environments: connectionEnvironments, sensitive: connectionSensitive,
       }),
-      description: "Connect a bucket to an app in any project: give the app its own access key for the bucket and the variables `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` (and `S3_FORCE_PATH_STYLE`, `S3_PUBLIC_URL`) from the app's next deploy, and allow the app's addresses in the bucket's CORS rule. Redeploy the app afterwards. Needs the developer role on the app's project and the `deploy` scope.",
+      description: "Connect a bucket to an app in any project: give the app its own access key for the bucket and the variables `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` (and `S3_FORCE_PATH_STYLE`, `S3_PUBLIC_URL`) from the app's next deploy, and allow the app's addresses in the bucket's CORS rule. Redeploy the app afterwards. Needs the developer role on the app's project and the `deploy` scope; anyone but the owner connects only one already connected to a project they belong to.",
       run: async (a, { client, signal }) => written(
         await client.storageBucketsAttach({ params: { bucket: a.bucket }, body: dropUndefined({ app: a.app, project: a.project, prefix: a.prefix, environments: a.environments, sensitive: a.sensitive }), dryRun: dry(a), signal }),
         (r) => `Connected ${r.bucket.name} to ${r.attachment.project}/${r.attachment.app}: ${r.variables.join(", ")}. ${r.note}`),

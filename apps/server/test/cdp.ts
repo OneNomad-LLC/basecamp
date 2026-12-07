@@ -77,7 +77,7 @@ export async function until<T>(fn: () => Promise<T | undefined | false>, what: s
 export async function launchBrowser(browserPath: string, profile: string, extra: string[] = []): Promise<{ child: ChildProcess; port: number }> {
   const child = spawn(browserPath, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check", "--disable-gpu", "--no-sandbox", ...extra, "about:blank"], { stdio: "ignore" });
   const file = join(profile, "DevToolsActivePort");
-  const port = await until(async () => (existsSync(file) ? Number(readFileSync(file, "utf8").split("\n")[0]) : undefined), "the browser to start");
+  const port = await until(async () => (existsSync(file) ? Number(readFileSync(file, "utf8").split("\n")[0]) : undefined), "the browser to start", 45_000); // a cold start on a busy CI runner has taken more than the default 15 s
   return { child, port };
 }
 

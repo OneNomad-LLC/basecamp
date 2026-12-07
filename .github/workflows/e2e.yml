@@ -1,8 +1,7 @@
 name: End-to-end
 
 # The core loop on a throwaway server: e2e/core-loop.test.ts installs Nomad Basecamp with install/install.sh and drives it
-# with the real `camp` command, following docs/agents/INSTALL.md. UNVERIFIED: this repository has no remote yet, so this
-# workflow has never run, and the installer has not been run directly on a GitHub runner (only inside a container).
+# with the real `camp` command, following docs/agents/INSTALL.md.
 
 on:
   pull_request:

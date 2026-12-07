@@ -65,13 +65,19 @@ const taken = () => new ApiException(apiError("conflict", { reason: "domain_take
 const bodyProblem = (path: string, message: string) => validationFailed([{ in: "body", path, message }]);
 
 /**
+ * Whether this caller acts for the whole account: the owner, but not through a token limited to some projects. Only they change the account's DNS (the DNS routes
+ * refuse that token too: a zone is not one project's) and add a name under another project's wildcard.
+ */
+const wholeAccount = (p: Principal): boolean => p.isOwner && !(p.kind === "token" && p.projectIds !== null);
+
+/**
  * What DNS work a call may do (task 12.3). Records are the account's DNS, which only the owner changes (the DNS routes say owner): an owner gets them by default, anyone else gets
  * none, and asking for them outright (`wanted` true) is refused before anything is written. Nothing to do when the caller asked for none.
  */
 function dnsEnv(deps: Deps, principal: Principal, ip: string | null, wanted: boolean | undefined): DnsEnv | null {
   if (wanted === false) return null;
-  if (!principal.isOwner) {
-    if (wanted) throw new ApiException(denialToError({ code: "forbidden", needs: "owner" }));
+  if (!wholeAccount(principal)) {
+    if (wanted) throw new ApiException(denialToError({ code: "forbidden", needs: principal.isOwner ? "unlimited_token" : "owner" }));
     return null;
   }
   return { db: deps.db, key: deps.key, config: deps.config, by: principal, ip, log: deps.log, resolver: deps.resolver };
@@ -96,7 +102,7 @@ const environmentOf = (branch: string | null): string => (branch === null ? "pro
 const redirectStatusOf = (to: string | null, asked: RedirectStatus | undefined | null): RedirectStatus | null => (to ? asked ?? defaultRedirectStatus : null);
 
 /** What an add does, once checked: the names (and where each redirects to), and the branch. */
-async function planAdd(db: Db, config: Config, app: AppRow, body: DomainAddBody): Promise<{ added: { hostname: string; redirectTo: string | null }[]; branch: string | null }> {
+async function planAdd(db: Db, config: Config, app: AppRow, principal: Principal, body: DomainAddBody): Promise<{ added: { hostname: string; redirectTo: string | null }[]; branch: string | null }> {
   const { hostname, pair, redirectTo, redirectStatus } = body;
   const names = pair ? wwwPair(hostname) : null;
   for (const name of [hostname, ...(names ? [names.apex, names.www] : [])]) {
@@ -110,6 +116,13 @@ async function planAdd(db: Db, config: Config, app: AppRow, body: DomainAddBody)
       throw new ApiException(apiError("conflict", { reason: "domain_exists" }, { message: `${hostname} is already added to this app.`, hint: "Verify it with the domains verify command, or list the app's domains to see its record." }));
     }
     throw taken();
+  }
+  // A name under another project's wildcard is that project's: an exact domain beats the wildcard, and where the wildcard's DNS already points here it would verify at
+  // once and take the name's visitors. The wildcard's own project adds names under it, and so does the owner.
+  const wildcards = [hostname, ...(names ? [names.apex, names.www] : [])].flatMap((name) => wildcardOf(name) ?? []);
+  if (wildcards.length && !wholeAccount(principal)) {
+    const over = await db.select({ projectId: appTable.projectId }).from(domain).innerJoin(appTable, eq(appTable.id, domain.appId)).where(inArray(domain.hostname, wildcards));
+    if (over.some((w) => w.projectId !== app.projectId)) throw taken();
   }
   const siblings = await siblingsOf(db, app.id);
   const branch = branchOf(siblings, body.branch, redirectTo, null);
@@ -205,7 +218,7 @@ export default (handle: Registrar) => {
   handle(routes.domainsAdd, async (ctx) => {
     const { db, config, clock } = ctx.deps;
     const { proj, app, principal } = await open(ctx);
-    const { added, branch } = await planAdd(db, config, app, ctx.body);
+    const { added, branch } = await planAdd(db, config, app, principal, ctx.body);
     const targets = await dnsTargets(db, config, app);
     const where = `${proj.slug}/${app.slug}`;
     const status = (to: string | null) => redirectStatusOf(to, ctx.body.redirectStatus);
@@ -389,7 +402,7 @@ export default (handle: Registrar) => {
     const made = await rememberedFor(db, row.id);
     const dnsFor = made.length ? dnsEnv(ctx.deps, principal, ctx.ip, ctx.query.dnsRecords) : null;
     // Records that are not touched are still listed, with why, so a removal never orphans them silently.
-    const keptWhy = principal.isOwner ? "you asked to keep them (dnsRecords is false)" : "only the account owner changes DNS records; remove them by hand or ask the owner";
+    const keptWhy = wholeAccount(principal) ? "you asked to keep them (dnsRecords is false)" : "only the account owner changes DNS records; remove them by hand or ask the owner";
     if (ctx.dryRun) {
       const dns = dnsFor ? await removeRecords(dnsFor, made, row.hostname, true) : made.length ? keepRecords(made, keptWhy) : null;
       return ctx.plan({

@@ -18,7 +18,7 @@ A role belongs to one person on one project. The same person can be an admin of 
 | Role | What it is for |
 |---|---|
 | **Viewer** | See the project: apps, deployments, logs, domains, usage and request figures, flags, firewall rules, who else is in it. Change nothing. A viewer does not see variables. |
-| **Developer** | Everything a viewer does, and deploy, cancel and redeploy, roll back, change an app's settings, set variables, run cron jobs, remove previews, change flags, connect and disconnect databases and buckets, and upload to buckets. Not people, domains, or deleting. A developer can replace a secret variable without seeing it, but cannot read or delete one that already exists. |
+| **Developer** | Everything a viewer does, and deploy, cancel and redeploy, roll back, change an app's settings, set variables, run cron jobs, remove previews, change flags, connect and disconnect the databases and buckets their projects already use, and upload to buckets. Not people, domains, or deleting. A developer can replace a secret variable without seeing it, but cannot read or delete one that already exists. |
 | **Admin** | Everything a developer does, and create and delete apps, change the project's settings and protection, domains, the firewall, rolling-release settings, notification channels and log drains for the project, who is in the project, the app's cron secret and flags token, delete bucket objects, restore a database, and delete the project. |
 | **Owner** | Everything, on every project, and the things that belong to the whole server: create projects, create and delete databases and buckets, shared variables, backups, DNS connections, email settings and the server's own notification channels, the server's doctor and usage, GitHub's connection, and everyone's users and tokens. |
 
@@ -57,7 +57,7 @@ camp members rm alice@example.com --project shop --dry-run
 camp members rm alice@example.com --project shop --yes
 ```
 
-Any member may list. `set` and `rm` need a project admin or the owner (a token: `members:manage`), within the rules above. A terminal asks you to type the email before removing; with no terminal or with `--json` it needs `--yes`. Removing someone from a project does not delete their login. A token of theirs that is limited to that project grants nothing from then on.
+Any member may list. `set` and `rm` need a project admin or the owner (a token: `members:manage`), within the rules above. A terminal asks you to type the email before removing; with no terminal or with `--json` it needs `--yes`. Removing someone from a project does not delete their login. A token of theirs that is limited to that project grants nothing from then on, and the invites they made for it that nobody has used yet stop working (the same when an admin is made a developer or viewer), so nobody comes back through a link they left behind.
 
 In the dashboard: the project's **Members** page, the menu on a row. For an agent: `set_member_role`, `remove_member` (call it with `dry_run` first).
 
@@ -71,7 +71,7 @@ camp users rm alice@example.com --dry-run
 camp users rm alice@example.com --yes
 ```
 
-Removing a user signs them out everywhere, stops their tokens at once, and takes them out of every project. What they did stays in the [audit log](observability.md#the-audit-log). A token needs `members:manage` and must not be limited to projects. In the dashboard: **Settings**, **Users**. For an agent: `list_users`, `remove_user`.
+Removing a user signs them out everywhere, stops their tokens at once, takes them out of every project, and ends the invites they made that nobody has used yet. What they did stays in the [audit log](observability.md#the-audit-log). A token needs `members:manage` and must not be limited to projects. In the dashboard: **Settings**, **Users**. For an agent: `list_users`, `remove_user`.
 
 **A person who lost their authenticator app and recovery codes** can have two-factor sign-in turned off by the owner: **Settings**, **Users**, the person's menu, **Reset Two-Factor** (a signed-in browser only; no token, CLI command or MCP tool can do it). Their tokens keep working. If the owner is the one locked out, run `sudo camp-admin user reset-two-factor <email>` on the server (see [Server administration](server-admin.md)). Until two-factor is turned on again from **Account**, the password alone signs in.
 
@@ -105,6 +105,7 @@ camp tokens revoke tok_0123456789abcdefghjkmnpqrs
 - A browser session may always make, list and revoke tokens. A CLI token needs the elevated scope `tokens:manage`, and can create only tokens that hold **no more than it does** (its scopes, its projects and its expiry), and can list and revoke only its own person's tokens.
 - `camp tokens list --everyone` is the owner's list of every token on the server with whose it is, from a browser session (not a token).
 - Revoking is immediate, and safe to repeat. `camp logout` revokes the token the CLI is using.
+- Revoking a token also revokes every token **it created** (and the ones those created), so a leaked token with `tokens:manage` leaves nothing behind. That includes tokens made with `camp tokens create`: they end when the CLI's own token is revoked or you run `camp logout`. Make a token that must outlive your CLI login in the dashboard.
 
 On the server itself, anyone who controls Docker there (root) can make a token for the owner that has the default scopes only, with no sign-in:
 
@@ -134,7 +135,7 @@ Three scopes are on by default. The rest are **elevated**: they are off unless y
 
 A scope also raises the role it needs. A token with `delete`, `domains`, `secrets:read`, `audit:read` or `members:manage` works only if the person behind it is an **admin** of the project (or the owner), whatever the scope list says. A developer's token with `delete` still cannot delete. This is checked in `scopeRoleFloor` in `authorize.ts`.
 
-A token limited to some projects cannot do anything that is not about one of them, and cannot create projects.
+A token limited to some projects cannot do anything that is not about one of them, and cannot create projects. That holds for the owner's tokens too: such a token reaches only the databases and buckets connected to its projects, does not list GitHub's repositories or manage log drains, and makes no DNS records.
 
 ### What a refusal looks like
 

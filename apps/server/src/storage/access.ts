@@ -41,11 +41,12 @@ export async function seenProjects(db: DbOrTx, principal: Principal): Promise<Se
 }
 
 /**
- * Whether the caller may reach a store connected to `connected` at all, and through which projects: null for the owner (any store, however connected),
- * else the connected projects the caller may see. A store with none of them is `not_found`, as one in another organisation is.
+ * Whether the caller may reach a store connected to `connected` at all, and through which projects: null for the owner of an unlimited sign-in (any store,
+ * however connected), else the connected projects the caller may see: an owner's token limited to some projects reaches only the stores of those. A store
+ * with none of them is `not_found`, as one in another organisation is.
  */
 export async function reach(db: DbOrTx, { principal, proj }: Asker, connected: readonly string[]): Promise<string[] | null> {
-  if (principal.isOwner) return null;
+  if (principal.isOwner && !(principal.kind === "token" && principal.projectIds)) return null;
   const visible = proj ? connected.filter((id) => id === proj.id) : filterVisibleProjectIds(principal, connected, await loadMemberProjectIds(db, principal));
   if (visible.length === 0) throw notFound();
   return visible;

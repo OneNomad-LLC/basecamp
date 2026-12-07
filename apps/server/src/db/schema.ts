@@ -159,6 +159,9 @@ export const token = pgTable("token", {
   scopes: text("scopes").array().$type<TokenScope[]>().notNull(),
   projectIds: text("project_ids").array(), // null means every project the user can reach
   createdFrom: text("created_from").$type<"api" | "server">().notNull(),
+  // The token that made this one (with `tokens:manage`), null when a person or the server did: revoking a token revokes what it made (auth/tokens.ts).
+  // No foreign key: a token row is only ever deleted with its user, and both are that user's.
+  createdByTokenId: text("created_by_token_id"),
   createdAt: createdAt(),
   lastUsedAt: tstz("last_used_at"),
   expiresAt: tstz("expires_at"),
@@ -949,6 +952,20 @@ export const smtpSetting = pgTable("smtp_setting", {
   username: text("username"),
   password: text("password"),
   fromAddress: text("from_address").notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true, precision: 3 }).notNull().defaultNow(),
+});
+
+// The server's own updates: the owner's two switches and what the last check of GitHub's releases found, one row per organisation.
+// `releases` are those of the last check that worked (a failed one only writes `check_error`), newer than the version that ran then: readers
+// filter by the version running now. `notified_version` is the breaking release the owner was last told is waiting, so it is said once.
+export const serverUpdate = pgTable("server_update", {
+  organisationId: text("organisation_id").primaryKey().references(() => organisation.id),
+  checkAutomatically: boolean("check_automatically").notNull().default(true),
+  updateAutomatically: boolean("update_automatically").notNull().default(false),
+  checkedAt: timestamp("checked_at", { withTimezone: true, precision: 3 }),
+  checkError: text("check_error"),
+  releases: jsonb("releases").$type<{ version: string; publishedAt: string | null; notes: string; url: string; prerelease: boolean }[]>().notNull().default([]),
+  notifiedVersion: text("notified_version"),
   updatedAt: timestamp("updated_at", { withTimezone: true, precision: 3 }).notNull().defaultNow(),
 });
 
