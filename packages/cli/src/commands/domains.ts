@@ -97,7 +97,7 @@ function checkLine(i: DomainDnsCheckItem): string {
   const at = i.zone ? ` (zone ${i.zone}${i.connection ? `, connection ${i.connection}` : ""})` : "";
   const want = recordLine(i.record);
   switch (i.state) {
-    case "missing": return `${i.hostname}: managed here${at}. Basecamp can create ${want}.`;
+    case "missing": return `${i.hostname}: managed here${at}. Basecamp can create ${want}.${i.note ? ` ${i.note}` : ""}`;
     case "right": return `${i.hostname}: managed here${at}, and ${want} is already there.`;
     case "conflict": return `${i.hostname}: managed here${at}, but it has ${i.found.join(", ")}. Replacing makes ${want} and deletes those.`;
     case "unreadable": return `${i.hostname}: the provider could not be asked${at}. ${i.note ?? ""}`.trim();

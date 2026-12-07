@@ -145,7 +145,7 @@ export function DnsRecordDialog({ project, app, domain, onClose, onDone }: { pro
       {check.error && <ProblemNote problem={check.error} />}
       {item && (
         <div className="stack-2">
-          {item.state === "missing" && <div className="well-note well-note-solo"><Icon name="info" className="icon-sm" /><span><span className="mono">{item.zone}</span> is managed here at {dnsProviderLabel(item.provider!)}. Basecamp creates <span className="mono">{item.record.type} {item.record.name} {item.record.value}</span>.</span></div>}
+          {item.state === "missing" && <div className="well-note well-note-solo"><Icon name="info" className="icon-sm" /><span><span className="mono">{item.zone}</span> is managed here at {dnsProviderLabel(item.provider!)}. Basecamp creates <span className="mono">{item.record.type} {item.record.name} {item.record.value}</span>.{item.note && ` ${item.note}`}</span></div>}
           {item.state === "right" && <div className="well-note well-note-solo"><Icon name="check" className="icon-sm" /><span><span className="mono">{item.record.type} {item.record.name} {item.record.value}</span> is already in <span className="mono">{item.zone}</span>. The server verifies the domain on its own once DNS has caught up.</span></div>}
           {item.state === "conflict" && <ReplaceChoice items={[item]} checked={replace} onChange={setReplace} />}
           {(item.state === "unmanaged" || item.state === "unreadable") && <div className="well-note well-note-solo"><Icon name={item.state === "unreadable" ? "circle-alert" : "info"} className="icon-sm" />{item.note} Create <span className="mono">&nbsp;{item.record.type} {item.record.name} {item.record.value}&nbsp;</span> where its DNS is served.</div>}

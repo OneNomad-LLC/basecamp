@@ -74,7 +74,7 @@ Every tool, with its inputs and the routes it calls, is in the [tool reference](
 | `get_app_logs` | `logs:read` | the running app's log |
 | `create_project` | `deploy` | create a project |
 | `create_app` | `deploy` | create an app that takes uploaded folders |
-| `update_app` | `deploy` | change an app's name, port, health check, limits or build settings (these reach the running app on the next deploy), or, for a GitHub app, its production branch, whether a push deploys it, and which branches get previews (at once) |
+| `update_app` | `deploy` | change an app's name, port, health check, limits, skew protection window or build settings (these reach the running app on the next deploy), or, for a GitHub app, its production branch, whether a push deploys it, and which branches get previews (at once) |
 | `set_app_analytics` | `deploy` | turn Web Analytics on or off for an app; the pages need the same script tag as Speed Insights, which stays separate. Idempotent. `dry_run` available |
 | `set_app_insights` | `deploy` | turn Speed Insights on or off for an app: on routes `/_basecamp/insights/*` on every address of the app to the server and gives the script tag to add to its pages; off removes the route. Idempotent |
 | `update_project` | `deploy` | rename a project; its slug never changes. Needs a project admin |

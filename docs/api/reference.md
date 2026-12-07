@@ -3141,7 +3141,7 @@ Answer (status 200):
 
 - `items` (array of object, required): One per name asked about: the name, then its apex or www half when `pair` is set.
   - `items[].hostname` (string, required)
-  - `items[].state` (string, required): `missing`: the zone is managed here and has no record at the name, so Basecamp can make it. `right`: the record is already there. `conflict`: the name has other records (`found`), which are only replaced when asked. `unmanaged`: no connected zone can change the name (`note` says why when a provider holds the zone but does not answer for it). `unreadable`: the provider could not be asked (`note`).
+  - `items[].state` (string, required): `missing`: the zone is managed here and has no record at the name, or only Porkbun's parking record (`found`, which is replaced without asking), so Basecamp can make it. `right`: the record is already there. `conflict`: the name has other records (`found`), which are only replaced when asked. `unmanaged`: no connected zone can change the name (`note` says why when a provider holds the zone but does not answer for it). `unreadable`: the provider could not be asked (`note`).
   - `items[].zone` (string or null, required): The connected zone that holds the name, or null.
   - `items[].provider` (string or null, required)
   - `items[].connection` (string or null, required): The name of the DNS connection that holds the zone.
@@ -3150,7 +3150,7 @@ Answer (status 200):
     - `items[].record.type` (string, required)
     - `items[].record.value` (string, required)
   - `items[].found` (array of string, required): Other A, AAAA, CNAME or ALIAS records at the name now, for example `A 76.76.21.21` or a parked domain's `ALIAS uixie.porkbun.com`. Replacing deletes these.
-  - `items[].note` (string or null, required)
+  - `items[].note` (string or null, required): Why the name is unmanaged or unreadable; for a parked name, that Porkbun's parking record is replaced without asking. Null otherwise.
 - `checkedAt` (string (date-time), required): When the zones were last read from the providers, UTC with milliseconds. The list is read again when a name is in none of them.
 
 Errors, each with the HTTP status it comes with:

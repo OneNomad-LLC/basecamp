@@ -6,7 +6,7 @@ import { routeAuditAction, recordAudit } from "../audit.ts";
 import type { Principal } from "../auth/authorize.ts";
 import type { Db } from "../db/client.ts";
 import { dnsConnection, domainDnsRecord } from "../db/schema.ts";
-import { absolute, DnsProviderError, relative, type DnsAdapter, type DnsRecord as ProviderRecord } from "../dns/adapter.ts";
+import { absolute, DnsProviderError, noDot, relative, type DnsAdapter, type DnsRecord as ProviderRecord } from "../dns/adapter.ts";
 import { adapterFor, reachZones, readCredentials, UnreadableCredentialsError } from "../dns/index.ts";
 import type { Resolver } from "./dns.ts";
 import type { Config } from "../http/deps.ts";
@@ -101,6 +101,12 @@ export async function dnsViews(db: Db, organisationId: string, domains: readonly
 const ADDRESSING = new Set(["A", "AAAA", "CNAME", "ALIAS"]);
 /** Types that allow no other record at their name: these are deleted before the new record is made, not after. */
 const EXCLUSIVE = new Set(["CNAME", "ALIAS"]);
+/** Where Porkbun points a domain it parks (and one it forwards): the ALIAS at the apex and the wildcard CNAME of a new domain. */
+const PORKBUN_PARKING = new Set(["uixie.porkbun.com", "pixie.porkbun.com"]);
+/** Porkbun's own parking or forwarding record. Adding the domain here means leaving it, so it is replaced without asking; any other record at the name is the person's to give up. */
+export const parked = (r: Pick<ProviderRecord, "type" | "value">): boolean => EXCLUSIVE.has(r.type) && PORKBUN_PARKING.has(noDot(r.value).toLowerCase());
+/** The records at a name that need the person's say before they are replaced. */
+const theirs = (found: readonly ProviderRecord[]): ProviderRecord[] => found.filter((f) => !parked(f));
 
 /** What the zone holds, set against what the domains need. Pure. */
 export function planRecords(wants: readonly Want[], existing: readonly ProviderRecord[]): Item[] {
@@ -157,7 +163,8 @@ const audit = (env: Env, action: "dnsRecordsAdd" | "dnsRecordsRemove", m: Manage
 const distinct = (xs: readonly string[]): string => [...new Set(xs)].join(", ");
 
 /**
- * Makes the planned records, remembering each for its domain (`ids`: hostname to domain id). A name that already has others is left and reported unless `replace`. A failure stops the
+ * Makes the planned records, remembering each for its domain (`ids`: hostname to domain id). A name that already has others is left and reported unless `replace` (Porkbun's
+ * parking records are replaced either way). A failure stops the
  * records and is the outcome's `warning`. The order keeps a name from being left bare where it can: the new record is made and remembered first, and only then are the ones it
  * replaces deleted (each an audit event), so a refused create leaves the old records where they were. A CNAME or ALIAS cannot have a record beside it, so it is deleted first; if the
  * new record is then refused, it is made again.
@@ -170,7 +177,7 @@ export async function createRecords(env: Env, plans: readonly ZonePlan[], replac
       const { m, adapter, items } = plan;
       for (const { want, exact, found } of items) {
         const rec = shown(want);
-        if (found.length && !replace) { out.conflicts.push({ ...rec, found: found.map(text) }); continue; }
+        if (theirs(found).length && !replace) { out.conflicts.push({ ...rec, found: found.map(text) }); continue; }
         const gone = async (fs: readonly ProviderRecord[]) => {
           for (const f of fs) await audit(env, "dnsRecordsRemove", m, { recordId: f.id, record: { name: f.name, type: f.type, value: f.value }, domain: want.host, replacedBy: text(want) });
         };
@@ -277,7 +284,9 @@ export async function checkNames(env: ReadEnv, organisationId: string, hostnames
     if (plan.error !== null) return { hostname: host, state: "unreadable", ...at, record, found: [], note: plan.error };
     const item = plan.items.find((i) => i.want.host === host)!;
     const found = item.found.map(text);
-    return { hostname: host, state: found.length ? "conflict" : item.exact ? "right" : "missing", ...at, record, found, note: null };
+    const parking = item.found.filter(parked);
+    const note = parking.length && !theirs(item.found).length ? `${parking.map(text).join(" and ")} is ${dnsProviderLabel(plan.m.conn.provider)}'s parking page: it is replaced without asking.` : null;
+    return { hostname: host, state: theirs(item.found).length ? "conflict" : item.exact ? "right" : "missing", ...at, record, found, note };
   });
   return { items, checkedAt: new Date(Math.max(0, ...checked) || now.getTime()).toISOString() };
 }
@@ -290,7 +299,7 @@ export function describeAdd(plans: readonly ZonePlan[], replace: boolean): { wou
     if (error) warnings.push(error);
     for (const { want, exact, found } of items) {
       const at = `${dnsProviderLabel(m.conn.provider)} ${m.zone}`;
-      if (found.length && !replace) warnings.push(`${want.host} already has ${found.map(text).join(", ")} at ${at}: the record ${text(want)} would not be made. Replace what is there (replaceDnsRecord) to make it.`);
+      if (theirs(found).length && !replace) warnings.push(`${want.host} already has ${found.map(text).join(", ")} at ${at}: the record ${text(want)} would not be made. Replace what is there (replaceDnsRecord) to make it.`);
       else {
         for (const f of found) wouldDo.push({ action: "delete DNS record", target: want.host, detail: { zone: m.zone, record: text(f) } });
         const first = exact ? [] : found.filter((f) => EXCLUSIVE.has(f.type));

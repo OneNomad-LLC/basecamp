@@ -162,7 +162,7 @@ describe("adding a domain in a managed zone", () => {
     expect((await t.db.select().from(auditEvent)).filter((e) => e.action.startsWith("dns.record_"))).toHaveLength(0);
   });
 
-  it("a domain Porkbun parked: its apex ALIAS is a conflict, not a refusal, and replacing it keeps the mail records", async () => {
+  it("a domain Porkbun parked: its parking ALIAS is replaced without asking, and the mail records stay", async () => {
     // As Porkbun parks a new domain: an ALIAS and a wildcard CNAME to its parking page, and mail forwarding.
     const parked = { apiAccess: true, records: [
       { name: "parked.com", type: "ALIAS", content: "uixie.porkbun.com" },
@@ -174,25 +174,36 @@ describe("adding a domain in a managed zone", () => {
     const shape = () => porkbun.zones.get("parked.com")!.map((r) => `${r.name} ${r.type} ${r.content}`).sort();
     const check = await t.call(routes.domainsDnsCheck, { as: owner, params, query: { hostname: "parked.com", pair: true } });
     expect(check.statusCode, check.body).toBe(200);
-    expect(domainDnsCheckSchema.parse(check.json()).items.map((i) => [i.hostname, i.state, i.found])).toEqual([
-      ["parked.com", "conflict", ["ALIAS uixie.porkbun.com"]], ["www.parked.com", "missing", []], // an explicit www beats the wildcard
+    const items = domainDnsCheckSchema.parse(check.json()).items;
+    expect(items.map((i) => [i.hostname, i.state, i.found])).toEqual([
+      ["parked.com", "missing", ["ALIAS uixie.porkbun.com"]], ["www.parked.com", "missing", []], // an explicit www beats the wildcard
     ]);
+    expect(items[0]!.note).toBe("ALIAS uixie.porkbun.com is Porkbun's parking page: it is replaced without asking.");
 
-    const before = shape();
-    const asked = await added(owner, params, { hostname: "parked.com", pair: "www-to-apex" });
-    expect(asked.dnsRecords).toMatchObject({ created: [{ name: "www.parked.com" }], conflicts: [{ name: "parked.com", found: ["ALIAS uixie.porkbun.com"] }], warning: null });
-    expect(shape()).toEqual([...before, `www.parked.com A ${IP}`].sort());
+    const dry = await add(owner, params, { hostname: "parked.com", pair: "www-to-apex" }, true);
+    const plan = dryRunPlanSchema.parse(dry.json());
+    expect(plan.wouldDo.filter((w) => w.action.endsWith("DNS record")).map((w) => `${w.action} ${w.target}`)).toEqual([
+      "delete DNS record parked.com", "create DNS record parked.com", "create DNS record www.parked.com",
+    ]);
+    expect(plan.warnings.join(" ")).toMatch(/ALIAS uixie\.porkbun\.com allows no record beside it, so it is deleted before A 203\.0\.113\.10 is made/);
 
-    const dry = await t.call(routes.domainsDnsRecord, { as: owner, params: { ...params, domain: "parked.com" }, body: { replace: true } as never, query: { dryRun: true } });
-    expect(dryRunPlanSchema.parse(dry.json()).warnings.join(" ")).toMatch(/ALIAS uixie\.porkbun\.com allows no record beside it, so it is deleted before A 203\.0\.113\.10 is made/);
-    const res = await t.call(routes.domainsDnsRecord, { as: owner, params: { ...params, domain: "parked.com" }, body: { replace: true } as never });
-    expect(res.statusCode, res.body).toBe(200);
-    expect(domainDnsRecordChangedSchema.parse(res.json()).dnsRecords).toMatchObject({ created: [{ name: "parked.com" }], replaced: [{ name: "parked.com", was: ["ALIAS uixie.porkbun.com"] }], warning: null });
+    const res = await added(owner, params, { hostname: "parked.com", pair: "www-to-apex" });
+    expect(res.dnsRecords).toMatchObject({ created: [{ name: "parked.com" }, { name: "www.parked.com" }], replaced: [{ name: "parked.com", was: ["ALIAS uixie.porkbun.com"] }], conflicts: [], warning: null });
     expect(shape()).toEqual([
       "*.parked.com CNAME uixie.porkbun.com", `parked.com A ${IP}`, "parked.com MX fwd1.porkbun.com", "parked.com TXT v=spf1 include:_spf.porkbun.com ~all", `www.parked.com A ${IP}`,
     ]);
     const removed = (await t.db.select().from(auditEvent)).filter((e) => e.action === "dns.record_remove");
     expect(removed.map((e) => (e.detail as { record: { type: string } }).record.type)).toEqual(["ALIAS"]);
+  });
+
+  it("asks before replacing an ALIAS that is not Porkbun's parking page", async () => {
+    const own = { apiAccess: true, records: [{ name: "own.com", type: "ALIAS", content: "shop.example.net" }] };
+    const { owner, porkbun, params } = await setup(undefined, { "own.com": own });
+    const check = await t.call(routes.domainsDnsCheck, { as: owner, params, query: { hostname: "own.com" } });
+    expect(domainDnsCheckSchema.parse(check.json()).items.map((i) => [i.state, i.found, i.note])).toEqual([["conflict", ["ALIAS shop.example.net"], null]]);
+    const res = await added(owner, params, { hostname: "own.com" });
+    expect(res.dnsRecords).toMatchObject({ created: [], conflicts: [{ name: "own.com", found: ["ALIAS shop.example.net"] }] });
+    expect(porkbun.zones.get("own.com")!.map((r) => `${r.type} ${r.content}`)).toEqual(["ALIAS shop.example.net"]);
   });
 
   it("keeps a record that is already right, and removing the domain does not remove it", async () => {
