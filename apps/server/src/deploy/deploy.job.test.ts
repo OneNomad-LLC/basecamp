@@ -1127,6 +1127,20 @@ describe("after a server restart", () => {
     expect((await recoverInterruptedWork({ db: t.db, dataDir: s.dataDir, caddyAdminUrl: adminUrl, retention: false })).requeued).toEqual([]);
   }, 60_000);
 
+  it("a queued deployment from Git whose download the restart cut short gets its download queued again, not a build; one whose download still waits is left alone", async () => {
+    const s = await seedApp();
+    const stuck = await seedDeployment(s, images.a);
+    const waiting = await seedDeployment(s, images.a);
+    for (const id of [stuck, waiting]) await t.db.update(deployment).set({ status: "queued", image: null, commitSha: "a".repeat(40) }).where(eq(deployment.id, id));
+    await t.db.insert(job).values({ id: newId(idPrefixes.job), organisationId: s.orgId, type: "fetch_source", payload: { deploymentId: stuck }, status: "running", claimedBy: "dead-worker", claimedAt: sql`now()` });
+    await t.db.insert(job).values({ id: newId(idPrefixes.job), organisationId: s.orgId, type: "fetch_source", payload: { deploymentId: waiting }, status: "queued" });
+
+    const out = await recoverInterruptedWork({ db: t.db, dataDir: s.dataDir, caddyAdminUrl: adminUrl, retention: false });
+    expect(out).toEqual({ failed: [], requeued: [stuck] });
+    const queued = (await t.db.select().from(job)).filter((j) => j.status === "queued").map((j) => `${j.type} ${(j.payload as { deploymentId: string }).deploymentId}`);
+    expect(queued.sort()).toEqual([`fetch_source ${stuck}`, `fetch_source ${waiting}`].sort());
+  }, 60_000);
+
   it("B17: the default export does not settle until recovery has run, so the worker starts after it", async () => {
     const s = await seedApp();
     const stuck = await seedDeployment(s, images.a);
