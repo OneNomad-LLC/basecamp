@@ -181,20 +181,28 @@ case "$1" in
       *pg_dump*) echo dump ;;
       *v1/health*) [ "$(docker inspect -f '{{.State.Health.Status}}' nomad-server)" != healthy ] || echo '{"status":"ok","version":"'"$version"'"}' ;;
     esac ;;
-  compose) case "$*" in *" up -d --no-deps server") sed -n 's/^CAMP_IMAGE=//p' /opt/nomad/.env > /tmp/running ;; esac ;;
+  compose)
+    case "$*" in *" up -d --no-deps server")
+      sed -n 's/^CAMP_IMAGE=//p' /opt/nomad/.env > /tmp/running
+      # The moment the server is replaced is when a test takes the terminal away: the reader of the installer's stderr dies here.
+      if [ -f /tmp/reader.pid ]; then kill "$(cat /tmp/reader.pid)"; rm /tmp/reader.pid; sleep 0.5; fi ;;
+    esac ;;
 esac
 exit 0
 STUB
 echo "healthy running 0" > /tmp/new-server
 `;
-interface RealRun { code: number; out: string; err: string; docker: string[]; env: string; files: string[]; json: Record<string, unknown> }
+interface RealRun { code: number; out: string; err: string; docker: string[]; env: string; files: string[]; dumps: string[]; log: string; json: Record<string, unknown> }
 /** Runs \`script\` on the installed server above (it leaves the installer's exit code in $code, its stdout in /tmp/out and its stderr in /tmp/err) and reports what it left. */
 function realRun(script: string): RealRun {
   const r = sh(`${installed} ${statefulDocker} export CAMP_INSTALL_BUILDER_HOST_RULES=skip
 ${script}
-for part in code out err docker env files; do
+for part in code out err docker env files dumps log; do
   echo "@@$part"
-  case $part in code) echo "$code" ;; out) cat /tmp/out ;; err) cat /tmp/err ;; docker) grep -v '^inspect ' /tmp/docker.log ;; env) cat /opt/nomad/.env ;; files) ls -A /opt/nomad ;; esac
+  case $part in
+    code) echo "$code" ;; out) cat /tmp/out ;; err) cat /tmp/err ;; docker) grep -v '^inspect ' /tmp/docker.log ;; env) cat /opt/nomad/.env ;;
+    files) ls -A /opt /opt/nomad ;; dumps) ls /var/lib/nomad/backups ;; log) cat /opt/nomad/upgrade-interrupted.log 2>/dev/null ;;
+  esac
 done`);
   const parts: Record<string, string[]> = {};
   let name = "";
@@ -202,9 +210,13 @@ done`);
   const part = (n: string) => (parts[n] ?? []).join("\n").trim();
   let json: Record<string, unknown> = {};
   try { json = JSON.parse(part("out").split("\n").at(-1) ?? "") as Record<string, unknown>; } catch { /* not JSON */ }
-  return { code: Number(part("code") || -1), out: part("out"), err: part("err"), docker: part("docker").split("\n"), env: part("env"), files: part("files").split("\n"), json };
+  return { code: Number(part("code") || -1), out: part("out"), err: part("err"), docker: part("docker").split("\n"), env: part("env"), files: part("files").split("\n"), dumps: part("dumps").split("\n"), log: part("log"), json };
 }
 const installer = "sh /install/install.sh --json --version 0.3.0 --build-from /src >/tmp/out 2>/tmp/err";
+// The same in the background, until the new server container has been started (the stub's log says so) and the installer waits for its health.
+const untilSwitched = `${installer} &
+pid=$!
+n=0; until grep -q 'up -d --no-deps server' /tmp/docker.log 2>/dev/null || [ $n -gt 150 ]; do sleep 0.2; n=$((n + 1)); done; sleep 1`;
 
 describe("install.sh --version, for real", () => {
   it("saves the database after the new image is built, immediately before the server is replaced", () => {
@@ -218,5 +230,73 @@ describe("install.sh --version, for real", () => {
     expect(at("pg_dump")).toBeLessThan(at("up -d --no-deps server"));
     expect(r.docker.slice(at("pg_dump") + 1, at("up -d --no-deps server")), "nothing between the backup and the switch").toEqual([]);
     expect(r.env).toContain("CAMP_IMAGE=nomad-server:0.3.0");
+    expect(r.files, "nothing of the way back is left after a finished upgrade").not.toContain(".upgrading");
+  });
+
+  // What every rollback below must have done, in this order, and left behind.
+  const expectOldVersionBack = (r: RealRun, dump: string) => {
+    const at = (text: string) => { const i = r.docker.findIndex((l) => l.includes(text)); expect(i, `${text}\n${r.docker.join("\n")}`).toBeGreaterThanOrEqual(0); return i; };
+    expect(at("rm -f nomad-server")).toBeLessThan(at(`cp /var/lib/nomad/backups/${dump} nomad-postgres:/tmp/upgrade.dump`));
+    const started = r.docker.flatMap((l, i) => (l.endsWith("up -d --no-deps server") ? [i] : []));
+    expect(started, "the new server, then the old one").toHaveLength(2);
+    expect(at("tag nomad-server:previous nomad-server:0.2.0")).toBeLessThan(started[1]!);
+    expect(at("nomad-postgres:/tmp/upgrade.dump")).toBeLessThan(started[1]!);
+    expect(r.env).toContain("CAMP_IMAGE=nomad-server:0.2.0");
+    expect(r.files).not.toContain(".upgrading");
+    expect(r.json).toMatchObject({ ok: false, error: { code: "upgrade_rolled_back" }, upgrade: { from: "0.2.0", to: "0.3.0", rolledBack: true } });
+  };
+
+  it("puts the old version back when it is interrupted after the switch (HUP while it waits for the new server), with exit 34", () => {
+    const r = realRun(`echo "starting running 0" > /tmp/new-server
+${untilSwitched}
+kill -HUP $pid; wait $pid; code=$?`);
+    expect(r.code, r.err).toBe(34);
+    expectOldVersionBack(r, r.dumps[0]!);
+    expect(r.err).toContain("The upgrade stopped half way (status 129)");
+    expect(r.err).toContain("is running again with its database as it was just before the switch");
+    expect(r.err).not.toContain("again is safe"); // not the advice for a run that replaced nothing
+    expect(r.files, "the lock is released after the rollback").not.toContain("nomad.lock");
+  });
+
+  it("does the same when the terminal goes away with no signal (a broken pipe), and says what it did in a file", () => {
+    // The installer's stderr is a pipe whose reader the stub kills as the server is replaced: the next message cannot be written.
+    const r = realRun(`mkfifo /tmp/errpipe; cat /tmp/errpipe > /tmp/err & echo $! > /tmp/reader.pid
+sh /install/install.sh --json --version 0.3.0 --build-from /src >/tmp/out 2>/tmp/errpipe; code=$?`);
+    expect(r.code, r.err + r.log).toBe(34);
+    expectOldVersionBack(r, r.dumps[0]!);
+    expect(r.log).toContain("putting the old version back");
+    expect(r.log).toContain("is running again");
+  });
+
+  it("after an upgrade that was killed outright, a re-run keeps the old image and the database copy that one saved as the way back", () => {
+    const r = realRun(`echo "starting running 0" > /tmp/new-server
+${untilSwitched}
+kill -9 $pid; wait $pid; cat /opt/nomad/.upgrading > /tmp/note; : > /tmp/docker.log
+echo "unhealthy exited 0" > /tmp/new-server
+sh /install/install.sh --version 0.3.0 --build-from /src --dry-run 2>&1 | grep 'would: ' >> /tmp/note
+${installer}; code=$?; cat /tmp/note >> /tmp/err`);
+    // The first run left the new image in the container and in the env file; the second fails its health check and must go back past both.
+    expect(r.code, r.err).toBe(34);
+    expect(r.dumps, "the copy from before the first attempt, and one of the half-upgraded state").toHaveLength(2);
+    expect(r.err).toContain(`dump=/var/lib/nomad/backups/${r.dumps[0]}`); // the note the killed run left
+    expect(r.err).toContain("would: leave nomad-server:previous as it is"); // and the dry run in between says the same
+    expect(r.err).toContain(`would: a rollback puts back /var/lib/nomad/backups/${r.dumps[0]} all the same`);
+    expect(r.err).toContain("an earlier upgrade from version 0.2.0 did not finish");
+    expect(r.docker.filter((l) => /^tag \S+ nomad-server:previous$/.test(l)), "previous still names the image from before the first attempt").toEqual([]);
+    expectOldVersionBack(r, r.dumps[0]!);
+    expect((r.json.upgrade as { backup: string }).backup).toBe(`/var/lib/nomad/backups/${r.dumps[1]}`);
+  });
+
+  it("but when the server came up healthy after all, the note is stale and the re-run is an ordinary upgrade", () => {
+    const r = realRun(`echo "starting running 0" > /tmp/new-server
+${untilSwitched}
+kill -9 $pid; wait $pid; : > /tmp/docker.log
+echo "healthy running 0" > /tmp/new-server
+${installer}; code=$?`);
+    expect(r.code, r.err).toBe(0);
+    expect(r.err).not.toContain("did not finish");
+    expect(r.docker).toContain("tag sha256:id-of-nomad-server:0.3.0 nomad-server:previous");
+    expect(r.json).toMatchObject({ ok: true, upgraded: true, fromVersion: "0.3.0", backup: `/var/lib/nomad/backups/${r.dumps[1]}` });
+    expect(r.files).not.toContain(".upgrading");
   });
 });
