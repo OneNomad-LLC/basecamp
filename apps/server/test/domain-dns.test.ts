@@ -232,6 +232,17 @@ describe("adding a domain in a managed zone", () => {
     expect([403, 404]).toContain((await add(admin, params, { hostname: "shop.example.com", dnsRecord: true })).statusCode);
     expect(writes(digitalocean)).toBe(0);
   });
+
+  it("gives an owner's token limited to some projects no records either: the account's DNS is not one project's", async () => {
+    const { owner, digitalocean, s, params } = await setup();
+    const limited = await t.tokenFor(owner, { scopes: ["domains"], projectIds: [s.project.id] });
+    const res = await add(limited, params, { hostname: "www.example.com", dnsRecord: true, replaceDnsRecord: true });
+    expect(res.statusCode).toBe(403);
+    expect(res.json().detail).toMatchObject({ reason: "token_needs_all_projects" });
+    expect((await added(limited, params, { hostname: "www.example.com", replaceDnsRecord: true })).dnsRecords).toBeNull();
+    expect((await makeRecord(limited, params, "www.example.com")).statusCode).toBe(403);
+    expect(writes(digitalocean)).toBe(0);
+  });
 });
 
 describe("dry runs", () => {

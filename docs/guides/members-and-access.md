@@ -134,7 +134,7 @@ Three scopes are on by default. The rest are **elevated**: they are off unless y
 
 A scope also raises the role it needs. A token with `delete`, `domains`, `secrets:read`, `audit:read` or `members:manage` works only if the person behind it is an **admin** of the project (or the owner), whatever the scope list says. A developer's token with `delete` still cannot delete. This is checked in `scopeRoleFloor` in `authorize.ts`.
 
-A token limited to some projects cannot do anything that is not about one of them, and cannot create projects.
+A token limited to some projects cannot do anything that is not about one of them, and cannot create projects. That holds for the owner's tokens too: such a token reaches only the databases and buckets connected to its projects, does not list GitHub's repositories or manage log drains, and makes no DNS records.
 
 ### What a refusal looks like
 

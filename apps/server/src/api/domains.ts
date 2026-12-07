@@ -64,14 +64,17 @@ const taken = () => new ApiException(apiError("conflict", { reason: "domain_take
 
 const bodyProblem = (path: string, message: string) => validationFailed([{ in: "body", path, message }]);
 
+/** Whether this caller changes the account's DNS: the owner, but not through a token limited to some projects (the account's DNS routes refuse that token too: a zone is not one project's). */
+const changesDns = (p: Principal): boolean => p.isOwner && !(p.kind === "token" && p.projectIds !== null);
+
 /**
  * What DNS work a call may do (task 12.3). Records are the account's DNS, which only the owner changes (the DNS routes say owner): an owner gets them by default, anyone else gets
  * none, and asking for them outright (`wanted` true) is refused before anything is written. Nothing to do when the caller asked for none.
  */
 function dnsEnv(deps: Deps, principal: Principal, ip: string | null, wanted: boolean | undefined): DnsEnv | null {
   if (wanted === false) return null;
-  if (!principal.isOwner) {
-    if (wanted) throw new ApiException(denialToError({ code: "forbidden", needs: "owner" }));
+  if (!changesDns(principal)) {
+    if (wanted) throw new ApiException(denialToError({ code: "forbidden", needs: principal.isOwner ? "unlimited_token" : "owner" }));
     return null;
   }
   return { db: deps.db, key: deps.key, config: deps.config, by: principal, ip, log: deps.log, resolver: deps.resolver };
@@ -389,7 +392,7 @@ export default (handle: Registrar) => {
     const made = await rememberedFor(db, row.id);
     const dnsFor = made.length ? dnsEnv(ctx.deps, principal, ctx.ip, ctx.query.dnsRecords) : null;
     // Records that are not touched are still listed, with why, so a removal never orphans them silently.
-    const keptWhy = principal.isOwner ? "you asked to keep them (dnsRecords is false)" : "only the account owner changes DNS records; remove them by hand or ask the owner";
+    const keptWhy = changesDns(principal) ? "you asked to keep them (dnsRecords is false)" : "only the account owner changes DNS records; remove them by hand or ask the owner";
     if (ctx.dryRun) {
       const dns = dnsFor ? await removeRecords(dnsFor, made, row.hostname, true) : made.length ? keepRecords(made, keptWhy) : null;
       return ctx.plan({

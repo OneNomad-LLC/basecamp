@@ -521,6 +521,20 @@ describe("account storage (8.3)", () => {
     expect(seen.services[0]!.projects.map((p) => p.slug)).toEqual(["shop"]);
   });
 
+  it("keeps an owner's token limited to one project to the databases connected to it: another project's is not found", async () => {
+    const { owner, s } = await seed();
+    const b = await blog(owner);
+    await made(owner);
+    await attachAt(owner, { app: b.app.id }); // connected to blog only
+    const limited = await t.tokenFor(owner, { scopes: ["deploy", "delete", "secrets:read"], projectIds: [s.project.id] });
+    expect((await get(limited)).statusCode).toBe(404);
+    expect((await t.call(routes.storageServicesGet, { as: limited, params: { service: "main" } })).statusCode).toBe(404);
+    expect((await remove(limited)).statusCode).toBe(404);
+    expect(await t.db.select().from(service)).toHaveLength(1);
+    await attachAt(owner, { project: "shop", app: "web" });
+    expect(serviceDetailSchema.parse((await get(limited)).json()).projects.map((p) => p.slug)).toEqual(["shop"]);
+  });
+
   it("injects only into the environments chosen, and marks the value a secret or not as asked", async () => {
     const { owner, s } = await seed();
     await made(owner);

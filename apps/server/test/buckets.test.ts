@@ -175,6 +175,22 @@ describe("who may", () => {
     expect((await get(stranger)).statusCode).toBe(404);
   });
 
+  it("keeps an owner's token limited to one project to the buckets connected to it: another project's is not found", async () => {
+    const { owner, s } = await seed();
+    const blog = await seedDeployable(t.db, owner.organisationId, { projectSlug: "blog", appSlug: "site" });
+    await made(owner);
+    expect((await t.call(routes.storageBucketsAttach, { as: owner, params: { bucket: "uploads" }, body: { app: blog.app.id } })).statusCode).toBe(201); // connected to blog only
+    garage.files.set("a.txt", 5);
+    const limited = await t.tokenFor(owner, { scopes: ["deploy", "delete", "secrets:read"], projectIds: [s.project.id] });
+    expect((await get(limited)).statusCode).toBe(404);
+    expect((await t.call(routes.storageBucketsGet, { as: limited, params: { bucket: "uploads" } })).statusCode).toBe(404);
+    expect((await t.call(routes.storageBucketsObjectsList, { as: limited, params: { bucket: "uploads" }, query: {} as never })).statusCode).toBe(404);
+    expect((await t.call(routes.bucketsObjectsDelete, { as: limited, params: { ...params, bucket: "uploads" }, body: { key: "a.txt" } })).statusCode).toBe(404);
+    expect((await remove(limited, "uploads", { force: true })).statusCode).toBe(404);
+    expect(garage.files.has("a.txt")).toBe(true);
+    expect(await t.db.select().from(bucket)).toHaveLength(1);
+  });
+
   it("asks a token for the right scope: delete for deleting, deploy for the rest", async () => {
     const { owner } = await seed();
     await made(owner);
