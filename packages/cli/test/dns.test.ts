@@ -1,9 +1,11 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { brand } from "@onenomad/schema/brand";
 import { idPrefixes, newId } from "@onenomad/schema/ids";
 import { dnsConnectionListSchema } from "@onenomad/schema/entities/dns";
-import { cleanTempDirs, runCli, sendJson, startFakeServer } from "../src/testing.ts";
+import { cleanTempDirs, makeTempDir, runCli, sendJson, startFakeServer } from "../src/testing.ts";
 
 // `camp dns`, through the real SDK against a fake server that records every request.
 
@@ -182,6 +184,21 @@ describe("dns records", () => {
     const r = await s.cli(["dns", "add", "example.com", "www", "CNAME", "other.example.net"]);
     expect(r.code).toBe(11);
     expect(r.stderr).toContain("a CNAME cannot sit beside other records");
+  });
+
+  it("exports a zone file to standard output, to a file with --output, and the answer with --json", async () => {
+    const answer = { zone: "example.com", provider: "porkbun", connection: { id: dns, name: "porkbun" }, exportedAt: stamp, records: 1, zoneFile: "; example.com\n$ORIGIN example.com.\n$TTL 3600\n@\t600\tIN\tALIAS\tuixie.porkbun.com.\n" };
+    const s = await fake(() => [200, answer]);
+    const out = await s.cli(["dns", "export", "example.com"]);
+    expect(out.code, out.stderr).toBe(0);
+    expect(out.stdout).toBe(answer.zoneFile);
+    expect(s.calls[0]).toMatchObject({ method: "GET", path: "/v1/dns/zones/example.com/export" });
+    const dir = makeTempDir();
+    const written = await s.cli(["dns", "export", "example.com", "--output", "example.com.zone"], { cwd: dir });
+    expect(written.code, written.stderr).toBe(0);
+    expect(written.stdout).toBe("Wrote 1 record of example.com to example.com.zone.\n");
+    expect(readFileSync(join(dir, "example.com.zone"), "utf8")).toBe(answer.zoneFile);
+    expect((await s.cli(["dns", "export", "example.com", "--json"])).json()).toEqual(answer);
   });
 });
 

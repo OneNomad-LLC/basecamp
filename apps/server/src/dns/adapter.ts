@@ -151,8 +151,8 @@ export const absolute = (name: string, zone: string): string => (name === "@" ||
 
 export const noDot = (host: string): string => host.trim().replace(/\.$/, "");
 
-/** The record types whose value is a hostname, sent without a trailing dot. DigitalOcean adds SRV on purpose (see digitalocean.ts). */
-export const hostnameTypes: readonly string[] = ["CNAME", "MX", "NS"];
+/** The record types whose value is a hostname, sent without a trailing dot. DigitalOcean adds SRV on purpose (see digitalocean.ts). Only Porkbun has ALIAS. */
+export const hostnameTypes: readonly string[] = ["CNAME", "MX", "NS", "ALIAS"];
 
 /** SRV value `weight port target`, and CAA value `flags tag "value"`, taken apart. Null when the value is not in that shape. */
 export const srvParts = (value: string): { weight: number; port: number; target: string } | null => {

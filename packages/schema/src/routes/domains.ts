@@ -92,7 +92,7 @@ export const dnsRecord = defineRoute({
   operationId: "domainsDnsRecord",
   method: "POST",
   path: `${base}/{domain}/dns-record`,
-  summary: "Make an added domain's A record at the connected DNS provider that holds its zone: for a domain added before its zone was connected, or one whose name had other records. Other A, AAAA or CNAME records at the name are left alone and reported unless `replace` is set; then they are deleted first. The domain is checked right after. Only the account owner changes DNS.",
+  summary: "Make an added domain's A record at the connected DNS provider that holds its zone: for a domain added before its zone was connected, or one whose name had other records. Other A, AAAA, CNAME or ALIAS records at the name are left alone and reported unless `replace` is set; then they are deleted. The domain is checked right after. Only the account owner changes DNS.",
   access: access.scope("domains"),
   params: domainParams,
   body: domainDnsRecordInputSchema,

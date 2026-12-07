@@ -243,6 +243,7 @@ export const routeRoles: Record<OperationId, NeededRole | null> = {
   dnsRecordsUpdate: "owner",
   dnsRecordsRemove: "owner",
   dnsZoneImport: "owner",
+  dnsZoneExport: "owner",
   dnsZonesCreate: "owner",
   dnsZoneCopy: "owner",
   dnsNameserversGet: "owner",

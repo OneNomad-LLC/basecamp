@@ -136,7 +136,7 @@ export function AppSettings({ projectRef, appRef }: { projectRef: string; appRef
     healthCheckPath: <Field id="healthCheckPath" label="Health check path" help="Asked for once a second for up to 60 seconds after the container starts." error={errors.healthCheckPath}>{input("healthCheckPath", { mono: true, placeholder: "/" })}</Field>,
     memoryLimitMb: <Field id="memoryLimitMb" label="Memory (MB)" help="The running app is stopped if it goes over this." error={errors.memoryLimitMb}>{input("memoryLimitMb", { mono: true, numeric: true })}</Field>,
     cpuLimit: <Field id="cpuLimit" label="CPU (cores)" error={errors.cpuLimit}>{input("cpuLimit", { mono: true, numeric: true })}</Field>,
-    skewProtectionMinutes: <Field id="skewProtectionMinutes" label="Keep the previous version (minutes)" help="Next.js apps: after a deploy the version before it keeps running this long, so tabs opened on it keep working. 0 turns it off." error={errors.skewProtectionMinutes}>{input("skewProtectionMinutes", { mono: true, numeric: true })}</Field>,
+    skewProtectionMinutes: <Field id="skewProtectionMinutes" label="Skew Protection (minutes)" help="Next.js apps: after a deploy the version before it keeps running this long, so tabs opened on it keep working. 0 turns it off." error={errors.skewProtectionMinutes}>{input("skewProtectionMinutes", { mono: true, numeric: true })}</Field>,
     builder: (
       <Field id="builder" label="Builder" error={errors.builder}>
         <div className="select select-block"><select id="builder" value={draft.builder} onChange={set("builder")}><option value="auto">Automatic: detect the framework</option><option value="dockerfile">Dockerfile in the root directory</option></select></div>

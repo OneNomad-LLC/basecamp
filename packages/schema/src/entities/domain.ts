@@ -161,13 +161,13 @@ export type DomainDnsOutcome = z.infer<typeof domainDnsOutcomeSchema>;
 export const domainDnsCheckStates = ["missing", "right", "conflict", "unmanaged", "unreadable"] as const;
 export const domainDnsCheckItemSchema = z.object({
   hostname: z.string(),
-  state: openEnum(domainDnsCheckStates).describe("`missing`: the zone is managed here and has no record at the name, so Basecamp can make it. `right`: the record is already there. `conflict`: the name has other records (`found`), which are only replaced when asked. `unmanaged`: no connected zone can change the name (`note` says why when a provider holds the zone but does not answer for it). `unreadable`: the provider could not be asked (`note`)."),
+  state: openEnum(domainDnsCheckStates).describe("`missing`: the zone is managed here and has no record at the name, or only Porkbun's parking record (`found`, which is replaced without asking), so Basecamp can make it. `right`: the record is already there. `conflict`: the name has other records (`found`), which are only replaced when asked. `unmanaged`: no connected zone can change the name (`note` says why when a provider holds the zone but does not answer for it). `unreadable`: the provider could not be asked (`note`)."),
   zone: z.string().nullable().describe("The connected zone that holds the name, or null."),
   provider: openEnum(dnsProviders).nullable(),
   connection: z.string().nullable().describe("The name of the DNS connection that holds the zone."),
   record: domainDnsRecordSchema.describe("The record the name needs: an A record to this server's IPv4 address."),
-  found: z.array(z.string()).describe("Other A, AAAA or CNAME records at the name now, for example `A 76.76.21.21`. Replacing deletes these."),
-  note: z.string().nullable(),
+  found: z.array(z.string()).describe("Other A, AAAA, CNAME or ALIAS records at the name now, for example `A 76.76.21.21` or a parked domain's `ALIAS uixie.porkbun.com`. Replacing deletes these."),
+  note: z.string().nullable().describe("Why the name is unmanaged or unreadable; for a parked name, that Porkbun's parking record is replaced without asking. Null otherwise."),
 }).meta({ id: "DomainDnsCheckItem" });
 export type DomainDnsCheckItem = z.infer<typeof domainDnsCheckItemSchema>;
 export const domainDnsCheckSchema = z.object({
@@ -177,7 +177,7 @@ export const domainDnsCheckSchema = z.object({
 export type DomainDnsCheck = z.infer<typeof domainDnsCheckSchema>;
 
 export const domainDnsRecordInputSchema = z.object({
-  replace: z.boolean().optional().describe("Delete the other A, AAAA or CNAME records at the name (they are listed in the answer) and make the A record. Without it, a name that has others is left alone and reported in `conflicts`."),
+  replace: z.boolean().optional().describe("Delete the other A, AAAA, CNAME or ALIAS records at the name (they are listed in the answer) and make the A record. A CNAME or ALIAS is deleted before the A record is made, since nothing may sit beside it, and is put back if the A record is refused. Without it, a name that has others is left alone and reported in `conflicts`."),
 }).meta({ id: "DomainDnsRecordInput" });
 
 /** What removing a domain did, or would do, to the records Basecamp made for it. */

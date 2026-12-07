@@ -12,8 +12,8 @@ export type DnsProvider = (typeof dnsProviders)[number];
 export const dnsProviderNames: Record<DnsProvider, string> = { digitalocean: "DigitalOcean", porkbun: "Porkbun", cloudflare: "Cloudflare" };
 /** A provider's display name; one a newer server knows and this build does not shows as its id. */
 export const dnsProviderLabel = (provider: string): string => dnsProviderNames[provider as DnsProvider] ?? provider;
-/** The record types Basecamp edits; any other type a zone holds is shown and left alone. */
-export const dnsRecordTypes = ["A", "AAAA", "CNAME", "MX", "TXT", "CAA", "SRV", "NS"] as const;
+/** The record types Basecamp edits; any other type a zone holds is shown and left alone. ALIAS is Porkbun's alone: the other providers refuse it. */
+export const dnsRecordTypes = ["A", "AAAA", "CNAME", "MX", "TXT", "CAA", "SRV", "NS", "ALIAS"] as const;
 export type DnsRecordType = (typeof dnsRecordTypes)[number];
 /** The lowest TTL, in seconds, each provider accepts: Porkbun refuses less than 10 minutes. */
 export const dnsMinTtl: Record<DnsProvider, number> = { digitalocean: 30, porkbun: 600, cloudflare: 60 };
@@ -90,8 +90,8 @@ export const dnsZoneListSchema = z.object({
 // DNS records (task 12.2): the records of a managed zone, read from and written to the provider at once. Nothing is kept in Basecamp.
 export const dnsRecordFields = {
   name: z.string().trim().min(1).max(255).describe("The name relative to the zone: `@` for the apex, `www`, `_sip._tcp`, `*`. Never the full name, never a trailing dot."),
-  type: z.enum(dnsRecordTypes).describe(`One of ${dnsRecordTypes.join(", ")}. The apex's NS records, SOA and any other type cannot be changed from here.`),
-  value: z.string().trim().min(1).max(2000).describe("The record's value: an IP address for A and AAAA; a hostname without a trailing dot for CNAME, NS and the mail host of an MX; the text for TXT (no quotes); `weight port target` for SRV; `flags tag \"value\"` for CAA."),
+  type: z.enum(dnsRecordTypes).describe(`One of ${dnsRecordTypes.join(", ")} (ALIAS at Porkbun only). The apex's NS records, SOA and any other type cannot be changed from here.`),
+  value: z.string().trim().min(1).max(2000).describe("The record's value: an IP address for A and AAAA; a hostname without a trailing dot for CNAME, NS, ALIAS and the mail host of an MX; the text for TXT (no quotes); `weight port target` for SRV; `flags tag \"value\"` for CAA."),
   ttl: z.number().int().min(1).max(2147483647).nullable().describe(`Seconds. Null or omitted lets the provider choose. The providers' lowest: ${Object.entries(dnsMinTtl).map(([p, s]) => `${dnsProviderLabel(p)} ${s}`).join(", ")}.`),
   priority: z.number().int().min(0).max(65535).nullable().describe("MX and SRV only (MX defaults to 10, SRV to 0); null for the other types."),
 };
@@ -140,7 +140,7 @@ export const dnsRecordDeletedSchema = z.object({ id: z.string(), deleted: z.lite
 
 // Zone import (task 12.4): a BIND zone file read into a managed zone. A dry run answers with the standard plan; applying answers with each record's result.
 export const importDnsZoneInputSchema = z.object({
-  zoneFile: z.string().min(1).max(1_000_000).describe("The text of a BIND zone file, as Vercel, Cloudflare and most hosts export it: `$ORIGIN`, `$TTL`, relative or absolute names, `@`, a blank name for the same as above, comments, parentheses across lines, quoted TXT strings. A, AAAA, CNAME, MX, TXT, CAA, SRV and NS below the apex are imported; the apex SOA and NS and other types are skipped and listed. One bad line refuses the whole import, and so does a file of more than " + dnsLimits.maxImportRecords + " records (import it in parts)."),
+  zoneFile: z.string().min(1).max(1_000_000).describe("The text of a BIND zone file, as Vercel, Cloudflare and most hosts export it: `$ORIGIN`, `$TTL`, relative or absolute names, `@`, a blank name for the same as above, comments, parentheses across lines, quoted TXT strings. A, AAAA, CNAME, MX, TXT, CAA, SRV and NS below the apex are imported, and ALIAS into a Porkbun zone; the apex SOA and NS and other types are skipped and listed, and so is an ALIAS another provider cannot hold or that clashes with the zone. One bad line refuses the whole import, and so does a file of more than " + dnsLimits.maxImportRecords + " records (import it in parts)."),
 }).meta({ id: "ImportDnsZoneInput" });
 
 export const dnsImportResultSchema = z.object({
@@ -158,6 +158,17 @@ export const dnsImportResultSchema = z.object({
   notSeen,
 }).meta({ id: "DnsImportResult" });
 export type DnsImportResult = z.infer<typeof dnsImportResultSchema>;
+
+// Zone export: a zone's records, read from the provider now, written out as a BIND zone file that the import reads back.
+export const dnsZoneExportSchema = z.object({
+  zone: z.string(),
+  provider: openEnum(dnsProviders),
+  connection: connectionRef,
+  exportedAt: timestamp,
+  records: z.number().int().describe("How many records the file holds: every record the provider lists, read-only ones included."),
+  zoneFile: z.string().describe("The BIND zone file: `$ORIGIN` and `$TTL`, then one line per record with its name relative to the zone (`@` for the apex), TTL, `IN`, type and value. Hostnames end in a dot; TXT is quoted in strings of at most 255 bytes. A record whose TTL the provider chooses takes the `$TTL`."),
+}).meta({ id: "DnsZoneExport" });
+export type DnsZoneExport = z.infer<typeof dnsZoneExportSchema>;
 
 // Moving a domain's DNS: make a zone at a provider, copy a zone from one connection to another, and read and set the domain's nameservers at its registrar.
 const domainName = (message: string) => z.string().trim().toLowerCase().max(253).regex(/^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/, message);
@@ -180,7 +191,7 @@ export const dnsZoneCopyResultSchema = dnsImportResultSchema.extend({
     name: z.string(), type: z.string().describe("ALIAS, or a CNAME at the apex (Cloudflare flattens it)."), value: z.string().describe("The name it pointed to."),
     records: z.array(z.string()).describe("What it became at `to`, `TYPE value`: the target's addresses when it was copied."),
     note: z.string(),
-  })).describe("Records the target cannot hold as they are, turned into the A and AAAA records they answered with. They do not follow later changes to the target's addresses."),
+  })).describe("Records the target cannot hold as they are (an ALIAS anywhere but Porkbun), turned into the A and AAAA records they answered with. They do not follow later changes to the target's addresses."),
 }).meta({ id: "DnsZoneCopyResult" });
 export type DnsZoneCopyResult = z.infer<typeof dnsZoneCopyResultSchema>;
 

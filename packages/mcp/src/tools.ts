@@ -1,3 +1,4 @@
+import { appLimits } from "@onenomad/schema/entities/app";
 import type { Deployment } from "@onenomad/schema/entities/deployment";
 import { deploymentStatuses } from "@onenomad/schema/entities/deployment";
 import { domainPairs, isWildcard, redirectStatuses, wildcardNote } from "@onenomad/schema/entities/domain";
@@ -185,6 +186,8 @@ export function createTools(opts: McpOptions = {}): ToolDef[] {
         health_check_path: z.string().optional().describe("Path that answers 200 when the app is healthy, starting with /."),
         cpu_limit: z.number().min(0.01).max(256).optional().describe("CPU cores."),
         memory_limit_mb: z.number().int().min(64).optional(),
+        skew_protection_minutes: z.number().int().min(appLimits.skewProtectionMinutes.min).max(appLimits.skewProtectionMinutes.max).optional()
+          .describe("Next.js apps: how many minutes the previous version keeps running after a deploy, so browser tabs opened on it keep working (skew protection). 0 turns it off. Applies from the next deploy."),
         previews_from_forks: z.boolean().optional().describe("Whether a pull request from a fork gets a preview. A fork's code is built with the preview variables, so this needs a project admin."),
         deploy_on_push: z.boolean().optional().describe("GitHub apps: whether a push to the production branch deploys it (default true). False: a push builds nothing for production; deploy with sync_from_git. Needs the owner or a project admin. Applies at once."),
         production_branch: z.string().min(1).optional().describe("GitHub apps: the branch that deploys to production. Deploys nothing by itself: the next push to it, or sync_from_git, does. Needs the owner or a project admin."),
@@ -194,10 +197,10 @@ export function createTools(opts: McpOptions = {}): ToolDef[] {
         }).optional().describe("Which branches get a preview. Fields left out are kept. Needs the owner or a project admin. Applies at once."),
         build_settings: buildSettings.optional(),
       }),
-      description: "Change an app's name, port, health check path, cpu and memory limits, build settings, production branch, whether a push to the production branch deploys it (deploy_on_push), which branches get previews, or whether previews are built from forks. Fields left out are kept. Port, health path, limits and build settings only reach the running app with the next deploy: call redeploy afterwards (the answer's `appliesOnNextDeploy` says so). The production branch and previews apply at once. Needs the `deploy` scope.",
+      description: "Change an app's name, port, health check path, cpu and memory limits, skew protection (how long the previous version keeps running), build settings, production branch, whether a push to the production branch deploys it (deploy_on_push), which branches get previews, or whether previews are built from forks. Fields left out are kept. Port, health path, limits and build settings only reach the running app with the next deploy: call redeploy afterwards (the answer's `appliesOnNextDeploy` says so). The production branch and previews apply at once. Needs the `deploy` scope.",
       run: async (a, { client, signal }) => {
         const body = dropUndefined({
-          name: a.name, port: a.port, healthCheckPath: a.health_check_path, cpuLimit: a.cpu_limit, memoryLimitMb: a.memory_limit_mb,
+          name: a.name, port: a.port, healthCheckPath: a.health_check_path, cpuLimit: a.cpu_limit, memoryLimitMb: a.memory_limit_mb, skewProtectionMinutes: a.skew_protection_minutes,
           previewsFromForks: a.previews_from_forks, productionBranch: a.production_branch, deployOnPush: a.deploy_on_push, previewBranches: a.preview_branches,
           buildSettings: a.build_settings && camelBuildSettings(a.build_settings),
         });
@@ -354,7 +357,7 @@ export function createTools(opts: McpOptions = {}): ToolDef[] {
     tool({
       name: "set_domain_dns_record", title: "Make an added domain's DNS record", ops: ["domainsDnsRecord"], idempotent: true, input: z.object({
         project, app, domain: z.string().min(1).describe("The domain name, or its id."),
-        replace: z.boolean().optional().describe("Delete the other A, AAAA or CNAME records at the name first. Only with the person's yes: check_domain_dns shows what would go."),
+        replace: z.boolean().optional().describe("Delete the other A, AAAA, CNAME or ALIAS records at the name first (a CNAME or ALIAS before the A record is made: the name has no address for a moment, and it is put back if the A is refused). Only with the person's yes: check_domain_dns shows what would go."),
       }),
       description: "Make the A record of a domain that is already added, at the connected provider that holds its zone: for a domain added before the zone was connected, or one whose name had other records. Without `replace` a name that has others is left alone and reported in `dnsRecords.conflicts`. The domain is checked right after. A name no connected zone can change answers `conflict` (`domain_dns_unmanaged`). Only the account owner. Call with `dry_run: true` first.",
       run: async (a, { client, signal }) => written(await client.domainsDnsRecord({ params: { project: a.project, app: a.app, domain: a.domain }, body: { ...(a.replace && { replace: true }) }, dryRun: dry(a), signal }),

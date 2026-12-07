@@ -166,6 +166,7 @@ const requests: Partial<Record<keyof typeof routes, (x: Seeded) => Req>> = {
   dnsRecordsUpdate: () => ({ params: { zone: "example.com", record: "rec1" }, body: { value: "192.0.2.2" } }),
   dnsRecordsRemove: () => ({ params: { zone: "example.com", record: "rec1" } }),
   dnsZoneImport: () => ({ params: { zone: "example.com" }, body: { zoneFile: "www A 192.0.2.1\n" } }),
+  dnsZoneExport: () => ({ params: { zone: "example.com" } }),
   dnsZonesCreate: () => ({ params: { connection: "main" }, body: { name: "example.com" } }),
   dnsZoneCopy: () => ({ params: { zone: "example.com" }, body: { to: "main" } }),
   dnsNameserversGet: () => ({ params: { zone: "example.com" } }),
@@ -235,7 +236,7 @@ describe("every non-public route with path parameters", () => {
       const mine = authorizeCalls.filter((c) => c.operationId === operationId);
       expect(mine.length, `${operationId} answered ${res.statusCode} without authorising`).toBeGreaterThan(0);
       const accountScoped = Object.keys(requests).filter((id) => id.startsWith("storage") && !/Attach|Detach/.test(id));
-      const projectScoped = !accountScoped.includes(operationId) && !["tokensRevoke", "backupsGet", "backupsDelete", "usersRemove", "usersTwoFactorReset", "envSharedDelete", "notificationsServerUpdate", "notificationsServerDelete", "notificationsServerTest", "drainsUpdate", "drainsDelete", "drainsTest", "dnsConnectionsUpdate", "dnsConnectionsDelete", "dnsConnectionsTest", "dnsRecordsList", "dnsRecordsAdd", "dnsRecordsUpdate", "dnsRecordsRemove", "dnsZoneImport", "dnsZonesCreate", "dnsZoneCopy", "dnsNameserversGet", "dnsNameserversSet"].includes(operationId);
+      const projectScoped = !accountScoped.includes(operationId) && !["tokensRevoke", "backupsGet", "backupsDelete", "usersRemove", "usersTwoFactorReset", "envSharedDelete", "notificationsServerUpdate", "notificationsServerDelete", "notificationsServerTest", "drainsUpdate", "drainsDelete", "drainsTest", "dnsConnectionsUpdate", "dnsConnectionsDelete", "dnsConnectionsTest", "dnsRecordsList", "dnsRecordsAdd", "dnsRecordsUpdate", "dnsRecordsRemove", "dnsZoneImport", "dnsZoneExport", "dnsZonesCreate", "dnsZoneCopy", "dnsNameserversGet", "dnsNameserversSet"].includes(operationId);
       expect(mine.at(-1)!.target).toEqual({ organisationId: seeded.owner.organisationId, projectId: projectScoped ? seeded.s.project.id : null });
     });
 

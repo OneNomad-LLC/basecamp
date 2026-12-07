@@ -1210,7 +1210,7 @@ Arguments:
 Options:
 
 - `--app <app>`: app slug or id (default: the app linked to this folder)
-- `--replace`: delete the other A, AAAA or CNAME records at the name first
+- `--replace`: delete the other A, AAAA, CNAME or ALIAS records at the name first
 
 ````text
 Examples:
@@ -4145,7 +4145,7 @@ Examples:
   camp dns records example.com
   camp dns records example.com --json
 
-USED BY is the app domain Basecamp serves on that name. The apex NS, SOA and types other than A, AAAA, CNAME, MX, TXT, CAA, SRV and NS are read only. Needs the owner and, for a token, the `domains` scope.
+USED BY is the app domain Basecamp serves on that name. The apex NS, SOA and types other than A, AAAA, CNAME, MX, TXT, CAA, SRV, NS and ALIAS (Porkbun's) are read only. Needs the owner and, for a token, the `domains` scope.
 
 Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
   4  refused: the token lacks a scope or your role does not allow it
@@ -4163,7 +4163,7 @@ Arguments:
 
 - `<zone>`: the zone's name
 - `<name>`: relative to the zone: @, www, *
-- `<type>`: A, AAAA, CNAME, MX, TXT, CAA, SRV or NS
+- `<type>`: A, AAAA, CNAME, MX, TXT, CAA, SRV, NS, or ALIAS (Porkbun only)
 - `<value>`: the record's value
 
 Options:
@@ -4176,8 +4176,9 @@ Examples:
   camp dns add example.com www A 203.0.113.10
   camp dns add example.com @ MX mail.example.com --priority 10 --ttl 3600
   camp dns add example.com _dmarc TXT "v=DMARC1; p=none" --dry-run
+  camp dns add example.com @ ALIAS site.example.net
 
-Name is relative to the zone: `@` for the apex, `www`, `*`. A hostname value has no trailing dot. The value is checked here first and then applied at the provider at once. A CNAME cannot sit beside another record of its name. When other nameservers answer for the zone, the change is not seen until they move: at a terminal you are asked whether to switch them to the zone's provider (no unless you type y); elsewhere the command to switch is printed. Needs the owner and, for a token, the `domains` scope.
+Name is relative to the zone: `@` for the apex, `www`, `*`. A hostname value has no trailing dot. The value is checked here first and then applied at the provider at once. A CNAME cannot sit beside another record of its name. An ALIAS (Porkbun only) points a name, the apex included, at a hostname; no A, AAAA, CNAME or second ALIAS can sit beside it. When other nameservers answer for the zone, the change is not seen until they move: at a terminal you are asked whether to switch them to the zone's provider (no unless you type y); elsewhere the command to switch is printed. Needs the owner and, for a token, the `domains` scope.
 
 Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
   2  usage error: unknown command, missing argument or bad flag
@@ -4270,7 +4271,7 @@ Examples:
   camp dns import example.com ./example.com.zone
   cat export.txt | camp dns import example.com -
 
-Read the plan first with --dry-run: it lists what would be added, changed (one A, AAAA or CNAME value for another) and left alone, and the skipped lines (the apex SOA and NS, unsupported types).
+Read the plan first with --dry-run: it lists what would be added, changed (one A, AAAA, CNAME or ALIAS value for another) and left alone, and the skipped lines (the apex SOA and NS, unsupported types, and an ALIAS anywhere but Porkbun or one that clashes with the zone).
 Every record is checked before anything is sent, against the zone as it will be after the import; a bad line is refused with its line number and nothing is imported. TTLs below the provider's lowest are raised to it.
 Applied record by record: a provider failure on one is reported (exit code operation failed) and the rest go on. Every change is an audit event.
 When other nameservers answer for the zone, the change is not seen until they move: at a terminal you are asked whether to switch them to the zone's provider (no unless you type y); elsewhere the command to switch is printed.
@@ -4283,6 +4284,37 @@ Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
   6  validation: the request is not valid; fix the input and run it again
   11  conflict: the request clashes with the current state (already live, a newer deployment won, nothing running). Read the state, then decide; repeating it unchanged will not help
   7  the operation failed: a build, deploy or rollback did not succeed. A deploy that failed, was cancelled or was replaced all exit 7; the final event or `failure` tells which
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp dns export`
+
+Export a zone's records as a BIND zone file, read from the provider now
+
+Usage: `camp dns export [options] <zone>`
+
+Arguments:
+
+- `<zone>`: the zone's name, for example example.com
+
+Options:
+
+- `--output <file>`: write the zone file here instead of printing it
+
+````text
+Examples:
+  camp dns export example.com
+  camp dns export example.com --output ./example.com.zone
+  camp dns export example.com --json
+
+Every record the provider lists is written, the apex NS, SOA and types Basecamp does not edit included, with names relative to the zone and hostnames ending in a dot. A record whose TTL the provider chooses takes the file's $TTL.
+`camp dns import` reads the file back: into another zone, its editable records come back as they were.
+Needs the owner and, for a token, the `domains` scope.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
 Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
 ````
 
@@ -4307,7 +4339,7 @@ Examples:
   camp dns copy example.com --to droplet --from porkbun
 
 Records are added, changed or left alone at the target, never deleted. The apex NS and SOA (each provider keeps its own), types Basecamp does not copy, and records the target refuses are skipped with the reason.
-An ALIAS (or Cloudflare's CNAME at the apex) is resolved now to the A and AAAA records it answers with: those do not follow later changes to the target's addresses. A record Cloudflare proxied is copied with its address.
+An ALIAS is copied as it is into Porkbun. For another target it (or Cloudflare's CNAME at the apex) is resolved now to the A and AAAA records it answers with: those do not follow later changes to the target's addresses. A record Cloudflare proxied is copied with its address.
 Without --from, a zone that only a provider not answering for it has is refused: its records are not the live ones. Connect the provider that answers and copy from it, or name the source with --from.
 The copy is not seen until the domain's nameservers point to the target: `dns move` copies and switches in one go.
 Needs the owner and, for a token, the `domains` scope.
