@@ -294,6 +294,32 @@ describe("calls", () => {
     expect(seen[3]).toMatchObject({ method: "DELETE", path: "/v1/dns/zones/example.com/records/1001" });
   });
 
+  it("a write the nameservers do not serve tells the agent to ask the person, and the move tools send each step", async () => {
+    const pb = { id: newId(idPrefixes.dnsConnection), name: "porkbun" };
+    const droplet = { id: newId(idPrefixes.dnsConnection), name: "droplet" };
+    const notSeen = { answeredBy: "kelly.ns.cloudflare.com", connection: pb, provider: "porkbun", canSwitch: true, message: "wines.com is answered by kelly.ns.cloudflare.com, not Porkbun, so this change is not seen yet." };
+    const rec = { id: "1001", name: "www", type: "A", value: "203.0.113.10", ttl: 600, priority: null, proxied: null, editable: true, readOnlyReason: null, usedBy: null, notSeen };
+    const copied = { zone: "wines.com", from: { connection: pb, provider: "porkbun" }, to: { connection: droplet, provider: "digitalocean" }, created: true, added: 2, changed: 0, left: 0, failed: 0, results: [], skipped: [{ line: 3, text: "NS @ curitiba.ns.porkbun.com", why: "Set at the registrar." }], converted: [{ name: "@", type: "ALIAS", value: "pixie.porkbun.com", records: ["A 44.227.65.245"], note: "Resolved when copied." }], notSeen: { ...notSeen, connection: droplet, provider: "digitalocean" } };
+    const ns = { zone: "wines.com", registrar: { connection: pb, provider: "porkbun", nameservers: ["kelly.ns.cloudflare.com"], dnssec: false, error: null }, answering: ["kelly.ns.cloudflare.com"], providers: [{ connection: droplet, provider: "digitalocean", holdsZone: true, nameservers: ["ns1.digitalocean.com"], answering: false, error: null }] };
+    const set = { zone: "wines.com", registrar: pb, before: ["kelly.ns.cloudflare.com"], nameservers: ["ns1.digitalocean.com"], changed: true, to: { connection: droplet, provider: "digitalocean" }, missing: ["TLSA _25._tcp.mail 3 1 1 abcd"] };
+    const zoneMade = { name: "wines.com", provider: "digitalocean", connection: droplet, writable: true, note: null, servedElsewhere: "kelly.ns.cloudflare.com" };
+    const { client, seen } = stub((s) => (s.path.endsWith("/records") ? [201, rec] : s.path.endsWith("/copy") ? [200, copied] : s.path.endsWith("/zones") ? [201, zoneMade] : s.method === "GET" ? [200, ns] : [200, set]));
+    const mcp = await connect(client);
+    const added = text(await mcp.callTool({ name: "add_dns_record", arguments: { zone: "wines.com", name: "www", type: "A", value: "203.0.113.10" } }));
+    expect(added).toContain("Ask the person whether to switch the nameservers to Porkbun or keep them");
+    expect(added).toContain('call set_dns_nameservers with zone "wines.com" and to "porkbun"');
+    expect(text(await mcp.callTool({ name: "create_dns_zone", arguments: { connection: "droplet", name: "wines.com" } }))).toContain("It is not answered yet: kelly.ns.cloudflare.com answer for wines.com.");
+    expect(seen[1]).toMatchObject({ method: "POST", path: "/v1/dns/connections/droplet/zones", body: { name: "wines.com" } });
+    const c = text(await mcp.callTool({ name: "copy_dns_zone", arguments: { zone: "wines.com", to: "droplet" } }));
+    expect(seen[2]).toMatchObject({ method: "POST", path: "/v1/dns/zones/wines.com/copy", body: { to: "droplet" } });
+    expect(c).toContain("(the zone was made there first)");
+    expect(c).toContain("ALIAS @ -> pixie.porkbun.com became A 44.227.65.245");
+    expect(text(await mcp.callTool({ name: "get_dns_nameservers", arguments: { zone: "wines.com" } }))).toContain("At the registrar (porkbun): kelly.ns.cloudflare.com; DNSSEC off.");
+    expect(seen[3]).toMatchObject({ method: "GET", path: "/v1/dns/zones/wines.com/nameservers" });
+    expect(text(await mcp.callTool({ name: "set_dns_nameservers", arguments: { zone: "wines.com", to: "droplet" } }))).toContain("Missing at the new provider: TLSA _25._tcp.mail 3 1 1 abcd");
+    expect(seen[4]).toMatchObject({ method: "PATCH", path: "/v1/dns/zones/wines.com/nameservers", body: { to: "droplet" } });
+  });
+
   it("the firewall tools read the rules, send each change (dry_run on the changing ones), and plan with dry_run", async () => {
     const fwr = newId(idPrefixes.firewallRule);
     const rule = { id: fwr, name: "block DE", enabled: true, position: 1, action: "deny", conditions: [{ field: "country", op: "is", values: ["DE"] }], rateLimit: null, createdAt: T, updatedAt: T };

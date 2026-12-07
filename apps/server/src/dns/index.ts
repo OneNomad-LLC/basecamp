@@ -28,6 +28,19 @@ const providerNameservers: Record<DnsProvider, RegExp> = { digitalocean: /\.digi
 /** How long one zone's nameserver lookup may take before it counts as unknown. */
 const NS_LOOKUP_MS = 3000;
 
+/** A host name as compared: lower case, no trailing dot. */
+export const hostKey = (h: string): string => h.toLowerCase().replace(/\.$/, "");
+
+/** A name's public nameservers, as compared and sorted; null when the lookup fails or takes longer than NS_LOOKUP_MS (which tells nothing). */
+export async function publicNameservers(name: string, resolveNs: (name: string) => Promise<string[]>): Promise<string[] | null> {
+  try { return (await Promise.race([resolveNs(name), new Promise<never>((_, no) => setTimeout(() => no(new Error("timeout")), NS_LOOKUP_MS).unref())])).map(hostKey).sort(); }
+  catch { return null; }
+}
+
+/** Whether these public nameservers are the provider's: its own set (`nameservers`), or for DigitalOcean and Porkbun any of their names. */
+export const answeredBy = (hosts: readonly string[], provider: DnsProvider, nameservers: readonly string[]): boolean =>
+  hosts.length > 0 && hosts.every((h) => nameservers.includes(h) || (provider !== "cloudflare" && providerNameservers[provider].test(h)));
+
 /**
  * Marks the zones whose public nameservers are not the provider's: Porkbun lists every domain registered there, wherever its DNS is served, and a zone can be
  * added at a provider before its nameservers move. Such a zone keeps what the provider says it may do (records can be readied before the move) but says why a
@@ -36,11 +49,8 @@ const NS_LOOKUP_MS = 3000;
 export async function markServedElsewhere(zones: readonly DnsZoneInfo[], provider: DnsProvider, resolveNs: (name: string) => Promise<string[]>): Promise<DnsZoneInfo[]> {
   const ours = providerNameservers[provider];
   return Promise.all(zones.map(async (z) => {
-    let ns: string[];
-    try { ns = await Promise.race([resolveNs(z.name), new Promise<never>((_, no) => setTimeout(() => no(new Error("timeout")), NS_LOOKUP_MS).unref())]); }
-    catch { return { ...z, servedElsewhere: null }; }
-    const hosts = ns.map((h) => h.toLowerCase().replace(/\.$/, "")).sort();
-    if (!hosts.length || hosts.some((h) => ours.test(h))) return { ...z, servedElsewhere: null };
+    const hosts = await publicNameservers(z.name, resolveNs);
+    if (!hosts?.length || hosts.some((h) => ours.test(h))) return { ...z, servedElsewhere: null };
     const shown = hosts.join(", ");
     const why = `DNS for ${z.name} is answered by ${shown}, not ${dnsProviderLabel(provider)}, so a change made here is not seen until its nameservers point to ${dnsProviderLabel(provider)}.`;
     return { ...z, servedElsewhere: shown, note: z.note ? `${z.note} ${why}` : why };
@@ -54,12 +64,17 @@ export const reasonOf = (e: unknown, provider: DnsProvider): string =>
 /** What `reachZones` needs: the providers' test addresses, and the resolver a test gives (none: the machine's). */
 export interface ReachDeps { config: { dnsApiUrls?: Partial<Record<DnsProvider, string>> | undefined }; resolver?: Resolver | undefined }
 
-/** Where a zone's nameservers are looked up: a test's own resolver, or the machine's; none when the provider is a test's fake and no resolver says otherwise. */
-function nameserverLookup(deps: ReachDeps, provider: DnsProvider): ((name: string) => Promise<string[]>) | null {
+/** Where a zone's nameservers are looked up: a test's own resolver, or the machine's; none when the provider (any, when none is named) is a test's fake and no resolver says otherwise. */
+export function nameserverLookup(deps: ReachDeps, provider?: DnsProvider): ((name: string) => Promise<string[]>) | null {
   const own = deps.resolver?.resolveNs?.bind(deps.resolver);
   if (own) return own;
-  return deps.resolver || deps.config.dnsApiUrls?.[provider] ? null : systemResolver.resolveNs!;
+  const fake = provider ? deps.config.dnsApiUrls?.[provider] : Object.keys(deps.config.dnsApiUrls ?? {}).length > 0;
+  return deps.resolver || fake ? null : systemResolver.resolveNs!;
 }
+
+/** Where an ALIAS target's addresses are looked up, on the same terms. */
+export const addressLookup = (deps: ReachDeps): Pick<Resolver, "resolve4" | "resolve6"> | null =>
+  deps.resolver ?? (Object.keys(deps.config.dnsApiUrls ?? {}).length > 0 ? null : systemResolver);
 
 /** A stored zone, with `servedElsewhere` for zones stored before it existed. */
 export const withServed = (z: DnsZoneInfo) => ({ ...z, servedElsewhere: z.servedElsewhere ?? null });

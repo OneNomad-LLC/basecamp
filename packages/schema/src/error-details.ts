@@ -75,6 +75,11 @@ export const conflictReasons = [
   "dns_zone_read_only", // the provider lets this token see the zone but not change it
   "dns_record_read_only", // the record is an apex NS, an SOA or a type that is not edited from here
   "dns_record_clash", // a CNAME beside other records of its name, or a record at a name that has a CNAME
+  "dns_zone_create_unsupported", // the provider's zones are not made through its API (a Porkbun zone is a domain registered there; Cloudflare's are not made from here yet)
+  "dns_zone_exists", // the connection already holds a zone of that name
+  "dns_zone_not_at_target", // the connection the nameservers are to point at does not hold the zone: copy it there first
+  "dns_dnssec_on", // DNSSEC records are set at the registry: switching the nameservers would break the domain, so turn DNSSEC off first
+  "dns_no_registrar", // no connected registrar lists the domain, so its nameservers cannot be changed from here
   "domain_dns_unmanaged", // no connected DNS zone can change the domain's name: make its record at the provider by hand
   "firewall_limit", // the project already has the most firewall rules or blocked addresses it may (`limit`)
   "firewall_duplicate", // the address or range is already on the block list

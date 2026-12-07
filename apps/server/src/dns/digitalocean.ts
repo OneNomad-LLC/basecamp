@@ -6,6 +6,8 @@ import { absolute, arr, callProvider, MAX_RECORD_PAGES, caaParts, caaValue, DnsP
 
 const NAME = "DigitalOcean";
 const PAGE = 200;
+/** DigitalOcean serves every zone from the same three. */
+export const DIGITALOCEAN_NAMESERVERS = ["ns1.digitalocean.com", "ns2.digitalocean.com", "ns3.digitalocean.com"];
 // Unlike the other providers, DigitalOcean also wants an SRV target as a hostname with the dot.
 const hostTypes = [...hostnameTypes, "SRV"];
 
@@ -51,6 +53,13 @@ export class DigitalOceanAdapter implements DnsAdapter {
 
   async deleteRecord(zone: string, id: string): Promise<void> {
     await this.call("DELETE", `/v2/domains/${encodeURIComponent(zone)}/records/${encodeURIComponent(id)}`);
+  }
+
+  nameservers(): Promise<string[]> { return Promise.resolve([...DIGITALOCEAN_NAMESERVERS]); }
+
+  /** `POST /v2/domains` with only a name: DigitalOcean adds the zone's SOA and its three NS records, and no address record. */
+  async createZone(name: string): Promise<void> {
+    await this.call("POST", "/v2/domains", { name });
   }
 }
 

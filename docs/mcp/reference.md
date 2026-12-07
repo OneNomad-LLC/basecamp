@@ -2,7 +2,7 @@
 
 <!-- Generated from the tool definitions by `pnpm --filter @onenomad/mcp reference`. Do not edit by hand: a test fails when this file is out of date. -->
 
-Every tool of the MCP server (152 in all, counting `deploy_folder`, which only `camp mcp` offers). Each is one or two calls of the API, so a token's scopes, project list and the person's role apply: a refused call answers `isError` with the code `missing_scope` or `forbidden`. Every tool that changes something also takes `dry_run: true`, which answers with a plan and changes nothing. How to connect a client is in [agents/MCP.md](../agents/MCP.md); the routes are in the [API reference](../api/reference.md).
+Every tool of the MCP server (156 in all, counting `deploy_folder`, which only `camp mcp` offers). Each is one or two calls of the API, so a token's scopes, project list and the person's role apply: a refused call answers `isError` with the code `missing_scope` or `forbidden`. Every tool that changes something also takes `dry_run: true`, which answers with a plan and changes nothing. How to connect a client is in [agents/MCP.md](../agents/MCP.md); the routes are in the [API reference](../api/reference.md).
 
 ## Tools
 
@@ -131,6 +131,10 @@ Every tool of the MCP server (152 in all, counting `deploy_folder`, which only `
 - [`update_dns_record`](#update_dns_record): Change a DNS record
 - [`delete_dns_record`](#delete_dns_record): Delete a DNS record
 - [`import_dns_zone`](#import_dns_zone): Import a zone file into a DNS zone
+- [`create_dns_zone`](#create_dns_zone): Make a DNS zone at a provider
+- [`copy_dns_zone`](#copy_dns_zone): Copy a DNS zone to another connection
+- [`get_dns_nameservers`](#get_dns_nameservers): Read a domain's nameservers
+- [`set_dns_nameservers`](#set_dns_nameservers): Switch a domain's nameservers
 - [`get_protection`](#get_protection): Get a project's deployment protection
 - [`set_protection`](#set_protection): Change a project's deployment protection
 - [`get_firewall`](#get_firewall): Show a project's firewall
@@ -2028,6 +2032,62 @@ Inputs:
 - `dry_run` (boolean): Say what would happen and change nothing. The answer has `dryRun: true` and a `plan`.
 
 Calls: `POST /v1/dns/zones/{zone}/import`.
+
+### create_dns_zone
+
+Make an empty zone at a DigitalOcean connection, ready for records before the domain's nameservers point there. A Porkbun zone is a domain registered at Porkbun, and Cloudflare zones are not made from here, so both are refused. copy_dns_zone makes the zone itself when needed. Needs the `domains` scope and the owner. Call with `dry_run: true` first.
+
+Kind: changes state.
+
+Inputs:
+
+- `connection` (string, required): The connection to make the zone at (DigitalOcean only), by name or id.
+- `name` (string, required): The zone's name, for example `example.com`.
+- `dry_run` (boolean): Say what would happen and change nothing. The answer has `dryRun: true` and a `plan`.
+
+Calls: `POST /v1/dns/connections/{connection}/zones`.
+
+### copy_dns_zone
+
+Copy a zone's records to another connection, making the zone there first when it has none (DigitalOcean only). Records are added, changed or left alone, never deleted. The apex NS and SOA, types Basecamp does not copy and records the target refuses are skipped with the reason; an ALIAS (or Cloudflare's CNAME at the apex) is resolved now to A and AAAA records, listed in `converted`, which do not follow later changes to the target's addresses. Nothing is seen until the nameservers move (set_dns_nameservers). Needs the `domains` scope and the owner. Call with `dry_run: true` first.
+
+Kind: changes state.
+
+Inputs:
+
+- `zone` (string, required): The zone's name, for example `example.com`, from list_dns_zones.
+- `to` (string, required): The connection to copy into.
+- `from` (string): The connection to copy from. Default: the one whose provider answers for the zone now.
+- `dry_run` (boolean): Say what would happen and change nothing. The answer has `dryRun: true` and a `plan`.
+
+Calls: `POST /v1/dns/zones/{zone}/copy`.
+
+### get_dns_nameservers
+
+Where a domain's DNS is answered from: the nameservers set at its registrar (a connected Porkbun that lists it) and whether DNSSEC is on there, the nameservers answering publicly now, and each connection's nameservers for the zone and whether it has the zone. Needs the `domains` scope and the owner. Returns `{ zone, registrar, answering, providers }`.
+
+Kind: reads.
+
+Inputs:
+
+- `zone` (string, required): The zone's name, for example `example.com`, from list_dns_zones.
+
+Calls: `GET /v1/dns/zones/{zone}/nameservers`.
+
+### set_dns_nameservers
+
+Set a domain's nameservers at its registrar (a connected Porkbun that lists it): `to` a connection, or `nameservers` by name. Refused when the target does not have the zone, when DNSSEC is on at the registry, and when no connected registrar lists the domain. The plan lists the records the provider answering now has and the new one lacks. Resolvers follow within hours. Ask the person before switching. Needs the `domains` scope and the owner. Call with `dry_run: true` first.
+
+Kind: changes state, destructive (dry-run it first).
+
+Inputs:
+
+- `zone` (string, required): The zone's name, for example `example.com`, from list_dns_zones.
+- `to` (string): The connection whose provider is to answer for the domain. It must have the zone (copy_dns_zone first).
+- `nameservers` (array of string): The nameservers to set instead, for a provider that is not connected.
+- `dry_run` (boolean): Say what would happen and change nothing. The answer has `dryRun: true` and a `plan`.
+
+Calls: `PATCH /v1/dns/zones/{zone}/nameservers`.
 
 ### get_protection
 

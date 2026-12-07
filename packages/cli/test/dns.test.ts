@@ -1,3 +1,4 @@
+import { PassThrough } from "node:stream";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { brand } from "@onenomad/schema/brand";
 import { idPrefixes, newId } from "@onenomad/schema/ids";
@@ -31,7 +32,7 @@ async function fake(handler: (c: Call) => [number, unknown]) {
     sendJson(res, status, body);
   });
   closers.push(s.close);
-  const cli = (argv: string[], opts: { stdinText?: string } = {}) => runCli(argv, { env: { CAMP_SERVER: s.url, CAMP_TOKEN: TOKEN }, ...opts });
+  const cli = (argv: string[], opts: Omit<NonNullable<Parameters<typeof runCli>[1]>, "env"> = {}) => runCli(argv, { env: { CAMP_SERVER: s.url, CAMP_TOKEN: TOKEN }, ...opts });
   return { cli, calls };
 }
 
@@ -181,5 +182,109 @@ describe("dns records", () => {
     const r = await s.cli(["dns", "add", "example.com", "www", "CNAME", "other.example.net"]);
     expect(r.code).toBe(11);
     expect(r.stderr).toContain("a CNAME cannot sit beside other records");
+  });
+});
+
+describe("moving a domain's DNS", () => {
+  const pb = { id: newId(idPrefixes.dnsConnection), name: "porkbun" };
+  const droplet = { id: dns, name: "droplet" };
+  const PB_NS = ["curitiba.ns.porkbun.com", "fortaleza.ns.porkbun.com"];
+  const DO_NS = ["ns1.digitalocean.com", "ns2.digitalocean.com", "ns3.digitalocean.com"];
+  const asked = (text: string) => { const p = new PassThrough(); p.end(text); return Object.assign(p, { isTTY: true }); };
+  const notSeen = { answeredBy: "kelly.ns.cloudflare.com", connection: pb, provider: "porkbun", canSwitch: true, message: "wines.com is answered by kelly.ns.cloudflare.com, not Porkbun, so this change is not seen yet." };
+  const nsPlan = { dryRun: true, summary: "Would set the nameservers of wines.com at Porkbun (porkbun).", wouldDo: [{ action: "set nameservers", target: "wines.com" }], warnings: ["TXT @ v=spf1 -all is answered now and missing at Porkbun (porkbun)."] };
+  const change = (over: Record<string, unknown> = {}) => ({ zone: "wines.com", registrar: pb, before: PB_NS, nameservers: DO_NS, changed: true, to: { connection: droplet, provider: "digitalocean" }, missing: [], ...over });
+  const state = (over: { holdsZone?: boolean; dnssec?: boolean } = {}) => ({
+    zone: "wines.com", registrar: { connection: pb, provider: "porkbun", nameservers: PB_NS, dnssec: over.dnssec ?? false, error: null }, answering: PB_NS,
+    providers: [{ connection: pb, provider: "porkbun", holdsZone: true, nameservers: PB_NS, answering: true, error: null }, { connection: droplet, provider: "digitalocean", holdsZone: over.holdsZone ?? false, nameservers: DO_NS, answering: false, error: null }],
+  });
+  const copied = { zone: "wines.com", from: { connection: pb, provider: "porkbun" }, to: { connection: droplet, provider: "digitalocean" }, created: true, added: 1, changed: 0, left: 0, failed: 0,
+    results: [{ line: 1, action: "add", name: "www", type: "CNAME", value: "wines.com", ok: true, error: null, note: null }], skipped: [], converted: [{ name: "@", type: "ALIAS", value: "pixie.porkbun.com", records: ["A 44.227.65.245"], note: "Resolved when copied." }], notSeen: null };
+  const nsRoute = (c: Call): [number, unknown] => (c.method === "GET" ? [200, state()] : c.query.get("dryRun") === "true" ? [200, nsPlan] : [200, change()]);
+  const sent = (calls: Call[]) => calls.map((c) => `${c.method} ${c.path} ${c.query.get("dryRun") ?? ""}`.trim());
+
+  it("after a record written where other nameservers answer, asks at a terminal (no unless y), and elsewhere prints the command", async () => {
+    const s = await fake((c) => (c.path.endsWith("/records") ? [201, rec({ notSeen })] : nsRoute(c)));
+    const argv = ["dns", "add", "wines.com", "www", "A", "203.0.113.10"];
+    const kept = await s.cli(argv, { tty: true, stdin: asked("\n") });
+    expect(kept.code, kept.stderr).toBe(0);
+    expect(kept.stderr).toContain("not seen yet");
+    expect(kept.stderr).toContain("TXT @ v=spf1 -all is answered now and missing");
+    expect(kept.stderr).toContain("Switch the nameservers of wines.com to Porkbun (porkbun)? [y/N]");
+    expect(kept.stderr).toContain("Kept them as they are. Switch later with `camp dns nameservers wines.com --to porkbun`");
+    expect(sent(s.calls)).toEqual(["POST /v1/dns/zones/wines.com/records", "PATCH /v1/dns/zones/wines.com/nameservers true"]);
+
+    const switched = await s.cli(argv, { tty: true, stdin: asked("y\n") });
+    expect(switched.code, switched.stderr).toBe(0);
+    expect(sent(s.calls.slice(2))).toEqual(["POST /v1/dns/zones/wines.com/records", "PATCH /v1/dns/zones/wines.com/nameservers true", "PATCH /v1/dns/zones/wines.com/nameservers"]);
+    expect(s.calls.at(-1)!.body).toEqual({ to: "porkbun" });
+    expect(switched.stderr).toContain("Set the nameservers of wines.com at porkbun to ns1.digitalocean.com");
+
+    const piped = await s.cli(argv);
+    expect(piped.code, piped.stderr).toBe(0);
+    expect(piped.stderr).toContain("To switch them: `camp dns nameservers wines.com --to porkbun`");
+    expect(s.calls).toHaveLength(6);
+  });
+
+  it("makes a zone and copies one, with the dry run sent as such", async () => {
+    const zoneMade = { name: "wines.com", provider: "digitalocean", connection: droplet, writable: true, note: null, servedElsewhere: PB_NS.join(", ") };
+    const s = await fake((c) => (c.path.endsWith("/copy") ? (c.query.get("dryRun") === "true" ? [200, plan] : [200, copied]) : [201, zoneMade]));
+    const made = await s.cli(["dns", "zones", "create", "wines.com", "--connection", "droplet"]);
+    expect(made.code, made.stderr).toBe(0);
+    expect(s.calls[0]).toMatchObject({ method: "POST", path: "/v1/dns/connections/droplet/zones", body: { name: "wines.com" } });
+    expect(made.stdout).toContain("It answers nothing until the nameservers point there");
+    const c = await s.cli(["dns", "copy", "wines.com", "--to", "droplet"]);
+    expect(c.code, c.stderr).toBe(0);
+    expect(s.calls[1]).toMatchObject({ method: "POST", path: "/v1/dns/zones/wines.com/copy", body: { to: "droplet" } });
+    expect(c.stdout).toContain("Copied wines.com from porkbun to droplet (made the zone there first): 1 added");
+    expect(c.stdout).toContain("ALIAS @ -> pixie.porkbun.com became A 44.227.65.245.");
+    expect((await s.cli(["dns", "copy", "wines.com", "--to", "droplet", "--from", "porkbun", "--dry-run"])).code).toBe(0);
+    expect(s.calls[2]).toMatchObject({ body: { to: "droplet", from: "porkbun" } });
+    expect(s.calls[2]!.query.get("dryRun")).toBe("true");
+  });
+
+  it("shows the nameservers, and switches them only with --yes or a y at a terminal", async () => {
+    const s = await fake(nsRoute);
+    const shown = await s.cli(["dns", "nameservers", "wines.com"]);
+    expect(shown.code, shown.stderr).toBe(0);
+    expect(shown.stdout).toContain("At the registrar, Porkbun (porkbun): curitiba.ns.porkbun.com, fortaleza.ns.porkbun.com; DNSSEC off.");
+    expect(shown.stdout).toMatch(/droplet\s+DigitalOcean\s+no\s+ns1\.digitalocean\.com/);
+    expect((await s.cli(["dns", "nameservers", "wines.com", "--to", "droplet"])).code).toBe(2); // no terminal and no --yes
+    expect((await s.cli(["dns", "nameservers", "wines.com", "--to", "droplet", "--set", "a.example.net,b.example.net"])).code).toBe(2);
+    expect(s.calls).toHaveLength(1);
+    const set = await s.cli(["dns", "nameservers", "wines.com", "--set", "a.example.net, b.example.net", "--yes"]);
+    expect(set.code, set.stderr).toBe(0);
+    expect(s.calls[1]).toMatchObject({ method: "PATCH", path: "/v1/dns/zones/wines.com/nameservers", body: { nameservers: ["a.example.net", "b.example.net"] } });
+    expect(s.calls[1]!.query.get("dryRun")).toBeNull();
+    const declined = await s.cli(["dns", "nameservers", "wines.com", "--to", "droplet"], { tty: true, stdin: asked("n\n") });
+    expect(declined.code, declined.stderr).toBe(0);
+    expect(declined.stderr).toContain("nothing was changed");
+    expect(s.calls.slice(2).map((c) => c.query.get("dryRun"))).toEqual(["true"]);
+  });
+
+  it("moves: refuses DNSSEC before copying, plans the whole move with --dry-run, and copies then switches with --yes", async () => {
+    const signed = await fake(() => [200, state({ dnssec: true })]);
+    const refused = await signed.cli(["dns", "move", "wines.com", "--to", "droplet", "--yes"]);
+    expect(refused.code).toBe(11);
+    expect(refused.stderr).toContain("DNSSEC is on for wines.com");
+    expect(signed.calls).toHaveLength(1);
+
+    const s = await fake((c) => (c.path.endsWith("/copy") ? (c.query.get("dryRun") === "true" ? [200, plan] : [200, copied]) : nsRoute(c)));
+    const dry = await s.cli(["dns", "move", "wines.com", "--to", "droplet", "--dry-run"]);
+    expect(dry.code, dry.stderr).toBe(0);
+    expect(dry.stdout).toContain("Then would set the nameservers of wines.com at porkbun from curitiba.ns.porkbun.com, fortaleza.ns.porkbun.com to ns1.digitalocean.com, ns2.digitalocean.com, ns3.digitalocean.com.");
+    expect(sent(s.calls)).toEqual(["GET /v1/dns/zones/wines.com/nameservers", "POST /v1/dns/zones/wines.com/copy true"]);
+
+    const moved = await s.cli(["dns", "move", "wines.com", "--to", "droplet", "--yes", "--json"]);
+    expect(moved.code, moved.stderr).toBe(0);
+    expect(sent(s.calls.slice(2))).toEqual(["GET /v1/dns/zones/wines.com/nameservers", "POST /v1/dns/zones/wines.com/copy", "PATCH /v1/dns/zones/wines.com/nameservers"]);
+    expect(moved.json<{ copy: { added: number }; nameservers: { changed: boolean } }>()).toMatchObject({ copy: { added: 1 }, nameservers: { changed: true } });
+
+    const declined = await s.cli(["dns", "move", "wines.com", "--to", "droplet"], { tty: true, stdin: asked("\n") });
+    expect(declined.code, declined.stderr).toBe(0);
+    expect(declined.stderr).toContain("droplet will answer for wines.com with:\n  CNAME www -> wines.com");
+    expect(declined.stdout).toContain("the nameservers were kept as they are");
+    expect(sent(s.calls.slice(5))).toEqual(["GET /v1/dns/zones/wines.com/nameservers", "POST /v1/dns/zones/wines.com/copy", "PATCH /v1/dns/zones/wines.com/nameservers true"]);
+    expect((await s.cli(["dns", "move", "wines.com", "--to", "droplet"])).code).toBe(2);
   });
 });

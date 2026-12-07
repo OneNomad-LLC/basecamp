@@ -7,8 +7,12 @@ import { arr, callProvider, DnsProviderError, hostnameTypes, noDot, num, obj, re
 // switched on for it at Porkbun, one domain at a time or for the whole account. `listAll`'s `apiAccess` filter names only the domains switched on one by one,
 // so a domain it leaves out is asked directly: Porkbun refuses every /dns call on a domain that is not open. Porkbun limits how fast an account may call, so
 // those domains are asked one at a time, and a "too many requests" is tried once more after a pause.
+// As the registrar it also reads and sets a domain's nameservers (domain/getNs, domain/updateNs, which wants an `ns` list) and reads the DNSSEC records the
+// registry has (dns/getDnssecRecords, an object keyed by key tag). The registry treats nameservers as a set and may return them in any order.
 
 const NAME = "Porkbun";
+/** Porkbun's own nameservers, as its API documentation names them. */
+export const PORKBUN_NAMESERVERS = ["curitiba.ns.porkbun.com", "fortaleza.ns.porkbun.com", "maceio.ns.porkbun.com", "salvador.ns.porkbun.com"];
 const CHUNK = 1000;
 /** The most domains read from one account: a guard against a provider that never says it is done. */
 const MAX_DOMAINS = 100_000;
@@ -64,19 +68,40 @@ export class PorkbunAdapter implements DnsAdapter {
     return zones;
   }
 
+  /** A call that one domain at a time makes: a "too many requests" is tried once more after a pause. */
+  private async patient(path: string, body: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
+    try { return await this.call(path, body); } catch (e) {
+      if (!(e instanceof DnsProviderError) || e.reason !== "rate_limited") throw e;
+      await sleep(this.o.rateLimitWaitMs ?? RATE_LIMIT_WAIT_MS);
+      return this.call(path, body);
+    }
+  }
+
   /** Whether the API may use a domain listAll's filter left out: the account-wide switch opens it without listAll saying so. */
   private async probe(name: string): Promise<DnsZoneInfo> {
-    for (let attempt = 0; ; attempt++) {
-      try {
-        await this.call(`/dns/retrieve/${encodeURIComponent(name)}`);
-        return { name, writable: true, note: null };
-      } catch (e) {
-        if (!(e instanceof DnsProviderError) || e.reason === "bad_credentials") throw e;
-        if (e.reason === "api_access_off") return { name, writable: false, note: ACCESS_OFF };
-        if (e.reason === "rate_limited" && attempt === 0) { await sleep(this.o.rateLimitWaitMs ?? RATE_LIMIT_WAIT_MS); continue; }
-        return { name, writable: false, note: `Porkbun did not say whether the API can change this domain (${e.message}). Check the connection again.` };
-      }
+    try {
+      await this.patient(`/dns/retrieve/${encodeURIComponent(name)}`);
+      return { name, writable: true, note: null };
+    } catch (e) {
+      if (!(e instanceof DnsProviderError) || e.reason === "bad_credentials") throw e;
+      if (e.reason === "api_access_off") return { name, writable: false, note: ACCESS_OFF };
+      return { name, writable: false, note: `Porkbun did not say whether the API can change this domain (${e.message}). Check the connection again.` };
     }
+  }
+
+  nameservers(): Promise<string[]> { return Promise.resolve([...PORKBUN_NAMESERVERS]); }
+
+  async getNameservers(domain: string): Promise<string[]> {
+    return arr((await this.patient(`/domain/getNs/${encodeURIComponent(domain)}`)).ns).flatMap((h) => { const s = str(h); return s ? [noDot(s).toLowerCase()] : []; });
+  }
+
+  async setNameservers(domain: string, nameservers: readonly string[]): Promise<void> {
+    await this.patient(`/domain/updateNs/${encodeURIComponent(domain)}`, { ns: [...nameservers] });
+  }
+
+  async dnssecRecords(domain: string): Promise<number> {
+    const records = (await this.patient(`/dns/getDnssecRecords/${encodeURIComponent(domain)}`)).records;
+    return Array.isArray(records) ? records.length : Object.keys(obj(records)).length; // none can come back as [] rather than {}
   }
 
   async listRecords(zone: string): Promise<DnsRecord[]> {

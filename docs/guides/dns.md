@@ -90,16 +90,40 @@ camp domains add www.example.com --project shop --app web
 
 If the provider refuses, the domain is still added and the answer says so and shows the record to create by hand. The domains guide has the rest.
 
-## Moving a zone's nameservers to a connected provider
+## Moving a domain's DNS
 
-Basecamp can edit a zone only where the provider already serves it, so a zone that is served elsewhere (the registrar's default, or Vercel DNS) needs moving first. Basecamp does not change nameservers: that is done at the registrar.
+A domain's DNS is answered by whichever provider its nameservers point to, and those are set where the domain is registered. For a domain registered at a connected Porkbun, Basecamp can do the whole move: make the zone at the new provider, copy the records, and switch the nameservers at Porkbun.
 
-1. Add the zone at the provider (DigitalOcean's Networking, Domains; Cloudflare's Add a site; Porkbun serves the domains it registers). Basecamp lists zones but does not create them.
-2. Copy the records over. If the old host can export a zone file, [import it](#import-a-zone). Otherwise add them by hand with `camp dns add`.
-3. Check the new zone against the old one, then lower the TTL of the old nameserver records if you can.
-4. At the registrar, set the domain's nameservers to the provider's: DigitalOcean's `ns1.digitalocean.com`, `ns2.digitalocean.com` and `ns3.digitalocean.com`; the two Cloudflare shows for the zone; for Porkbun, the nameservers of a domain registered there are Porkbun's already.
+```sh
+camp dns nameservers example.com                 # where it is answered from now
+camp dns move example.com --to droplet --dry-run # the whole plan, nothing changed
+camp dns move example.com --to droplet           # copy, show, ask, switch
+```
 
-The provider can be connected as soon as the zone exists there (step 1), so the records can be copied from Basecamp. Until step 4, nothing you do at the provider is seen by visitors.
+`camp dns move` copies the zone to the connection you name, making the zone there when the provider is DigitalOcean. It then lists the records the new provider will answer with and any record the current provider answers that the new one lacks, and asks before switching. The answer is no unless you type `y`. Pass `--yes` where there is no terminal to ask. In the dashboard, the same move is **Move DNS to…** in a zone's menu on the DNS page.
+
+The steps can also be taken one at a time:
+
+1. **Make the zone** at DigitalOcean: `camp dns zones create example.com --connection droplet`. Porkbun has a zone only for a domain registered there, and Basecamp does not make Cloudflare zones yet, so add those at Cloudflare.
+2. **Copy the records**: `camp dns copy example.com --to droplet` (dashboard: **Copy to…**). Records are added, changed or left alone at the target, never deleted. The copy makes the zone first when needed, so step 1 is optional.
+3. **Switch the nameservers**: `camp dns nameservers example.com --to droplet`. You can also name them yourself with `--set ns1.example.net,ns2.example.net`.
+
+What a copy leaves out, and why:
+
+- The apex NS and SOA records. Each provider keeps its own, and the nameservers are set at the registrar.
+- Types Basecamp does not edit (anything other than A, AAAA, CNAME, MX, TXT, CAA, SRV and NS), and any record the target refuses. Each one is listed with the reason, so you can add it by hand.
+- An ALIAS (Porkbun's, or Cloudflare's CNAME at the apex) has no equivalent at DigitalOcean. It is looked up when you copy and becomes the A and AAAA records it answers with. Those do not follow later changes to the target's addresses: if the site behind it moves, update them.
+- A record Cloudflare proxied is copied with its own address, so after the move it is answered without Cloudflare in front.
+
+The switch is refused, and nothing is sent, when:
+
+- the target does not have the zone, because pointing the nameservers there would take the domain dark. Copy it first.
+- DNSSEC is on at the registrar. The registry holds DS records that the new provider's answers would not match, and validating resolvers would refuse the whole domain. Turn DNSSEC off at Porkbun first, wait a day for resolvers to forget the old records, then switch.
+- no connected registrar lists the domain. Basecamp switches nameservers only at Porkbun. For a domain registered elsewhere, copy the zone with Basecamp, then set the nameservers at that registrar: DigitalOcean's are `ns1.digitalocean.com`, `ns2.digitalocean.com` and `ns3.digitalocean.com`, Porkbun's are `curitiba.ns.porkbun.com`, `fortaleza.ns.porkbun.com`, `maceio.ns.porkbun.com` and `salvador.ns.porkbun.com`, and Cloudflare's are the pair it shows for the zone.
+
+Resolvers follow the new nameservers within hours, and some keep the old ones for up to two days. Basecamp leaves the old zone as it is, so leave it alone until then. `camp dns nameservers example.com` shows what the registrar has next to what is answering, and the DNS page shows both for every zone.
+
+When you add or change a record in a zone that other nameservers answer for, the change is made but not seen. The answer says so and offers to point the nameservers at that zone's provider. At a terminal, `camp` asks (no unless you type `y`). The dashboard asks in a dialog, and an agent using the MCP server is told to ask you before it switches anything.
 
 ## Import a zone
 

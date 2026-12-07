@@ -43,6 +43,15 @@ export async function fakeDigitalOcean(token: string, zones: Record<string, Part
     const m = /^\/v2\/domains(?:\/([^/]+)\/records(?:\/(\d+))?)?$/.exec(url.pathname);
     if (!m) return reply(404, { id: "not_found", message: "The resource you requested could not be found." });
     const [, zone, id] = m;
+    if (!zone && req.method === "POST") {
+      const name = String(req.body?.name ?? "");
+      if (!/^[a-z0-9.-]+\.[a-z]+$/.test(name)) return reply(422, { id: "unprocessable_entity", message: "Name Only valid hostname characters are allowed." });
+      if (store.has(name)) return reply(422, { id: "unprocessable_entity", message: "Name already exists" });
+      // DigitalOcean gives a new zone its three NS records (and an SOA, which its record list also shows).
+      store.set(name, [...[1, 2, 3].map((n) => ({ id: next++, type: "NS", name: "@", data: `ns${n}.digitalocean.com.`, priority: null, port: null, ttl: 1800, weight: null, flags: null, tag: null })),
+        { id: next++, type: "SOA", name: "@", data: "1800", priority: null, port: null, ttl: 1800, weight: null, flags: null, tag: null }]);
+      return reply(201, { domain: { name, ttl: 1800, zone_file: null } });
+    }
     if (!zone) {
       const { slice, more } = paged([...store.keys()], url);
       return reply(200, { domains: slice.map((name) => ({ name, ttl: 1800, zone_file: "" })), links: more ? { pages: { next: "x" } } : {}, meta: { total: store.size } });
@@ -71,30 +80,47 @@ export async function fakeDigitalOcean(token: string, zones: Record<string, Part
 // Porkbun -------------------------------------------------------------------------------------------------------------------------------------------------
 
 interface PbRecord { id: string; name: string; type: string; content: string; ttl: string; prio: string | null; notes: string }
-export interface PorkbunZone { apiAccess: boolean; records: Partial<PbRecord>[] }
+/** `ns`: the nameservers the registry has (Porkbun's own when left out). `dnssec`: the registry's DNSSEC records, keyed by key tag. */
+export interface PorkbunZone { apiAccess: boolean; records: Partial<PbRecord>[]; ns?: string[]; dnssec?: Record<string, { keyTag: string; alg: string; digestType: string; digest: string }> }
+const PORKBUN_NS = ["curitiba.ns.porkbun.com", "fortaleza.ns.porkbun.com", "maceio.ns.porkbun.com", "salvador.ns.porkbun.com"];
 
 /**
  * `accountApiAccess`: Porkbun's account-wide switch, which opens every domain to the API while listAll's apiAccess filter still names only those switched on one by one.
  * `rateLimited`: how many /dns calls on a zone are answered "too many requests" before it answers.
+ * Its `ns` map is each domain's nameservers at the registry, as domain/getNs answers and domain/updateNs sets them.
  */
-export async function fakePorkbun(keys: { apiKey: string; secretKey: string }, zones: Record<string, PorkbunZone>, o: { accountApiAccess?: boolean; rateLimited?: Record<string, number> } = {}): Promise<FakeProvider & { zones: Map<string, PbRecord[]> }> {
+export async function fakePorkbun(keys: { apiKey: string; secretKey: string }, zones: Record<string, PorkbunZone>, o: { accountApiAccess?: boolean; rateLimited?: Record<string, number> } = {}): Promise<FakeProvider & { zones: Map<string, PbRecord[]>; ns: Map<string, string[]> }> {
   let next = 500;
   const store = new Map<string, PbRecord[]>(Object.entries(zones).map(([z, v]) => [z, v.records.map((r) => ({ id: String(next++), name: z, type: "A", content: "", ttl: "600", prio: "0", notes: "", ...r }))]));
+  const ns = new Map(Object.entries(zones).map(([z, v]) => [z, v.ns ?? PORKBUN_NS]));
+  const open = (zone: string) => zones[zone]!.apiAccess || o.accountApiAccess;
+  const closed = (reply: Reply) => reply(400, { status: "ERROR", code: "API_ACCESS_DISABLED", message: "Domain is not opted in to API access." });
   const p = await serve((req, url, reply) => {
     const b = req.body ?? {};
     if (b.apikey !== keys.apiKey || b.secretapikey !== keys.secretKey) return reply(401, { status: "ERROR", code: "INVALID_API_KEYS_001", message: "Invalid API key. (001)" });
     const seg = url.pathname.split("/"); // /api/json/v3/<group>/<operation>/<zone>/<id>
-    if (seg[4] === "domain") {
+    const operation = seg[5];
+    const zone = decodeURIComponent(seg[6] ?? "");
+    if (seg[4] === "domain" && operation === "listAll") {
       const names = [...store.keys()].filter((z) => b.apiAccess !== "yes" || zones[z]!.apiAccess);
       return reply(200, { status: "SUCCESS", domains: names.slice(Number(b.start ?? 0), Number(b.start ?? 0) + 1000).map((domain) => ({ domain, status: "ACTIVE", tld: domain.split(".").pop() })) });
     }
-    const operation = seg[5];
-    const zone = decodeURIComponent(seg[6] ?? "");
+    if (seg[4] === "domain") {
+      if (!store.has(zone)) return reply(400, { status: "ERROR", code: "DOMAIN_NOT_FOUND", message: "Domain not found in this account." });
+      if (operation === "getNs") return reply(200, { status: "SUCCESS", ns: ns.get(zone) });
+      if (operation !== "updateNs") return reply(404, { status: "ERROR", message: "Unknown endpoint." });
+      // Porkbun's documentation: updateNs refuses a domain that is not opted in to API access, as /dns/* does.
+      if (!open(zone)) return closed(reply);
+      if (!Array.isArray(b.ns) || b.ns.length < 2) return reply(400, { status: "ERROR", code: "INVALID_NAMESERVERS", message: "At least two nameservers are required." });
+      ns.set(zone, (b.ns as string[]).map(String));
+      return reply(200, { status: "SUCCESS" });
+    }
     const idArg = seg[7];
     const records = store.get(zone);
     if (!records) return reply(400, { status: "ERROR", code: "INVALID_DOMAIN", message: "Invalid domain." });
     if ((o.rateLimited?.[zone] ?? 0) > 0) { o.rateLimited![zone]!--; return reply(429, { status: "ERROR", code: "RATE_LIMIT_EXCEEDED", message: "Rate limit exceeded." }); }
-    if (!zones[zone]!.apiAccess && !o.accountApiAccess) return reply(400, { status: "ERROR", code: "API_ACCESS_DISABLED", message: "Domain is not opted in to API access." });
+    if (!open(zone)) return closed(reply);
+    if (operation === "getDnssecRecords") return reply(200, { status: "SUCCESS", records: zones[zone]!.dnssec ?? [] });
     if (operation === "retrieve") return reply(200, { status: "SUCCESS", cloudflare: "disabled", records: idArg ? records.filter((r) => r.id === idArg) : records });
     if (operation === "create" || operation === "edit") {
       if (Number(b.ttl ?? 600) < 600) return reply(400, { status: "ERROR", code: "INVALID_TTL", message: "TTL must be at least 600 seconds." });
@@ -114,7 +140,7 @@ export async function fakePorkbun(keys: { apiKey: string; secretKey: string }, z
     records.splice(at, 1);
     reply(200, { status: "SUCCESS" });
   });
-  return { ...p, zones: store };
+  return { ...p, zones: store, ns };
 }
 
 // Cloudflare ----------------------------------------------------------------------------------------------------------------------------------------------
@@ -133,7 +159,7 @@ export async function fakeCloudflare(token: string, zones: Record<string, Partia
     const [, zoneId, recId] = m;
     if (!zoneId) {
       const name = url.searchParams.get("name");
-      const all = [...ids].filter(([n]) => !name || n === name).map(([n, id]) => ({ id, name: n, status: "active" }));
+      const all = [...ids].filter(([n]) => !name || n === name).map(([n, id]) => ({ id, name: n, status: "active", name_servers: ["ada.ns.cloudflare.com", "bob.ns.cloudflare.com"] }));
       const { slice, page, per, pages } = paged(all, url);
       return reply(200, { success: true, errors: [], result: slice, result_info: { page, per_page: per, total_pages: pages, total_count: all.length } });
     }

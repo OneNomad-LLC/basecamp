@@ -3999,7 +3999,7 @@ Add --json for one JSON document on stdout; errors are `{"error":{code,message,h
 
 List the zones of every connection, as each reached them when last checked
 
-Usage: `camp dns zones [options]`
+Usage: `camp dns zones [options] [command]`
 
 Options:
 
@@ -4014,6 +4014,36 @@ The list is what each connection reached when it was last checked (connect, test
 
 Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
   4  refused: the token lacks a scope or your role does not allow it
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+##### `camp dns zones create`
+
+Make an empty zone at a DigitalOcean connection
+
+Usage: `camp dns zones create [options] <zone>`
+
+Arguments:
+
+- `<zone>`: the domain, for example example.com
+
+Options:
+
+- `--connection <name>`: the connection to make it at, by name or id (required)
+
+````text
+Examples:
+  camp dns zones create example.com --connection droplet --dry-run
+  camp dns zones create example.com --connection droplet
+
+DigitalOcean only: a Porkbun zone is a domain registered at Porkbun, and Cloudflare zones are not made from here. `dns copy` and `dns move` make the zone themselves when needed. Needs the owner and, for a token, the `domains` scope.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+  6  validation: the request is not valid; fix the input and run it again
+  11  conflict: the request clashes with the current state (already live, a newer deployment won, nothing running). Read the state, then decide; repeating it unchanged will not help
 Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
 ````
 
@@ -4147,7 +4177,7 @@ Examples:
   camp dns add example.com @ MX mail.example.com --priority 10 --ttl 3600
   camp dns add example.com _dmarc TXT "v=DMARC1; p=none" --dry-run
 
-Name is relative to the zone: `@` for the apex, `www`, `*`. A hostname value has no trailing dot. The value is checked here first and then applied at the provider at once. A CNAME cannot sit beside another record of its name. Needs the owner and, for a token, the `domains` scope.
+Name is relative to the zone: `@` for the apex, `www`, `*`. A hostname value has no trailing dot. The value is checked here first and then applied at the provider at once. A CNAME cannot sit beside another record of its name. When other nameservers answer for the zone, the change is not seen until they move: at a terminal you are asked whether to switch them to the zone's provider (no unless you type y); elsewhere the command to switch is printed. Needs the owner and, for a token, the `domains` scope.
 
 Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
   2  usage error: unknown command, missing argument or bad flag
@@ -4182,7 +4212,7 @@ Examples:
   camp dns change example.com 1001 --value 203.0.113.11
   camp dns change example.com 1001 --ttl 300 --dry-run
 
-Name is relative to the zone: `@` for the apex, `www`, `*`. A hostname value has no trailing dot. The value is checked here first and then applied at the provider at once. The apex NS and SOA cannot be changed. Needs the owner and, for a token, the `domains` scope.
+Name is relative to the zone: `@` for the apex, `www`, `*`. A hostname value has no trailing dot. The value is checked here first and then applied at the provider at once. The apex NS and SOA cannot be changed. When other nameservers answer for the zone, the change is not seen until they move: at a terminal you are asked whether to switch them to the zone's provider (no unless you type y); elsewhere the command to switch is printed. Needs the owner and, for a token, the `domains` scope.
 
 Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
   2  usage error: unknown command, missing argument or bad flag
@@ -4243,6 +4273,114 @@ Examples:
 Read the plan first with --dry-run: it lists what would be added, changed (one A, AAAA or CNAME value for another) and left alone, and the skipped lines (the apex SOA and NS, unsupported types).
 Every record is checked before anything is sent, against the zone as it will be after the import; a bad line is refused with its line number and nothing is imported. TTLs below the provider's lowest are raised to it.
 Applied record by record: a provider failure on one is reported (exit code operation failed) and the rest go on. Every change is an audit event.
+When other nameservers answer for the zone, the change is not seen until they move: at a terminal you are asked whether to switch them to the zone's provider (no unless you type y); elsewhere the command to switch is printed.
+Needs the owner and, for a token, the `domains` scope.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+  6  validation: the request is not valid; fix the input and run it again
+  11  conflict: the request clashes with the current state (already live, a newer deployment won, nothing running). Read the state, then decide; repeating it unchanged will not help
+  7  the operation failed: a build, deploy or rollback did not succeed. A deploy that failed, was cancelled or was replaced all exit 7; the final event or `failure` tells which
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp dns copy`
+
+Copy a zone's records to another connection, making the zone there first when needed
+
+Usage: `camp dns copy [options] <zone>`
+
+Arguments:
+
+- `<zone>`: the zone's name, for example example.com
+
+Options:
+
+- `--to <connection>`: the connection to copy into (required)
+- `--from <connection>`: the connection to copy from (default: the one whose provider answers for the zone now)
+
+````text
+Examples:
+  camp dns copy example.com --to droplet --dry-run
+  camp dns copy example.com --to droplet --from porkbun
+
+Records are added, changed or left alone at the target, never deleted. The apex NS and SOA (each provider keeps its own), types Basecamp does not copy, and records the target refuses are skipped with the reason.
+An ALIAS (or Cloudflare's CNAME at the apex) is resolved now to the A and AAAA records it answers with: those do not follow later changes to the target's addresses. A record Cloudflare proxied is copied with its address.
+The copy is not seen until the domain's nameservers point to the target: `dns move` copies and switches in one go.
+Needs the owner and, for a token, the `domains` scope.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+  6  validation: the request is not valid; fix the input and run it again
+  11  conflict: the request clashes with the current state (already live, a newer deployment won, nothing running). Read the state, then decide; repeating it unchanged will not help
+  7  the operation failed: a build, deploy or rollback did not succeed. A deploy that failed, was cancelled or was replaced all exit 7; the final event or `failure` tells which
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp dns nameservers`
+
+Show a domain's nameservers at its registrar and the ones answering, or switch them
+
+Usage: `camp dns nameservers [options] <zone>`
+
+Arguments:
+
+- `<zone>`: the zone's name, for example example.com
+
+Options:
+
+- `--to <connection>`: switch them to this connection's provider (it must have the zone)
+- `--set <names>`: switch them to these nameservers, comma-separated
+- `--yes`: do not ask first (with no terminal it never asks)
+
+````text
+Examples:
+  camp dns nameservers example.com
+  camp dns nameservers example.com --to droplet --dry-run
+  camp dns nameservers example.com --set ns1.example.net,ns2.example.net --yes
+
+Nameservers are switched at the registrar: a connected Porkbun that lists the domain. Refused when the target does not have the zone (copy it first), when DNSSEC is on at the registry (turn it off first), and when no connected registrar lists the domain.
+The plan lists the records the provider answering now has and the new one lacks. Resolvers follow within hours; some keep the old nameservers for up to two days, so leave the old zone as it is until then.
+Needs the owner and, for a token, the `domains` scope.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+  5  not found
+  6  validation: the request is not valid; fix the input and run it again
+  11  conflict: the request clashes with the current state (already live, a newer deployment won, nothing running). Read the state, then decide; repeating it unchanged will not help
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp dns move`
+
+Move a domain's DNS to another connection: copy the zone there, then switch the nameservers
+
+Usage: `camp dns move [options] <zone>`
+
+Arguments:
+
+- `<zone>`: the zone's name, for example example.com
+
+Options:
+
+- `--to <connection>`: the connection to move to (required)
+- `--from <connection>`: the connection to copy from (default: the one whose provider answers for the zone now)
+- `--yes`: switch without asking (with no terminal it never asks)
+
+````text
+Examples:
+  camp dns move example.com --to droplet --dry-run
+  camp dns move example.com --to droplet
+  camp dns move example.com --to droplet --yes
+
+Copies the zone to the target (making it there when needed, as `dns copy` does), lists what the target will answer with and what it lacks, asks, then switches the nameservers at the registrar (as `dns nameservers --to`).
+Stops before copying anything when no connected registrar lists the domain or DNSSEC is on there, and before switching when a record could not be copied. --dry-run shows the whole plan and changes nothing.
+The old zone is left as it is: keep it for two days while resolvers follow the change.
 Needs the owner and, for a token, the `domains` scope.
 
 Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:

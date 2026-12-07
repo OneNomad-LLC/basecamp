@@ -294,11 +294,11 @@ export function LogView({ lines, state, problem, label }: LogState & { label: st
  * at the dry run (a rollback with no usable target, a redeploy whose source is gone) shows as the API words it. With
  * `confirmName` the person types that name first, for changes that cannot be undone.
  */
-export function PlanDialog({ title, lede, plan, run, submitLabel, busyLabel, danger = false, confirmName, deps = [], onClose }: {
+export function PlanDialog({ title, lede, plan, run, submitLabel, busyLabel, cancelLabel = "Cancel", danger = false, confirmName, deps = [], onClose }: {
   title: string; lede: ReactNode; plan: (signal: AbortSignal) => Promise<DryRunPlan>; run: () => Promise<void>;
   /** What the plan depends on: it is asked for again when one of these changes. */
   deps?: unknown[];
-  submitLabel: string; busyLabel: string; danger?: boolean; confirmName?: string; onClose: () => void;
+  submitLabel: string; busyLabel: string; cancelLabel?: string; danger?: boolean; confirmName?: string; onClose: () => void;
 }) {
   const loaded = useLoad(plan, deps);
   const [busy, setBusy] = useState(false);
@@ -313,7 +313,7 @@ export function PlanDialog({ title, lede, plan, run, submitLabel, busyLabel, dan
   const ready = !!loaded.data && !busy && (!confirmName || typed === confirmName);
   return (
     <Dialog title={title} lede={lede} onClose={onClose} onSubmit={() => { if (ready) void go(); }} wide
-      foot={<><button className="btn" type="button" onClick={onClose}>Cancel</button><button className={`btn ${danger ? "btn-danger-solid" : "btn-primary"}`} type="submit" disabled={!ready}>{busy ? busyLabel : submitLabel}</button></>}>
+      foot={<><button className="btn" type="button" onClick={onClose}>{cancelLabel}</button><button className={`btn ${danger ? "btn-danger-solid" : "btn-primary"}`} type="submit" disabled={!ready}>{busy ? busyLabel : submitLabel}</button></>}>
       {loaded.loading && !loaded.data && !loaded.error && <div className="fg-2">Checking what this would do…</div>}
       {loaded.data && (
         <div className="plan">
