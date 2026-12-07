@@ -109,11 +109,14 @@ describe("install.sh --version", () => {
     expect(r.code, r.err).toBe(0);
     expect(r.json).toMatchObject({ ok: true, dryRun: true, upgrade: { from: "0.2.0", to: "0.1.0", mode: "build", image: "nomad-server:0.1.0" } });
     const plan = (r.json.plan as string[]).join("\n");
-    expect(plan).toContain("save the platform database first");
     expect(plan).toContain("build the server image nomad-server:0.1.0");
     expect(plan).toContain("nomad-server:previous");
     expect(plan).toContain("recreate the server container");
-    expect(plan).toContain("pull every image the new compose.yml names");
+    // In the order of the real run: every image first, the backup last before anything is replaced.
+    const at = (text: string) => { expect(plan).toContain(text); return plan.indexOf(text); };
+    expect(at("build the server image")).toBeLessThan(at("pull every image the new compose.yml names"));
+    expect(at("pull every image the new compose.yml names")).toBeLessThan(at("save the platform database"));
+    expect(at("save the platform database")).toBeLessThan(at("put the new version's compose.yml in place"));
     expect(r.json.changed).toEqual(["server"]);
     expect(plan).toContain(`exit 34`);
   });
@@ -148,5 +151,72 @@ describe("install.sh --version", () => {
     const r = upgrade("--version 0.2.0 --build-from /src --dry-run");
     expect(r.code, r.err).toBe(0);
     expect(r.err).toContain("version 0.2.0 is already running");
+  });
+});
+
+// The upgrade for real, against a docker that keeps just enough state for it: every call goes to /tmp/docker.log, the server "runs" the image
+// CAMP_IMAGE named when it was last started, the old one (0.2.0) is healthy, and the new one answers its health check with what /tmp/new-server
+// holds: "healthy running 0", "starting running 0" (never ready) or "unhealthy exited 0" (dead at once).
+const statefulDocker = `
+cat > /usr/local/bin/docker <<'STUB'
+#!/bin/sh
+echo "$*" >> /tmp/docker.log
+running="$(cat /tmp/running 2>/dev/null || echo nomad-server:0.2.0)"
+version="$(echo "$running" | cut -d: -f2)"
+case "$1" in
+  inspect)
+    for last in "$@"; do :; done
+    state="healthy running 0"
+    if [ "$last" = nomad-server ] && [ "$running" != nomad-server:0.2.0 ]; then state="$(cat /tmp/new-server)"; fi
+    case "$*" in
+      *RestartCount*) echo "$state" ;;
+      *Health.Status*) echo "$state" | cut -d' ' -f1 ;;
+      *State.Running*) echo true ;;
+      *'{{.Image}}'*) echo "sha256:id-of-$running" ;;
+      *Config.Labels*) echo "$version" ;;
+      *Config.Image*) echo postgres:17.6-alpine ;;
+    esac ;;
+  exec)
+    case "$*" in
+      *pg_dump*) echo dump ;;
+      *v1/health*) [ "$(docker inspect -f '{{.State.Health.Status}}' nomad-server)" != healthy ] || echo '{"status":"ok","version":"'"$version"'"}' ;;
+    esac ;;
+  compose) case "$*" in *" up -d --no-deps server") sed -n 's/^CAMP_IMAGE=//p' /opt/nomad/.env > /tmp/running ;; esac ;;
+esac
+exit 0
+STUB
+echo "healthy running 0" > /tmp/new-server
+`;
+interface RealRun { code: number; out: string; err: string; docker: string[]; env: string; files: string[]; json: Record<string, unknown> }
+/** Runs \`script\` on the installed server above (it leaves the installer's exit code in $code, its stdout in /tmp/out and its stderr in /tmp/err) and reports what it left. */
+function realRun(script: string): RealRun {
+  const r = sh(`${installed} ${statefulDocker} export CAMP_INSTALL_BUILDER_HOST_RULES=skip
+${script}
+for part in code out err docker env files; do
+  echo "@@$part"
+  case $part in code) echo "$code" ;; out) cat /tmp/out ;; err) cat /tmp/err ;; docker) grep -v '^inspect ' /tmp/docker.log ;; env) cat /opt/nomad/.env ;; files) ls -A /opt/nomad ;; esac
+done`);
+  const parts: Record<string, string[]> = {};
+  let name = "";
+  for (const line of r.out.split("\n")) { if (line.startsWith("@@")) parts[(name = line.slice(2))] = []; else parts[name]?.push(line); }
+  const part = (n: string) => (parts[n] ?? []).join("\n").trim();
+  let json: Record<string, unknown> = {};
+  try { json = JSON.parse(part("out").split("\n").at(-1) ?? "") as Record<string, unknown>; } catch { /* not JSON */ }
+  return { code: Number(part("code") || -1), out: part("out"), err: part("err"), docker: part("docker").split("\n"), env: part("env"), files: part("files").split("\n"), json };
+}
+const installer = "sh /install/install.sh --json --version 0.3.0 --build-from /src >/tmp/out 2>/tmp/err";
+
+describe("install.sh --version, for real", () => {
+  it("saves the database after the new image is built, immediately before the server is replaced", () => {
+    const r = realRun(`${installer}; code=$?`);
+    expect(r.code, r.err).toBe(0);
+    expect(r.json).toMatchObject({ ok: true, upgraded: true, fromVersion: "0.2.0", version: "0.3.0", changed: ["server"] });
+    const at = (text: string) => { const i = r.docker.findIndex((l) => l.includes(text)); expect(i, `${text}\n${r.docker.join("\n")}`).toBeGreaterThanOrEqual(0); return i; };
+    // The old image is kept before the build can move its tag; the old server serves until the switch, so the copy a rollback restores is made last.
+    expect(at("tag sha256:id-of-nomad-server:0.2.0 nomad-server:previous")).toBeLessThan(at("build "));
+    expect(at("build ")).toBeLessThan(at("pg_dump"));
+    expect(at("pg_dump")).toBeLessThan(at("up -d --no-deps server"));
+    expect(r.docker.slice(at("pg_dump") + 1, at("up -d --no-deps server")), "nothing between the backup and the switch").toEqual([]);
+    expect(r.env).toContain("CAMP_IMAGE=nomad-server:0.3.0");
   });
 });

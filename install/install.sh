@@ -140,8 +140,9 @@ Options:
                        compose.yml, camp-admin and a copy of this script for that version from
                        https://raw.githubusercontent.com/onenomad/basecamp/v<v>/install/. That is the one-line install.
                        On a server that is installed: UPGRADE it to version <v> instead (camp-admin upgrade runs this; needs one
-                       of --image or --build-from, and given alone <v> is pulled from the same image). It saves the database first, builds or pulls the image, keeps the
-                       old image as nomad-server:previous, replaces only the server container, and waits for it to be healthy.
+                       of --image or --build-from, and given alone <v> is pulled from the same image). It keeps the old image as
+                       nomad-server:previous, builds or pulls the new one, saves the database just before the switch, replaces
+                       only the server container, and waits for it to be healthy.
                        Postgres, Caddy and every app keep running, so apps keep answering. If the new server does not start, the
                        database is put back from the backup, the old server is started again, and it exits 34 with the new
                        server's last log lines. A version lower than the running one is refused (a migration cannot be undone)
@@ -208,8 +209,8 @@ Exit codes:
       DNS or the authority's rate limit; the message says what to check; running again is safe)
   33  upgrade: that version is older than the one running (migrations cannot be undone); nothing was changed.
       Pass --force only if you mean it, and read the backup note in the guide first
-  34  upgrade: the new server did not become healthy. The database was put back from the backup taken first and
-      the old server is running again (the JSON error carries the new server's last log lines). Nothing is lost
+  34  upgrade: the new server did not become healthy. The database was put back from the backup taken just before
+      the switch and the old server is running again (the JSON error carries the new server's last log lines)
   35  upgrade: the new server did not become healthy AND putting the old one back failed. The message names the
       backup file and the commands to finish by hand; the apps themselves were never stopped
 
@@ -1296,14 +1297,16 @@ dry_run_report() {
 # running inside it, and the installer already owns the lock, the exit codes, the image build and pull, and the compose helpers.
 # camp-admin upgrade is a thin wrapper that runs the copy of this script kept in the install directory.
 #
-# The order, and why: (1) refuse a downgrade, because migrations only run forward; (2) save the database, and wait for it, because a
-# failed start may have run migrations; (3) get the new image BEFORE touching anything, so a failed build or pull changes nothing;
-# (4) keep the image now running as nomad-server:previous, and pull every image the new compose.yml names; (5) recreate Postgres when its
+# The order, and why: (1) refuse a downgrade, because migrations only run forward; (2) keep the image now running as nomad-server:previous,
+# then get the new image and every image the new compose.yml names BEFORE touching anything, so a failed build or pull changes nothing;
+# (3) save the database, and wait for it, because a failed start may have run migrations: last of the preparation, immediately before the
+# first thing that is replaced, because the old server keeps serving while the image builds (minutes) and a rollback puts the database back
+# to this copy, so whatever is written after it is lost; (4) put the new compose.yml in place; (5) recreate Postgres when its
 # definition changed (same major only: check_postgres_major refuses the rest before anything is touched), then the server (--no-deps; the app
 # containers are not Compose's, so apps keep serving, Caddy sends them requests directly); (6) wait for health, which means the new server
 # applied its migrations; (7) recreate Caddy when its definition changed, last, so the apps' only gap is Caddy's own restart (its routes come
 # back from the config it saved in the caddy_config volume, checked by counting them); (8) on any failure, put the old compose.yml back,
-# recreate what was changed, put the database back from (2), start the old server image, check it.
+# recreate what was changed, put the database back from (3), start the old server image, check it.
 # "Changed" is Compose's own answer: the hash of the service's rendered config (image, command, environment, ports, volumes, networks) against
 # the one it stored on the running container, so a release that an older installer only half applied is found too.
 
@@ -1487,8 +1490,8 @@ roll_back() { # why
   compose up -d --no-deps server || true
   if wait_healthy "$SERVER"; then
     ok "the old server (version ${UP_FROM:-unknown}) is running again"
-    upgrade_fail upgrade_rolled_back $EX_ROLLED_BACK "The upgrade to version $VERSION_FLAG failed ($1), so the old version ${UP_FROM:-} is running again with its database as it was." \
-      "Nothing is lost and the apps kept answering (Caddy's restart, when it was part of this upgrade, took a few seconds). The failing container's last log lines are above (and in the JSON). Fix the cause, or ask for a fixed release, then run the upgrade again. The backup is kept: $BACKUP_FILE." true
+    upgrade_fail upgrade_rolled_back $EX_ROLLED_BACK "The upgrade to version $VERSION_FLAG failed ($1), so the old version ${UP_FROM:-} is running again with its database as it was just before the switch." \
+      "The apps kept answering (Caddy's restart, when it was part of this upgrade, took a few seconds). The failing container's last log lines are above (and in the JSON). Fix the cause, or ask for a fixed release, then run the upgrade again. The backup is kept: $BACKUP_FILE." true
   fi
   upgrade_fail upgrade_rollback_failed $EX_ROLLBACK_FAILED "The upgrade failed ($1), the database was put back, but the old server did not come up either." \
     "The apps still run. Read 'docker logs ${SERVER}'. The old image is $LOCAL_IMAGE:previous; the database is back to $ROLLBACK_FILE's state. $by_hand" false
@@ -1544,11 +1547,11 @@ upgrade_main() {
   done
 
   if [ "$DRY_RUN" = 1 ]; then
-    plan "save the platform database first (camp-admin backup: the server's own backup job, waited for; pg_dump into $DATA_DIR/backups if the server cannot)"
-    if [ "$UP_MODE" = build ]; then plan "build the server image $UP_IMAGE from $BUILD_FROM/apps/server/Dockerfile (version $VERSION_FLAG)"; else plan "pull the server image $UP_IMAGE"; fi
     plan "keep the image now running as $LOCAL_IMAGE:previous"
-    plan "put the new version's compose.yml in place when it differs (downloaded for a published version, taken from the checkout for a build; the old one is kept for a rollback)"
+    if [ "$UP_MODE" = build ]; then plan "build the server image $UP_IMAGE from $BUILD_FROM/apps/server/Dockerfile (version $VERSION_FLAG)"; else plan "pull the server image $UP_IMAGE"; fi
     plan "pull every image the new compose.yml names that is not on this server yet, before anything is changed (exit $EX_PULL, nothing changed, when one cannot be pulled)"
+    plan "save the platform database, last before anything is replaced (camp-admin backup: the server's own backup job, waited for; then pg_dump into $DATA_DIR/backups, the copy a rollback puts back)"
+    plan "put the new version's compose.yml in place when it differs (downloaded for a published version, taken from the checkout for a build; the old one is kept for a rollback)"
     in_list postgres "$UP_DRIFT" && plan "recreate Postgres (${POSTGRES}) first, same major, and wait until it is healthy: its definition changed. The database volume is kept; the server and every app that uses it lose their connection for those seconds"
     plan "recreate the server container (${SERVER}) with the new image"
     in_list caddy "$UP_DRIFT" && plan "recreate Caddy (${CADDY}) last, after the new server is healthy: its definition changed. Its saved config and certificates are kept (volumes); the apps' ports stop answering for the seconds it takes to restart, and it must come back with the same routes"
@@ -1570,9 +1573,6 @@ upgrade_main() {
   fi
 
   # ---- for real from here
-  step "Saving the database"
-  take_backup
-
   UP_OLD_ID="$(docker inspect -f '{{.Image}}' "$SERVER" </dev/null 2>/dev/null || true)"
   [ -n "$UP_OLD_ID" ] || fail_now not_ready $EX_NOT_READY "Cannot tell which image the server runs." "Look at 'docker inspect ${SERVER}', then run this again."
   # Before the build: building the same name again moves the tag, and the old image must stay reachable.
@@ -1600,6 +1600,11 @@ upgrade_main() {
   if in_list caddy "$UP_DRIFT" && { [ -z "$UP_ROUTES" ] || [ "$UP_ROUTES" -lt 1 ]; }; then
     fail_now not_ready $EX_NOT_READY "Caddy did not say how many routes it serves, so it cannot be replaced safely. Nothing was changed." "Check 'docker logs ${CADDY}', make sure it answers, then run the upgrade again."
   fi
+
+  # The backup is the last of the preparation, immediately before the first thing that is replaced: the old server has been serving all the
+  # while the image was built or pulled, and a rollback puts the database back to this copy.
+  step "Saving the database"
+  take_backup
 
   # The files that go with the new version, when there is a checkout to take them from; both are put back on a rollback.
   if [ -f "${SRC_COMPOSE:-}" ] && ! cmp -s "$SRC_COMPOSE" "$INSTALL_DIR/compose.yml"; then
