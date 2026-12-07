@@ -57,7 +57,7 @@ camp members rm alice@example.com --project shop --dry-run
 camp members rm alice@example.com --project shop --yes
 ```
 
-Any member may list. `set` and `rm` need a project admin or the owner (a token: `members:manage`), within the rules above. A terminal asks you to type the email before removing; with no terminal or with `--json` it needs `--yes`. Removing someone from a project does not delete their login. A token of theirs that is limited to that project grants nothing from then on.
+Any member may list. `set` and `rm` need a project admin or the owner (a token: `members:manage`), within the rules above. A terminal asks you to type the email before removing; with no terminal or with `--json` it needs `--yes`. Removing someone from a project does not delete their login. A token of theirs that is limited to that project grants nothing from then on, and the invites they made for it that nobody has used yet stop working (the same when an admin is made a developer or viewer), so nobody comes back through a link they left behind.
 
 In the dashboard: the project's **Members** page, the menu on a row. For an agent: `set_member_role`, `remove_member` (call it with `dry_run` first).
 
@@ -71,7 +71,7 @@ camp users rm alice@example.com --dry-run
 camp users rm alice@example.com --yes
 ```
 
-Removing a user signs them out everywhere, stops their tokens at once, and takes them out of every project. What they did stays in the [audit log](observability.md#the-audit-log). A token needs `members:manage` and must not be limited to projects. In the dashboard: **Settings**, **Users**. For an agent: `list_users`, `remove_user`.
+Removing a user signs them out everywhere, stops their tokens at once, takes them out of every project, and ends the invites they made that nobody has used yet. What they did stays in the [audit log](observability.md#the-audit-log). A token needs `members:manage` and must not be limited to projects. In the dashboard: **Settings**, **Users**. For an agent: `list_users`, `remove_user`.
 
 **A person who lost their authenticator app and recovery codes** can have two-factor sign-in turned off by the owner: **Settings**, **Users**, the person's menu, **Reset Two-Factor** (a signed-in browser only; no token, CLI command or MCP tool can do it). Their tokens keep working. If the owner is the one locked out, run `sudo camp-admin user reset-two-factor <email>` on the server (see [Server administration](server-admin.md)). Until two-factor is turned on again from **Account**, the password alone signs in.
 

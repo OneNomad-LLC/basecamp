@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { and, eq, gt, inArray, isNull } from "drizzle-orm";
+import { and, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import { ApiException, apiError } from "@onenomad/schema/errors";
 import type { ProjectRole } from "@onenomad/schema/entities/project-role";
 import { idPrefixes, newId } from "@onenomad/schema/ids";
@@ -110,6 +110,19 @@ export async function acceptInvite(db: Db, input: { rawToken: string; password: 
     });
     return { user: person, sessionToken: s.token, expiresAt: s.expiresAt };
   });
+}
+
+/**
+ * Ends the invites a person made that are still waiting, and says how many. A link carries its maker's right to invite, so it goes when that right does: they are
+ * removed from a project or stop being its admin (`projectId`: the invites that name it, whole, whatever else they name), or their login is deleted (every one).
+ * Otherwise they could invite a second address of their own, be removed, and come back through the link.
+ */
+export async function revokeInvitesBy(db: DbOrTx, userId: string, now: Date, projectId?: string): Promise<number> {
+  const ended = await db.update(invite).set({ revokedAt: now }).where(and(
+    eq(invite.createdByUserId, userId), isNull(invite.usedAt), isNull(invite.revokedAt),
+    ...(projectId ? [sql`${invite.projects} @> ${JSON.stringify([{ projectId }])}::jsonb`] : []),
+  )).returning({ id: invite.id });
+  return ended.length;
 }
 
 /** For the invite page. */

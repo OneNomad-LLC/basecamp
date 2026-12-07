@@ -3,6 +3,7 @@ import { ApiException, apiError } from "@onenomad/schema/errors";
 import type { UserListItem } from "@onenomad/schema/entities/user";
 import { routes } from "@onenomad/schema/routes/registry";
 import { recordAudit, routeAuditAction } from "../audit.ts";
+import { revokeInvitesBy } from "../auth/invites.ts";
 import { revokeAllSessionsForUser } from "../auth/sessions.ts";
 import { clearTwoFactor } from "../auth/two-factor.ts";
 import { toUser } from "../auth/user-view.ts";
@@ -25,7 +26,7 @@ export default (handle: Registrar) => {
   });
 
   handle(routes.usersRemove, async (ctx) => {
-    const { db } = ctx.deps;
+    const { db, clock } = ctx.deps;
     const p = await ctx.authorize({ organisationId: ctx.principal!.organisationId, projectId: null });
     const [row] = await db.select().from(user).where(eq(user.id, ctx.params.user));
     if (!row || row.organisationId !== p.organisationId) throw new ApiException(apiError("not_found"));
@@ -37,16 +38,18 @@ export default (handle: Registrar) => {
     if (ctx.dryRun) {
       return ctx.plan({
         summary: `Would remove ${row.email}.`,
-        wouldDo: [{ action: "revoke sessions and tokens", target: row.email }, { action: "remove memberships", target: row.email }, { action: "remove user", target: row.email }],
+        wouldDo: [{ action: "revoke sessions and tokens", target: row.email }, { action: "revoke invites they made", target: row.email }, { action: "remove memberships", target: row.email }, { action: "remove user", target: row.email }],
         warnings: ["Everything of theirs stops working at once. Their audit history stays."],
       });
     }
     // The foreign keys delete their sessions, tokens and memberships with the row, and keep what they did (audit rows carry no foreign key).
     await db.transaction(async (tx) => {
+      // Before the row goes: the foreign key then forgets who made them, and a link nobody stands behind must not let anyone in.
+      const invitesRevoked = await revokeInvitesBy(tx, row.id, clock());
       await tx.delete(user).where(eq(user.id, row.id));
       await recordAudit(tx, {
         by: p, action: routeAuditAction.usersRemove!, target: { type: "user", id: row.id }, organisationId: row.organisationId, ip: ctx.ip,
-        detail: { email: row.email },
+        detail: { email: row.email, invitesRevoked },
       });
     });
     return { id: row.id as UserListItem["id"], deleted: true as const };

@@ -7836,7 +7836,7 @@ CLI: `camp members list`. MCP: `list_members`.
 
 #### `PATCH /v1/projects/{project}/members/{user}`
 
-Change a member's role. It applies from their next request. A project admin may set developer or viewer on a developer or viewer; anything involving the admin role is the owner's. A token needs the elevated scope `members:manage`.
+Change a member's role. It applies from their next request. A project admin may set developer or viewer on a developer or viewer; anything involving the admin role is the owner's. Someone who stops being an admin loses the invites they made for the project that are still waiting. A token needs the elevated scope `members:manage`.
 
 Operation id: `membersSet`.
 
@@ -7878,7 +7878,7 @@ CLI: `camp members set`. MCP: `set_member_role`.
 
 #### `DELETE /v1/projects/{project}/members/{user}`
 
-Remove a member from the project. From their next request they cannot see it, and a token of theirs limited to this project grants nothing; their sessions and their access to other projects are untouched. Removing a project admin is the owner's. A token needs the elevated scope `members:manage`.
+Remove a member from the project. From their next request they cannot see it, a token of theirs limited to this project grants nothing, and the invites they made for it that are still waiting stop working; their sessions and their access to other projects are untouched. Removing a project admin is the owner's. A token needs the elevated scope `members:manage`.
 
 Operation id: `membersRemove`.
 
@@ -7947,7 +7947,7 @@ CLI: `camp users list`, `camp users rm`. MCP: `list_users`.
 
 #### `DELETE /v1/users/{user}`
 
-Remove a user: their sessions and tokens stop working at once and their memberships go. Their audit history stays. The owner cannot be removed. Owner only. A token needs the elevated scope `members:manage` and no project list.
+Remove a user: their sessions and tokens stop working at once, their memberships go, and the invites they made that are still waiting stop working. Their audit history stays. The owner cannot be removed. Owner only. A token needs the elevated scope `members:manage` and no project list.
 
 Operation id: `usersRemove`.
 

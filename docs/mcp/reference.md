@@ -1382,7 +1382,7 @@ Calls: `PATCH /v1/projects/{project}/members/{user}`.
 
 ### remove_member
 
-Take a person out of a project: from their next request they cannot see it, and a token of theirs limited to it grants nothing. Their login and their other projects are untouched. Removing an admin is the owner's. Needs the elevated `members:manage` scope. Call with `dry_run: true` first.
+Take a person out of a project: from their next request they cannot see it, a token of theirs limited to it grants nothing, and the invites they made for it that are still waiting stop working. Their login and their other projects are untouched. Removing an admin is the owner's. Needs the elevated `members:manage` scope. Call with `dry_run: true` first.
 
 Kind: changes state, destructive (dry-run it first).
 
@@ -1449,7 +1449,7 @@ Calls: `GET /v1/users`.
 
 ### remove_user
 
-Remove a person's login: their sessions and tokens stop working at once and their memberships go; the audit history stays. The owner cannot be removed. Owner only, and the token needs the elevated `members:manage` scope and no project list. Call with `dry_run: true` first.
+Remove a person's login: their sessions and tokens stop working at once, their memberships go and the invites they made that are still waiting stop working; the audit history stays. The owner cannot be removed. Owner only, and the token needs the elevated `members:manage` scope and no project list. Call with `dry_run: true` first.
 
 Kind: changes state, destructive (dry-run it first).
 
