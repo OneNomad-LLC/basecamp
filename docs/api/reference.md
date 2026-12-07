@@ -2,7 +2,7 @@
 
 <!-- Generated from the route registry by `pnpm --filter @onenomad/schema reference`. Do not edit by hand: a test fails when this file is out of date. -->
 
-Every route of the API (213 in all), grouped by area. The same facts, as an OpenAPI 3.1 document stamped with the server's version, are at `GET /v1/openapi.json` on every server, with no sign-in.
+Every route of the API (217 in all), grouped by area. The same facts, as an OpenAPI 3.1 document stamped with the server's version, are at `GET /v1/openapi.json` on every server, with no sign-in.
 
 ## Using the API
 
@@ -43,7 +43,7 @@ Every route of the API (213 in all), grouped by area. The same facts, as an Open
 - [Insights](#insights) (3)
 - [Analytics](#analytics) (3)
 - [Drains](#drains) (5)
-- [DNS](#dns) (11)
+- [DNS](#dns) (15)
 - [Protection](#protection) (2)
 - [Firewall](#firewall) (9)
 - [Rollouts](#rollouts) (7)
@@ -9506,7 +9506,7 @@ CLI: `camp dns records`. MCP: `list_dns_records`.
 
 #### `POST /v1/dns/zones/{zone}/records`
 
-Add a record to a zone. Checked here first (an IP for A and AAAA, a hostname for CNAME, MX and NS, no CNAME beside another record of its name, the provider's lowest TTL), then applied at the provider at once. Needs the owner and, for a token, the `domains` scope.
+Add a record to a zone. Checked here first (an IP for A and AAAA, a hostname for CNAME, MX and NS, no CNAME beside another record of its name, the provider's lowest TTL), then applied at the provider at once. When other nameservers answer for the zone, `notSeen` says the change is not seen yet and offers switching the nameservers to this provider. Needs the owner and, for a token, the `domains` scope.
 
 Operation id: `dnsRecordsAdd`.
 
@@ -9545,6 +9545,14 @@ Answer (status 201):
   - `usedBy.app` (object, required)
     - `usedBy.app.slug` (string, required)
     - `usedBy.app.name` (string, required)
+- `notSeen` (object or null, required): Set when the zone is answered by other nameservers, so the change is not seen yet: ask the person whether to switch the nameservers or keep them. Null when the provider answers (and when an older server did not send it). Default: `null`.
+  - `notSeen.answeredBy` (string, required): The nameservers that answer for the zone now.
+  - `notSeen.connection` (object, required): The connection the change was written to: pointing the domain's nameservers at its provider makes the change seen.
+    - `notSeen.connection.id` (string, required)
+    - `notSeen.connection.name` (string, required)
+  - `notSeen.provider` (string, required): One of the known values (digitalocean, porkbun, cloudflare). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
+  - `notSeen.canSwitch` (boolean, required): True when a connected registrar lists the domain, so its nameservers can be switched from here (set them with `to` this connection).
+  - `notSeen.message` (string, required): What to tell the person: the change is not seen, and the choice of switching the nameservers to this provider or keeping them.
 
 Errors, each with the HTTP status it comes with:
 
@@ -9563,7 +9571,7 @@ CLI: `camp dns add`. MCP: `add_dns_record`.
 
 #### `PATCH /v1/dns/zones/{zone}/records/{record}`
 
-Change a record; fields left out keep their value. Checked here first (an IP for A and AAAA, a hostname for CNAME, MX and NS, no CNAME beside another record of its name, the provider's lowest TTL), then applied at the provider at once. Needs the owner and, for a token, the `domains` scope.
+Change a record; fields left out keep their value. Checked here first (an IP for A and AAAA, a hostname for CNAME, MX and NS, no CNAME beside another record of its name, the provider's lowest TTL), then applied at the provider at once. When other nameservers answer for the zone, `notSeen` says the change is not seen yet and offers switching the nameservers to this provider. Needs the owner and, for a token, the `domains` scope.
 
 Operation id: `dnsRecordsUpdate`.
 
@@ -9603,6 +9611,14 @@ Answer (status 200):
   - `usedBy.app` (object, required)
     - `usedBy.app.slug` (string, required)
     - `usedBy.app.name` (string, required)
+- `notSeen` (object or null, required): Set when the zone is answered by other nameservers, so the change is not seen yet: ask the person whether to switch the nameservers or keep them. Null when the provider answers (and when an older server did not send it). Default: `null`.
+  - `notSeen.answeredBy` (string, required): The nameservers that answer for the zone now.
+  - `notSeen.connection` (object, required): The connection the change was written to: pointing the domain's nameservers at its provider makes the change seen.
+    - `notSeen.connection.id` (string, required)
+    - `notSeen.connection.name` (string, required)
+  - `notSeen.provider` (string, required): One of the known values (digitalocean, porkbun, cloudflare). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
+  - `notSeen.canSwitch` (boolean, required): True when a connected registrar lists the domain, so its nameservers can be switched from here (set them with `to` this connection).
+  - `notSeen.message` (string, required): What to tell the person: the change is not seen, and the choice of switching the nameservers to this provider or keeping them.
 
 Errors, each with the HTTP status it comes with:
 
@@ -9654,7 +9670,7 @@ CLI: `camp dns remove`. MCP: `delete_dns_record`.
 
 #### `POST /v1/dns/zones/{zone}/import`
 
-Import a BIND zone file into a managed zone, for moving a zone off a host Basecamp cannot reach. Each record is added, changed (one A, AAAA or CNAME value for another at the same name) or left alone when the zone already has it; the apex SOA and NS and unsupported types are skipped and listed. Every record is checked first as a record added by hand is, against the zone as it will be after the import, and a bad line is refused with its line number before anything is sent. TTLs below the provider's lowest are raised to it. With `dryRun` the plan is returned and nothing changes. Applied record by record: a provider failure on one is reported and the rest go on. Needs the owner and, for a token, the `domains` scope.
+Import a BIND zone file into a managed zone, for moving a zone off a host Basecamp cannot reach. Each record is added, changed (one A, AAAA or CNAME value for another at the same name) or left alone when the zone already has it; the apex SOA and NS and unsupported types are skipped and listed. Every record is checked first as a record added by hand is, against the zone as it will be after the import, and a bad line is refused with its line number before anything is sent. TTLs below the provider's lowest are raised to it. With `dryRun` the plan is returned and nothing changes. Applied record by record: a provider failure on one is reported and the rest go on. When other nameservers answer for the zone, `notSeen` says the change is not seen yet and offers switching the nameservers to this provider. Needs the owner and, for a token, the `domains` scope.
 
 Operation id: `dnsZoneImport`.
 
@@ -9678,7 +9694,7 @@ Answer (status 200):
 - `left` (integer, required): Records the zone already had, the same.
 - `failed` (integer, required)
 - `results` (array of object, required)
-  - `results[].line` (integer, required): The line of the zone file.
+  - `results[].line` (integer, required): The line of the zone file; in a copy, the record's place in the source zone's list.
   - `results[].action` ("add" | "change" | "leave", required)
   - `results[].name` (string, required)
   - `results[].type` (string, required)
@@ -9686,10 +9702,18 @@ Answer (status 200):
   - `results[].ok` (boolean, required)
   - `results[].error` (string or null, required): The provider's reason when this record failed; null otherwise. A failure does not stop the others.
   - `results[].note` (string or null, required): What was adjusted, for example a TTL raised to the provider's lowest.
-- `skipped` (array of object, required): Lines that were not imported, with why.
+- `skipped` (array of object, required): Lines (in a copy, records) that were not imported, with why.
   - `skipped[].line` (integer, required)
   - `skipped[].text` (string, required)
   - `skipped[].why` (string, required)
+- `notSeen` (object or null, required): Set when the zone is answered by other nameservers, so the change is not seen yet: ask the person whether to switch the nameservers or keep them. Null when the provider answers (and when an older server did not send it). Default: `null`.
+  - `notSeen.answeredBy` (string, required): The nameservers that answer for the zone now.
+  - `notSeen.connection` (object, required): The connection the change was written to: pointing the domain's nameservers at its provider makes the change seen.
+    - `notSeen.connection.id` (string, required)
+    - `notSeen.connection.name` (string, required)
+  - `notSeen.provider` (string, required): One of the known values (digitalocean, porkbun, cloudflare). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
+  - `notSeen.canSwitch` (boolean, required): True when a connected registrar lists the domain, so its nameservers can be switched from here (set them with `to` this connection).
+  - `notSeen.message` (string, required): What to tell the person: the change is not seen, and the choice of switching the nameservers to this provider or keeping them.
 
 Errors, each with the HTTP status it comes with:
 
@@ -9705,6 +9729,228 @@ curl -X POST "$SERVER_URL/v1/dns/zones/<zone>/import" \
 ````
 
 CLI: `camp dns import`. MCP: `import_dns_zone`.
+
+#### `POST /v1/dns/connections/{connection}/zones`
+
+Make an empty zone at a connection's provider, ready for its records before the domain's nameservers point there. DigitalOcean only: a Porkbun zone is a domain registered at Porkbun, and Cloudflare zones are not made from here yet. With `dryRun` nothing is made. Needs the owner and, for a token, the `domains` scope.
+
+Operation id: `dnsZonesCreate`.
+
+Access: A session, or a token with the `domains` scope. Role: owner only.
+
+Takes `?dryRun=true`: the answer is then status 200 with a plan of what would happen, and nothing changes.
+
+Path parameters:
+
+- `connection` (string, required): The connection's id (`dns_...`) or name.
+
+Body (JSON):
+
+- `name` (string, required): The zone's name, for example `example.com`.
+
+Answer (status 201):
+
+- `name` (string, required)
+- `provider` (string, required): One of the known values (digitalocean, porkbun, cloudflare). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
+- `connection` (object, required)
+  - `connection.id` (string, required)
+  - `connection.name` (string, required)
+- `writable` (boolean, required)
+- `note` (string or null, required)
+- `servedElsewhere` (string or null, required): The nameservers that answer for the zone when they are not this provider's (a domain registered at Porkbun whose DNS is at Cloudflare, or a zone added before its nameservers moved): a change made here is not seen, and the zone does not count against another connection that does answer for it. Null when the provider answers, or when it could not be told. Default: `null`.
+
+Errors, each with the HTTP status it comes with:
+
+`auth_required` (401), `session_expired` (401), `token_invalid` (401), `missing_scope` (403), `forbidden` (403), `not_found` (404), `validation_failed` (400), `conflict` (409), `internal` (500)
+
+Example:
+
+````sh
+curl -X POST "$SERVER_URL/v1/dns/connections/<connection>/zones" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"name":"<name>"}'
+````
+
+CLI: `camp dns zones create`. MCP: `create_dns_zone`.
+
+#### `POST /v1/dns/zones/{zone}/copy`
+
+Copy a zone's records from one connection to another, making the zone at `to` first when its provider has none (DigitalOcean only; `created` says so). Records are planned and applied as a zone-file import is: added, changed or left alone, never deleted. The apex NS and SOA are skipped, and so is any record the target cannot hold, with the reason. An ALIAS (or Cloudflare's CNAME at the apex) is resolved now to the A and AAAA records it answers with and listed in `converted`: those do not follow later changes to the target's addresses. With `dryRun` the plan is returned and nothing changes. Needs the owner and, for a token, the `domains` scope.
+
+Operation id: `dnsZoneCopy`.
+
+Access: A session, or a token with the `domains` scope. Role: owner only.
+
+Takes `?dryRun=true`: the answer is then status 200 with a plan of what would happen, and nothing changes.
+
+Path parameters:
+
+- `zone` (string, required): The zone's name, for example `example.com`, from the zone list.
+
+Body (JSON):
+
+- `to` (string, required): The connection to copy into, by id or name. When its provider has no such zone it is made first (DigitalOcean only).
+- `from` (string): The connection to copy from, by id or name. Left out: the one whose provider answers for the zone now, else the one that lists it.
+
+Answer (status 200):
+
+- `zone` (string, required)
+- `added` (integer, required)
+- `changed` (integer, required)
+- `left` (integer, required): Records the zone already had, the same.
+- `failed` (integer, required)
+- `results` (array of object, required)
+  - `results[].line` (integer, required): The line of the zone file; in a copy, the record's place in the source zone's list.
+  - `results[].action` ("add" | "change" | "leave", required)
+  - `results[].name` (string, required)
+  - `results[].type` (string, required)
+  - `results[].value` (string, required)
+  - `results[].ok` (boolean, required)
+  - `results[].error` (string or null, required): The provider's reason when this record failed; null otherwise. A failure does not stop the others.
+  - `results[].note` (string or null, required): What was adjusted, for example a TTL raised to the provider's lowest.
+- `skipped` (array of object, required): Lines (in a copy, records) that were not imported, with why.
+  - `skipped[].line` (integer, required)
+  - `skipped[].text` (string, required)
+  - `skipped[].why` (string, required)
+- `notSeen` (object or null, required): Set when the zone is answered by other nameservers, so the change is not seen yet: ask the person whether to switch the nameservers or keep them. Null when the provider answers (and when an older server did not send it). Default: `null`.
+  - `notSeen.answeredBy` (string, required): The nameservers that answer for the zone now.
+  - `notSeen.connection` (object, required): The connection the change was written to: pointing the domain's nameservers at its provider makes the change seen.
+    - `notSeen.connection.id` (string, required)
+    - `notSeen.connection.name` (string, required)
+  - `notSeen.provider` (string, required): One of the known values (digitalocean, porkbun, cloudflare). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
+  - `notSeen.canSwitch` (boolean, required): True when a connected registrar lists the domain, so its nameservers can be switched from here (set them with `to` this connection).
+  - `notSeen.message` (string, required): What to tell the person: the change is not seen, and the choice of switching the nameservers to this provider or keeping them.
+- `from` (object, required)
+  - `from.connection` (object, required)
+    - `from.connection.id` (string, required)
+    - `from.connection.name` (string, required)
+  - `from.provider` (string, required): One of the known values (digitalocean, porkbun, cloudflare). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
+- `to` (object, required)
+  - `to.connection` (object, required)
+    - `to.connection.id` (string, required)
+    - `to.connection.name` (string, required)
+  - `to.provider` (string, required): One of the known values (digitalocean, porkbun, cloudflare). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
+- `created` (boolean, required): True when the zone was made at `to` before the records were copied.
+- `converted` (array of object, required): Records the target cannot hold as they are, turned into the A and AAAA records they answered with. They do not follow later changes to the target's addresses.
+  - `converted[].name` (string, required)
+  - `converted[].type` (string, required): ALIAS, or a CNAME at the apex (Cloudflare flattens it).
+  - `converted[].value` (string, required): The name it pointed to.
+  - `converted[].records` (array of string, required): What it became at `to`, `TYPE value`: the target's addresses when it was copied.
+  - `converted[].note` (string, required)
+
+Errors, each with the HTTP status it comes with:
+
+`auth_required` (401), `session_expired` (401), `token_invalid` (401), `missing_scope` (403), `forbidden` (403), `not_found` (404), `validation_failed` (400), `conflict` (409), `internal` (500)
+
+Example:
+
+````sh
+curl -X POST "$SERVER_URL/v1/dns/zones/<zone>/copy" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"to":"<to>"}'
+````
+
+CLI: `camp dns copy`, `camp dns move`. MCP: `copy_dns_zone`.
+
+#### `GET /v1/dns/zones/{zone}/nameservers`
+
+Where a domain's DNS is answered from: the nameservers set at its registrar (a connected Porkbun that lists the domain) and whether DNSSEC is on there, the nameservers answering publicly now, and each connection's nameservers for the zone and whether it holds the zone. Asks the registrar and the providers now. Needs the owner and, for a token, the `domains` scope.
+
+Operation id: `dnsNameserversGet`.
+
+Access: A session, or a token with the `domains` scope. Role: owner only.
+
+Path parameters:
+
+- `zone` (string, required): The zone's name, for example `example.com`, from the zone list.
+
+Answer (status 200):
+
+- `zone` (string, required)
+- `registrar` (object or null, required): The connected registrar that lists the domain (a Porkbun connection). Null when none does: the nameservers are then set wherever the domain is registered.
+  - `registrar.connection` (object, required)
+    - `registrar.connection.id` (string, required)
+    - `registrar.connection.name` (string, required)
+  - `registrar.provider` (string, required): One of the known values (digitalocean, porkbun, cloudflare). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
+  - `registrar.nameservers` (array of string or null, required): The nameservers the registry has for the domain, set at the registrar; null when it could not be asked (see `error`).
+  - `registrar.dnssec` (boolean or null, required): True when DNSSEC records (DS) are set at the registry: switching the nameservers would then break the domain until DNSSEC is turned off. Null when it could not be asked.
+  - `registrar.error` (string or null, required): Why the registrar could not be asked (its reason, never a token); null otherwise.
+- `answering` (array of string or null, required): The nameservers that answer for the domain publicly now; null when the lookup failed.
+- `providers` (array of object, required): Each connection, in the order they were made.
+  - `providers[].connection` (object, required)
+    - `providers[].connection.id` (string, required)
+    - `providers[].connection.name` (string, required)
+  - `providers[].provider` (string, required): One of the known values (digitalocean, porkbun, cloudflare). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
+  - `providers[].holdsZone` (boolean, required): The provider has the zone, so the nameservers can point at it once its records are right.
+  - `providers[].nameservers` (array of string, required): The provider's nameservers for the zone: DigitalOcean's and Porkbun's are the same for every zone; Cloudflare's are the pair it gave the zone, and none when it does not hold it.
+  - `providers[].answering` (boolean, required): These are the nameservers answering now.
+  - `providers[].error` (string or null, required): Why the provider's nameservers could not be read; null otherwise.
+
+Errors, each with the HTTP status it comes with:
+
+`auth_required` (401), `session_expired` (401), `token_invalid` (401), `missing_scope` (403), `forbidden` (403), `not_found` (404), `validation_failed` (400), `internal` (500)
+
+Example:
+
+````sh
+curl "$SERVER_URL/v1/dns/zones/<zone>/nameservers" \
+  -H "Authorization: Bearer $TOKEN"
+````
+
+CLI: `camp dns nameservers`, `camp dns move`. MCP: `get_dns_nameservers`.
+
+#### `PATCH /v1/dns/zones/{zone}/nameservers`
+
+Set a domain's nameservers at its registrar: `to` a connection, whose provider's nameservers are set, or `nameservers` to set by name. Refused when `to` does not hold the zone (copy it first), when DNSSEC records are set at the registry (turn DNSSEC off first, or the domain stops resolving), and when no connected registrar lists the domain. The plan lists the records the provider answering now has and the new one lacks. Resolvers follow within hours (up to two days). Needs the owner and, for a token, the `domains` scope.
+
+Operation id: `dnsNameserversSet`.
+
+Access: A session, or a token with the `domains` scope. Role: owner only.
+
+Takes `?dryRun=true`: the answer is then status 200 with a plan of what would happen, and nothing changes.
+
+Path parameters:
+
+- `zone` (string, required): The zone's name, for example `example.com`, from the zone list.
+
+Body (JSON):
+
+- `to` (string): The connection whose provider is to answer for the domain: its nameservers are set. It must hold the zone; copy the zone there first.
+- `nameservers` (array of string): The nameservers to set instead, for a provider that is not connected.
+- `force` (boolean): Switch even when the provider answering now has records the new one lacks (`dns_records_missing`), or when Basecamp cannot tell what the nameservers answering now serve (`dns_answering_unknown`). Only when the person has seen what would stop answering and said to go ahead.
+
+Answer (status 200):
+
+- `zone` (string, required)
+- `registrar` (object, required)
+  - `registrar.id` (string, required)
+  - `registrar.name` (string, required)
+- `before` (array of string, required): The nameservers the registry had.
+- `nameservers` (array of string, required): The nameservers set.
+- `changed` (boolean, required): False when the registry already had these, and nothing was sent.
+- `to` (object or null, required): The connection whose nameservers these are; null when they are not a connected provider's.
+  - `to.connection` (object, required)
+    - `to.connection.id` (string, required)
+    - `to.connection.name` (string, required)
+  - `to.provider` (string, required): One of the known values (digitalocean, porkbun, cloudflare). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
+- `missing` (array of string, required): Records the provider answering now has and the new one lacks, `TYPE name value`: names that stop answering, or answer differently, once resolvers follow the change.
+
+Errors, each with the HTTP status it comes with:
+
+`auth_required` (401), `session_expired` (401), `token_invalid` (401), `missing_scope` (403), `forbidden` (403), `not_found` (404), `validation_failed` (400), `conflict` (409), `internal` (500)
+
+Example:
+
+````sh
+curl -X PATCH "$SERVER_URL/v1/dns/zones/<zone>/nameservers" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{}'
+````
+
+CLI: `camp dns nameservers`, `camp dns move`. MCP: `set_dns_nameservers`.
 
 ## Protection
 

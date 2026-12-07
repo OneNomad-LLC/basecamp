@@ -42,6 +42,15 @@ export interface DnsAdapter {
   createRecord(zone: string, input: DnsRecordInput): Promise<DnsRecord>;
   updateRecord(zone: string, id: string, input: DnsRecordInput): Promise<DnsRecord>;
   deleteRecord(zone: string, id: string): Promise<void>;
+  /** The provider's own nameservers for a zone it holds: where a domain's nameservers point for this provider to answer. */
+  nameservers(zone: string): Promise<string[]>;
+  /** Makes an empty zone. Only a provider whose zones are made through its API has it (DigitalOcean). */
+  createZone?(name: string): Promise<void>;
+  // The registrar's side, only where domains are registered (Porkbun): the nameservers the registry has for the domain, and its DNSSEC DS records.
+  getNameservers?(domain: string): Promise<string[]>;
+  setNameservers?(domain: string, nameservers: readonly string[]): Promise<void>;
+  /** How many DNSSEC records (DS or key data) the registry has for the domain. */
+  dnssecRecords?(domain: string): Promise<number>;
 }
 
 export type DnsProviderReason =
@@ -69,6 +78,8 @@ export interface DnsAdapterOptions {
   baseUrl?: string | undefined;
   fetch?: typeof fetch;
   timeoutMs?: number;
+  /** How long to wait before the one retry after a provider says "too many requests". Tests make it short. */
+  rateLimitWaitMs?: number;
 }
 
 export interface Call { method: string; path: string; headers: Record<string, string>; body?: unknown }

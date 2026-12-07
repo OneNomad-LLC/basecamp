@@ -19,7 +19,7 @@ Every error of the API, SDK and CLI (21 codes). An error is a JSON object with `
 | [`forbidden`](#forbidden) | 403 | 8 |
 | [`not_found`](#not_found) | 404 | 9 |
 | [`validation_failed`](#validation_failed) | 400 | 6 |
-| [`conflict`](#conflict) | 409 | 66 |
+| [`conflict`](#conflict) | 409 | 74 |
 | [`rate_limited`](#rate_limited) | 429 | none |
 | [`upload_too_large`](#upload_too_large) | 413 | none |
 | [`upload_unsafe`](#upload_unsafe) | 422 | 15 |
@@ -223,7 +223,7 @@ Hint: Fetch the item again to see its current state, then retry. Pick a differen
 
 Detail:
 
-- `reason` (string, required): One of the known values (slug_taken, setup_finished, setup_not_complete, no_server, no_environment, no_running_version, deployment_ended, already_live, same_image, rollback_running, rollback_not_switched, domain_taken, domain_exists, domain_redirect_target, source_removed, github_connected, not_github_source, github_access_lost, github_access_removed, too_many_previews, too_many_cron_jobs, not_a_preview, too_many_services, service_attached, variable_taken, service_busy, too_many_buckets, bucket_exists, bucket_attached, bucket_already_attached, bucket_prefix_taken, bucket_busy, never_public, backup_running, backup_unusable, no_backup_target, channel_limit, channel_name_taken, drain_limit, drain_name_taken, dns_name_taken, dns_connection_limit, dns_zone_in_two_connections, dns_zone_read_only, dns_record_read_only, dns_record_clash, domain_dns_unmanaged, firewall_limit, firewall_duplicate, gate_unavailable, rollout_over, rollout_held, rollout_not_held, smtp_not_configured, no_storage_address, owner_not_removable, two_factor_on, two_factor_off, two_factor_not_started, own_account, too_many_flags, flag_archived, protection_unavailable, protection_needs_password, insights_unavailable, analytics_unavailable). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
+- `reason` (string, required): One of the known values (slug_taken, setup_finished, setup_not_complete, no_server, no_environment, no_running_version, deployment_ended, already_live, same_image, rollback_running, rollback_not_switched, domain_taken, domain_exists, domain_redirect_target, source_removed, github_connected, not_github_source, github_access_lost, github_access_removed, too_many_previews, too_many_cron_jobs, not_a_preview, too_many_services, service_attached, variable_taken, service_busy, too_many_buckets, bucket_exists, bucket_attached, bucket_already_attached, bucket_prefix_taken, bucket_busy, never_public, backup_running, backup_unusable, no_backup_target, channel_limit, channel_name_taken, drain_limit, drain_name_taken, dns_name_taken, dns_connection_limit, dns_zone_in_two_connections, dns_zone_read_only, dns_record_read_only, dns_record_clash, dns_zone_create_unsupported, dns_zone_exists, dns_zone_not_at_target, dns_dnssec_on, dns_no_registrar, dns_answering_unknown, dns_records_missing, dns_zone_not_live, domain_dns_unmanaged, firewall_limit, firewall_duplicate, gate_unavailable, rollout_over, rollout_held, rollout_not_held, smtp_not_configured, no_storage_address, owner_not_removable, two_factor_on, two_factor_off, two_factor_not_started, own_account, too_many_flags, flag_archived, protection_unavailable, protection_needs_password, insights_unavailable, analytics_unavailable). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
 - `slug` (string)
 - `status` (string): The deployment's status now.
 - `environment` (string)
@@ -284,6 +284,14 @@ Reasons (`detail.reason`):
 - `dns_zone_read_only`: The provider lets this token see the zone but not change it.
 - `dns_record_read_only`: The record is an apex NS, an SOA or a type that is not edited from here.
 - `dns_record_clash`: A CNAME beside other records of its name, or a record at a name that has a CNAME.
+- `dns_zone_create_unsupported`: The provider's zones are not made through its API (a Porkbun zone is a domain registered there; Cloudflare's are not made from here yet).
+- `dns_zone_exists`: The connection already holds a zone of that name.
+- `dns_zone_not_at_target`: The connection the nameservers are to point at does not hold the zone: copy it there first.
+- `dns_dnssec_on`: DNSSEC records are set at the registry: switching the nameservers would break the domain, so turn DNSSEC off first.
+- `dns_no_registrar`: No connected registrar lists the domain, so its nameservers cannot be changed from here.
+- `dns_answering_unknown`: The nameservers answering now are not a connected provider's, so Basecamp cannot check the new provider has what they serve (switch anyway with force).
+- `dns_records_missing`: The new provider lacks records that answer now, so switching would stop them answering (copy them first, or switch anyway with force).
+- `dns_zone_not_live`: The only connection with the zone is not the one answering, so its records are not the live ones (name `from` to copy them anyway).
 - `domain_dns_unmanaged`: No connected DNS zone can change the domain's name: make its record at the provider by hand.
 - `firewall_limit`: The project already has the most firewall rules or blocked addresses it may (`limit`).
 - `firewall_duplicate`: The address or range is already on the block list.

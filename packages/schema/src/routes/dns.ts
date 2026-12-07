@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { createDnsConnectionInputSchema, createDnsRecordInputSchema, dnsConnectionListSchema, dnsConnectionSchema, dnsConnectionTestSchema, dnsImportResultSchema, dnsRecordDeletedSchema, dnsRecordListSchema, dnsRecordSchema, dnsZoneListSchema, importDnsZoneInputSchema, updateDnsConnectionInputSchema, updateDnsRecordInputSchema } from "../entities/dns.ts";
+import { copyDnsZoneInputSchema, createDnsConnectionInputSchema, createDnsRecordInputSchema, createDnsZoneInputSchema, dnsConnectionListSchema, dnsConnectionSchema, dnsConnectionTestSchema, dnsImportResultSchema, dnsNameserversChangeSchema, dnsNameserversSchema, dnsRecordDeletedSchema, dnsRecordListSchema, dnsRecordWrittenSchema, dnsZoneCopyResultSchema, dnsZoneListSchema, dnsZoneSchema, importDnsZoneInputSchema, setDnsNameserversInputSchema, updateDnsConnectionInputSchema, updateDnsRecordInputSchema } from "../entities/dns.ts";
 import { idPrefixes } from "../ids.ts";
 import { access, defineRoute, deleted, queryBoolean } from "./define.ts";
 
@@ -42,13 +42,14 @@ export const recordsList = defineRoute({
   operationId: "dnsRecordsList", method: "GET", path: "/v1/dns/zones/{zone}/records", access: access.scope("domains"), params: dnsZoneParams, response: dnsRecordListSchema,
   summary: `List a zone's records, read from the provider now: name, type, value, TTL, priority and the app domain that uses the name. The apex NS, SOA and types other than A, AAAA, CNAME, MX, TXT, CAA, SRV and NS are shown and cannot be changed. ${who}`,
 });
+const unseen = "When other nameservers answer for the zone, `notSeen` says the change is not seen yet and offers switching the nameservers to this provider.";
 export const recordsAdd = defineRoute({
-  operationId: "dnsRecordsAdd", method: "POST", path: "/v1/dns/zones/{zone}/records", access: access.scope("domains"), params: dnsZoneParams, body: createDnsRecordInputSchema, successStatus: 201, response: dnsRecordSchema, errors: ["conflict"],
-  summary: `Add a record to a zone. ${changes} ${who}`,
+  operationId: "dnsRecordsAdd", method: "POST", path: "/v1/dns/zones/{zone}/records", access: access.scope("domains"), params: dnsZoneParams, body: createDnsRecordInputSchema, successStatus: 201, response: dnsRecordWrittenSchema, errors: ["conflict"],
+  summary: `Add a record to a zone. ${changes} ${unseen} ${who}`,
 });
 export const recordsUpdate = defineRoute({
-  operationId: "dnsRecordsUpdate", method: "PATCH", path: "/v1/dns/zones/{zone}/records/{record}", access: access.scope("domains"), params: dnsRecordParams, body: updateDnsRecordInputSchema, response: dnsRecordSchema, errors: ["conflict"],
-  summary: `Change a record; fields left out keep their value. ${changes} ${who}`,
+  operationId: "dnsRecordsUpdate", method: "PATCH", path: "/v1/dns/zones/{zone}/records/{record}", access: access.scope("domains"), params: dnsRecordParams, body: updateDnsRecordInputSchema, response: dnsRecordWrittenSchema, errors: ["conflict"],
+  summary: `Change a record; fields left out keep their value. ${changes} ${unseen} ${who}`,
 });
 export const recordsRemove = defineRoute({
   operationId: "dnsRecordsRemove", method: "DELETE", path: "/v1/dns/zones/{zone}/records/{record}", access: access.scope("domains"), params: dnsRecordParams, response: dnsRecordDeletedSchema, errors: ["conflict"],
@@ -56,5 +57,23 @@ export const recordsRemove = defineRoute({
 });
 export const zoneImport = defineRoute({
   operationId: "dnsZoneImport", method: "POST", path: "/v1/dns/zones/{zone}/import", access: access.scope("domains"), params: dnsZoneParams, body: importDnsZoneInputSchema, response: dnsImportResultSchema, errors: ["conflict"],
-  summary: `Import a BIND zone file into a managed zone, for moving a zone off a host Basecamp cannot reach. Each record is added, changed (one A, AAAA or CNAME value for another at the same name) or left alone when the zone already has it; the apex SOA and NS and unsupported types are skipped and listed. Every record is checked first as a record added by hand is, against the zone as it will be after the import, and a bad line is refused with its line number before anything is sent. TTLs below the provider's lowest are raised to it. With \`dryRun\` the plan is returned and nothing changes. Applied record by record: a provider failure on one is reported and the rest go on. ${who}`,
+  summary: `Import a BIND zone file into a managed zone, for moving a zone off a host Basecamp cannot reach. Each record is added, changed (one A, AAAA or CNAME value for another at the same name) or left alone when the zone already has it; the apex SOA and NS and unsupported types are skipped and listed. Every record is checked first as a record added by hand is, against the zone as it will be after the import, and a bad line is refused with its line number before anything is sent. TTLs below the provider's lowest are raised to it. With \`dryRun\` the plan is returned and nothing changes. Applied record by record: a provider failure on one is reported and the rest go on. ${unseen} ${who}`,
+});
+
+// Moving a domain's DNS: a zone made at a provider, copied from one connection to another, and the domain's nameservers read and set at its registrar.
+export const zonesCreate = defineRoute({
+  operationId: "dnsZonesCreate", method: "POST", path: "/v1/dns/connections/{connection}/zones", access: access.scope("domains"), params: dnsConnectionParams, body: createDnsZoneInputSchema, successStatus: 201, response: dnsZoneSchema, errors: ["conflict"],
+  summary: `Make an empty zone at a connection's provider, ready for its records before the domain's nameservers point there. DigitalOcean only: a Porkbun zone is a domain registered at Porkbun, and Cloudflare zones are not made from here yet. With \`dryRun\` nothing is made. ${who}`,
+});
+export const zoneCopy = defineRoute({
+  operationId: "dnsZoneCopy", method: "POST", path: "/v1/dns/zones/{zone}/copy", access: access.scope("domains"), params: dnsZoneParams, body: copyDnsZoneInputSchema, response: dnsZoneCopyResultSchema, errors: ["conflict"],
+  summary: `Copy a zone's records from one connection to another, making the zone at \`to\` first when its provider has none (DigitalOcean only; \`created\` says so). Records are planned and applied as a zone-file import is: added, changed or left alone, never deleted. The apex NS and SOA are skipped, and so is any record the target cannot hold, with the reason. An ALIAS (or Cloudflare's CNAME at the apex) is resolved now to the A and AAAA records it answers with and listed in \`converted\`: those do not follow later changes to the target's addresses. With \`dryRun\` the plan is returned and nothing changes. ${who}`,
+});
+export const nameserversGet = defineRoute({
+  operationId: "dnsNameserversGet", method: "GET", path: "/v1/dns/zones/{zone}/nameservers", access: access.scope("domains"), params: dnsZoneParams, response: dnsNameserversSchema,
+  summary: `Where a domain's DNS is answered from: the nameservers set at its registrar (a connected Porkbun that lists the domain) and whether DNSSEC is on there, the nameservers answering publicly now, and each connection's nameservers for the zone and whether it holds the zone. Asks the registrar and the providers now. ${who}`,
+});
+export const nameserversSet = defineRoute({
+  operationId: "dnsNameserversSet", method: "PATCH", path: "/v1/dns/zones/{zone}/nameservers", access: access.scope("domains"), params: dnsZoneParams, body: setDnsNameserversInputSchema, response: dnsNameserversChangeSchema, errors: ["conflict"],
+  summary: `Set a domain's nameservers at its registrar: \`to\` a connection, whose provider's nameservers are set, or \`nameservers\` to set by name. Refused when \`to\` does not hold the zone (copy it first), when DNSSEC records are set at the registry (turn DNSSEC off first, or the domain stops resolving), and when no connected registrar lists the domain. The plan lists the records the provider answering now has and the new one lacks. Resolvers follow within hours (up to two days). ${who}`,
 });

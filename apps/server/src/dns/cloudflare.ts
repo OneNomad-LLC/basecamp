@@ -40,14 +40,22 @@ export class CloudflareAdapter implements DnsAdapter {
     return zones.map((z) => ({ name: z.name, writable: true, note: null }));
   }
 
-  /** A zone's id, which Cloudflare's record routes need, found by name. */
-  private async zoneId(zone: string): Promise<string> {
-    const known = this.ids.get(zone);
-    if (known) return known;
+  /** A zone as Cloudflare describes it, found by name. */
+  private async findZone(zone: string): Promise<Record<string, unknown>> {
     const hit = arr((await this.call("GET", `/zones?name=${encodeURIComponent(zone)}`)).result).map((z) => obj(z)).find((z) => str(z.name)?.toLowerCase() === zone);
     if (!hit) throw new DnsProviderError("not_found", `${NAME} has no zone ${zone} for this token.`);
     this.ids.set(zone, String(hit.id));
-    return String(hit.id);
+    return hit;
+  }
+
+  /** A zone's id, which Cloudflare's record routes need. */
+  private async zoneId(zone: string): Promise<string> {
+    return this.ids.get(zone) ?? String((await this.findZone(zone)).id);
+  }
+
+  /** The two nameservers Cloudflare gave the zone (each account gets its own pair). */
+  async nameservers(zone: string): Promise<string[]> {
+    return arr((await this.findZone(zone)).name_servers).flatMap((h) => { const s = str(h); return s ? [noDot(s).toLowerCase()] : []; });
   }
 
   async listRecords(zone: string): Promise<DnsRecord[]> {

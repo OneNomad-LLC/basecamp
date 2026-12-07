@@ -45,6 +45,11 @@ describe("format", () => {
     expect(auditGroups.every((g) => g.prefix.endsWith("."))).toBe(true);
   });
 
+  it("words the DNS audit actions and groups them", () => {
+    for (const a of ["dns.zone_create", "dns.zone_copy", "dns.nameservers_set", "dns.record_add"]) expect(auditPhrase(a), a).not.toBe(a);
+    expect(auditGroups.some((g) => g.prefix === "dns.")).toBe(true);
+  });
+
   it("words the cron audit actions and the outcomes of a run", () => {
     for (const a of ["cron.create", "cron.update", "cron.delete", "cron.run", "cron.secret_reveal", "cron.secret_rotate"]) expect(auditPhrase(a), a).not.toBe(a);
     expect(auditGroups.some((g) => g.prefix === "cron.")).toBe(true);

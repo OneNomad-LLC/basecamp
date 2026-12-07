@@ -62,6 +62,9 @@ const auditPhrases: Record<string, string> = {
   "github.uninstall": "Uninstalled the GitHub app", "github.disconnect": "Disconnected GitHub",
   "domain.add": "Added a domain", "domain.verify": "Verified a domain", "domain.update": "Changed a domain", "domain.remove": "Removed a domain", "domain.dns_record": "Set a domain's DNS record",
   "environment.remove": "Removed a preview",
+  "dns.connect": "Connected a DNS provider", "dns.update": "Changed a DNS connection", "dns.disconnect": "Disconnected a DNS provider", "dns.test": "Tested a DNS connection",
+  "dns.record_add": "Added a DNS record", "dns.record_update": "Changed a DNS record", "dns.record_remove": "Deleted a DNS record", "dns.zone_import": "Imported a zone file",
+  "dns.zone_create": "Made a DNS zone", "dns.zone_copy": "Copied a DNS zone", "dns.nameservers_set": "Switched a domain's nameservers",
   "cron.create": "Added a cron job", "cron.update": "Changed a cron job", "cron.delete": "Deleted a cron job", "cron.run": "Ran a cron job now",
   "cron.secret_reveal": "Showed the cron secret", "cron.secret_rotate": "Made a new cron secret",
   "service.create": "Created a database", "service.update": "Changed a database's memory", "service.delete": "Deleted a database",
@@ -81,7 +84,7 @@ export const auditPhrase = (action: string): string => auditPhrases[action] ?? a
 /** The action groups to filter by: a prefix ending in a dot, as the API's `action` filter takes it. */
 export const auditGroups: { label: string; prefix: string }[] = [
   { label: "Deployments", prefix: "deployment." }, { label: "Apps", prefix: "app." }, { label: "Projects", prefix: "project." },
-  { label: "Variables", prefix: "env." }, { label: "Domains", prefix: "domain." }, { label: "Previews", prefix: "environment." }, { label: "Cron", prefix: "cron." },
+  { label: "Variables", prefix: "env." }, { label: "Domains", prefix: "domain." }, { label: "DNS", prefix: "dns." }, { label: "Previews", prefix: "environment." }, { label: "Cron", prefix: "cron." },
   { label: "Databases", prefix: "service." }, { label: "Storage", prefix: "bucket." }, { label: "Backups", prefix: "backup." },
   { label: "Tokens", prefix: "token." }, { label: "GitHub", prefix: "github." }, { label: "Sign-in", prefix: "auth." },
   { label: "Invites", prefix: "invite." }, { label: "Members", prefix: "member." },

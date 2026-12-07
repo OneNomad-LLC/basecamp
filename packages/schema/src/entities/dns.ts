@@ -119,6 +119,22 @@ export const dnsRecordSchema = z.object({
 }).meta({ id: "DnsRecord" });
 export type DnsRecord = z.infer<typeof dnsRecordSchema>;
 
+const connectionRef = z.object({ id: idSchema(idPrefixes.dnsConnection), name: z.string() });
+
+/** A write into a zone whose public nameservers are not its provider's: the change is made and kept there, and not seen until the nameservers move. */
+export const dnsNotSeenSchema = z.object({
+  answeredBy: z.string().describe("The nameservers that answer for the zone now."),
+  connection: connectionRef.describe("The connection the change was written to: pointing the domain's nameservers at its provider makes the change seen."),
+  provider: openEnum(dnsProviders),
+  canSwitch: z.boolean().describe("True when a connected registrar lists the domain, so its nameservers can be switched from here (set them with `to` this connection)."),
+  message: z.string().describe("What to tell the person: the change is not seen, and the choice of switching the nameservers to this provider or keeping them."),
+}).meta({ id: "DnsNotSeen" });
+export type DnsNotSeen = z.infer<typeof dnsNotSeenSchema>;
+const notSeen = dnsNotSeenSchema.nullable().default(null).describe("Set when the zone is answered by other nameservers, so the change is not seen yet: ask the person whether to switch the nameservers or keep them. Null when the provider answers (and when an older server did not send it).");
+
+/** What adding or changing a record answers: the record, and whether it is seen. */
+export const dnsRecordWrittenSchema = dnsRecordSchema.extend({ notSeen }).meta({ id: "DnsRecordWritten" });
+
 export const dnsRecordListSchema = z.object({ zone: dnsZoneSchema, items: z.array(dnsRecordSchema).describe("The apex first, then by name and type.") }).meta({ id: "DnsRecordList" });
 export const dnsRecordDeletedSchema = z.object({ id: z.string(), deleted: z.literal(true) }).meta({ id: "DeletedDnsRecord" });
 
@@ -131,13 +147,75 @@ export const dnsImportResultSchema = z.object({
   zone: z.string(),
   added: z.number().int(), changed: z.number().int(), left: z.number().int().describe("Records the zone already had, the same."), failed: z.number().int(),
   results: z.array(z.object({
-    line: z.number().int().describe("The line of the zone file."),
+    line: z.number().int().describe("The line of the zone file; in a copy, the record's place in the source zone's list."),
     action: z.enum(["add", "change", "leave"]),
     name: z.string(), type: z.string(), value: z.string(),
     ok: z.boolean(),
     error: z.string().nullable().describe("The provider's reason when this record failed; null otherwise. A failure does not stop the others."),
     note: z.string().nullable().describe("What was adjusted, for example a TTL raised to the provider's lowest."),
   })),
-  skipped: z.array(z.object({ line: z.number().int(), text: z.string(), why: z.string() })).describe("Lines that were not imported, with why."),
+  skipped: z.array(z.object({ line: z.number().int(), text: z.string(), why: z.string() })).describe("Lines (in a copy, records) that were not imported, with why."),
+  notSeen,
 }).meta({ id: "DnsImportResult" });
 export type DnsImportResult = z.infer<typeof dnsImportResultSchema>;
+
+// Moving a domain's DNS: make a zone at a provider, copy a zone from one connection to another, and read and set the domain's nameservers at its registrar.
+const domainName = (message: string) => z.string().trim().toLowerCase().max(253).regex(/^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/, message);
+const zoneName = domainName("A zone is a domain name such as example.com, without a trailing dot.");
+const hostname = domainName("A nameserver is a hostname such as ns1.example.net, without a trailing dot.");
+const connectionInput = z.string().min(1).max(100);
+const withProvider = z.object({ connection: connectionRef, provider: openEnum(dnsProviders) });
+
+export const createDnsZoneInputSchema = z.object({ name: zoneName.describe("The zone's name, for example `example.com`.") }).meta({ id: "CreateDnsZoneInput" });
+
+export const copyDnsZoneInputSchema = z.object({
+  to: connectionInput.describe("The connection to copy into, by id or name. When its provider has no such zone it is made first (DigitalOcean only)."),
+  from: connectionInput.optional().describe("The connection to copy from, by id or name. Left out: the one whose provider answers for the zone now, else the one that lists it."),
+}).meta({ id: "CopyDnsZoneInput" });
+
+export const dnsZoneCopyResultSchema = dnsImportResultSchema.extend({
+  from: withProvider, to: withProvider,
+  created: z.boolean().describe("True when the zone was made at `to` before the records were copied."),
+  converted: z.array(z.object({
+    name: z.string(), type: z.string().describe("ALIAS, or a CNAME at the apex (Cloudflare flattens it)."), value: z.string().describe("The name it pointed to."),
+    records: z.array(z.string()).describe("What it became at `to`, `TYPE value`: the target's addresses when it was copied."),
+    note: z.string(),
+  })).describe("Records the target cannot hold as they are, turned into the A and AAAA records they answered with. They do not follow later changes to the target's addresses."),
+}).meta({ id: "DnsZoneCopyResult" });
+export type DnsZoneCopyResult = z.infer<typeof dnsZoneCopyResultSchema>;
+
+export const dnsNameserversSchema = z.object({
+  zone: z.string(),
+  registrar: z.object({
+    connection: connectionRef, provider: openEnum(dnsProviders),
+    nameservers: z.array(z.string()).nullable().describe("The nameservers the registry has for the domain, set at the registrar; null when it could not be asked (see `error`)."),
+    dnssec: z.boolean().nullable().describe("True when DNSSEC records (DS) are set at the registry: switching the nameservers would then break the domain until DNSSEC is turned off. Null when it could not be asked."),
+    error: z.string().nullable().describe("Why the registrar could not be asked (its reason, never a token); null otherwise."),
+  }).nullable().describe("The connected registrar that lists the domain (a Porkbun connection). Null when none does: the nameservers are then set wherever the domain is registered."),
+  answering: z.array(z.string()).nullable().describe("The nameservers that answer for the domain publicly now; null when the lookup failed."),
+  providers: z.array(z.object({
+    connection: connectionRef, provider: openEnum(dnsProviders),
+    holdsZone: z.boolean().describe("The provider has the zone, so the nameservers can point at it once its records are right."),
+    nameservers: z.array(z.string()).describe("The provider's nameservers for the zone: DigitalOcean's and Porkbun's are the same for every zone; Cloudflare's are the pair it gave the zone, and none when it does not hold it."),
+    answering: z.boolean().describe("These are the nameservers answering now."),
+    error: z.string().nullable().describe("Why the provider's nameservers could not be read; null otherwise."),
+  })).describe("Each connection, in the order they were made."),
+}).meta({ id: "DnsNameservers" });
+export type DnsNameservers = z.infer<typeof dnsNameserversSchema>;
+
+export const setDnsNameserversInputSchema = z.object({
+  to: connectionInput.optional().describe("The connection whose provider is to answer for the domain: its nameservers are set. It must hold the zone; copy the zone there first."),
+  nameservers: z.array(hostname).min(2).max(13).optional().describe("The nameservers to set instead, for a provider that is not connected."),
+  force: z.boolean().optional().describe("Switch even when the provider answering now has records the new one lacks (`dns_records_missing`), or when Basecamp cannot tell what the nameservers answering now serve (`dns_answering_unknown`). Only when the person has seen what would stop answering and said to go ahead."),
+}).meta({ id: "SetDnsNameserversInput" });
+
+export const dnsNameserversChangeSchema = z.object({
+  zone: z.string(),
+  registrar: connectionRef,
+  before: z.array(z.string()).describe("The nameservers the registry had."),
+  nameservers: z.array(z.string()).describe("The nameservers set."),
+  changed: z.boolean().describe("False when the registry already had these, and nothing was sent."),
+  to: withProvider.nullable().describe("The connection whose nameservers these are; null when they are not a connected provider's."),
+  missing: z.array(z.string()).describe("Records the provider answering now has and the new one lacks, `TYPE name value`: names that stop answering, or answer differently, once resolvers follow the change."),
+}).meta({ id: "DnsNameserversChange" });
+export type DnsNameserversChange = z.infer<typeof dnsNameserversChangeSchema>;

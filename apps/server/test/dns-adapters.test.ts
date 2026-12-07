@@ -117,6 +117,26 @@ describe("Porkbun", () => {
     ]);
   });
 
+  it("counts a domain opened by the account-wide switch as writable, though listAll's apiAccess filter leaves it out", async () => {
+    const p = up(await fakePorkbun(KEYS, zones, { accountApiAccess: true }));
+    const a = new PorkbunAdapter(KEYS.apiKey, KEYS.secretKey, { baseUrl: p.url });
+    expect(await a.listZones()).toEqual([{ name: "example.com", writable: true, note: null }, { name: "closed.org", writable: true, note: null }]);
+    expect(p.seen.filter((s) => s.path.includes("/dns/retrieve/")).map((s) => s.path)).toEqual(["/api/json/v3/dns/retrieve/closed.org"]); // only the one the filter left out
+    await roundTrip(a, "closed.org");
+  });
+
+  it("tries a domain once more after a \"too many requests\", and says why when Porkbun still gives no answer", async () => {
+    const many = { ...zones, "busy.net": { apiAccess: false, records: [] }, "swamped.io": { apiAccess: false, records: [] } };
+    const p = up(await fakePorkbun(KEYS, many, { accountApiAccess: true, rateLimited: { "busy.net": 1, "swamped.io": 2 } }));
+    const a = new PorkbunAdapter(KEYS.apiKey, KEYS.secretKey, { baseUrl: p.url, rateLimitWaitMs: 1 });
+    expect(await a.listZones()).toEqual([
+      { name: "example.com", writable: true, note: null },
+      { name: "closed.org", writable: true, note: null },
+      { name: "busy.net", writable: true, note: null },
+      { name: "swamped.io", writable: false, note: expect.stringMatching(/^Porkbun did not say whether the API can change this domain \(Porkbun says there have been too many requests: Rate limit exceeded\.\)/) },
+    ]);
+  });
+
   it("creates, updates and deletes a record, with the keys in the body of every call and nowhere else", async () => {
     const p = up(await fakePorkbun(KEYS, zones));
     const a = new PorkbunAdapter(KEYS.apiKey, KEYS.secretKey, { baseUrl: p.url });
@@ -148,6 +168,21 @@ describe("Porkbun", () => {
     const e = await fails(new PorkbunAdapter(KEYS.apiKey, "sk1_not-the-secret", { baseUrl: p.url }).listZones());
     expect(e).toMatchObject({ reason: "bad_credentials", message: "Porkbun did not accept the token: Invalid API key. (001)" });
     expect(e.message).not.toContain("sk1_");
+  });
+
+  it("reads and sets a domain's nameservers at the registry, counts its DNSSEC records, and refuses a domain with API access off", async () => {
+    const ds = { "2371": { keyTag: "2371", alg: "13", digestType: "2", digest: "1F98" } };
+    const p = up(await fakePorkbun(KEYS, { ...zones, "signed.net": { apiAccess: true, records: [], ns: ["Kelly.NS.Cloudflare.com.", "pedro.ns.cloudflare.com"], dnssec: ds } }));
+    const a = new PorkbunAdapter(KEYS.apiKey, KEYS.secretKey, { baseUrl: p.url });
+    expect(await a.nameservers()).toEqual(["curitiba.ns.porkbun.com", "fortaleza.ns.porkbun.com", "maceio.ns.porkbun.com", "salvador.ns.porkbun.com"]);
+    expect(await a.getNameservers("signed.net")).toEqual(["kelly.ns.cloudflare.com", "pedro.ns.cloudflare.com"]);
+    expect(await a.dnssecRecords("signed.net")).toBe(1);
+    expect(await a.dnssecRecords("example.com")).toBe(0); // Porkbun answers none as an empty list
+    await a.setNameservers("example.com", ["ns1.digitalocean.com", "ns2.digitalocean.com", "ns3.digitalocean.com"]);
+    expect(p.seen.at(-1)).toMatchObject({ path: "/api/json/v3/domain/updateNs/example.com", body: { apikey: KEYS.apiKey, secretapikey: KEYS.secretKey, ns: ["ns1.digitalocean.com", "ns2.digitalocean.com", "ns3.digitalocean.com"] } });
+    expect(await a.getNameservers("example.com")).toEqual(["ns1.digitalocean.com", "ns2.digitalocean.com", "ns3.digitalocean.com"]);
+    expect(p.seen.filter((s) => s.path.includes("getNs") || s.path.includes("getDnssec")).map((s) => s.path)).toContain("/api/json/v3/dns/getDnssecRecords/signed.net");
+    expect((await fails(a.setNameservers("closed.org", ["a.example.net", "b.example.net"]))).reason).toBe("api_access_off");
   });
 });
 
@@ -202,6 +237,26 @@ describe("Cloudflare", () => {
     const e = await fails(new CloudflareAdapter("not-the-token-123456", { baseUrl: p.url }).listZones());
     expect(e).toMatchObject({ reason: "bad_credentials", message: "Cloudflare did not accept the token: Invalid access token" });
     expect((await fails(new CloudflareAdapter(TOKEN, { baseUrl: p.url }).listRecords("nope.example"))).reason).toBe("not_found");
+  });
+
+  it("reads the nameservers Cloudflare gave a zone, and says when it has no such zone", async () => {
+    const p = up(await fakeCloudflare(TOKEN, zones));
+    const a = new CloudflareAdapter(TOKEN, { baseUrl: p.url });
+    expect(await a.nameservers("example.com")).toEqual(["ada.ns.cloudflare.com", "bob.ns.cloudflare.com"]);
+    expect((await fails(a.nameservers("nope.example"))).reason).toBe("not_found");
+  });
+});
+
+describe("DigitalOcean zones", () => {
+  it("makes a zone with only its name, which then has DigitalOcean's three NS records, and refuses one it already has", async () => {
+    const p = up(await fakeDigitalOcean(TOKEN, { "example.com": [] }));
+    const a = new DigitalOceanAdapter(TOKEN, { baseUrl: p.url });
+    await a.createZone("new.dev");
+    expect(p.seen.at(-1)).toMatchObject({ method: "POST", path: "/v2/domains", body: { name: "new.dev" } });
+    expect((await a.listZones()).map((z) => z.name)).toEqual(["example.com", "new.dev"]);
+    expect((await a.listRecords("new.dev")).filter((r) => r.type === "NS").map((r) => r.value)).toEqual(await a.nameservers());
+    expect(await a.nameservers()).toEqual(["ns1.digitalocean.com", "ns2.digitalocean.com", "ns3.digitalocean.com"]);
+    expect(await fails(a.createZone("example.com"))).toMatchObject({ reason: "rejected", message: "DigitalOcean refused it: Name already exists" });
   });
 });
 

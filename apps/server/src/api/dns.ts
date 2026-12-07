@@ -1,5 +1,5 @@
 import { and, eq, or, sql } from "drizzle-orm";
-import { dnsCredentialsInputSchema, dnsLimits, dnsProviderLabel, type DnsConnection, type DnsCredentialsInput, type DnsZone } from "@onenomad/schema/entities/dns";
+import { dnsCredentialsInputSchema, dnsLimits, dnsProviderLabel, type DnsConnection, type DnsCredentialsInput, type DnsProvider, type DnsZone } from "@onenomad/schema/entities/dns";
 import type { ConflictReason } from "@onenomad/schema/error-details";
 import { ApiException, apiError } from "@onenomad/schema/errors";
 import { idPrefixes, newId } from "@onenomad/schema/ids";
@@ -9,8 +9,9 @@ import { recordAudit, routeAuditAction } from "../audit.ts";
 import { encrypt } from "../crypto.ts";
 import type { Db, DbOrTx } from "../db/client.ts";
 import { dnsConnection } from "../db/schema.ts";
-import type { DnsZoneInfo } from "../dns/adapter.ts";
-import { reachZones, readCredentials, UnreadableCredentialsError, withServed } from "../dns/index.ts";
+import type { DnsAdapter, DnsZoneInfo } from "../dns/adapter.ts";
+import { markServedElsewhere, nameserverLookup, reachZones, readCredentials, UnreadableCredentialsError, withServed } from "../dns/index.ts";
+import { adapterOf, viaProvider, zoneOf } from "./dns-records.ts";
 import type { Ctx, Registrar } from "../http/handle.ts";
 import { logError } from "../logger.ts";
 
@@ -70,11 +71,38 @@ const takenName = async (db: DbOrTx, organisationId: string, name: string, excep
  * Runs `fn` in a transaction that holds the account's DNS-connection lock, so two connections made or checked at once cannot both pass the one-connection-per-zone check and both save.
  * The lock is held across the provider call that finds the zones (one HTTP call, at most the adapter's timeout): these are the owner's rare writes.
  */
-const serialised = <T>(db: Db, organisationId: string, fn: (tx: DbOrTx) => Promise<T>): Promise<T> =>
+export const serialised = <T>(db: Db, organisationId: string, fn: (tx: DbOrTx) => Promise<T>): Promise<T> =>
   db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`nomad.dns_connections:${organisationId}`}))`);
     return fn(tx);
   });
+
+/** Refuses a zone the connection's provider does not make through its API. Only DigitalOcean's are made from here. */
+export function refuseZoneCreate(row: Pick<Row, "name" | "provider">, name: string): void {
+  if (row.provider === "porkbun") throw conflict("dns_zone_create_unsupported", `Porkbun has a zone only for a domain registered there, so ${name} cannot be made at ${row.name}.`, "Register or transfer the domain to Porkbun, or use a DigitalOcean connection.");
+  if (row.provider !== "digitalocean") throw conflict("dns_zone_create_unsupported", `Basecamp does not make ${dnsProviderLabel(row.provider)} zones yet, so ${name} cannot be made at ${row.name}.`, `Add the zone in ${dnsProviderLabel(row.provider)}'s dashboard and test the connection, or use a DigitalOcean connection.`);
+}
+
+/**
+ * Makes the zone at the connection's provider, keeps it in the connection's zones (marked when other nameservers answer for it, as they do until the domain moves)
+ * and audits it. Under the account's DNS lock, and checked against the other connections before anything is made, as connecting is.
+ */
+export async function createZoneAt(ctx: C & Pick<Ctx<AnyRoute>, "principal">, row: Row, name: string, adapter: DnsAdapter): Promise<DnsZoneInfo> {
+  const p = ctx.principal!;
+  return serialised(ctx.deps.db, p.organisationId, async (tx) => {
+    const provider = row.provider as DnsProvider;
+    const lookup = nameserverLookup(ctx.deps, provider);
+    const fresh: DnsZoneInfo = { name, writable: true, note: null };
+    const [info] = lookup ? await markServedElsewhere([fresh], provider, lookup) : [withServed(fresh)];
+    const hit = clash([info!], await others(tx, p.organisationId, row.id));
+    if (hit) throw clashError(hit);
+    await viaProvider(() => adapter.createZone!(name));
+    const [now] = await tx.select().from(dnsConnection).where(eq(dnsConnection.id, row.id));
+    await tx.update(dnsConnection).set({ zones: [...(now ?? row).zones.filter((z) => z.name !== name), info!] }).where(eq(dnsConnection.id, row.id));
+    await recordAudit(tx, { by: p, action: routeAuditAction.dnsZonesCreate, target: { type: "dns_zone", id: name }, organisationId: p.organisationId, ip: ctx.ip, detail: { zone: name, connection: row.name, provider: row.provider } });
+    return info!;
+  });
+}
 
 /** The stored token as credentials, or null (and the reason to say) when the install's key was replaced. */
 function credentialsOf(ctx: C, row: Row): { credentials: DnsCredentialsInput; error: null } | { credentials: null; error: string } {
@@ -174,6 +202,18 @@ export default (handle: Registrar) => {
       await recordAudit(tx, { by: p, action: routeAuditAction.dnsConnectionsTest!, target: target(row), organisationId: p.organisationId, ip: ctx.ip, detail: { name: row.name, provider: row.provider, ok: error === null } });
       return { ok: error === null, error, zones: (reached.error === null ? reached.zones : row.zones).map(withServed) };
     });
+  });
+
+  handle(routes.dnsZonesCreate, async (ctx) => {
+    const p = ctx.principal!;
+    await ctx.authorize({ organisationId: p.organisationId, projectId: null });
+    const { name } = ctx.body;
+    const row = await find(ctx.deps.db, p.organisationId, ctx.params.connection);
+    if (row.zones.some((z) => z.name === name)) throw conflict("dns_zone_exists", `${row.name} already has the zone ${name}.`, "Nothing was made. Copy records into it, or add them on the DNS page.");
+    refuseZoneCreate(row, name);
+    const at = dnsProviderLabel(row.provider);
+    if (ctx.dryRun) return ctx.plan({ summary: `Would make the zone ${name} at ${at} (${row.name}). It answers nothing until the domain's nameservers point to ${at}.`, wouldDo: [{ action: "create DNS zone", target: name, detail: { connection: row.name, provider: row.provider } }], warnings: [] });
+    return zoneOf(row, await createZoneAt(ctx, row, name, adapterOf(ctx, row)));
   });
 
   // The zones each connection reached when it was last checked, unless `refresh`, which asks every provider now and keeps what it says (as a test does).

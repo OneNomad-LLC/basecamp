@@ -7,10 +7,12 @@ export interface Resolver {
   resolveCname(name: string): Promise<string[]>;
   /** A zone's nameservers, for the DNS connections; a test resolver without it means "not checked". */
   resolveNs?(name: string): Promise<string[]>;
+  /** IPv6 addresses, for turning an ALIAS into records when a zone is copied; a test resolver without it gives none. */
+  resolve6?(name: string): Promise<string[]>;
 }
 
 /** The machine's own DNS. A name with no such record rejects with ENODATA or ENOTFOUND, which `checkDomain` reads as "none". */
-export const systemResolver: Resolver = { resolve4: (n) => dns.resolve4(n), resolveCname: (n) => dns.resolveCname(n), resolveNs: (n) => dns.resolveNs(n) };
+export const systemResolver: Resolver = { resolve4: (n) => dns.resolve4(n), resolveCname: (n) => dns.resolveCname(n), resolveNs: (n) => dns.resolveNs(n), resolve6: (n) => dns.resolve6(n) };
 
 /**
  * Asks the name's own nameservers, so a record just changed is seen at once and a cached old answer on this machine (a cloud

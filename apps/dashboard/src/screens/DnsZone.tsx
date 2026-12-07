@@ -1,9 +1,10 @@
 import { useRef, useState } from "react";
-import { dnsMinTtl, dnsProviderLabel, dnsRecordTypes, type DnsProvider, type DnsRecord } from "@onenomad/schema/entities/dns";
+import { dnsMinTtl, dnsProviderLabel, dnsRecordTypes, type DnsNotSeen, type DnsProvider, type DnsRecord } from "@onenomad/schema/entities/dns";
 import { api, problemOf, useLoad, type Problem } from "../api.ts";
 import { Link } from "../router.tsx";
 import { Shell } from "../shell.tsx";
 import { Dialog, Icon, Learn, Menu, ProblemNote, Skeleton, toast } from "../ui.tsx";
+import { SwitchNameserversDialog } from "./DnsMove.tsx";
 import { PlanDialog } from "./parts.tsx";
 
 // One zone of a connected DNS provider: its records, read from the provider each time the page opens, and added, changed and deleted there at once. The values
@@ -13,7 +14,7 @@ const cols = "minmax(0, 1fr) 80px minmax(0, 2fr) 80px minmax(0, 1fr) 28px";
 const hasPriority = (type: string): boolean => type === "MX" || type === "SRV";
 const valueOf = (r: DnsRecord): string => (r.priority === null ? r.value : `${r.priority} ${r.value}`);
 
-function RecordDialog({ zone, minTtl, existing, onClose, onSaved }: { zone: string; minTtl: number; existing?: DnsRecord; onClose: () => void; onSaved: () => void }) {
+function RecordDialog({ zone, minTtl, existing, onClose, onSaved }: { zone: string; minTtl: number; existing?: DnsRecord; onClose: () => void; onSaved: (notSeen: DnsNotSeen | null) => void }) {
   const [type, setType] = useState(existing?.type ?? "A");
   const [name, setName] = useState(existing?.name ?? "");
   const [value, setValue] = useState(existing?.value ?? "");
@@ -27,10 +28,9 @@ function RecordDialog({ zone, minTtl, existing, onClose, onSaved }: { zone: stri
     setProblem(undefined);
     const body = { name: name.trim(), type: type as (typeof dnsRecordTypes)[number], value: value.trim(), ttl: ttl.trim() === "" ? null : Number(ttl), priority: hasPriority(type) && priority.trim() !== "" ? Number(priority) : null };
     try {
-      if (existing) await api.dnsRecordsUpdate({ params: { zone, record: existing.id }, body });
-      else await api.dnsRecordsAdd({ params: { zone }, body });
+      const res = existing ? await api.dnsRecordsUpdate({ params: { zone, record: existing.id }, body }) : await api.dnsRecordsAdd({ params: { zone }, body });
       toast(existing ? `${name.trim()} is changed.` : `${name.trim()} is added.`);
-      onSaved();
+      onSaved(res.notSeen);
     } catch (e) { setProblem(problemOf(e)); setBusy(false); }
   };
   const invalid = !name.trim() || !value.trim() || (ttl.trim() !== "" && !/^\d+$/.test(ttl.trim())) || (priority.trim() !== "" && !/^\d+$/.test(priority.trim()));
@@ -102,6 +102,9 @@ export function DnsZone({ zone }: { zone: string }) {
   const [importing, setImporting] = useState(false);
   /** The zone file's text once chosen: its plan is shown, then Apply. */
   const [review, setReview] = useState<string | null>(null);
+  /** Switching the nameservers to this zone's provider: offered after a change that is not seen (with its message), or from the served-elsewhere note. */
+  const [switching, setSwitching] = useState<{ message?: string } | null>(null);
+  const saved = (n: DnsNotSeen | null) => { if (n?.canSwitch) setSwitching({ message: n.message }); else if (n) toast(n.message); };
   const info = list.data?.zone;
   const minTtl = info ? dnsMinTtl[info.provider as DnsProvider] ?? 60 : 60;
 
@@ -119,7 +122,9 @@ export function DnsZone({ zone }: { zone: string }) {
         </div>
       </div>
       {list.error && <ProblemNote problem={list.error} className="mb-4" />}
-      {info?.writable && info.servedElsewhere && <div className="well-note well-note-solo mb-4"><Icon name="triangle-alert" className="icon-sm" />{info.note}</div>}
+      {info?.writable && info.servedElsewhere && (
+        <div className="well-note well-note-solo mb-4"><Icon name="triangle-alert" className="icon-sm" /><span>{info.note} <button className="link-btn ulink" type="button" onClick={() => setSwitching({})}>Point the nameservers to {dnsProviderLabel(info.provider)}</button></span></div>
+      )}
       {info && !info.writable && <ProblemNote problem={{ message: `${zone} is read only: ${info.note ?? "the provider does not let this token change it."}` }} className="mb-4" />}
       {!list.data ? list.loading && <Skeleton rows={4} /> : list.data.items.length === 0 ? (
         <div className="empty">This zone has no records.</div>
@@ -143,7 +148,7 @@ export function DnsZone({ zone }: { zone: string }) {
           ))}
         </div>
       )}
-      {editing && <RecordDialog zone={zone} minTtl={minTtl} existing={editing === "new" ? undefined : editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); list.reload(); }} />}
+      {editing && <RecordDialog zone={zone} minTtl={minTtl} existing={editing === "new" ? undefined : editing} onClose={() => setEditing(null)} onSaved={(n) => { setEditing(null); list.reload(); saved(n); }} />}
       {importing && <ImportDialog zone={zone} onClose={() => setImporting(false)} onReview={(text) => { setImporting(false); setReview(text); }} />}
       {review !== null && (
         <PlanDialog title="Import Zone File" submitLabel="Apply" busyLabel="Importing…" onClose={() => setReview(null)}
@@ -155,7 +160,11 @@ export function DnsZone({ zone }: { zone: string }) {
             if (res.failed > 0) throw new Error(`${res.failed} of the records could not be imported, the rest were. ${res.results.filter((r) => !r.ok).map((r) => `Line ${r.line} (${r.type} ${r.name}): ${r.error}`).join(" ")}`);
             toast(`Imported: ${res.added} added, ${res.changed} changed, ${res.left} already there.`);
             setReview(null);
+            saved(res.notSeen);
           }} />
+      )}
+      {switching && info && (
+        <SwitchNameserversDialog zone={zone} to={{ name: info.connection.name, provider: info.provider }} message={switching.message} onClose={() => setSwitching(null)} onDone={() => { setSwitching(null); list.reload(); }} />
       )}
       {removing && (
         <PlanDialog title="Delete Record" danger submitLabel="Delete Record" busyLabel="Deleting…" onClose={() => setRemoving(null)}
