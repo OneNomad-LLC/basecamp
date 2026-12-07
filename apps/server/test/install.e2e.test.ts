@@ -183,7 +183,7 @@ slowDescribe("install.sh, a real install", () => {
 
   beforeAll(() => {
     // The installer container needs the Docker CLI with the compose and buildx plugins (a real server gets both from Docker's apt repository); the script itself brings neither.
-    const dockerfile = "FROM docker:29-cli AS cli\nFROM ubuntu:24.04\nCOPY --from=cli /usr/local/bin/docker /usr/local/bin/docker\nCOPY --from=cli /usr/local/libexec/docker/cli-plugins/ /usr/local/libexec/docker/cli-plugins/\n";
+    const dockerfile = "FROM docker:29-cli AS cli\nFROM ubuntu:24.04\nRUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*\nCOPY --from=cli /usr/local/bin/docker /usr/local/bin/docker\nCOPY --from=cli /usr/local/libexec/docker/cli-plugins/ /usr/local/libexec/docker/cli-plugins/\n";
     expect(docker(["build", "-q", "-t", testImage, "-"], dockerfile).status).toBe(0);
     docker(["run", "--rm", "-v", "/tmp:/t", "alpine", "mkdir", "-p", `/t/${id}`]);
   }, 300_000);

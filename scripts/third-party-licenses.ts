@@ -29,8 +29,9 @@ function depsOf(pkg: string): Dep[] {
   for (const list of Object.values(byLicense)) {
     for (const d of list) for (const version of d.versions) deps.push({ name: d.name, version, license: d.license });
   }
-  // The workspace's own packages are not third-party.
-  return deps.filter((d) => !d.name.startsWith("@onenomad/"));
+  // The workspace's own packages are not third-party. A native binary built for one platform (@node-rs/argon2-linux-x64-gnu) is left out:
+  // which one is installed depends on the machine, and the package it belongs to is listed with the same licence.
+  return deps.filter((d) => !d.name.startsWith("@onenomad/") && !/-(win32|linux|darwin|freebsd|android)-/.test(d.name));
 }
 
 const key = (d: Dep) => `${d.name}@${d.version}`;
