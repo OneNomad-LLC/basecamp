@@ -2,7 +2,7 @@
 
 <!-- Generated from the tool definitions by `pnpm --filter @onenomad/mcp reference`. Do not edit by hand: a test fails when this file is out of date. -->
 
-Every tool of the MCP server (156 in all, counting `deploy_folder`, which only `camp mcp` offers). Each is one or two calls of the API, so a token's scopes, project list and the person's role apply: a refused call answers `isError` with the code `missing_scope` or `forbidden`. Every tool that changes something also takes `dry_run: true`, which answers with a plan and changes nothing. How to connect a client is in [agents/MCP.md](../agents/MCP.md); the routes are in the [API reference](../api/reference.md).
+Every tool of the MCP server (157 in all, counting `deploy_folder`, which only `camp mcp` offers). Each is one or two calls of the API, so a token's scopes, project list and the person's role apply: a refused call answers `isError` with the code `missing_scope` or `forbidden`. Every tool that changes something also takes `dry_run: true`, which answers with a plan and changes nothing. How to connect a client is in [agents/MCP.md](../agents/MCP.md); the routes are in the [API reference](../api/reference.md).
 
 ## Tools
 
@@ -131,6 +131,7 @@ Every tool of the MCP server (156 in all, counting `deploy_folder`, which only `
 - [`update_dns_record`](#update_dns_record): Change a DNS record
 - [`delete_dns_record`](#delete_dns_record): Delete a DNS record
 - [`import_dns_zone`](#import_dns_zone): Import a zone file into a DNS zone
+- [`export_dns_zone`](#export_dns_zone): Export a DNS zone as a zone file
 - [`create_dns_zone`](#create_dns_zone): Make a DNS zone at a provider
 - [`copy_dns_zone`](#copy_dns_zone): Copy a DNS zone to another connection
 - [`get_dns_nameservers`](#get_dns_nameservers): Read a domain's nameservers
@@ -1958,7 +1959,7 @@ Calls: `GET /v1/dns/zones`.
 
 ### list_dns_records
 
-A zone's records, read from the provider now: id, name (relative to the zone, `@` for the apex), type, value, TTL, priority, and `usedBy`, the app domain Basecamp serves on that name. `editable: false` records (the apex NS, SOA, types other than A, AAAA, CNAME, MX, TXT, CAA, SRV, NS) are shown and cannot be changed. Needs the `domains` scope and the owner. Returns `{ zone, items }`.
+A zone's records, read from the provider now: id, name (relative to the zone, `@` for the apex), type, value, TTL, priority, and `usedBy`, the app domain Basecamp serves on that name. `editable: false` records (the apex NS, SOA, types other than A, AAAA, CNAME, MX, TXT, CAA, SRV, NS and Porkbun's ALIAS) are shown and cannot be changed. Needs the `domains` scope and the owner. Returns `{ zone, items }`.
 
 Kind: reads.
 
@@ -1970,7 +1971,7 @@ Calls: `GET /v1/dns/zones/{zone}/records`.
 
 ### add_dns_record
 
-Add a record to a managed zone, applied at the provider at once. The value is checked first and nothing is sent when it is wrong: an IP for A and AAAA, a hostname for CNAME, MX and NS, no CNAME beside other records of the same name, no record at a name that has a CNAME, the provider's lowest TTL. Needs the `domains` scope and the owner. Call with `dry_run: true` first.
+Add a record to a managed zone, applied at the provider at once. The value is checked first and nothing is sent when it is wrong: an IP for A and AAAA, a hostname for CNAME, MX, NS and ALIAS, no CNAME beside other records of the same name, no record at a name that has a CNAME, no A, AAAA, CNAME or second ALIAS beside an ALIAS, the provider's lowest TTL. ALIAS (a name, the apex included, pointing at a hostname) is Porkbun's only: DigitalOcean and Cloudflare refuse it. Needs the `domains` scope and the owner. Call with `dry_run: true` first.
 
 Kind: changes state.
 
@@ -1978,8 +1979,8 @@ Inputs:
 
 - `zone` (string, required): The zone's name, for example `example.com`, from list_dns_zones.
 - `name` (string, required): The name relative to the zone: `@` for the apex, `www`, `_sip._tcp`, `*`. Never the full name, never a trailing dot.
-- `type` ("A" | "AAAA" | "CNAME" | "MX" | "TXT" | "CAA" | "SRV" | "NS", required): One of A, AAAA, CNAME, MX, TXT, CAA, SRV, NS. The apex's NS records, SOA and any other type cannot be changed from here.
-- `value` (string, required): The record's value: an IP address for A and AAAA; a hostname without a trailing dot for CNAME, NS and the mail host of an MX; the text for TXT (no quotes); `weight port target` for SRV; `flags tag "value"` for CAA.
+- `type` ("A" | "AAAA" | "CNAME" | "MX" | "TXT" | "CAA" | "SRV" | "NS", required): One of A, AAAA, CNAME, MX, TXT, CAA, SRV, NS, ALIAS (ALIAS at Porkbun only). The apex's NS records, SOA and any other type cannot be changed from here.
+- `value` (string, required): The record's value: an IP address for A and AAAA; a hostname without a trailing dot for CNAME, NS, ALIAS and the mail host of an MX; the text for TXT (no quotes); `weight port target` for SRV; `flags tag "value"` for CAA.
 - `ttl` (integer or null): Seconds. Null or omitted lets the provider choose. The providers' lowest: DigitalOcean 30, Porkbun 600, Cloudflare 60.
 - `priority` (integer or null): MX and SRV only (MX defaults to 10, SRV to 0); null for the other types.
 - `dry_run` (boolean): Say what would happen and change nothing. The answer has `dryRun: true` and a `plan`.
@@ -1997,8 +1998,8 @@ Inputs:
 - `zone` (string, required): The zone's name, for example `example.com`, from list_dns_zones.
 - `record` (string, required): The record's id, from list_dns_records.
 - `name` (string): The name relative to the zone: `@` for the apex, `www`, `_sip._tcp`, `*`. Never the full name, never a trailing dot.
-- `type` ("A" | "AAAA" | "CNAME" | "MX" | "TXT" | "CAA" | "SRV" | "NS"): One of A, AAAA, CNAME, MX, TXT, CAA, SRV, NS. The apex's NS records, SOA and any other type cannot be changed from here.
-- `value` (string): The record's value: an IP address for A and AAAA; a hostname without a trailing dot for CNAME, NS and the mail host of an MX; the text for TXT (no quotes); `weight port target` for SRV; `flags tag "value"` for CAA.
+- `type` ("A" | "AAAA" | "CNAME" | "MX" | "TXT" | "CAA" | "SRV" | "NS"): One of A, AAAA, CNAME, MX, TXT, CAA, SRV, NS, ALIAS (ALIAS at Porkbun only). The apex's NS records, SOA and any other type cannot be changed from here.
+- `value` (string): The record's value: an IP address for A and AAAA; a hostname without a trailing dot for CNAME, NS, ALIAS and the mail host of an MX; the text for TXT (no quotes); `weight port target` for SRV; `flags tag "value"` for CAA.
 - `ttl` (integer or null): Seconds. Null or omitted lets the provider choose. The providers' lowest: DigitalOcean 30, Porkbun 600, Cloudflare 60.
 - `priority` (integer or null): MX and SRV only (MX defaults to 10, SRV to 0); null for the other types.
 - `dry_run` (boolean): Say what would happen and change nothing. The answer has `dryRun: true` and a `plan`.
@@ -2021,17 +2022,29 @@ Calls: `DELETE /v1/dns/zones/{zone}/records/{record}`.
 
 ### import_dns_zone
 
-Import a BIND zone file (what Vercel, Cloudflare and most hosts export) into a managed zone, for moving a zone off a host Basecamp cannot reach. Each record is added, changed (one A, AAAA or CNAME value for another) or left alone when the zone already has it; the apex SOA and NS and other types are skipped and listed. Every record is checked first and a bad line is refused with its line number before anything is sent. Applied record by record: one provider failure is reported and the rest go on. Needs the `domains` scope and the owner. Call with `dry_run: true` first: the plan lists what would be added, changed and left alone, and the skipped lines.
+Import a BIND zone file (what Vercel, Cloudflare and most hosts export, or export_dns_zone) into a managed zone, for moving a zone off a host Basecamp cannot reach. Each record is added, changed (one A, AAAA, CNAME or ALIAS value for another) or left alone when the zone already has it; the apex SOA and NS and other types are skipped and listed, and so is an ALIAS anywhere but Porkbun or one that clashes with the zone. Every record is checked first and a bad line is refused with its line number before anything is sent. Applied record by record: one provider failure is reported and the rest go on. Needs the `domains` scope and the owner. Call with `dry_run: true` first: the plan lists what would be added, changed and left alone, and the skipped lines.
 
 Kind: changes state.
 
 Inputs:
 
 - `zone` (string, required): The zone's name, for example `example.com`, from list_dns_zones.
-- `zone_file` (string, required): The text of a BIND zone file, as Vercel, Cloudflare and most hosts export it: `$ORIGIN`, `$TTL`, relative or absolute names, `@`, a blank name for the same as above, comments, parentheses across lines, quoted TXT strings. A, AAAA, CNAME, MX, TXT, CAA, SRV and NS below the apex are imported; the apex SOA and NS and other types are skipped and listed. One bad line refuses the whole import, and so does a file of more than 1000 records (import it in parts).
+- `zone_file` (string, required): The text of a BIND zone file, as Vercel, Cloudflare and most hosts export it: `$ORIGIN`, `$TTL`, relative or absolute names, `@`, a blank name for the same as above, comments, parentheses across lines, quoted TXT strings. A, AAAA, CNAME, MX, TXT, CAA, SRV and NS below the apex are imported, and ALIAS into a Porkbun zone; the apex SOA and NS and other types are skipped and listed, and so is an ALIAS another provider cannot hold or that clashes with the zone. One bad line refuses the whole import, and so does a file of more than 1000 records (import it in parts).
 - `dry_run` (boolean): Say what would happen and change nothing. The answer has `dryRun: true` and a `plan`.
 
 Calls: `POST /v1/dns/zones/{zone}/import`.
+
+### export_dns_zone
+
+A zone's records, read from the provider now, as a BIND zone file: every record it lists, the apex NS, SOA and types Basecamp does not edit included, with names relative to the zone and hostnames ending in a dot. import_dns_zone reads the file back. Changes nothing. Needs the `domains` scope and the owner. Returns `{ zone, provider, connection, exportedAt, records, zoneFile }`.
+
+Kind: reads.
+
+Inputs:
+
+- `zone` (string, required): The zone's name, for example `example.com`, from list_dns_zones.
+
+Calls: `GET /v1/dns/zones/{zone}/export`.
 
 ### create_dns_zone
 
@@ -2049,7 +2062,7 @@ Calls: `POST /v1/dns/connections/{connection}/zones`.
 
 ### copy_dns_zone
 
-Copy a zone's records to another connection, making the zone there first when it has none (DigitalOcean only). Records are added, changed or left alone, never deleted. The apex NS and SOA, types Basecamp does not copy and records the target refuses are skipped with the reason; an ALIAS (or Cloudflare's CNAME at the apex) is resolved now to A and AAAA records, listed in `converted`, which do not follow later changes to the target's addresses. Nothing is seen until the nameservers move (set_dns_nameservers). Needs the `domains` scope and the owner. Call with `dry_run: true` first.
+Copy a zone's records to another connection, making the zone there first when it has none (DigitalOcean only). Records are added, changed or left alone, never deleted. The apex NS and SOA, types Basecamp does not copy and records the target refuses are skipped with the reason; an ALIAS is copied as it is into Porkbun, and for another target it (or Cloudflare's CNAME at the apex) is resolved now to A and AAAA records, listed in `converted`, which do not follow later changes to the target's addresses. Nothing is seen until the nameservers move (set_dns_nameservers). Needs the `domains` scope and the owner. Call with `dry_run: true` first.
 
 Kind: changes state.
 

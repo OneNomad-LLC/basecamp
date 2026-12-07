@@ -148,6 +148,15 @@ export async function fakePorkbun(keys: { apiKey: string; secretKey: string }, z
   return { ...p, zones: store, ns };
 }
 
+/** Two or more fake Porkbun accounts behind one address, as Porkbun's one API serves every account: each call goes to the account whose API key it carries. */
+export async function porkbunAccounts(accounts: { apiKey: string; fake: FakeProvider }[]): Promise<FakeProvider> {
+  return serve((req, _url, reply) => {
+    const to = accounts.find((a) => a.apiKey === req.body?.apikey) ?? accounts[0]!;
+    void fetch(to.fake.url + req.path, { method: req.method, headers: { "content-type": "application/json" }, body: JSON.stringify(req.body ?? {}) })
+      .then(async (r) => { const text = await r.text(); reply(r.status, text ? JSON.parse(text) : undefined); });
+  });
+}
+
 // Cloudflare ----------------------------------------------------------------------------------------------------------------------------------------------
 
 /**

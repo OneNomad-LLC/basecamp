@@ -14,7 +14,9 @@ const cols = "minmax(0, 1fr) 80px minmax(0, 2fr) 80px minmax(0, 1fr) 28px";
 const hasPriority = (type: string): boolean => type === "MX" || type === "SRV";
 const valueOf = (r: DnsRecord): string => (r.priority === null ? r.value : `${r.priority} ${r.value}`);
 
-function RecordDialog({ zone, minTtl, existing, onClose, onSaved }: { zone: string; minTtl: number; existing?: DnsRecord; onClose: () => void; onSaved: (notSeen: DnsNotSeen | null) => void }) {
+function RecordDialog({ zone, provider, minTtl, existing, onClose, onSaved }: { zone: string; provider: string; minTtl: number; existing?: DnsRecord; onClose: () => void; onSaved: (notSeen: DnsNotSeen | null) => void }) {
+  // Only Porkbun has ALIAS records; the others refuse the type.
+  const types = dnsRecordTypes.filter((t) => t !== "ALIAS" || provider === "porkbun");
   const [type, setType] = useState(existing?.type ?? "A");
   const [name, setName] = useState(existing?.name ?? "");
   const [value, setValue] = useState(existing?.value ?? "");
@@ -43,7 +45,7 @@ function RecordDialog({ zone, minTtl, existing, onClose, onSaved }: { zone: stri
       {existing?.usedBy && <div className="well-note well-note-solo"><Icon name="triangle-alert" className="icon-sm" />{existing.usedBy.hostname} is served by the app {existing.usedBy.app.name} in {existing.usedBy.project.name}. Changing this record can take its address away.</div>}
       <div className="field">
         <label className="label" htmlFor="rec-type">Type</label>
-        <div className="select select-block"><select id="rec-type" value={type} onChange={(e) => setType(e.target.value)}>{dnsRecordTypes.map((t) => <option key={t} value={t}>{t}</option>)}</select></div>
+        <div className="select select-block"><select id="rec-type" value={type} onChange={(e) => setType(e.target.value)}>{types.map((t) => <option key={t} value={t}>{t}</option>)}</select></div>
       </div>
       <div className="field">
         <label className="label" htmlFor="rec-name">Name</label>
@@ -107,6 +109,22 @@ export function DnsZone({ zone }: { zone: string }) {
   const saved = (n: DnsNotSeen | null) => { if (n?.canSwitch) setSwitching({ message: n.message }); else if (n) toast(n.message); };
   const info = list.data?.zone;
   const minTtl = info ? dnsMinTtl[info.provider as DnsProvider] ?? 60 : 60;
+  const [exporting, setExporting] = useState(false);
+  const [exportProblem, setExportProblem] = useState<Problem>();
+  /** Downloads the zone's records, read from the provider now, as `<zone>.zone`. */
+  const download = async () => {
+    setExporting(true);
+    setExportProblem(undefined);
+    try {
+      const res = await api.dnsZoneExport({ params: { zone } });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([res.zoneFile], { type: "text/plain" }));
+      a.download = `${zone}.zone`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 0);
+    } catch (e) { setExportProblem(problemOf(e)); }
+    setExporting(false);
+  };
 
   return (
     <Shell nav="DNS" title={zone}>
@@ -117,11 +135,13 @@ export function DnsZone({ zone }: { zone: string }) {
           <p className="lede">{info ? `At ${dnsProviderLabel(info.provider)}, through ${info.connection.name}. ` : ""}Changes are applied at the provider at once. <Learn topic="dnsRecords" /></p>
         </div>
         <div className="btn-row">
-          <button className="btn" type="button" onClick={() => setImporting(true)} disabled={!info?.writable}><Icon name="upload" />Import</button>
+          <button className="btn" type="button" onClick={() => void download()} disabled={!info || exporting}><Icon name="download" />{exporting ? "Exporting…" : "Export Zone File"}</button>
+          <button className="btn" type="button" onClick={() => setImporting(true)} disabled={!info?.writable}><Icon name="upload" />Import Zone File</button>
           <button className="btn btn-primary" type="button" onClick={() => setEditing("new")} disabled={!info?.writable}><Icon name="plus" />Add Record</button>
         </div>
       </div>
       {list.error && <ProblemNote problem={list.error} className="mb-4" />}
+      {exportProblem && <ProblemNote problem={exportProblem} className="mb-4" />}
       {info?.writable && info.servedElsewhere && (
         <div className="well-note well-note-solo mb-4"><Icon name="triangle-alert" className="icon-sm" /><span>{info.note} <button className="link-btn ulink" type="button" onClick={() => setSwitching({})}>Point the nameservers to {dnsProviderLabel(info.provider)}</button></span></div>
       )}
@@ -148,7 +168,7 @@ export function DnsZone({ zone }: { zone: string }) {
           ))}
         </div>
       )}
-      {editing && <RecordDialog zone={zone} minTtl={minTtl} existing={editing === "new" ? undefined : editing} onClose={() => setEditing(null)} onSaved={(n) => { setEditing(null); list.reload(); saved(n); }} />}
+      {editing && <RecordDialog zone={zone} provider={info?.provider ?? ""} minTtl={minTtl} existing={editing === "new" ? undefined : editing} onClose={() => setEditing(null)} onSaved={(n) => { setEditing(null); list.reload(); saved(n); }} />}
       {importing && <ImportDialog zone={zone} onClose={() => setImporting(false)} onReview={(text) => { setImporting(false); setReview(text); }} />}
       {review !== null && (
         <PlanDialog title="Import Zone File" submitLabel="Apply" busyLabel="Importing…" onClose={() => setReview(null)}

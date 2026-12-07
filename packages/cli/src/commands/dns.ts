@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { dnsMinTtl, dnsProviderLabel, dnsProviders, dnsRecordTypes, type DnsConnection, type DnsCredentialsInput, type DnsNameservers, type DnsNameserversChange, type DnsNotSeen, type DnsRecord, type DnsRecordType, type DnsZoneCopyResult } from "@onenomad/schema/entities/dns";
 import type { DryRunPlan } from "@onenomad/schema/routes/define";
@@ -228,10 +228,10 @@ export default function register(program: Command, ctx: Context): void {
       const res = await ctx.client().dnsRecordsList({ params: { zone }, signal: ctx.signal });
       ctx.out.result(res, [renderTable(["ID", "NAME", "TYPE", "VALUE", "TTL", "PRIO", "USED BY", "EDIT"], res.items.map((r) => [r.id, r.name, r.type, shorten(r.value), r.ttl === null ? "auto" : String(r.ttl), r.priority === null ? "" : String(r.priority), r.usedBy ? `${r.usedBy.app.name} (${r.usedBy.project.name})` : "", r.editable ? "yes" : "read only"]), ctx.out.style), ...(res.zone.writable ? (res.zone.servedElsewhere && res.zone.note ? [res.zone.note] : []) : [`${zone} is read only: ${res.zone.note ?? "the provider does not let this token change it."}`])].join("\n"));
     });
-  helpAfter(records, [`${nd} dns records example.com`, `${nd} dns records example.com --json`], [exitCodes.forbidden, exitCodes.notFound], `USED BY is the app domain Basecamp serves on that name. The apex NS, SOA and types other than A, AAAA, CNAME, MX, TXT, CAA, SRV and NS are read only. ${who}`);
+  helpAfter(records, [`${nd} dns records example.com`, `${nd} dns records example.com --json`], [exitCodes.forbidden, exitCodes.notFound], `USED BY is the app domain Basecamp serves on that name. The apex NS, SOA and types other than A, AAAA, CNAME, MX, TXT, CAA, SRV, NS and ALIAS (Porkbun's) are read only. ${who}`);
 
   const add = fields(dns.command("add").description("Add a DNS record to a zone")
-    .argument("<zone>", "the zone's name").argument("<name>", "relative to the zone: @, www, *").argument("<type>", "A, AAAA, CNAME, MX, TXT, CAA, SRV or NS").argument("<value>", "the record's value"))
+    .argument("<zone>", "the zone's name").argument("<name>", "relative to the zone: @, www, *").argument("<type>", "A, AAAA, CNAME, MX, TXT, CAA, SRV, NS, or ALIAS (Porkbun only)").argument("<value>", "the record's value"))
     .action(async (zone: string, name: string, type: string, value: string, opts: Flags & { ttl?: string; priority?: string }) => {
       const res = await ctx.client().dnsRecordsAdd({ params: { zone }, body: { name, type: typeOf(type), value, ...timing(opts) }, dryRun: ctx.dryRun, signal: ctx.signal });
       if ("dryRun" in res) return ctx.out.plan(res);
@@ -239,8 +239,8 @@ export default function register(program: Command, ctx: Context): void {
       await offerSwitch(ctx, zone, res.notSeen);
     });
   ctx.supportsDryRun(add);
-  helpAfter(add, [`${nd} dns add example.com www A 203.0.113.10`, `${nd} dns add example.com @ MX mail.example.com --priority 10 --ttl 3600`, `${nd} dns add example.com _dmarc TXT "v=DMARC1; p=none" --dry-run`],
-    [exitCodes.usage, exitCodes.forbidden, exitCodes.notFound, exitCodes.validation, exitCodes.conflict], `${recordFlags} A CNAME cannot sit beside another record of its name. ${notSeenHelp} ${who}`);
+  helpAfter(add, [`${nd} dns add example.com www A 203.0.113.10`, `${nd} dns add example.com @ MX mail.example.com --priority 10 --ttl 3600`, `${nd} dns add example.com _dmarc TXT "v=DMARC1; p=none" --dry-run`, `${nd} dns add example.com @ ALIAS site.example.net`],
+    [exitCodes.usage, exitCodes.forbidden, exitCodes.notFound, exitCodes.validation, exitCodes.conflict], `${recordFlags} A CNAME cannot sit beside another record of its name. An ALIAS (Porkbun only) points a name, the apex included, at a hostname; no A, AAAA, CNAME or second ALIAS can sit beside it. ${notSeenHelp} ${who}`);
 
   const change = fields(dns.command("change").description("Change a DNS record (fields left out keep their value)")
     .argument("<zone>", "the zone's name").argument("<record>", "the record's id, from `dns records`")
@@ -286,10 +286,26 @@ export default function register(program: Command, ctx: Context): void {
   ctx.supportsDryRun(importZone);
   helpAfter(importZone, [`${nd} dns import example.com ./example.com.zone --dry-run`, `${nd} dns import example.com ./example.com.zone`, `cat export.txt | ${nd} dns import example.com -`],
     [exitCodes.usage, exitCodes.forbidden, exitCodes.notFound, exitCodes.validation, exitCodes.conflict, exitCodes.operationFailed], [
-      "Read the plan first with --dry-run: it lists what would be added, changed (one A, AAAA or CNAME value for another) and left alone, and the skipped lines (the apex SOA and NS, unsupported types).",
+      "Read the plan first with --dry-run: it lists what would be added, changed (one A, AAAA, CNAME or ALIAS value for another) and left alone, and the skipped lines (the apex SOA and NS, unsupported types, and an ALIAS anywhere but Porkbun or one that clashes with the zone).",
       "Every record is checked before anything is sent, against the zone as it will be after the import; a bad line is refused with its line number and nothing is imported. TTLs below the provider's lowest are raised to it.",
       "Applied record by record: a provider failure on one is reported (exit code operation failed) and the rest go on. Every change is an audit event.",
       notSeenHelp,
+      who,
+    ].join("\n"));
+
+  const exportZone = dns.command("export").description("Export a zone's records as a BIND zone file, read from the provider now")
+    .argument("<zone>", "the zone's name, for example example.com")
+    .option("--output <file>", "write the zone file here instead of printing it")
+    .action(async (zone: string, opts: { output?: string }) => {
+      const res = await ctx.client().dnsZoneExport({ params: { zone }, signal: ctx.signal });
+      if (opts.output === undefined) return ctx.out.result(res, res.zoneFile);
+      try { writeFileSync(resolve(ctx.cwd, opts.output), res.zoneFile); } catch { throw usageError(`Could not write "${opts.output}".`, "Check the path and that this user may write there."); }
+      ctx.out.result(res, `Wrote ${res.records} record${res.records === 1 ? "" : "s"} of ${res.zone} to ${opts.output}.`);
+    });
+  helpAfter(exportZone, [`${nd} dns export example.com`, `${nd} dns export example.com --output ./example.com.zone`, `${nd} dns export example.com --json`],
+    [exitCodes.usage, exitCodes.forbidden, exitCodes.notFound], [
+      "Every record the provider lists is written, the apex NS, SOA and types Basecamp does not edit included, with names relative to the zone and hostnames ending in a dot. A record whose TTL the provider chooses takes the file's $TTL.",
+      `\`${nd} dns import\` reads the file back: into another zone, its editable records come back as they were.`,
       who,
     ].join("\n"));
 
@@ -323,7 +339,7 @@ export default function register(program: Command, ctx: Context): void {
   helpAfter(copyZone, [`${nd} dns copy example.com --to droplet --dry-run`, `${nd} dns copy example.com --to droplet --from porkbun`],
     [exitCodes.usage, exitCodes.forbidden, exitCodes.notFound, exitCodes.validation, exitCodes.conflict, exitCodes.operationFailed], [
       "Records are added, changed or left alone at the target, never deleted. The apex NS and SOA (each provider keeps its own), types Basecamp does not copy, and records the target refuses are skipped with the reason.",
-      "An ALIAS (or Cloudflare's CNAME at the apex) is resolved now to the A and AAAA records it answers with: those do not follow later changes to the target's addresses. A record Cloudflare proxied is copied with its address.",
+      "An ALIAS is copied as it is into Porkbun. For another target it (or Cloudflare's CNAME at the apex) is resolved now to the A and AAAA records it answers with: those do not follow later changes to the target's addresses. A record Cloudflare proxied is copied with its address.",
       "Without --from, a zone that only a provider not answering for it has is refused: its records are not the live ones. Connect the provider that answers and copy from it, or name the source with --from.",
       "The copy is not seen until the domain's nameservers point to the target: `dns move` copies and switches in one go.",
       who,

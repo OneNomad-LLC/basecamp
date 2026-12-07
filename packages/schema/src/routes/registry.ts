@@ -230,6 +230,7 @@ export const routeList = [
   dns.recordsUpdate,
   dns.recordsRemove,
   dns.zoneImport,
+  dns.zoneExport,
   dns.zonesCreate,
   dns.zoneCopy,
   dns.nameserversGet,

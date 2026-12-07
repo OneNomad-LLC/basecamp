@@ -10,7 +10,7 @@ import { DnsProviderError, absolute, type DnsAdapter, type DnsRecord as Provider
 import { adapterFor, readCredentials, UnreadableCredentialsError } from "../dns/index.ts";
 import { checkRecord, readOnlyReason, type Checked } from "../dns/validate.ts";
 import { planImport, type PlanItem } from "../dns/import-plan.ts";
-import { parseZoneFile } from "../dns/zonefile.ts";
+import { parseZoneFile, zoneFileOf } from "../dns/zonefile.ts";
 import type { Ctx as HandleCtx, Registrar } from "../http/handle.ts";
 import { logError } from "../logger.ts";
 import type { AnyRoute } from "@onenomad/schema/routes/registry";
@@ -175,13 +175,23 @@ export default (handle: Registrar) => {
     return r;
   };
 
+  /** The order records are listed and exported in: the apex first, then by name, type and value. */
+  const listed = (a: Pick<ProviderRecord, "name" | "type" | "value">, b: Pick<ProviderRecord, "name" | "type" | "value">): number =>
+    Number(a.name !== "@") - Number(b.name !== "@") || a.name.localeCompare(b.name) || a.type.localeCompare(b.type) || a.value.localeCompare(b.value);
+
   handle(routes.dnsRecordsList, async (ctx) => {
     const z = await open(ctx, ctx.params.zone, false);
     const records = await viaProvider(() => z.adapter.listRecords(z.zone.name));
     const users = await usersOf(ctx, z.zone.name, records.map((r) => r.name));
-    const rank = (r: ProviderRecord) => (r.name === "@" ? 0 : 1);
-    const items = records.map((r) => present(r, z.zone, users)).sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name) || a.type.localeCompare(b.type) || a.value.localeCompare(b.value));
-    return { zone: z.zone, items };
+    return { zone: z.zone, items: records.map((r) => present(r, z.zone, users)).sort(listed) };
+  });
+
+  // Zone export: every record the provider lists, read-only ones included, as a zone file the import reads back. A read: no audit event.
+  handle(routes.dnsZoneExport, async (ctx) => {
+    const z = await open(ctx, ctx.params.zone, false);
+    const records = (await viaProvider(() => z.adapter.listRecords(z.zone.name))).sort(listed);
+    const exportedAt = ctx.deps.clock().toISOString();
+    return { zone: z.zone.name, provider: z.zone.provider, connection: z.zone.connection, exportedAt, records: records.length, zoneFile: zoneFileOf(z.zone.name, records, { provider: dnsProviderLabel(z.provider), at: exportedAt }) };
   });
 
   handle(routes.dnsRecordsAdd, async (ctx) => {

@@ -1,9 +1,10 @@
+import { brand } from "@onenomad/schema/brand";
 import { dnsRecordTypes } from "@onenomad/schema/entities/dns";
-import { noDot, relative } from "./adapter.ts";
+import { caaParts, noDot, relative, srvParts, type DnsRecord } from "./adapter.ts";
 
 // A BIND zone file read into records (task 12.4): what Vercel, Cloudflare and most hosts export. Pure: text in, records, skipped lines and bad lines out.
 // Names come out as the 12.2 model has them (relative to the zone, `@` for the apex, hostnames without a trailing dot). Whether a value is valid is
-// dns/validate.ts's to say; this only reads the format.
+// dns/validate.ts's to say; this only reads the format. `zoneFileOf` writes records back out in the same format, so its output parses to the same records.
 // shortcut: $INCLUDE and $GENERATE are refused as bad lines, not expanded; add them when a real export needs them.
 
 export interface ParsedRecord { line: number; name: string; type: string; value: string; ttl: number | null; priority: number | null }
@@ -123,7 +124,7 @@ export function parseZoneFile(text: string, zone: string): ParsedZone {
     else if (type === "NS" && name === "@") skipped.push({ line: e.line, text: shown(e), why: "The apex NS records name the zone's nameservers, set where the domain is registered." });
     else if (!(dnsRecordTypes as readonly string[]).includes(type)) skipped.push({ line: e.line, text: shown(e), why: `${type} records are not imported.` });
     else if (type === "A" || type === "AAAA") { if (need(1, "an address")) make(words[0]!); }
-    else if (type === "CNAME" || type === "NS") { if (need(1, "a hostname")) make(host(words[0]!)); }
+    else if (type === "CNAME" || type === "NS" || type === "ALIAS") { if (need(1, "a hostname")) make(host(words[0]!)); }
     else if (type === "MX") {
       const pref = int(words[0]);
       if (need(2, "a preference and a mail host")) { if (pref === null) fail("An MX preference is a whole number."); else make(host(words[1]!), pref); }
@@ -136,4 +137,46 @@ export function parseZoneFile(text: string, zone: string): ParsedZone {
     }
   }
   return parsed;
+}
+
+/** The TTL the file gives a record whose TTL the provider chooses (Cloudflare's automatic): a zone file has no way to say "automatic". */
+export const EXPORT_TTL = 3600;
+/** The longest string a TXT record holds, in bytes; longer text is several strings. */
+const MAX_TXT_STRING = 255;
+
+const quoted = (s: string): string => `"${s.replace(/["\\]/g, "\\$&")}"`;
+const fqdn = (host: string): string => `${noDot(host)}.`;
+
+/** TXT text as quoted strings of at most 255 bytes each, cut between characters. */
+function txtStrings(text: string): string {
+  const parts: string[] = [];
+  let part = "";
+  for (const ch of text) {
+    if (Buffer.byteLength(part + ch) > MAX_TXT_STRING) { parts.push(part); part = ""; }
+    part += ch;
+  }
+  return [...parts, part].map(quoted).join(" ");
+}
+
+/** A record's data as a zone file writes it: hostnames fully qualified, MX and SRV with their priority, TXT and the CAA value quoted. Other types as the provider gave them. */
+function rdata(r: Pick<DnsRecord, "type" | "value" | "priority">): string {
+  const s = r.type === "SRV" ? srvParts(r.value) : null;
+  const c = r.type === "CAA" ? caaParts(r.value) : null;
+  if (r.type === "CNAME" || r.type === "NS" || r.type === "ALIAS") return fqdn(r.value);
+  if (r.type === "MX") return `${r.priority ?? 0} ${fqdn(r.value)}`;
+  if (s) return `${r.priority ?? 0} ${s.weight} ${s.port} ${fqdn(s.target)}`;
+  if (c) return `${c.flags} ${c.tag} ${quoted(c.value)}`;
+  if (r.type === "TXT") return txtStrings(r.value);
+  return r.value;
+}
+
+/** A zone's records as a BIND zone file: a header, `$ORIGIN` and `$TTL`, then one line per record in the order given. Pure; `at` is the time it says it was made. */
+export function zoneFileOf(zone: string, records: readonly Pick<DnsRecord, "name" | "type" | "value" | "ttl" | "priority">[], from: { provider: string; at: string }): string {
+  return [
+    `; ${zone}, as ${from.provider} listed it at ${from.at}. Exported by ${brand.productName}.`,
+    `$ORIGIN ${zone}.`,
+    `$TTL ${EXPORT_TTL}`,
+    ...records.map((r) => [r.name, ...(r.ttl === null ? [] : [String(r.ttl)]), "IN", r.type, rdata(r)].join("\t")),
+    "",
+  ].join("\n");
 }

@@ -2,7 +2,7 @@
 
 <!-- Generated from the route registry by `pnpm --filter @onenomad/schema reference`. Do not edit by hand: a test fails when this file is out of date. -->
 
-Every route of the API (217 in all), grouped by area. The same facts, as an OpenAPI 3.1 document stamped with the server's version, are at `GET /v1/openapi.json` on every server, with no sign-in.
+Every route of the API (218 in all), grouped by area. The same facts, as an OpenAPI 3.1 document stamped with the server's version, are at `GET /v1/openapi.json` on every server, with no sign-in.
 
 ## Using the API
 
@@ -43,7 +43,7 @@ Every route of the API (217 in all), grouped by area. The same facts, as an Open
 - [Insights](#insights) (3)
 - [Analytics](#analytics) (3)
 - [Drains](#drains) (5)
-- [DNS](#dns) (15)
+- [DNS](#dns) (16)
 - [Protection](#protection) (2)
 - [Firewall](#firewall) (9)
 - [Rollouts](#rollouts) (7)
@@ -9455,7 +9455,7 @@ CLI: `camp dns zones`. MCP: `list_dns_zones`.
 
 #### `GET /v1/dns/zones/{zone}/records`
 
-List a zone's records, read from the provider now: name, type, value, TTL, priority and the app domain that uses the name. The apex NS, SOA and types other than A, AAAA, CNAME, MX, TXT, CAA, SRV and NS are shown and cannot be changed. Needs the owner and, for a token, the `domains` scope.
+List a zone's records, read from the provider now: name, type, value, TTL, priority and the app domain that uses the name. The apex NS, SOA and types other than A, AAAA, CNAME, MX, TXT, CAA, SRV, NS and ALIAS (Porkbun's) are shown and cannot be changed. Needs the owner and, for a token, the `domains` scope.
 
 Operation id: `dnsRecordsList`.
 
@@ -9506,7 +9506,7 @@ CLI: `camp dns records`. MCP: `list_dns_records`.
 
 #### `POST /v1/dns/zones/{zone}/records`
 
-Add a record to a zone. Checked here first (an IP for A and AAAA, a hostname for CNAME, MX and NS, no CNAME beside another record of its name, the provider's lowest TTL), then applied at the provider at once. When other nameservers answer for the zone, `notSeen` says the change is not seen yet and offers switching the nameservers to this provider. Needs the owner and, for a token, the `domains` scope.
+Add a record to a zone. Checked here first (an IP for A and AAAA, a hostname for CNAME, MX, NS and ALIAS, no CNAME beside another record of its name, no A, AAAA, CNAME or second ALIAS beside an ALIAS, ALIAS at Porkbun only, the provider's lowest TTL), then applied at the provider at once. When other nameservers answer for the zone, `notSeen` says the change is not seen yet and offers switching the nameservers to this provider. Needs the owner and, for a token, the `domains` scope.
 
 Operation id: `dnsRecordsAdd`.
 
@@ -9521,8 +9521,8 @@ Path parameters:
 Body (JSON):
 
 - `name` (string, required): The name relative to the zone: `@` for the apex, `www`, `_sip._tcp`, `*`. Never the full name, never a trailing dot.
-- `type` ("A" | "AAAA" | "CNAME" | "MX" | "TXT" | "CAA" | "SRV" | "NS", required): One of A, AAAA, CNAME, MX, TXT, CAA, SRV, NS. The apex's NS records, SOA and any other type cannot be changed from here.
-- `value` (string, required): The record's value: an IP address for A and AAAA; a hostname without a trailing dot for CNAME, NS and the mail host of an MX; the text for TXT (no quotes); `weight port target` for SRV; `flags tag "value"` for CAA.
+- `type` ("A" | "AAAA" | "CNAME" | "MX" | "TXT" | "CAA" | "SRV" | "NS", required): One of A, AAAA, CNAME, MX, TXT, CAA, SRV, NS, ALIAS (ALIAS at Porkbun only). The apex's NS records, SOA and any other type cannot be changed from here.
+- `value` (string, required): The record's value: an IP address for A and AAAA; a hostname without a trailing dot for CNAME, NS, ALIAS and the mail host of an MX; the text for TXT (no quotes); `weight port target` for SRV; `flags tag "value"` for CAA.
 - `ttl` (integer or null): Seconds. Null or omitted lets the provider choose. The providers' lowest: DigitalOcean 30, Porkbun 600, Cloudflare 60.
 - `priority` (integer or null): MX and SRV only (MX defaults to 10, SRV to 0); null for the other types.
 
@@ -9571,7 +9571,7 @@ CLI: `camp dns add`. MCP: `add_dns_record`.
 
 #### `PATCH /v1/dns/zones/{zone}/records/{record}`
 
-Change a record; fields left out keep their value. Checked here first (an IP for A and AAAA, a hostname for CNAME, MX and NS, no CNAME beside another record of its name, the provider's lowest TTL), then applied at the provider at once. When other nameservers answer for the zone, `notSeen` says the change is not seen yet and offers switching the nameservers to this provider. Needs the owner and, for a token, the `domains` scope.
+Change a record; fields left out keep their value. Checked here first (an IP for A and AAAA, a hostname for CNAME, MX, NS and ALIAS, no CNAME beside another record of its name, no A, AAAA, CNAME or second ALIAS beside an ALIAS, ALIAS at Porkbun only, the provider's lowest TTL), then applied at the provider at once. When other nameservers answer for the zone, `notSeen` says the change is not seen yet and offers switching the nameservers to this provider. Needs the owner and, for a token, the `domains` scope.
 
 Operation id: `dnsRecordsUpdate`.
 
@@ -9587,8 +9587,8 @@ Path parameters:
 Body (JSON):
 
 - `name` (string): The name relative to the zone: `@` for the apex, `www`, `_sip._tcp`, `*`. Never the full name, never a trailing dot.
-- `type` ("A" | "AAAA" | "CNAME" | "MX" | "TXT" | "CAA" | "SRV" | "NS"): One of A, AAAA, CNAME, MX, TXT, CAA, SRV, NS. The apex's NS records, SOA and any other type cannot be changed from here.
-- `value` (string): The record's value: an IP address for A and AAAA; a hostname without a trailing dot for CNAME, NS and the mail host of an MX; the text for TXT (no quotes); `weight port target` for SRV; `flags tag "value"` for CAA.
+- `type` ("A" | "AAAA" | "CNAME" | "MX" | "TXT" | "CAA" | "SRV" | "NS"): One of A, AAAA, CNAME, MX, TXT, CAA, SRV, NS, ALIAS (ALIAS at Porkbun only). The apex's NS records, SOA and any other type cannot be changed from here.
+- `value` (string): The record's value: an IP address for A and AAAA; a hostname without a trailing dot for CNAME, NS, ALIAS and the mail host of an MX; the text for TXT (no quotes); `weight port target` for SRV; `flags tag "value"` for CAA.
 - `ttl` (integer or null): Seconds. Null or omitted lets the provider choose. The providers' lowest: DigitalOcean 30, Porkbun 600, Cloudflare 60.
 - `priority` (integer or null): MX and SRV only (MX defaults to 10, SRV to 0); null for the other types.
 
@@ -9670,7 +9670,7 @@ CLI: `camp dns remove`. MCP: `delete_dns_record`.
 
 #### `POST /v1/dns/zones/{zone}/import`
 
-Import a BIND zone file into a managed zone, for moving a zone off a host Basecamp cannot reach. Each record is added, changed (one A, AAAA or CNAME value for another at the same name) or left alone when the zone already has it; the apex SOA and NS and unsupported types are skipped and listed. Every record is checked first as a record added by hand is, against the zone as it will be after the import, and a bad line is refused with its line number before anything is sent. TTLs below the provider's lowest are raised to it. With `dryRun` the plan is returned and nothing changes. Applied record by record: a provider failure on one is reported and the rest go on. When other nameservers answer for the zone, `notSeen` says the change is not seen yet and offers switching the nameservers to this provider. Needs the owner and, for a token, the `domains` scope.
+Import a BIND zone file into a managed zone, for moving a zone off a host Basecamp cannot reach. Each record is added, changed (one A, AAAA, CNAME or ALIAS value for another at the same name) or left alone when the zone already has it; the apex SOA and NS and unsupported types are skipped and listed. An ALIAS is imported into a Porkbun zone; elsewhere, or when it clashes with the zone, it is skipped with the reason and never refuses the import. Every record is checked first as a record added by hand is, against the zone as it will be after the import, and a bad line is refused with its line number before anything is sent. TTLs below the provider's lowest are raised to it. With `dryRun` the plan is returned and nothing changes. Applied record by record: a provider failure on one is reported and the rest go on. When other nameservers answer for the zone, `notSeen` says the change is not seen yet and offers switching the nameservers to this provider. Needs the owner and, for a token, the `domains` scope.
 
 Operation id: `dnsZoneImport`.
 
@@ -9684,7 +9684,7 @@ Path parameters:
 
 Body (JSON):
 
-- `zoneFile` (string, required): The text of a BIND zone file, as Vercel, Cloudflare and most hosts export it: `$ORIGIN`, `$TTL`, relative or absolute names, `@`, a blank name for the same as above, comments, parentheses across lines, quoted TXT strings. A, AAAA, CNAME, MX, TXT, CAA, SRV and NS below the apex are imported; the apex SOA and NS and other types are skipped and listed. One bad line refuses the whole import, and so does a file of more than 1000 records (import it in parts).
+- `zoneFile` (string, required): The text of a BIND zone file, as Vercel, Cloudflare and most hosts export it: `$ORIGIN`, `$TTL`, relative or absolute names, `@`, a blank name for the same as above, comments, parentheses across lines, quoted TXT strings. A, AAAA, CNAME, MX, TXT, CAA, SRV and NS below the apex are imported, and ALIAS into a Porkbun zone; the apex SOA and NS and other types are skipped and listed, and so is an ALIAS another provider cannot hold or that clashes with the zone. One bad line refuses the whole import, and so does a file of more than 1000 records (import it in parts).
 
 Answer (status 200):
 
@@ -9729,6 +9729,42 @@ curl -X POST "$SERVER_URL/v1/dns/zones/<zone>/import" \
 ````
 
 CLI: `camp dns import`. MCP: `import_dns_zone`.
+
+#### `GET /v1/dns/zones/{zone}/export`
+
+Export a zone as a BIND zone file, read from the provider now: every record it lists, the apex NS, SOA and types Basecamp does not edit included, with names relative to the zone and hostnames ending in a dot. Importing the file into another zone (`dnsZoneImport`) brings back its editable records. Needs the owner and, for a token, the `domains` scope.
+
+Operation id: `dnsZoneExport`.
+
+Access: A session, or a token with the `domains` scope. Role: owner only.
+
+Path parameters:
+
+- `zone` (string, required): The zone's name, for example `example.com`, from the zone list.
+
+Answer (status 200):
+
+- `zone` (string, required)
+- `provider` (string, required): One of the known values (digitalocean, porkbun, cloudflare). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
+- `connection` (object, required)
+  - `connection.id` (string, required)
+  - `connection.name` (string, required)
+- `exportedAt` (string (date-time), required): A moment in UTC with milliseconds, for example 2026-12-03T10:00:00.123Z. Fixed width, so two of them compare as strings.
+- `records` (integer, required): How many records the file holds: every record the provider lists, read-only ones included.
+- `zoneFile` (string, required): The BIND zone file: `$ORIGIN` and `$TTL`, then one line per record with its name relative to the zone (`@` for the apex), TTL, `IN`, type and value. Hostnames end in a dot; TXT is quoted in strings of at most 255 bytes. A record whose TTL the provider chooses takes the `$TTL`.
+
+Errors, each with the HTTP status it comes with:
+
+`auth_required` (401), `session_expired` (401), `token_invalid` (401), `missing_scope` (403), `forbidden` (403), `not_found` (404), `validation_failed` (400), `internal` (500)
+
+Example:
+
+````sh
+curl "$SERVER_URL/v1/dns/zones/<zone>/export" \
+  -H "Authorization: Bearer $TOKEN"
+````
+
+CLI: `camp dns export`. MCP: `export_dns_zone`.
 
 #### `POST /v1/dns/connections/{connection}/zones`
 
@@ -9776,7 +9812,7 @@ CLI: `camp dns zones create`. MCP: `create_dns_zone`.
 
 #### `POST /v1/dns/zones/{zone}/copy`
 
-Copy a zone's records from one connection to another, making the zone at `to` first when its provider has none (DigitalOcean only; `created` says so). Records are planned and applied as a zone-file import is: added, changed or left alone, never deleted. The apex NS and SOA are skipped, and so is any record the target cannot hold, with the reason. An ALIAS (or Cloudflare's CNAME at the apex) is resolved now to the A and AAAA records it answers with and listed in `converted`: those do not follow later changes to the target's addresses. With `dryRun` the plan is returned and nothing changes. Needs the owner and, for a token, the `domains` scope.
+Copy a zone's records from one connection to another, making the zone at `to` first when its provider has none (DigitalOcean only; `created` says so). Records are planned and applied as a zone-file import is: added, changed or left alone, never deleted. The apex NS and SOA are skipped, and so is any record the target cannot hold, with the reason. An ALIAS is copied as it is into a Porkbun zone; for another target it (or Cloudflare's CNAME at the apex) is resolved now to the A and AAAA records it answers with and listed in `converted`: those do not follow later changes to the target's addresses. With `dryRun` the plan is returned and nothing changes. Needs the owner and, for a token, the `domains` scope.
 
 Operation id: `dnsZoneCopy`.
 
@@ -9832,7 +9868,7 @@ Answer (status 200):
     - `to.connection.name` (string, required)
   - `to.provider` (string, required): One of the known values (digitalocean, porkbun, cloudflare). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
 - `created` (boolean, required): True when the zone was made at `to` before the records were copied.
-- `converted` (array of object, required): Records the target cannot hold as they are, turned into the A and AAAA records they answered with. They do not follow later changes to the target's addresses.
+- `converted` (array of object, required): Records the target cannot hold as they are (an ALIAS anywhere but Porkbun), turned into the A and AAAA records they answered with. They do not follow later changes to the target's addresses.
   - `converted[].name` (string, required)
   - `converted[].type` (string, required): ALIAS, or a CNAME at the apex (Cloudflare flattens it).
   - `converted[].value` (string, required): The name it pointed to.
