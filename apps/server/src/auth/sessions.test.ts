@@ -46,7 +46,7 @@ describe("sessions", () => {
   it("refreshes last-used", async () => {
     const { input } = await setup();
     const { token, id } = await createSession(t.db, input);
-    await t.db.update(session).set({ lastUsedAt: ago(60_000) }).where(eq(session.id, id));
+    await t.db.update(session).set({ lastUsedAt: ago(120_000) }).where(eq(session.id, id));
     await getSession(t.db, token);
     expect(Date.now() - (await rowFor(id)).lastUsedAt!.getTime()).toBeLessThan(10_000);
   });

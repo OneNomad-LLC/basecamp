@@ -185,7 +185,8 @@ describe("a rolling release in a real Caddy", () => {
 
   it("names the upstream that answered in the access log, a version that is down included", async () => {
     // The new version does not exist (its container is gone): the requests it was given are 502, and the log says it was the one.
-    await setRoute(route("log.test", 10, { upstream: "nothing-listens-here:8080" }), opts);
+    // Half and half: at 10% one side got none of the 20 requests about one run in eight.
+    await setRoute(route("log.test", 50, { upstream: "nothing-listens-here:8080" }), opts);
     for (let i = 0; i < 20; i++) await get("log.test");
     const read = () => readFileSync(logFile, "utf8").split("\n").filter(Boolean).map((l) => ({ raw: JSON.parse(l) as Record<string, unknown>, line: parseLine(l) })).filter((x) => x.line?.host === "log.test");
     await waitFor(() => expect(read()).toHaveLength(20), "the log lines");

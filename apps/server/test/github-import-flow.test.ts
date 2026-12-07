@@ -462,6 +462,22 @@ describe("one call to import: project, app, build settings, variables, first dep
     expect((await t.db.select().from(deployment).where(eq(deployment.id, dep.id)))[0]!.status).toBe("starting");
   }, 180_000);
 
+  it("inspects and imports a repository made with Git's SHA-256 object format, whose commit ids are 64 characters", async () => {
+    const { owner, user } = await world();
+    const full = `${user}/sha256-app`;
+    const { sha } = fake.addRepository({ fullName: full, dir: resolve(fixtures, "dockerfile-app"), objectFormat: "sha256" });
+    expect(sha).toMatch(/^[0-9a-f]{64}$/);
+    const looked = await t.call(routes.githubInspect, { as: asPerson(owner), query: { repository: full } as never });
+    expect(looked.statusCode, looked.body).toBe(200);
+    expect(looked.json()).toMatchObject({ repository: full, ref: "main", hasDockerfile: true });
+    const res = await importProject(owner, { repository: full });
+    expect(res.statusCode, res.body).toBe(201);
+    const dep = res.json().deployment;
+    expect(dep.commit).toMatchObject({ repository: full, sha });
+    await runFetch(t.deps, { payload: { deploymentId: dep.id } }, never); // GitHub's tarball, asked for by the 64-character id
+    expect((await t.db.select().from(deployment).where(eq(deployment.id, dep.id)))[0]!.sourceUploadId).not.toBeNull();
+  }, 60_000);
+
   it("creates and attaches the databases and buckets asked for, and generates secrets and the app's address, all before the first deploy", async () => {
     const { owner, user } = await world();
     const full = `${user}/needs`;

@@ -215,7 +215,7 @@ describe("executePlan (real Docker)", () => {
     } finally {
       for (const o of [one, two]) await docker().getVolume(`nomad-buildcache-${o.appId}`).remove().catch(() => undefined);
     }
-  }, 240_000);
+  }, 480_000); // two real builds on one shared runner: 190 seconds on a good run, past 240 on a crowded one
 
   it("B14: the builder container has a process limit, no privilege and no host mounts", () => {
     expect(builderHostConfig(limits, "cache-vol", { seccomp: "{}", network: "nomad-build" })).toMatchObject({

@@ -42,7 +42,7 @@ export interface GitCommit {
 
 const MESSAGE_LIMIT = 200;
 const commitOf = z.object({
-  sha: z.string().regex(/^[0-9a-f]{40}$/),
+  sha: z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/), // SHA-1, or SHA-256 for a repository made with that object format
   commit: z.object({ message: z.string().default(""), author: z.object({ name: z.string().nullish() }).nullish() }),
   author: z.object({ login: z.string() }).nullish(),
 });

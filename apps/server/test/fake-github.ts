@@ -120,6 +120,8 @@ export interface AddRepositoryOptions {
   ownerType?: "User" | "Organization";
   /** The repository's last push, ISO 8601. Defaults to now; each `push` sets it to now. */
   pushedAt?: string;
+  /** "sha256": commit ids are 64 characters, as in a repository made with Git's SHA-256 object format. Default "sha1". */
+  objectFormat?: "sha1" | "sha256";
 }
 export interface PushOptions {
   files?: FileChanges;
@@ -216,6 +218,7 @@ interface Repo {
   ownerType: "User" | "Organization";
   pushedAt: string;
   defaultBranch: string;
+  objectFormat: "sha1" | "sha256";
   branches: Map<string, string>;
   commits: Map<string, Commit>;
   pushes: Map<string, { before: string; after: string; created: boolean }>;
@@ -394,7 +397,7 @@ export async function startFakeGitHub(): Promise<FakeGitHub> {
 
   const newCommit = (r: Repo, parent: Commit | null, files: Map<string, Buffer>, message: string): Commit => {
     const date = iso();
-    const sha = sha1(`${full(r)}\n${parent?.sha ?? ""}\n${message}\n${randomBytes(8).toString("hex")}`);
+    const sha = createHash(r.objectFormat).update(`${full(r)}\n${parent?.sha ?? ""}\n${message}\n${randomBytes(8).toString("hex")}`).digest("hex");
     const c: Commit = { sha, message, parents: parent ? [parent.sha] : [], files, date };
     r.commits.set(sha, c);
     return c;
@@ -505,6 +508,7 @@ export async function startFakeGitHub(): Promise<FakeGitHub> {
       ownerType: o.ownerType ?? "User",
       pushedAt: o.pushedAt ?? iso(),
       defaultBranch: o.defaultBranch ?? "main",
+      objectFormat: o.objectFormat ?? "sha1",
       branches: new Map(),
       commits: new Map(),
       pushes: new Map(),
@@ -515,7 +519,7 @@ export async function startFakeGitHub(): Promise<FakeGitHub> {
     };
     const c = newCommit(r, null, new Map(Object.entries(files).map(([p, v]) => [p, buf(v)])), o.message ?? "Initial commit");
     r.branches.set(r.defaultBranch, c.sha);
-    r.pushes.set(r.defaultBranch, { before: "0".repeat(40), after: c.sha, created: true });
+    r.pushes.set(r.defaultBranch, { before: "0".repeat(c.sha.length), after: c.sha, created: true });
     repos.set(key(o.fullName), r);
     return { sha: c.sha };
   };
@@ -526,7 +530,7 @@ export async function startFakeGitHub(): Promise<FakeGitHub> {
     if (!exists && !o.create) throw new Error(`fake-github: ${repoName} has no branch ${branch} (pass create: true)`);
     const parent = tip(r, exists ? branch : r.defaultBranch);
     const c = newCommit(r, parent, applyChanges(parent.files, o.files), o.message ?? `Update ${branch}`);
-    const before = exists ? parent.sha : "0".repeat(40);
+    const before = exists ? parent.sha : "0".repeat(c.sha.length);
     r.branches.set(branch, c.sha);
     r.pushedAt = iso();
     r.pushes.set(branch, { before, after: c.sha, created: !exists });
