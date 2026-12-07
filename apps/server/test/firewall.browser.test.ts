@@ -90,7 +90,8 @@ describe.skipIf(!browserPath)("attack challenge mode, in front of a real browser
       const loaded = page.once("Page.loadEventFired");
       await page.send("Page.navigate", { url: `${proxyUrl}/pricing` });
       await loaded;
-      const text = await until(async () => { const v = await page.eval<string>("document.body.innerText"); return v.includes("Welcome to the app") ? v : undefined; }, "the challenge to be passed and the app shown", 60_000);
+      // The page has no body for a moment while the challenge reloads it: read nothing then, rather than throw.
+      const text = await until(async () => { const v = await page.eval<string>("document.body?.innerText ?? ''"); return v.includes("Welcome to the app") ? v : undefined; }, "the challenge to be passed and the app shown", 60_000);
       expect(text).toContain("Welcome to the app");
       expect(await page.eval<string>("location.pathname")).toBe("/pricing");
       expect(await page.eval<string>("document.cookie")).toBe(""); // the pass cookie is HttpOnly: the page's own script cannot read it
