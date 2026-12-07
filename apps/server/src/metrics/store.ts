@@ -4,8 +4,9 @@ import type { idPrefixes, Id } from "@onenomad/schema/ids";
 import type { Db } from "../db/client.ts";
 import { environment, requestLogCursor, requestMetric, requestMetricHourly } from "../db/schema.ts";
 import { DAY_MS, HOUR_MS, MINUTE_MS } from "../usage/maths.ts";
-import { addCell, type Row } from "./aggregate.ts";
+import { addCell, MAX_ROUTES_PER_HOUR, type Row } from "./aggregate.ts";
 import { mergeInto, percentile, type Hist } from "./hist.ts";
+import { OTHER_ROUTE } from "./parse.ts";
 
 export const minuteOf = (ms: number): number => Math.floor(ms / MINUTE_MS) * MINUTE_MS;
 export const hourOf = (ms: number): number => Math.floor(ms / HOUR_MS) * HOUR_MS;
@@ -59,13 +60,27 @@ export async function readCursor(db: Db): Promise<{ inode: string; offset: numbe
 
 /**
  * Hourly rows from the minute rows of every hour that starts at or after `sinceHour`, the hour that is still going included. Run again over the same hours it
- * gives the same answer. `sinceHour` must not reach into an hour whose first minutes are already pruned.
+ * gives the same answer. `sinceHour` must not reach into an hour whose first minutes are already pruned. An hour keeps the busiest routes of each app and
+ * environment (MAX_ROUTES_PER_HOUR) and counts the rest as `other`, the way a minute does.
  */
 export async function rollUp(db: Db, sinceHour: Date): Promise<void> {
   const rows = await db.select().from(requestMetric).where(sql`${requestMetric.at} >= ${sinceHour}`);
   const hours = new Map<string, Row>();
   for (const r of rows) addCell(hours, toRow(r, hourOf(r.at.getTime())), { requests: r.requests, bytes: r.bytes, hist: r.hist });
-  const all = [...hours.values()];
+  // How many requests each route of an app and environment has in an hour, to tell the busiest: over every status, and `other` is not one of them.
+  const scopeOf = (r: Row): string => `${r.at}\u0000${r.appId}\u0000${r.environmentId}`;
+  const counts = new Map<string, Map<string, number>>();
+  for (const r of hours.values()) {
+    const routes = counts.get(scopeOf(r)) ?? new Map<string, number>();
+    counts.set(scopeOf(r), routes);
+    if (r.route !== OTHER_ROUTE) routes.set(r.route, (routes.get(r.route) ?? 0) + r.requests);
+  }
+  const kept = new Map<string, Set<string>>();
+  // (two routes as busy as each other go by name, so that running it again keeps the same ones)
+  for (const [scope, routes] of counts) kept.set(scope, new Set([...routes].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).slice(0, MAX_ROUTES_PER_HOUR).map(([route]) => route)));
+  const capped = new Map<string, Row>();
+  for (const r of hours.values()) addCell(capped, r.route === OTHER_ROUTE || kept.get(scopeOf(r))!.has(r.route) ? r : { ...r, route: OTHER_ROUTE }, r);
+  const all = [...capped.values()];
   if (all.length === 0) return;
   await db.transaction(async (tx) => {
     // The hours' old rows go first: a route that was merged away must not stay behind.
