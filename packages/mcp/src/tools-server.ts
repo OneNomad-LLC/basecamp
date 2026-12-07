@@ -1,6 +1,7 @@
 import { idSchema } from "@onenomad/schema/entities/common";
 import { notificationEvents, smtpTlsModes, webhookFormats, type Delivery } from "@onenomad/schema/entities/notification";
 import { doctorText } from "@onenomad/schema/entities/doctor";
+import { updateText } from "@onenomad/schema/entities/update";
 import { usageRanges } from "@onenomad/schema/entities/usage";
 import { idPrefixes } from "@onenomad/schema/ids";
 import { z } from "zod";
@@ -31,6 +32,40 @@ export const serverTools: ToolDef[] = [
     name: "server_doctor", title: "Check the server's health", ops: ["serverDoctor"], input: z.object({}),
     description: "Check the server: disk, memory, Docker, the builder image, certificates, the latest backup and its off-server copy, the version, migrations, services and object storage. Each check is `ok`, `warn` or `fail` with what was found and what to do. It answers whatever it finds: read `ok`. Owner only; needs the `deploy` scope.",
     run: async (_a, { client, signal }) => { const r = await client.serverDoctor({ signal }); return read(r, doctorText(r)); },
+  }),
+
+  // ---- The server's own updates
+  tool({
+    name: "get_server_update", title: "Get the server's update state", ops: ["serverUpdateGet"], input: z.object({}),
+    description: "The server's version, the releases newer than it (`releases`, newest first, each with its notes and whether it has breaking changes), whether the update to the newest crosses a breaking release (`breaking`), the two switches (`checkAutomatically`, `updateAutomatically`), whether an update can be started from here (`canUpdate`; when false, `command` is what a person runs on the server) and how the last update went (`update.state`: none, requested, running, succeeded or failed, with the end of its log). Owner only; needs the `deploy` scope.",
+    run: async (_a, { client, signal }) => { const u = await client.serverUpdateGet({ signal }); return read(u, updateText(u)); },
+  }),
+  tool({
+    name: "check_server_update", title: "Check for a newer release now", ops: ["serverUpdateCheck"], input: z.object({}),
+    description: "Ask GitHub's public releases for a newer version now, instead of waiting for the 6-hourly check, and answer with the state as get_server_update does. A check that fails says why in `checkError` and keeps the releases of the last one that worked. With `updateAutomatically` on, a newer release without breaking changes is started by this check. Owner only; needs the `deploy` scope.",
+    run: async (a, { client, signal }) => written(await client.serverUpdateCheck({ dryRun: dry(a), signal }), updateText),
+  }),
+  tool({
+    name: "set_server_update_settings", title: "Change the server's update switches", ops: ["serverUpdateSettings"], idempotent: true,
+    input: z.object({
+      check_automatically: z.boolean().optional().describe("Ask GitHub for new releases every 6 hours. Default on."),
+      update_automatically: z.boolean().optional().describe("Install a newer release by itself when a check finds one. Default off. A release with breaking changes is never installed automatically."),
+    }),
+    description: "Turn the 6-hourly check for new releases and automatic updates on or off; a switch left out is kept. Turn automatic updates on only when the owner asked for it: the server then restarts on its own. Owner only; needs the `deploy` scope.",
+    run: async (a, { client, signal }) => written(
+      await client.serverUpdateSettings({ body: dropUndefined({ checkAutomatically: a.check_automatically, updateAutomatically: a.update_automatically }), dryRun: dry(a), signal }),
+      (u) => `Check automatically: ${u.checkAutomatically ? "on" : "off"}. Update automatically: ${u.updateAutomatically ? "on" : "off"}.`),
+  }),
+  tool({
+    name: "start_server_update", title: "Update the server", ops: ["serverUpdateStart"], destructive: true,
+    input: z.object({
+      version: z.string().optional().describe("One of the versions in get_server_update's `releases`. Default: the newest."),
+      accept_breaking: z.boolean().optional().describe("Go ahead although a release on the way has breaking changes. Only after the owner has read those notes and agreed."),
+    }),
+    description: "Replace the running server with a newer release. The updater on the server does it and the server restarts, so calls fail for a moment: poll get_server_update until `update.state` is `succeeded` or `failed` (a failed update puts the old version back). Refused with `conflict` when an update is already requested or running, when the version is not on offer, when a release on the way has breaking changes and `accept_breaking` is not true (show the owner the notes of the releases in `detail.versions` first), and when the server has no updater: then tell the owner the command in the hint (`sudo camp-admin upgrade --version <version>`), which only a person on the server can run. Owner only; needs the `deploy` scope. Call with `dry_run: true` first.",
+    run: async (a, { client, signal }) => written(
+      await client.serverUpdateStart({ body: dropUndefined({ version: a.version, acceptBreaking: a.accept_breaking }), dryRun: dry(a), signal }),
+      (u) => `The update to ${u.update.version} is requested. The server restarts during it. Poll get_server_update until update.state is succeeded or failed.`),
   }),
   tool({
     name: "get_host_usage", title: "Get the server's CPU, memory and disk", ops: ["usageHost"],

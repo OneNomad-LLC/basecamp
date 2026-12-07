@@ -2,7 +2,7 @@
 
 <!-- Generated from the tool definitions by `pnpm --filter @onenomad/mcp reference`. Do not edit by hand: a test fails when this file is out of date. -->
 
-Every tool of the MCP server (157 in all, counting `deploy_folder`, which only `camp mcp` offers). Each is one or two calls of the API, so a token's scopes, project list and the person's role apply: a refused call answers `isError` with the code `missing_scope` or `forbidden`. Every tool that changes something also takes `dry_run: true`, which answers with a plan and changes nothing. How to connect a client is in [agents/MCP.md](../agents/MCP.md); the routes are in the [API reference](../api/reference.md).
+Every tool of the MCP server (161 in all, counting `deploy_folder`, which only `camp mcp` offers). Each is one or two calls of the API, so a token's scopes, project list and the person's role apply: a refused call answers `isError` with the code `missing_scope` or `forbidden`. Every tool that changes something also takes `dry_run: true`, which answers with a plan and changes nothing. How to connect a client is in [agents/MCP.md](../agents/MCP.md); the routes are in the [API reference](../api/reference.md).
 
 ## Tools
 
@@ -92,6 +92,10 @@ Every tool of the MCP server (157 in all, counting `deploy_folder`, which only `
 - [`list_users`](#list_users): List everyone with a login
 - [`remove_user`](#remove_user): Remove a user
 - [`server_doctor`](#server_doctor): Check the server's health
+- [`get_server_update`](#get_server_update): Get the server's update state
+- [`check_server_update`](#check_server_update): Check for a newer release now
+- [`set_server_update_settings`](#set_server_update_settings): Change the server's update switches
+- [`start_server_update`](#start_server_update): Update the server
 - [`get_host_usage`](#get_host_usage): Get the server's CPU, memory and disk
 - [`get_backup`](#get_backup): Get a backup
 - [`get_backup_settings`](#get_backup_settings): Get the backup settings
@@ -1471,6 +1475,58 @@ Inputs:
 - none
 
 Calls: `GET /v1/server/doctor`.
+
+### get_server_update
+
+The server's version, the releases newer than it (`releases`, newest first, each with its notes and whether it has breaking changes), whether the update to the newest crosses a breaking release (`breaking`), the two switches (`checkAutomatically`, `updateAutomatically`), whether an update can be started from here (`canUpdate`; when false, `command` is what a person runs on the server) and how the last update went (`update.state`: none, requested, running, succeeded or failed, with the end of its log). Owner only; needs the `deploy` scope.
+
+Kind: reads.
+
+Inputs:
+
+- none
+
+Calls: `GET /v1/server/update`.
+
+### check_server_update
+
+Ask GitHub's public releases for a newer version now, instead of waiting for the 6-hourly check, and answer with the state as get_server_update does. A check that fails says why in `checkError` and keeps the releases of the last one that worked. With `updateAutomatically` on, a newer release without breaking changes is started by this check. Owner only; needs the `deploy` scope.
+
+Kind: changes state.
+
+Inputs:
+
+- `dry_run` (boolean): Say what would happen and change nothing. The answer has `dryRun: true` and a `plan`.
+
+Calls: `POST /v1/server/update/check`.
+
+### set_server_update_settings
+
+Turn the 6-hourly check for new releases and automatic updates on or off; a switch left out is kept. Turn automatic updates on only when the owner asked for it: the server then restarts on its own. Owner only; needs the `deploy` scope.
+
+Kind: changes state.
+
+Inputs:
+
+- `check_automatically` (boolean): Ask GitHub for new releases every 6 hours. Default on.
+- `update_automatically` (boolean): Install a newer release by itself when a check finds one. Default off. A release with breaking changes is never installed automatically.
+- `dry_run` (boolean): Say what would happen and change nothing. The answer has `dryRun: true` and a `plan`.
+
+Calls: `PATCH /v1/server/update`.
+
+### start_server_update
+
+Replace the running server with a newer release. The updater on the server does it and the server restarts, so calls fail for a moment: poll get_server_update until `update.state` is `succeeded` or `failed` (a failed update puts the old version back). Refused with `conflict` when an update is already requested or running, when the version is not on offer, when a release on the way has breaking changes and `accept_breaking` is not true (show the owner the notes of the releases in `detail.versions` first), and when the server has no updater: then tell the owner the command in the hint (`sudo camp-admin upgrade --version <version>`), which only a person on the server can run. Owner only; needs the `deploy` scope. Call with `dry_run: true` first.
+
+Kind: changes state, destructive (dry-run it first).
+
+Inputs:
+
+- `version` (string): One of the versions in get_server_update's `releases`. Default: the newest.
+- `accept_breaking` (boolean): Go ahead although a release on the way has breaking changes. Only after the owner has read those notes and agreed.
+- `dry_run` (boolean): Say what would happen and change nothing. The answer has `dryRun: true` and a `plan`.
+
+Calls: `POST /v1/server/update/start`.
 
 ### get_host_usage
 

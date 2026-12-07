@@ -50,7 +50,7 @@ const sow: Record<string, ProjectRole | "owner" | "none"> = {
   storageServicesAttach: "developer", storageServicesDetach: "developer", storageServicesRestart: "owner", storageServicesPublicAccess: "owner", storageServicesRestore: "none",
   storageBucketsCreate: "owner", storageBucketsGet: "none", storageBucketsUpdate: "owner", storageBucketsDelete: "owner", storageBucketsAttach: "developer", storageBucketsDetach: "developer",
   storageBucketsObjectsList: "none", storageBucketsObjectsDownload: "none", storageBucketsObjectsUpload: "none", storageBucketsObjectsDelete: "none",
-  servicesRestore: "admin", backupsList: "owner", backupsRun: "owner", backupsSettingsGet: "owner", backupsSettingsUpdate: "owner", backupsTestTarget: "owner", backupsGet: "owner", backupsDelete: "owner", serverDoctor: "owner",
+  servicesRestore: "admin", backupsList: "owner", backupsRun: "owner", backupsSettingsGet: "owner", backupsSettingsUpdate: "owner", backupsTestTarget: "owner", backupsGet: "owner", backupsDelete: "owner", serverDoctor: "owner", serverUpdateGet: "owner", serverUpdateCheck: "owner", serverUpdateSettings: "owner", serverUpdateStart: "owner",
   notificationsList: "admin", notificationsCreate: "admin", notificationsUpdate: "admin", notificationsDelete: "admin", notificationsTest: "admin", notificationsDeliveries: "admin",
   notificationsServerList: "owner", notificationsServerCreate: "owner", notificationsServerUpdate: "owner", notificationsServerDelete: "owner", notificationsServerTest: "owner", notificationsServerDeliveries: "owner",
   notificationsSettingsGet: "owner", notificationsSettingsUpdate: "owner", notificationsSmtpGet: "owner", notificationsSmtpUpdate: "owner", notificationsSmtpDelete: "owner", notificationsSmtpTest: "owner",
