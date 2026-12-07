@@ -1890,7 +1890,7 @@ Kind: changes state.
 Inputs:
 
 - `name` (string, required): A name, unique in the account.
-- `credentials` (object, required): `provider` and its secret: `digitalocean` or `cloudflare` with `token`; `porkbun` with `apiKey` and `secretKey` (API Access must also be switched on for each domain at Porkbun, or the domain is listed read-only). The secret is stored encrypted and never shown again, so do not repeat it in a reply.
+- `credentials` (object, required): `provider` and its secret: `digitalocean` or `cloudflare` with `token`; `porkbun` with `apiKey` and `secretKey` (API Access must also be switched on at Porkbun, for the whole account or for each domain, or the domain is listed read-only). The secret is stored encrypted and never shown again, so do not repeat it in a reply.
   - `credentials.provider` ("digitalocean", required)
   - `credentials.token` (string, required): A DigitalOcean personal access token with read and write scope on domains. Write-only: it is stored encrypted and never shown again.
 - `dry_run` (boolean): Say what would happen and change nothing. The answer has `dryRun: true` and a `plan`.

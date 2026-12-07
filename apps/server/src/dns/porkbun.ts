@@ -1,15 +1,20 @@
 import { dnsMinTtl } from "@onenomad/schema/entities/dns";
+import { mapLimit } from "../usage/maths.ts";
 import { arr, callProvider, DnsProviderError, hostnameTypes, noDot, num, obj, refusal, relative, srvParts, str, type DnsAdapter, type DnsAdapterOptions, type DnsRecord, type DnsRecordInput, type DnsZoneInfo } from "./adapter.ts";
 
 // Porkbun API v3 (https://porkbun.com/api/json/v3/documentation). Every call is a POST whose JSON body carries `apikey` and `secretapikey`. A record's name comes
 // back fully qualified, a TTL and a priority come back as text, and the lowest TTL is 600 seconds. A domain can be used through the API only when API access is
-// switched on for it at Porkbun; `listAll` takes an `apiAccess` filter, which is how a zone that is not open is told apart.
+// switched on for it at Porkbun, one domain at a time or for the whole account. `listAll`'s `apiAccess` filter names only the domains switched on one by one,
+// so a domain it leaves out is asked directly: Porkbun refuses every /dns call on a domain that is not open.
 
 const NAME = "Porkbun";
 const CHUNK = 1000;
 /** The most domains read from one account: a guard against a provider that never says it is done. */
 const MAX_DOMAINS = 100_000;
-const ACCESS_OFF = "API access is off for this domain at Porkbun. Open the domain's Details there and switch on API Access, then check the connection again.";
+const ACCESS_OFF = "API access is off for this domain at Porkbun. Open the domain's Details there and switch on API Access (or switch it on for every domain in Porkbun's account settings), then check the connection again.";
+const NO_ANSWER = "Porkbun did not say whether the API can change this domain. Check the connection again.";
+/** Domains asked about at once when listing zones. */
+const PROBES_AT_ONCE = 4;
 
 export class PorkbunAdapter implements DnsAdapter {
   private readonly base: string;
@@ -35,7 +40,7 @@ export class PorkbunAdapter implements DnsAdapter {
   private fail(status: number, j: Record<string, unknown>): DnsProviderError {
     const message = str(j.message) ?? "";
     const code = str(j.code) ?? "";
-    if (/opted in|api access/i.test(message) && !/key/i.test(message)) return new DnsProviderError("api_access_off", ACCESS_OFF);
+    if (code === "API_ACCESS_DISABLED" || (/opted in|api access/i.test(message) && !/key/i.test(message))) return new DnsProviderError("api_access_off", ACCESS_OFF);
     if (["INVALID_API_KEYS_001", "INVALID_TOKEN", "API_KEY_REQUIRED", "INVALID_USER"].includes(code)) return refusal(NAME, 401, message, this.secrets);
     if (["IP_NOT_ALLOWED", "DOMAIN_NOT_ALLOWED"].includes(code)) return refusal(NAME, 403, message, this.secrets);
     return refusal(NAME, status >= 400 ? status : 400, message, this.secrets);
@@ -53,7 +58,20 @@ export class PorkbunAdapter implements DnsAdapter {
 
   async listZones(): Promise<DnsZoneInfo[]> {
     const open = new Set(await this.domains({ apiAccess: "yes" }));
-    return (await this.domains({})).map((name) => (open.has(name) ? { name, writable: true, note: null } : { name, writable: false, note: ACCESS_OFF }));
+    const all = await this.domains({});
+    const usable = await mapLimit(all, PROBES_AT_ONCE, async (name) => open.has(name) || (await this.opensTo(name)));
+    return all.map((name, i) => (usable[i] ? { name, writable: true, note: null } : { name, writable: false, note: usable[i] === false ? ACCESS_OFF : NO_ANSWER }));
+  }
+
+  /** Whether the API may use this domain (the account-wide switch opens it without listAll saying so). Any other refusal is thrown. */
+  private async opensTo(zone: string): Promise<boolean> {
+    try {
+      await this.call(`/dns/retrieve/${encodeURIComponent(zone)}`);
+      return true;
+    } catch (e) {
+      if (e instanceof DnsProviderError && e.reason === "api_access_off") return false;
+      throw e;
+    }
   }
 
   async listRecords(zone: string): Promise<DnsRecord[]> {

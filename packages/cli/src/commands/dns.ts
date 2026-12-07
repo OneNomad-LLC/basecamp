@@ -71,7 +71,7 @@ export default function register(program: Command, ctx: Context): void {
     `${nd} dns connect cf --provider cloudflare --token-file ./cloudflare-token.txt --dry-run`,
   ], [exitCodes.usage, exitCodes.forbidden, exitCodes.validation, exitCodes.conflict], [
     "The token is checked with the provider first and stored encrypted; it is never shown again. A refused token is answered with the provider's reason.",
-    `Tokens: DigitalOcean, a personal access token with read and write on domains. Cloudflare, an API token with Zone: Read and DNS: Edit. Porkbun, an API key and secret, with API Access switched on for each domain (a domain without it is listed as read-only). Porkbun keeps TTLs at ${dnsMinTtl.porkbun} seconds or more.`,
+    `Tokens: DigitalOcean, a personal access token with read and write on domains. Cloudflare, an API token with Zone: Read and DNS: Edit. Porkbun, an API key and secret, with API Access switched on for the account or for each domain (a domain without it is listed as read-only). Porkbun keeps TTLs at ${dnsMinTtl.porkbun} seconds or more.`,
     "Basecamp only calls the provider's API; it never answers DNS. A zone can be in one connection only.",
     who,
   ].join("\n"));

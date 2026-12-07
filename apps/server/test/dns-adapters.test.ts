@@ -117,6 +117,14 @@ describe("Porkbun", () => {
     ]);
   });
 
+  it("counts a domain opened by the account-wide switch as writable, though listAll's apiAccess filter leaves it out", async () => {
+    const p = up(await fakePorkbun(KEYS, zones, { accountApiAccess: true }));
+    const a = new PorkbunAdapter(KEYS.apiKey, KEYS.secretKey, { baseUrl: p.url });
+    expect(await a.listZones()).toEqual([{ name: "example.com", writable: true, note: null }, { name: "closed.org", writable: true, note: null }]);
+    expect(p.seen.filter((s) => s.path.includes("/dns/retrieve/")).map((s) => s.path)).toEqual(["/api/json/v3/dns/retrieve/closed.org"]); // only the one the filter left out
+    await roundTrip(a, "closed.org");
+  });
+
   it("creates, updates and deletes a record, with the keys in the body of every call and nowhere else", async () => {
     const p = up(await fakePorkbun(KEYS, zones));
     const a = new PorkbunAdapter(KEYS.apiKey, KEYS.secretKey, { baseUrl: p.url });

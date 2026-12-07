@@ -36,7 +36,7 @@ Porkbun gives two keys: an API key and a secret key (Account, API Access; the se
 printf '%s\n%s' "$PORKBUN_KEY" "$PORKBUN_SECRET" | camp dns connect porkbun --provider porkbun --token-stdin
 ```
 
-A key alone is not enough: **each domain has its own API Access switch**, off by default. In Porkbun, go to Account, Domain Management, click Details at the far right of the domain's row, and turn on **API Access**. A domain without it is listed by Basecamp as read only, with a note saying why; turn the switch on and run `camp dns test porkbun` again.
+A key alone is not enough: Porkbun lets the API change a domain only when **API Access** is on for it, and it is off by default. Turn it on for every domain at once in Porkbun's account settings, or for one domain: Account, Domain Management, click Details at the far right of the domain's row, and turn on **API Access**. A domain without it is listed by Basecamp as read only, with a note saying why; turn the switch on and run `camp dns test porkbun` again.
 
 Porkbun keeps TTLs at 600 seconds or more. Only an **import** raises a lower TTL to 600 for you, and says so in its result. `camp dns add` and `camp dns change` refuse a TTL below 600 (leave `--ttl` out to let Porkbun choose).
 

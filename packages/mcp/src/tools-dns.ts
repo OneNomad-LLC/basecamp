@@ -4,7 +4,7 @@ import { tool, written, read, dry, plural, dropUndefined, type ToolDef } from ".
 
 // DNS connections (phase 12): the account's links to DigitalOcean, Porkbun and Cloudflare. The owner's alone. A token that goes in is never returned.
 const connection = z.string().min(1).describe("The connection's name or id (`dns_...`), from list_dns_connections.");
-const credentials = dnsCredentialsInputSchema.describe("`provider` and its secret: `digitalocean` or `cloudflare` with `token`; `porkbun` with `apiKey` and `secretKey` (API Access must also be switched on for each domain at Porkbun, or the domain is listed read-only). The secret is stored encrypted and never shown again, so do not repeat it in a reply.");
+const credentials = dnsCredentialsInputSchema.describe("`provider` and its secret: `digitalocean` or `cloudflare` with `token`; `porkbun` with `apiKey` and `secretKey` (API Access must also be switched on at Porkbun, for the whole account or for each domain, or the domain is listed read-only). The secret is stored encrypted and never shown again, so do not repeat it in a reply.");
 
 const zone = z.string().min(1).describe("The zone's name, for example `example.com`, from list_dns_zones.");
 const recordFields = { ...dnsRecordFields, ttl: dnsRecordFields.ttl.optional(), priority: dnsRecordFields.priority.optional() };
