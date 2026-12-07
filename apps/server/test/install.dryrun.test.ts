@@ -55,6 +55,19 @@ describe("install.sh --dry-run", () => {
     expect(r.out).toContain("No such file");
   });
 
+  it("plans the updater where there is systemd, and says the dashboard cannot update the server where there is none", () => {
+    const without = run("debian:12", common);
+    expect(without.code, without.err).toBe(0);
+    expect(without.err).toContain("warning: no systemd here: the dashboard cannot update this server");
+    expect((without.json.plan as string[]).join("\n")).not.toContain("updater");
+    // A host with systemd, as far as the installer looks: the folder systemd keeps while it runs, and a systemctl.
+    const r = run("debian:12", common, { shell: `mkdir -p /run/systemd/system; printf '#!/bin/sh\\n' > /usr/local/bin/systemctl; chmod +x /usr/local/bin/systemctl; sh /install/install.sh ${common.join(" ")}; code=$?; ls /opt/nomad /etc/systemd/system/nomad-updater.path >&2; exit $code` });
+    expect(r.code, r.err).toBe(0);
+    expect((r.json.plan as string[]).join("\n")).toContain("install the updater, which runs this installer's upgrade when the dashboard asks for one: /opt/nomad/updater.sh and the systemd units nomad-updater.path (it watches for /var/lib/nomad/data/update/request) and nomad-updater.service");
+    expect(r.err).not.toContain("no systemd here");
+    expect(r.err.match(/No such file/g), "and the dry run wrote none of it").toHaveLength(2);
+  });
+
   it("works under busybox sh, not only dash", () => {
     // Alpine is an unsupported OS, so the point is that the script parses and fails with the OS code.
     const r = run("alpine:3.20", common);
