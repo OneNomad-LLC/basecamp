@@ -60,7 +60,7 @@ const auditPhrases: Record<string, string> = {
   "env.shared_set": "Set a shared variable", "env.shared_delete": "Removed a shared variable",
   "github.connect_start": "Started connecting GitHub", "github.connect": "Connected GitHub", "github.install_start": "Started installing the GitHub app", "github.install": "Installed the GitHub app",
   "github.uninstall": "Uninstalled the GitHub app", "github.disconnect": "Disconnected GitHub",
-  "domain.add": "Added a domain", "domain.verify": "Verified a domain", "domain.update": "Changed a domain", "domain.remove": "Removed a domain",
+  "domain.add": "Added a domain", "domain.verify": "Verified a domain", "domain.update": "Changed a domain", "domain.remove": "Removed a domain", "domain.dns_record": "Set a domain's DNS record",
   "environment.remove": "Removed a preview",
   "dns.connect": "Connected a DNS provider", "dns.update": "Changed a DNS connection", "dns.disconnect": "Disconnected a DNS provider", "dns.test": "Tested a DNS connection",
   "dns.record_add": "Added a DNS record", "dns.record_update": "Changed a DNS record", "dns.record_remove": "Deleted a DNS record", "dns.zone_import": "Imported a zone file",
