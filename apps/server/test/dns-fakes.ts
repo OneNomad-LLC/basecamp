@@ -197,7 +197,11 @@ export async function fakeCloudflare(token: string, zones: Record<string, Partia
     const body = (req.body ?? {}) as Partial<CfRecord>;
     const shaped = (b: Partial<CfRecord>): Partial<CfRecord> => {
       const out = { ...b };
-      if (b.type === "TXT" && typeof b.content === "string" && !b.content.startsWith('"')) out.content = `"${b.content}"`; // Cloudflare returns a TXT value in quotes
+      // Cloudflare returns a TXT value as quoted strings of at most 255 bytes each: one it was sent whole and longer comes back as several.
+      if (b.type === "TXT" && typeof b.content === "string") {
+        const one = b.content.startsWith('"') ? b.content : `"${b.content}"`;
+        out.content = one.includes('" "') ? one : (one.slice(1, -1).match(/.{1,255}/g) ?? [""]).map((s) => `"${s}"`).join(" ");
+      }
       if (b.type === "SRV" && b.data) { const d = b.data; out.content = `${String(d.weight)} ${String(d.port)} ${String(d.target)}`; }
       if (b.type === "CAA" && b.data) { const d = b.data; out.content = `${String(d.flags)} ${String(d.tag)} "${String(d.value)}"`; }
       if (b.type === "MX" && b.priority !== undefined) out.priority = b.priority;

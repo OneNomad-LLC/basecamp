@@ -223,6 +223,24 @@ describe("Cloudflare", () => {
     ]);
   });
 
+  it("reads a long TXT value, which Cloudflare gives as several quoted strings, as one text, and sends a text as one quoted string", async () => {
+    const key = `v=DKIM1; k=rsa; p=${"A".repeat(300)}`;
+    const p = up(await fakeCloudflare(TOKEN, { "example.com": [
+      { type: "TXT", name: "s1._domainkey.example.com", content: `"${key.slice(0, 255)}" "${key.slice(255)}"` },
+      { type: "TXT", name: "note.example.com", content: '"say \\"hi\\" \\\\ bye"' },
+    ] }));
+    const a = new CloudflareAdapter(TOKEN, { baseUrl: p.url });
+    const [dkim, note] = await a.listRecords("example.com");
+    expect(dkim!.value).toBe(key);
+    expect(note!.value).toBe('say "hi" \\ bye');
+    // Written again (a copy, a change of the TTL alone), each goes as one quoted string, which Cloudflare cuts up as before.
+    const made = await a.createRecord("example.com", { name: "s2._domainkey", type: "TXT", value: key });
+    expect(p.seen.at(-1)!.body).toMatchObject({ content: `"${key}"` });
+    expect(made.value).toBe(key);
+    await a.createRecord("example.com", { name: "note2", type: "TXT", value: note!.value });
+    expect(p.seen.at(-1)!.body).toMatchObject({ content: '"say \\"hi\\" \\\\ bye"' });
+  });
+
   it("creates, updates and deletes a record, never proxied, with the token only as a header", async () => {
     const p = up(await fakeCloudflare(TOKEN, zones));
     const a = new CloudflareAdapter(TOKEN, { baseUrl: p.url });
