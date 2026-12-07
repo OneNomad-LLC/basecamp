@@ -1210,7 +1210,7 @@ Arguments:
 Options:
 
 - `--app <app>`: app slug or id (default: the app linked to this folder)
-- `--replace`: delete the other A, AAAA or CNAME records at the name first
+- `--replace`: delete the other A, AAAA, CNAME or ALIAS records at the name first
 
 ````text
 Examples:

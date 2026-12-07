@@ -166,7 +166,7 @@ export const domainDnsCheckItemSchema = z.object({
   provider: openEnum(dnsProviders).nullable(),
   connection: z.string().nullable().describe("The name of the DNS connection that holds the zone."),
   record: domainDnsRecordSchema.describe("The record the name needs: an A record to this server's IPv4 address."),
-  found: z.array(z.string()).describe("Other A, AAAA or CNAME records at the name now, for example `A 76.76.21.21`. Replacing deletes these."),
+  found: z.array(z.string()).describe("Other A, AAAA, CNAME or ALIAS records at the name now, for example `A 76.76.21.21` or a parked domain's `ALIAS uixie.porkbun.com`. Replacing deletes these."),
   note: z.string().nullable(),
 }).meta({ id: "DomainDnsCheckItem" });
 export type DomainDnsCheckItem = z.infer<typeof domainDnsCheckItemSchema>;
@@ -177,7 +177,7 @@ export const domainDnsCheckSchema = z.object({
 export type DomainDnsCheck = z.infer<typeof domainDnsCheckSchema>;
 
 export const domainDnsRecordInputSchema = z.object({
-  replace: z.boolean().optional().describe("Delete the other A, AAAA or CNAME records at the name (they are listed in the answer) and make the A record. Without it, a name that has others is left alone and reported in `conflicts`."),
+  replace: z.boolean().optional().describe("Delete the other A, AAAA, CNAME or ALIAS records at the name (they are listed in the answer) and make the A record. A CNAME or ALIAS is deleted before the A record is made, since nothing may sit beside it, and is put back if the A record is refused. Without it, a name that has others is left alone and reported in `conflicts`."),
 }).meta({ id: "DomainDnsRecordInput" });
 
 /** What removing a domain did, or would do, to the records Basecamp made for it. */

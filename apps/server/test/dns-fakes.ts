@@ -64,6 +64,8 @@ export async function fakeDigitalOcean(token: string, zones: Record<string, Part
       if (!b.type || b.data === undefined) return reply(422, { id: "unprocessable_entity", message: "Data needs to be a valid record value" });
       const no = refuse?.(b);
       if (no) return reply(422, { id: "unprocessable_entity", message: no });
+      const here = records.filter((r) => r.name === (b.name ?? "@"));
+      if (here.length && (b.type === "CNAME" || here.some((r) => r.type === "CNAME"))) return reply(422, { id: "unprocessable_entity", message: "CNAME records cannot share a name with other records." });
       const r: DoRecord = { id: next++, priority: null, port: null, weight: null, flags: null, tag: null, ttl: 1800, name: "@", ...b } as DoRecord;
       records.push(r);
       return reply(201, { domain_record: r });
@@ -125,6 +127,9 @@ export async function fakePorkbun(keys: { apiKey: string; secretKey: string }, z
     if (operation === "create" || operation === "edit") {
       if (Number(b.ttl ?? 600) < 600) return reply(400, { status: "ERROR", code: "INVALID_TTL", message: "TTL must be at least 600 seconds." });
       const full = (b.name ? `${String(b.name)}.${zone}` : zone);
+      if (operation === "create" && clashes(records.filter((r) => r.name === full).map((r) => r.type), String(b.type))) {
+        return reply(400, { status: "ERROR", message: "This record conflicts with an existing record. A CNAME cannot coexist with any other record at the same name (RFC 1034)." });
+      }
       if (operation === "create") {
         const r: PbRecord = { id: String(next++), name: full, type: String(b.type), content: String(b.content), ttl: String(b.ttl ?? 600), prio: b.prio === undefined ? null : String(b.prio), notes: "" };
         records.push(r);
@@ -144,6 +149,17 @@ export async function fakePorkbun(keys: { apiKey: string; secretKey: string }, z
 }
 
 // Cloudflare ----------------------------------------------------------------------------------------------------------------------------------------------
+
+/**
+ * Porkbun's rule for a new record of `type` at a name that has `existing` types: nothing beside a CNAME, and no A, AAAA, CNAME or ALIAS beside an ALIAS (its parked domains keep an
+ * ALIAS at the apex with their MX and TXT). A refused create is how a real replace of the parking record failed.
+ */
+const clashes = (existing: readonly string[], type: string): boolean => {
+  const addressing = ["A", "AAAA", "CNAME", "ALIAS"];
+  if (type === "CNAME") return existing.length > 0;
+  if (existing.includes("CNAME")) return true;
+  return (type === "ALIAS" && existing.some((t) => addressing.includes(t))) || (existing.includes("ALIAS") && addressing.includes(type));
+};
 
 interface CfRecord { id: string; type: string; name: string; content: string; ttl: number; proxied?: boolean; priority?: number; data?: Record<string, unknown> }
 
@@ -177,6 +193,8 @@ export async function fakeCloudflare(token: string, zones: Record<string, Partia
     };
     if (req.method === "POST") {
       if (body.proxied !== false) return fail(reply, 400, 9003, "Basecamp's records are never proxied.");
+      const here = records.filter((r) => r.name === body.name && ["A", "AAAA", "CNAME"].includes(r.type));
+      if (here.length && ["A", "AAAA", "CNAME"].includes(String(body.type)) && (body.type === "CNAME" || here.some((r) => r.type === "CNAME"))) return fail(reply, 400, 81053, "An A, AAAA, or CNAME record with that host already exists.");
       const r = { id: `rec${next++}`, ttl: 1, ...shaped(body) } as CfRecord;
       records.push(r);
       return reply(200, { success: true, errors: [], result: r });

@@ -763,7 +763,7 @@ Inputs:
 - `project` (string, required): Project slug or id.
 - `app` (string, required): App slug or id, within the project.
 - `domain` (string, required): The domain name, or its id.
-- `replace` (boolean): Delete the other A, AAAA or CNAME records at the name first. Only with the person's yes: check_domain_dns shows what would go.
+- `replace` (boolean): Delete the other A, AAAA, CNAME or ALIAS records at the name first (a CNAME or ALIAS before the A record is made: the name has no address for a moment, and it is put back if the A is refused). Only with the person's yes: check_domain_dns shows what would go.
 - `dry_run` (boolean): Say what would happen and change nothing. The answer has `dryRun: true` and a `plan`.
 
 Calls: `POST /v1/projects/{project}/apps/{app}/domains/{domain}/dns-record`.

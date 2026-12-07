@@ -354,7 +354,7 @@ export function createTools(opts: McpOptions = {}): ToolDef[] {
     tool({
       name: "set_domain_dns_record", title: "Make an added domain's DNS record", ops: ["domainsDnsRecord"], idempotent: true, input: z.object({
         project, app, domain: z.string().min(1).describe("The domain name, or its id."),
-        replace: z.boolean().optional().describe("Delete the other A, AAAA or CNAME records at the name first. Only with the person's yes: check_domain_dns shows what would go."),
+        replace: z.boolean().optional().describe("Delete the other A, AAAA, CNAME or ALIAS records at the name first (a CNAME or ALIAS before the A record is made: the name has no address for a moment, and it is put back if the A is refused). Only with the person's yes: check_domain_dns shows what would go."),
       }),
       description: "Make the A record of a domain that is already added, at the connected provider that holds its zone: for a domain added before the zone was connected, or one whose name had other records. Without `replace` a name that has others is left alone and reported in `dnsRecords.conflicts`. The domain is checked right after. A name no connected zone can change answers `conflict` (`domain_dns_unmanaged`). Only the account owner. Call with `dry_run: true` first.",
       run: async (a, { client, signal }) => written(await client.domainsDnsRecord({ params: { project: a.project, app: a.app, domain: a.domain }, body: { ...(a.replace && { replace: true }) }, dryRun: dry(a), signal }),

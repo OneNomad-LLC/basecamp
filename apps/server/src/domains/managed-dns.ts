@@ -28,7 +28,7 @@ type ReadEnv = Pick<Env, "db" | "key" | "config" | "log" | "resolver">;
 
 /** The record a domain needs: its name in the zone and where it is whole. */
 export interface Want { host: string; name: string; type: "A"; value: string }
-/** What the zone holds at a wanted name that matters: `exact` is the record already right, `found` is every other A, AAAA or CNAME there. */
+/** What the zone holds at a wanted name that matters: `exact` is the record already right, `found` is every other A, AAAA, CNAME or ALIAS there. */
 export interface Item { want: Want; exact: boolean; found: ProviderRecord[] }
 
 /** The writable zone that holds the name and whose provider answers for it, the longest match (a zone of its own for a sub-domain beats the parent's). A wildcard is in the zone of the name under its star. */
@@ -97,10 +97,15 @@ export async function dnsViews(db: Db, organisationId: string, domains: readonly
   return out;
 }
 
+/** The types that say where a name goes. An ALIAS (Porkbun's, at a parked domain's apex) counts: the provider refuses an A record beside it, as beside a CNAME. */
+const ADDRESSING = new Set(["A", "AAAA", "CNAME", "ALIAS"]);
+/** Types that allow no other record at their name: these are deleted before the new record is made, not after. */
+const EXCLUSIVE = new Set(["CNAME", "ALIAS"]);
+
 /** What the zone holds, set against what the domains need. Pure. */
 export function planRecords(wants: readonly Want[], existing: readonly ProviderRecord[]): Item[] {
   return wants.map((want) => {
-    const here = existing.filter((r) => r.name === want.name && ["A", "AAAA", "CNAME"].includes(r.type));
+    const here = existing.filter((r) => r.name === want.name && ADDRESSING.has(r.type));
     const exact = here.find((r) => r.type === "A" && r.value === want.value);
     return { want, exact: !!exact, found: here.filter((r) => r !== exact) };
   });
@@ -153,8 +158,9 @@ const distinct = (xs: readonly string[]): string => [...new Set(xs)].join(", ");
 
 /**
  * Makes the planned records, remembering each for its domain (`ids`: hostname to domain id). A name that already has others is left and reported unless `replace`. A failure stops the
- * records and is the outcome's `warning`. The order keeps a name from ever being left bare: the new record is made and remembered first, and only then are the ones it replaces
- * deleted (each an audit event), so a refused create leaves the old records where they were.
+ * records and is the outcome's `warning`. The order keeps a name from being left bare where it can: the new record is made and remembered first, and only then are the ones it
+ * replaces deleted (each an audit event), so a refused create leaves the old records where they were. A CNAME or ALIAS cannot have a record beside it, so it is deleted first; if the
+ * new record is then refused, it is made again.
  */
 export async function createRecords(env: Env, plans: readonly ZonePlan[], replace: boolean, ids: ReadonlyMap<string, string>): Promise<DomainDnsOutcome> {
   const out: DomainDnsOutcome = { zone: distinct(plans.map((p) => p.m.zone)), provider: distinct(plans.map((p) => p.m.conn.provider)), created: [], kept: [], replaced: [], conflicts: [], warning: null };
@@ -165,27 +171,56 @@ export async function createRecords(env: Env, plans: readonly ZonePlan[], replac
       for (const { want, exact, found } of items) {
         const rec = shown(want);
         if (found.length && !replace) { out.conflicts.push({ ...rec, found: found.map(text) }); continue; }
+        const gone = async (fs: readonly ProviderRecord[]) => {
+          for (const f of fs) await audit(env, "dnsRecordsRemove", m, { recordId: f.id, record: { name: f.name, type: f.type, value: f.value }, domain: want.host, replacedBy: text(want) });
+        };
+        // A CNAME or ALIAS allows no record beside it: it goes first, and is audited only once the new record stands (or once it could not be put back).
+        const first = exact ? [] : found.filter((f) => EXCLUSIVE.has(f.type));
+        const removed: ProviderRecord[] = [];
+        for (const f of first) {
+          try { await adapter.deleteRecord(m.zone, f.id); }
+          catch (e) {
+            if (!(e instanceof DnsProviderError) && env.log) logError(env.log, e, "domain dns record replacing");
+            const back = await putBack(adapter, m, want, removed);
+            await gone(back.lost);
+            out.warning = `${text(want)} was not made for ${want.host}: the ${text(f)} there has to go first, and it was not deleted${e instanceof DnsProviderError ? `: ${e.message}` : "."}${back.message ? ` ${back.message}` : ""}`;
+            return out;
+          }
+          removed.push(f);
+        }
         if (exact) out.kept.push(rec);
         else {
-          const made = await adapter.createRecord(m.zone, { name: want.name, type: want.type, value: want.value, ttl: null });
+          let made: ProviderRecord;
+          try { made = await adapter.createRecord(m.zone, { name: want.name, type: want.type, value: want.value, ttl: null }); }
+          catch (e) {
+            if (!removed.length) throw e;
+            if (!(e instanceof DnsProviderError) && env.log) logError(env.log, e, "domain dns record replacing");
+            const back = await putBack(adapter, m, want, removed);
+            await gone(back.lost);
+            out.warning = `${text(want)} was not made for ${want.host}${e instanceof DnsProviderError ? `: ${e.message}` : "."} ${back.message}`;
+            return out;
+          }
           try {
             await env.db.insert(domainDnsRecord).values({ id: newId(idPrefixes.domainDnsRecord), organisationId: env.by.organisationId, domainId: ids.get(want.host)!, connectionId: m.conn.id, zone: m.zone, providerRecordId: made.id, name: want.name, type: want.type, value: want.value });
           } catch (e) {
             if (env.log) logError(env.log, e, "domain dns record remembering");
-            out.warning = await unmade(adapter, m, want, made);
+            const after = await unmade(adapter, m, want, made, removed);
+            await gone(after.lost);
+            out.warning = after.message;
             return out;
           }
+          await gone(removed);
           await audit(env, "dnsRecordsAdd", m, { recordId: made.id, record: { name: want.name, type: want.type, value: want.value, ttl: null, priority: null }, domain: want.host });
           out.created.push(rec);
         }
-        for (const f of found) {
+        for (const f of found.filter((x) => !removed.includes(x))) {
           try { await adapter.deleteRecord(m.zone, f.id); }
           catch (e) {
             out.warning = `${want.host} has ${text(want)} now, but the record it was to replace, ${text(f)}, was not deleted${e instanceof DnsProviderError ? `: ${e.message}` : ""}. Delete it by hand at ${dnsProviderLabel(m.conn.provider)}.`;
             if (!(e instanceof DnsProviderError) && env.log) logError(env.log, e, "domain dns record replacing");
             return out;
           }
-          await audit(env, "dnsRecordsRemove", m, { recordId: f.id, record: { name: f.name, type: f.type, value: f.value }, domain: want.host, replacedBy: text(want) });
+          await gone([f]);
         }
         if (!exact && found.length) out.replaced.push({ ...rec, was: found.map(text) });
       }
@@ -194,11 +229,32 @@ export async function createRecords(env: Env, plans: readonly ZonePlan[], replac
   return out;
 }
 
-/** A record was made at the provider and Basecamp could not remember it. It is deleted again so no record is left that nothing would remove; when that fails too, the warning names it. */
-async function unmade(adapter: DnsAdapter, m: Managed, want: Want, made: ProviderRecord): Promise<string> {
+/** The CNAME or ALIAS a new record was to replace was deleted, and the new record was not made: the deleted ones are made again, so the name keeps an address. */
+async function putBack(adapter: DnsAdapter, m: Managed, want: Want, removed: readonly ProviderRecord[]): Promise<{ message: string; lost: ProviderRecord[] }> {
+  if (!removed.length) return { message: "", lost: [] };
+  const lost: ProviderRecord[] = [];
+  for (const f of removed) {
+    try { await adapter.createRecord(m.zone, { name: f.name, type: f.type, value: f.value, ttl: f.ttl, priority: f.priority }); }
+    catch { lost.push(f); }
+  }
+  return {
+    lost,
+    message: lost.length
+      ? `The ${lost.map(text).join(" and ")} it replaced was deleted and could not be made again, so ${want.host} has no address now: create its record by hand at ${dnsProviderLabel(m.conn.provider)}.`
+      : `The ${removed.map(text).join(" and ")} it was to replace was put back, so ${want.host} answers as before.`,
+  };
+}
+
+/**
+ * A record was made at the provider and Basecamp could not remember it. It is deleted again so no record is left that nothing would remove, and a CNAME or ALIAS it replaced is put
+ * back; when the delete fails, the record stays as the name's address and the warning names it. `lost`: the replaced records that are gone for good.
+ */
+async function unmade(adapter: DnsAdapter, m: Managed, want: Want, made: ProviderRecord, removed: readonly ProviderRecord[]): Promise<{ message: string; lost: ProviderRecord[] }> {
   const lead = `The record ${text(want)} for ${want.host} was made at ${dnsProviderLabel(m.conn.provider)}, but Basecamp could not remember it`;
-  try { await adapter.deleteRecord(m.zone, made.id); return `${lead}, so it was deleted again. The domain is added; create the record by hand.`; }
-  catch { return `${lead}, and it could not be deleted again. It is still there (record id ${made.id} in ${m.zone}): delete it by hand, or keep it as the domain's record.`; }
+  try { await adapter.deleteRecord(m.zone, made.id); }
+  catch { return { message: `${lead}, and it could not be deleted again. It is still there (record id ${made.id} in ${m.zone}): delete it by hand, or keep it as the domain's record.`, lost: [...removed] }; }
+  const back = await putBack(adapter, m, want, removed);
+  return { message: `${lead}, so it was deleted again.${back.message ? ` ${back.message}` : ""} The domain is added; create the record by hand.`, lost: back.lost };
 }
 
 /** Where each name stands at the connected providers: the record it needs, what is at the name now, and whether Basecamp can make it. Reads only. */
@@ -237,6 +293,8 @@ export function describeAdd(plans: readonly ZonePlan[], replace: boolean): { wou
       if (found.length && !replace) warnings.push(`${want.host} already has ${found.map(text).join(", ")} at ${at}: the record ${text(want)} would not be made. Replace what is there (replaceDnsRecord) to make it.`);
       else {
         for (const f of found) wouldDo.push({ action: "delete DNS record", target: want.host, detail: { zone: m.zone, record: text(f) } });
+        const first = exact ? [] : found.filter((f) => EXCLUSIVE.has(f.type));
+        if (first.length) warnings.push(`${want.host}'s ${first.map(text).join(" and ")} allows no record beside it, so it is deleted before ${text(want)} is made: the name has no address for a moment, and if the new record is refused it is put back.`);
         if (exact) warnings.push(`${want.host} already has ${text(want)} at ${at}: it is kept, and removing the domain will not remove it.`);
         else wouldDo.push({ action: "create DNS record", target: want.host, detail: { zone: m.zone, provider: m.conn.provider, record: text(want) } });
       }

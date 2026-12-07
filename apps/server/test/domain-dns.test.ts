@@ -28,14 +28,14 @@ const up = <T extends FakeProvider>(p: T): T => { closers.push(p); return p; };
 // DNS has not caught up when the check runs right after the records are made, so the domain stays pending and only its last check is set.
 const nothingYet: Resolver = { resolve4: async () => { throw Object.assign(new Error("no"), { code: "ENOTFOUND" }); }, resolveCname: async () => { throw Object.assign(new Error("no"), { code: "ENODATA" }); } };
 
-async function setup(refuse?: Parameters<typeof fakeDigitalOcean>[2]) {
+async function setup(refuse?: Parameters<typeof fakeDigitalOcean>[2], porkbunZones: Parameters<typeof fakePorkbun>[1] = {}) {
   const digitalocean = up(await fakeDigitalOcean(DO_TOKEN, { "example.com": [
     { type: "NS", name: "@", data: "ns1.digitalocean.com.", ttl: 1800 },
     { type: "A", name: "www", data: "203.0.113.1" },
     { type: "CNAME", name: "docs", data: "example.github.io." },
     { type: "A", name: "keep", data: IP },
   ] }, refuse));
-  const porkbun = up(await fakePorkbun(PB, { "closed.org": { apiAccess: false, records: [] } }));
+  const porkbun = up(await fakePorkbun(PB, { "closed.org": { apiAccess: false, records: [] }, ...porkbunZones }));
   t.deps.config.dnsApiUrls = { digitalocean: digitalocean.url, porkbun: porkbun.url };
   t.deps.resolver = nothingYet;
   const owner = await t.signedInOwner();
@@ -150,14 +150,49 @@ describe("adding a domain in a managed zone", () => {
     expect(actions.sort()).toEqual(["dns.record_add", "dns.record_remove"]);
   });
 
-  it("leaves the old records where they were when the provider refuses the new one", async () => {
+  it("puts back the CNAME it had to delete first when the provider refuses the new record", async () => {
     const { owner, digitalocean, params } = await setup((b) => (b.type === "A" ? "That address is blocked." : null));
-    const before = JSON.stringify(doRecords(digitalocean));
+    const shape = () => doRecords(digitalocean).map((r) => `${r.name} ${r.type} ${r.data}`).sort(); // the CNAME comes back with a new id
+    const before = shape();
     const res = await added(owner, params, { hostname: "docs.example.com", replaceDnsRecord: true });
     expect(res.dnsRecords).toMatchObject({ created: [], replaced: [], warning: expect.stringContaining("That address is blocked.") });
-    expect(JSON.stringify(doRecords(digitalocean))).toBe(before);
+    expect(res.dnsRecords!.warning).toMatch(/CNAME example\.github\.io it was to replace was put back/);
+    expect(shape()).toEqual(before);
     expect(await t.db.select().from(domainDnsRecord)).toHaveLength(0);
     expect((await t.db.select().from(auditEvent)).filter((e) => e.action.startsWith("dns.record_"))).toHaveLength(0);
+  });
+
+  it("a domain Porkbun parked: its apex ALIAS is a conflict, not a refusal, and replacing it keeps the mail records", async () => {
+    // As Porkbun parks a new domain: an ALIAS and a wildcard CNAME to its parking page, and mail forwarding.
+    const parked = { apiAccess: true, records: [
+      { name: "parked.com", type: "ALIAS", content: "uixie.porkbun.com" },
+      { name: "*.parked.com", type: "CNAME", content: "uixie.porkbun.com" },
+      { name: "parked.com", type: "MX", content: "fwd1.porkbun.com", prio: "10" },
+      { name: "parked.com", type: "TXT", content: "v=spf1 include:_spf.porkbun.com ~all" },
+    ] };
+    const { owner, porkbun, params } = await setup(undefined, { "parked.com": parked });
+    const shape = () => porkbun.zones.get("parked.com")!.map((r) => `${r.name} ${r.type} ${r.content}`).sort();
+    const check = await t.call(routes.domainsDnsCheck, { as: owner, params, query: { hostname: "parked.com", pair: true } });
+    expect(check.statusCode, check.body).toBe(200);
+    expect(domainDnsCheckSchema.parse(check.json()).items.map((i) => [i.hostname, i.state, i.found])).toEqual([
+      ["parked.com", "conflict", ["ALIAS uixie.porkbun.com"]], ["www.parked.com", "missing", []], // an explicit www beats the wildcard
+    ]);
+
+    const before = shape();
+    const asked = await added(owner, params, { hostname: "parked.com", pair: "www-to-apex" });
+    expect(asked.dnsRecords).toMatchObject({ created: [{ name: "www.parked.com" }], conflicts: [{ name: "parked.com", found: ["ALIAS uixie.porkbun.com"] }], warning: null });
+    expect(shape()).toEqual([...before, `www.parked.com A ${IP}`].sort());
+
+    const dry = await t.call(routes.domainsDnsRecord, { as: owner, params: { ...params, domain: "parked.com" }, body: { replace: true } as never, query: { dryRun: true } });
+    expect(dryRunPlanSchema.parse(dry.json()).warnings.join(" ")).toMatch(/ALIAS uixie\.porkbun\.com allows no record beside it, so it is deleted before A 203\.0\.113\.10 is made/);
+    const res = await t.call(routes.domainsDnsRecord, { as: owner, params: { ...params, domain: "parked.com" }, body: { replace: true } as never });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(domainDnsRecordChangedSchema.parse(res.json()).dnsRecords).toMatchObject({ created: [{ name: "parked.com" }], replaced: [{ name: "parked.com", was: ["ALIAS uixie.porkbun.com"] }], warning: null });
+    expect(shape()).toEqual([
+      "*.parked.com CNAME uixie.porkbun.com", `parked.com A ${IP}`, "parked.com MX fwd1.porkbun.com", "parked.com TXT v=spf1 include:_spf.porkbun.com ~all", `www.parked.com A ${IP}`,
+    ]);
+    const removed = (await t.db.select().from(auditEvent)).filter((e) => e.action === "dns.record_remove");
+    expect(removed.map((e) => (e.detail as { record: { type: string } }).record.type)).toEqual(["ALIAS"]);
   });
 
   it("keeps a record that is already right, and removing the domain does not remove it", async () => {

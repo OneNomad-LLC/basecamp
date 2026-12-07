@@ -248,7 +248,7 @@ export default function register(program: Command, ctx: Context): void {
 
   const dnsRecord = target(domains.command("dns-record").description("Create an added domain's DNS record at the connected provider that holds its zone"))
     .argument("<name>", "the domain")
-    .option("--replace", "delete the other A, AAAA or CNAME records at the name first")
+    .option("--replace", "delete the other A, AAAA, CNAME or ALIAS records at the name first")
     .action(async (raw: string, opts: Flags) => {
       const hostname = nameArg(raw);
       const { project, app } = await resolveAppOrOnly(ctx, opts.app, { guess: canPrompt(ctx) });

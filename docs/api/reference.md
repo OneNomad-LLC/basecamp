@@ -3149,7 +3149,7 @@ Answer (status 200):
     - `items[].record.name` (string, required): The whole name the record is at, for example www.example.com.
     - `items[].record.type` (string, required)
     - `items[].record.value` (string, required)
-  - `items[].found` (array of string, required): Other A, AAAA or CNAME records at the name now, for example `A 76.76.21.21`. Replacing deletes these.
+  - `items[].found` (array of string, required): Other A, AAAA, CNAME or ALIAS records at the name now, for example `A 76.76.21.21` or a parked domain's `ALIAS uixie.porkbun.com`. Replacing deletes these.
   - `items[].note` (string or null, required)
 - `checkedAt` (string (date-time), required): When the zones were last read from the providers, UTC with milliseconds. The list is read again when a name is in none of them.
 
@@ -3168,7 +3168,7 @@ CLI: `camp domains dns-check`. MCP: `check_domain_dns`.
 
 #### `POST /v1/projects/{project}/apps/{app}/domains/{domain}/dns-record`
 
-Make an added domain's A record at the connected DNS provider that holds its zone: for a domain added before its zone was connected, or one whose name had other records. Other A, AAAA or CNAME records at the name are left alone and reported unless `replace` is set; then they are deleted first. The domain is checked right after. Only the account owner changes DNS.
+Make an added domain's A record at the connected DNS provider that holds its zone: for a domain added before its zone was connected, or one whose name had other records. Other A, AAAA, CNAME or ALIAS records at the name are left alone and reported unless `replace` is set; then they are deleted. The domain is checked right after. Only the account owner changes DNS.
 
 Operation id: `domainsDnsRecord`.
 
@@ -3184,7 +3184,7 @@ Path parameters:
 
 Body (JSON):
 
-- `replace` (boolean): Delete the other A, AAAA or CNAME records at the name (they are listed in the answer) and make the A record. Without it, a name that has others is left alone and reported in `conflicts`.
+- `replace` (boolean): Delete the other A, AAAA, CNAME or ALIAS records at the name (they are listed in the answer) and make the A record. A CNAME or ALIAS is deleted before the A record is made, since nothing may sit beside it, and is put back if the A record is refused. Without it, a name that has others is left alone and reported in `conflicts`.
 
 Answer (status 200):
 
