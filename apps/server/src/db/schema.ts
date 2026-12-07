@@ -159,6 +159,9 @@ export const token = pgTable("token", {
   scopes: text("scopes").array().$type<TokenScope[]>().notNull(),
   projectIds: text("project_ids").array(), // null means every project the user can reach
   createdFrom: text("created_from").$type<"api" | "server">().notNull(),
+  // The token that made this one (with `tokens:manage`), null when a person or the server did: revoking a token revokes what it made (auth/tokens.ts).
+  // No foreign key: a token row is only ever deleted with its user, and both are that user's.
+  createdByTokenId: text("created_by_token_id"),
   createdAt: createdAt(),
   lastUsedAt: tstz("last_used_at"),
   expiresAt: tstz("expires_at"),

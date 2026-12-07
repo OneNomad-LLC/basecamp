@@ -151,6 +151,20 @@ describe("tokens:manage on tokensList and tokensRevoke", () => {
     expect((await revoke(owner, theirs.tokenId)).statusCode).toBe(200);
   });
 
+  it("revoking a token revokes the tokens it created, and the ones those created, and no others", async () => {
+    const owner = await t.signedInOwner();
+    const manager = await tokenOf(owner, ["deploy", "tokens:manage"]);
+    const bystander = await tokenOf(owner, ["deploy"], null, null, "bystander");
+    const child = tokenCreatedSchema.parse((await create(manager, { scopes: ["deploy", "tokens:manage"] })).json());
+    const asChild = { ...owner, headers: { authorization: `Bearer ${child.secret}` } };
+    const grandchild = tokenCreatedSchema.parse((await create(asChild, { scopes: ["deploy"] })).json());
+    const me = (secret: string) => t.call(routes.authMe, { headers: { authorization: `Bearer ${secret}` } });
+    expect((await me(grandchild.secret)).statusCode).toBe(200);
+    expect((await revoke(owner, manager.tokenId)).statusCode).toBe(200);
+    for (const secret of [child.secret, grandchild.secret]) expect((await me(secret)).statusCode).toBe(401);
+    expect((await t.call(routes.authMe, { as: bystander })).statusCode).toBe(200); // a token it did not make is untouched
+  });
+
   it("a project-limited token can list and revoke its user's tokens too", async () => {
     const owner = await t.signedInOwner();
     const a = await seedProject(t.db, owner.organisationId);

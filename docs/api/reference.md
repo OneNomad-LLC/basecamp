@@ -515,7 +515,7 @@ CLI: `camp tokens list`. MCP: none.
 
 #### `DELETE /v1/tokens/{token}`
 
-Revoke a token. It stops working at once. A token needs the scope `tokens:manage` and can revoke only its own user's tokens. Returns the token with revokedAt set.
+Revoke a token. It stops working at once, and so do the tokens it created (and the ones those created). A token needs the scope `tokens:manage` and can revoke only its own user's tokens. Returns the token with revokedAt set.
 
 Operation id: `tokensRevoke`.
 
@@ -556,7 +556,7 @@ CLI: `camp tokens revoke`. MCP: none.
 
 #### `DELETE /v1/tokens/current`
 
-End the access of the token that makes this request: it is revoked and stops working at once. It needs no scope, and it can only ever end itself. A browser session is refused: use authSignOut. Returns the token with revokedAt set.
+End the access of the token that makes this request: it is revoked and stops working at once, and so are the tokens it created. It needs no scope, and it can only ever end itself. A browser session is refused: use authSignOut. Returns the token with revokedAt set.
 
 Operation id: `tokensRevokeCurrent`.
 

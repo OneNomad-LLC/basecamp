@@ -105,6 +105,7 @@ camp tokens revoke tok_0123456789abcdefghjkmnpqrs
 - A browser session may always make, list and revoke tokens. A CLI token needs the elevated scope `tokens:manage`, and can create only tokens that hold **no more than it does** (its scopes, its projects and its expiry), and can list and revoke only its own person's tokens.
 - `camp tokens list --everyone` is the owner's list of every token on the server with whose it is, from a browser session (not a token).
 - Revoking is immediate, and safe to repeat. `camp logout` revokes the token the CLI is using.
+- Revoking a token also revokes every token **it created** (and the ones those created), so a leaked token with `tokens:manage` leaves nothing behind. That includes tokens made with `camp tokens create`: they end when the CLI's own token is revoked or you run `camp logout`. Make a token that must outlive your CLI login in the dashboard.
 
 On the server itself, anyone who controls Docker there (root) can make a token for the owner that has the default scopes only, with no sign-in:
 
