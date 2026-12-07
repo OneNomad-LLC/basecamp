@@ -39,6 +39,7 @@ describe("the document", () => {
   it("names the session cookie as the server sets it, from one constant", () => {
     expect(sessionCookieName).toBe("camp_session");
     expect(doc.components.securitySchemes.sessionCookie).toMatchObject({ type: "apiKey", in: "cookie", name: sessionCookieName });
+    expect(generateOpenApi("1.0.0", {}, "__Host-camp_session").components!.securitySchemes!.sessionCookie).toMatchObject({ name: "__Host-camp_session" }); // what an https server passes
   });
 
   it("has a named component for every entity and for the error, and the operations point at them", () => {

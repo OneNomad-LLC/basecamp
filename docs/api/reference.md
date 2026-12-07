@@ -6,7 +6,7 @@ Every route of the API (218 in all), grouped by area. The same facts, as an Open
 
 ## Using the API
 
-- Examples use `$SERVER_URL` (the server's address, for example `https://basecamp.example.com`) and `$TOKEN` (an API token made in the dashboard or with `camp tokens create`). A token goes in the `Authorization: Bearer` header. A browser session (the `camp_session` cookie) works on the routes that allow a session.
+- Examples use `$SERVER_URL` (the server's address, for example `https://basecamp.example.com`) and `$TOKEN` (an API token made in the dashboard or with `camp tokens create`). A token goes in the `Authorization: Bearer` header. A browser session (the `__Host-camp_session` cookie; `camp_session` on a server without https) works on the routes that allow a session.
 - A token needs the scope a route names, and may be limited to some projects. A person's role on a project decides what a token of theirs can do: a token never exceeds its person.
 - Every error is a JSON object with `code`, `message`, `hint`, `status` and sometimes `detail`. The codes under each route are the ones it can return.
 - Every route that changes something takes `?dryRun=true`. Lists take `limit` and `cursor`; pass the answer's `nextCursor` as `cursor` for the next page.
@@ -515,7 +515,7 @@ CLI: `camp tokens list`. MCP: none.
 
 #### `DELETE /v1/tokens/{token}`
 
-Revoke a token. It stops working at once. A token needs the scope `tokens:manage` and can revoke only its own user's tokens. Returns the token with revokedAt set.
+Revoke a token. It stops working at once, and so do the tokens it created (and the ones those created). A token needs the scope `tokens:manage` and can revoke only its own user's tokens. Returns the token with revokedAt set.
 
 Operation id: `tokensRevoke`.
 
@@ -556,7 +556,7 @@ CLI: `camp tokens revoke`. MCP: none.
 
 #### `DELETE /v1/tokens/current`
 
-End the access of the token that makes this request: it is revoked and stops working at once. It needs no scope, and it can only ever end itself. A browser session is refused: use authSignOut. Returns the token with revokedAt set.
+End the access of the token that makes this request: it is revoked and stops working at once, and so are the tokens it created. It needs no scope, and it can only ever end itself. A browser session is refused: use authSignOut. Returns the token with revokedAt set.
 
 Operation id: `tokensRevokeCurrent`.
 
@@ -4678,7 +4678,7 @@ CLI: none. MCP: `delete_database`.
 
 #### `POST /v1/projects/{project}/services/{service}/attachments`
 
-Attach a service to an app in the same project: the connection string is injected as a secret variable (`DATABASE_URL` by default) into the app's production and preview deployments, from the next deploy. A preview shares the production database. Needs the developer role.
+Attach a service to an app in the same project: the connection string is injected as a secret variable (`DATABASE_URL` by default) into the app's production and preview deployments, from the next deploy. A preview shares the production database. Needs the developer role; anyone but the owner connects only one already connected to a project they belong to (a new one's first connection is the owner's).
 
 Operation id: `servicesAttach`.
 
@@ -5244,7 +5244,7 @@ CLI: none. MCP: `delete_bucket`.
 
 #### `POST /v1/projects/{project}/buckets/{bucket}/attachments`
 
-Attach a bucket to an app in the same project: an access key with read and write on that bucket is made for the app, and `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` (and `S3_PUBLIC_URL` for a public bucket) are injected from the app's next deploy, into production and previews. The bucket's CORS rule then allows the app's addresses. Needs the developer role.
+Attach a bucket to an app in the same project: an access key with read and write on that bucket is made for the app, and `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` (and `S3_PUBLIC_URL` for a public bucket) are injected from the app's next deploy, into production and previews. The bucket's CORS rule then allows the app's addresses. Needs the developer role; anyone but the owner connects only one already connected to a project they belong to (a new one's first connection is the owner's).
 
 Operation id: `bucketsAttach`.
 
@@ -5827,7 +5827,7 @@ CLI: `camp db rm`. MCP: `delete_database`.
 
 #### `POST /v1/storage/services/{service}/attachments`
 
-Connect a database to an app in any project: the connection string is injected as a secret variable (`DATABASE_URL`, or `REDIS_URL`, by default) from the app's next deploy, into production and previews. Needs the developer role on the app's project.
+Connect a database to an app in any project: the connection string is injected as a secret variable (`DATABASE_URL`, or `REDIS_URL`, by default) from the app's next deploy, into production and previews. Needs the developer role on the app's project; anyone but the owner connects only one already connected to a project they belong to (a new one's first connection is the owner's).
 
 Operation id: `storageServicesAttach`.
 
@@ -6330,7 +6330,7 @@ CLI: `camp buckets rm`. MCP: `delete_bucket`.
 
 #### `POST /v1/storage/buckets/{bucket}/attachments`
 
-Connect a bucket to an app in any project: an access key with read and write on that bucket is made for the app, and `S3_*` variables are injected from the app's next deploy, into production and previews. Needs the developer role on the app's project.
+Connect a bucket to an app in any project: an access key with read and write on that bucket is made for the app, and `S3_*` variables are injected from the app's next deploy, into production and previews. Needs the developer role on the app's project; anyone but the owner connects only one already connected to a project they belong to (a new one's first connection is the owner's).
 
 Operation id: `storageBucketsAttach`.
 
@@ -7836,7 +7836,7 @@ CLI: `camp members list`. MCP: `list_members`.
 
 #### `PATCH /v1/projects/{project}/members/{user}`
 
-Change a member's role. It applies from their next request. A project admin may set developer or viewer on a developer or viewer; anything involving the admin role is the owner's. A token needs the elevated scope `members:manage`.
+Change a member's role. It applies from their next request. A project admin may set developer or viewer on a developer or viewer; anything involving the admin role is the owner's. Someone who stops being an admin loses the invites they made for the project that are still waiting. A token needs the elevated scope `members:manage`.
 
 Operation id: `membersSet`.
 
@@ -7878,7 +7878,7 @@ CLI: `camp members set`. MCP: `set_member_role`.
 
 #### `DELETE /v1/projects/{project}/members/{user}`
 
-Remove a member from the project. From their next request they cannot see it, and a token of theirs limited to this project grants nothing; their sessions and their access to other projects are untouched. Removing a project admin is the owner's. A token needs the elevated scope `members:manage`.
+Remove a member from the project. From their next request they cannot see it, a token of theirs limited to this project grants nothing, and the invites they made for it that are still waiting stop working; their sessions and their access to other projects are untouched. Removing a project admin is the owner's. A token needs the elevated scope `members:manage`.
 
 Operation id: `membersRemove`.
 
@@ -7947,7 +7947,7 @@ CLI: `camp users list`, `camp users rm`. MCP: `list_users`.
 
 #### `DELETE /v1/users/{user}`
 
-Remove a user: their sessions and tokens stop working at once and their memberships go. Their audit history stays. The owner cannot be removed. Owner only. A token needs the elevated scope `members:manage` and no project list.
+Remove a user: their sessions and tokens stop working at once, their memberships go, and the invites they made that are still waiting stop working. Their audit history stays. The owner cannot be removed. Owner only. A token needs the elevated scope `members:manage` and no project list.
 
 Operation id: `usersRemove`.
 

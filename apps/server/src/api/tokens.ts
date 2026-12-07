@@ -91,6 +91,7 @@ export default (handle: Registrar) => {
       const created = await createToken(tx, {
         organisationId: principal.organisationId, userId: principal.userId, name: body.name, scopes: body.scopes,
         projectIds, expiresAt: body.expiresAt ? new Date(body.expiresAt) : null, createdFrom: "api", createdAt: now,
+        createdByTokenId: principal.kind === "token" ? principal.tokenId : null,
       });
       await recordAudit(tx, {
         by: principal, action: routeAuditAction.tokensCreate, target: { type: "token", id: created.id }, organisationId: principal.organisationId,
@@ -137,7 +138,7 @@ export default (handle: Registrar) => {
       return ctx.plan({
         summary: `Would revoke the token "${row.name}", the one making this request.`,
         wouldDo: [{ action: "revoke token", target: row.id, detail: { name: row.name } }],
-        warnings: ["This token is refused from its next request, including the next call to this route."],
+        warnings: ["This token is refused from its next request, including the next call to this route.", "Tokens this token created are revoked with it."],
       });
     }
     return db.transaction(async (tx) => {
@@ -164,7 +165,7 @@ export default (handle: Registrar) => {
       return ctx.plan({
         summary: row.revokedAt ? `The token "${row.name}" is already revoked. Nothing would change.` : `Would revoke the token "${row.name}".`,
         wouldDo: row.revokedAt ? [] : [{ action: "revoke token", target: row.id, detail: { name: row.name } }],
-        warnings: row.revokedAt ? [] : ["Anything using this token is refused from its next request."],
+        warnings: row.revokedAt ? [] : ["Anything using this token is refused from its next request.", "Tokens this token created are revoked with it."],
       });
     }
     return db.transaction(async (tx) => {

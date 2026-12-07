@@ -38,11 +38,11 @@ const projectsOfService = async (ctx: StoreCtx, serviceId: string): Promise<stri
   (await ctx.deps.db.selectDistinct({ id: app.projectId }).from(serviceAttachment).innerJoin(app, eq(app.id, serviceAttachment.appId)).where(eq(serviceAttachment.serviceId, serviceId))).map((r) => r.id);
 
 /** The service the route names, if this caller may reach it (see storage/access.ts): the projects it is reached through, null for the owner. */
-export async function findService(ctx: StoreCtx, asker: Asker, anyStore = false): Promise<{ row: ServiceRow; visible: string[] | null }> {
+export async function findService(ctx: StoreCtx, asker: Asker): Promise<{ row: ServiceRow; visible: string[] | null }> {
   const ref = (ctx.params as { service: string }).service;
   const [row] = await ctx.deps.db.select().from(service).where(and(eq(service.organisationId, asker.principal.organisationId), or(eq(service.id, ref), eq(service.slug, ref))));
   if (!row) throw new ApiException(apiError("not_found"));
-  return { row, visible: anyStore ? null : await reach(ctx.deps.db, asker, await projectsOfService(ctx, row.id)) };
+  return { row, visible: await reach(ctx.deps.db, asker, await projectsOfService(ctx, row.id)) };
 }
 
 export default (handle: Registrar) => {
@@ -202,13 +202,13 @@ export default (handle: Registrar) => {
     inProduction: !b.environments || b.environments.includes("production"), inPreview: !b.environments || b.environments.includes("preview"), sensitive: b.sensitive ?? true,
   });
 
-  // Connecting: the developer role on the app's project, whichever project the database was made from or is connected to.
+  // Connecting: the developer role on the app's project, and a database the caller already reaches (the owner: any; anyone else: one connected to a project
+  // of theirs), or a developer of one project could take another project's connection string. So the first connection of a new database is the owner's.
   const attach = async (ctx: Ctx<ServiceRoute>) => {
     const { db, clock } = ctx.deps;
     const body = (ctx as Ctx<typeof routes.storageServicesAttach>).body;
     const { principal, proj, theApp } = await openApp(ctx, body.app, body.project);
-    const asker: Asker = { principal, proj: null };
-    const { row } = await findService(ctx, asker, true);
+    const { row } = await findService(ctx, { principal, proj: null });
     const variable = body.variable ?? kinds[row.kind]?.defaultVariable ?? "DATABASE_URL";
     const mine = await db.select().from(serviceAttachment).where(eq(serviceAttachment.appId, theApp.id));
     if (mine.some((a) => a.serviceId === row.id)) {
@@ -240,7 +240,7 @@ export default (handle: Registrar) => {
     const { db } = ctx.deps;
     const { app: appRef } = ctx.params as { app: string };
     const { principal, proj, theApp } = await openApp(ctx, appRef, (ctx.query as { project?: string }).project);
-    const { row } = await findService(ctx, { principal, proj: null }, true);
+    const { row } = await findService(ctx, { principal, proj: null });
     const [att] = await db.select().from(serviceAttachment).where(and(eq(serviceAttachment.serviceId, row.id), eq(serviceAttachment.appId, theApp.id)));
     if (!att) throw new ApiException(apiError("not_found"));
     const where = `${row.slug} from ${proj.slug}/${theApp.slug}`;

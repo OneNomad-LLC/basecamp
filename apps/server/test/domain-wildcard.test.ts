@@ -9,7 +9,7 @@ import { domainAddedSchema, domainListSchema } from "@onenomad/schema/entities/d
 import { idPrefixes, newId } from "@onenomad/schema/ids";
 import { routes } from "@onenomad/schema/routes/registry";
 import { containerName } from "../src/deploy/names.ts";
-import { domain, server } from "../src/db/schema.ts";
+import { domain, projectMember, server } from "../src/db/schema.ts";
 import { createAsk, deriveAskSecret, registerAskEndpoint } from "../src/domains/ask.ts";
 import { syncDomainRoutes } from "../src/domains/routes.ts";
 import { byHost } from "../src/domains/wildcard.ts";
@@ -168,6 +168,26 @@ describe("adding a wildcard through the API", () => {
     expect((await add(owner, { hostname: "*.example.com" })).statusCode).toBe(201);
     expect((await add(owner, { hostname: "shop.example.com" })).statusCode).toBe(201);
     expect((await add(owner, { hostname: "*.example.com" })).statusCode).toBe(409);
+  });
+
+  it("a name under another project's wildcard is taken: only that project and the owner add it", async () => {
+    const { owner, s, row } = await seed();
+    await row("*.example.com");
+    const blog = await seedDeployable(t.db, owner.organisationId, { projectSlug: "blog", appSlug: "site" });
+    const admin = await t.signedIn({ organisationId: owner.organisationId, isOwner: false });
+    await t.db.insert(projectMember).values({ organisationId: owner.organisationId, projectId: blog.project.id, userId: admin.userId, role: "admin" });
+    const toBlog = (as: Credentials, body: Record<string, unknown>) => t.call(routes.domainsAdd, { as, params: { project: "blog", app: "site" }, body: body as never });
+    for (const body of [{ hostname: "login.example.com" }, { hostname: "example.com", pair: "apex-to-www" }]) {
+      const res = await toBlog(admin, body);
+      expect(res.statusCode, res.body).toBe(409);
+      expect(res.json().detail).toMatchObject({ reason: "domain_taken" });
+    }
+    expect((await toBlog(await t.tokenFor(owner, { scopes: ["domains"], projectIds: [blog.project.id] }), { hostname: "login.example.com" })).statusCode).toBe(409);
+    expect((await toBlog(admin, { hostname: "login.example.org" })).statusCode).toBe(201); // no wildcard over it
+    expect((await toBlog(owner, { hostname: "login.example.com" })).statusCode).toBe(201);
+    // The wildcard's own project adds names under it, whoever its admin is.
+    await t.db.insert(projectMember).values({ organisationId: owner.organisationId, projectId: s.project.id, userId: admin.userId, role: "admin" });
+    expect((await add(admin, { hostname: "shop.example.com" })).statusCode).toBe(201);
   });
 });
 
