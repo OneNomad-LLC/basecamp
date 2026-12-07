@@ -35,7 +35,7 @@ None of them is copyleft.
 
 ## Further dependencies of the server image (AGPL)
 
-Only the server and the dashboard use these. 150 packages: MIT (110), BSD-3-Clause (17), ISC (13), Apache-2.0 (9), Unlicense (1).
+Only the server and the dashboard use these. 149 packages: MIT (109), BSD-3-Clause (17), ISC (13), Apache-2.0 (9), Unlicense (1).
 
 None of them is copyleft.
 
@@ -60,7 +60,6 @@ None of them is copyleft.
 | @js-sdsl/ordered-map | 4.4.2 | MIT |
 | @lukeed/ms | 2.0.2 | MIT |
 | @modelcontextprotocol/fastify | 2.0.1 | Apache-2.0 |
-| @node-rs/argon2-win32-x64-msvc | 2.2.2 | MIT |
 | @node-rs/argon2 | 2.2.2 | MIT |
 | @pinojs/redact | 0.4.0 | MIT |
 | @protobufjs/aspromise | 1.1.2 | BSD-3-Clause |

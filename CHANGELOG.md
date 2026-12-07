@@ -3,6 +3,11 @@
 All notable changes to Nomad Basecamp. The server image and the npm packages (`@onenomad/schema`, `@onenomad/sdk`,
 `@onenomad/mcp`, `@onenomad/cli`) share one version number. Releases are named `v<version>`.
 
+## 0.1.1
+
+- A pending domain whose DNS record Basecamp made says it is waiting for DNS, not that no record was found.
+- The third-party licence list no longer depends on the machine it was generated on.
+
 ## 0.1.0
 
 The first release. Everything below is new.
