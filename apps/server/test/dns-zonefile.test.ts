@@ -125,4 +125,9 @@ describe("zoneFileOf", () => {
       expect(parts.every((p) => Buffer.byteLength(p) <= 255)).toBe(true);
     }
   });
+
+  it("leaves out an SOA that is not a whole one, as DigitalOcean lists it", () => {
+    const out = zoneFileOf("example.com", [{ name: "@", type: "SOA", value: "1800", ttl: 1800, priority: null }, records[6]!], { provider: "DigitalOcean", at: "2026-12-07T10:00:00.000Z" });
+    expect(out.split("\n").slice(3)).toEqual(["*\t600\tIN\tA\t203.0.113.10", ""]);
+  });
 });

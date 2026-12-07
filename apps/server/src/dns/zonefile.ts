@@ -176,7 +176,8 @@ export function zoneFileOf(zone: string, records: readonly Pick<DnsRecord, "name
     `; ${zone}, as ${from.provider} listed it at ${from.at}. Exported by ${brand.productName}.`,
     `$ORIGIN ${zone}.`,
     `$TTL ${EXPORT_TTL}`,
-    ...records.map((r) => [r.name, ...(r.ttl === null ? [] : [String(r.ttl)]), "IN", r.type, rdata(r)].join("\t")),
+    // DigitalOcean lists its SOA as just a number: a line that short is not an SOA other tools read, so it is left out (each provider keeps its own SOA).
+    ...records.filter((r) => r.type !== "SOA" || r.value.trim().split(/\s+/).length === 7).map((r) => [r.name, ...(r.ttl === null ? [] : [String(r.ttl)]), "IN", r.type, rdata(r)].join("\t")),
     "",
   ].join("\n");
 }
