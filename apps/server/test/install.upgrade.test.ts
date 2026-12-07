@@ -77,6 +77,16 @@ set +e
 // `env`: variables for the curl stub (CURL_FAIL, CURL_SUMS: wrong or incomplete).
 const upgrade = (args: string, env = "") => sh(`${installed} ${env} sh /install/install.sh --json ${args}`);
 
+describe("the kept copy of the installer", () => {
+  it("is replaced by the one downloaded for a published version, also when the kept copy is what is running", () => {
+    // camp-admin upgrade runs the kept copy, so $0 is that file: it must still end as the downloaded one, or the installer would never move on.
+    const r = sh(`mkdir -p /opt/x /tmp/f && echo 'echo new' > /tmp/f/install.sh
+printf '%s\\n' 'CAMP_INSTALL_SOURCE_ONLY=1; export CAMP_INSTALL_SOURCE_ONLY; . /install/install.sh' 'INSTALL_DIR=/opt/x; FETCH_DIR=/tmp/f; keep_installer; FETCH_DIR=' > /opt/x/install.sh
+sh /opt/x/install.sh && cmp /tmp/f/install.sh /opt/x/install.sh && test -x /opt/x/install.sh && echo same`);
+    expect(r.out, r.err).toBe("same");
+  });
+});
+
 describe("install.sh --version", () => {
   it("refuses what is not a version, --force alone, and a change of address, with exit 2", () => {
     const bad = sh("sh /install/install.sh --json --version latest --dry-run");

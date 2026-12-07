@@ -1388,11 +1388,13 @@ env_set() { # key value: change one line of the saved env file (mode 600 kept)
   mv "$new" "$ENV_FILE"; chmod 600 "$ENV_FILE"
 }
 keep_installer() { # a copy of this script in the install directory, for camp-admin upgrade (a piped run keeps the downloaded copy)
-  if [ ! -f "$0" ]; then
-    [ -n "$FETCH_DIR" ] && [ -f "$FETCH_DIR/install.sh" ] || return 0
-    cmp -s "$FETCH_DIR/install.sh" "$INSTALL_DIR/install.sh" 2>/dev/null || { cp "$FETCH_DIR/install.sh" "$INSTALL_DIR/install.sh" && chmod 755 "$INSTALL_DIR/install.sh"; } || true
+  # The copy downloaded for a published version comes first, whatever is running: camp-admin upgrade runs the kept copy itself, and without
+  # this that copy would stay the first install's for good. Moved into place, never written over: the kept copy may be the script running now.
+  if [ -n "$FETCH_DIR" ] && [ -f "$FETCH_DIR/install.sh" ]; then
+    cmp -s "$FETCH_DIR/install.sh" "$INSTALL_DIR/install.sh" 2>/dev/null || { cp "$FETCH_DIR/install.sh" "$INSTALL_DIR/install.sh.new" && chmod 755 "$INSTALL_DIR/install.sh.new" && mv "$INSTALL_DIR/install.sh.new" "$INSTALL_DIR/install.sh"; } || true
     return 0
   fi
+  [ -f "$0" ] || return 0
   [ "$(cd "$(dirname "$0")" && pwd)/$(basename "$0")" != "$INSTALL_DIR/install.sh" ] || return 0
   cmp -s "$0" "$INSTALL_DIR/install.sh" 2>/dev/null || { cp "$0" "$INSTALL_DIR/install.sh" && chmod 755 "$INSTALL_DIR/install.sh"; } || true
 }
