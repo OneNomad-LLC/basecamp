@@ -16,8 +16,7 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-24.04
-    # The full set with real automatic-builder builds ran past 30 minutes on a hosted runner (run 47718648451).
-    timeout-minutes: 60
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -30,6 +29,33 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
       - run: pnpm typecheck
+
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # One runner for all of it took 40 minutes. The parts run side by side: the fast project, the container tests in four shards
+    # (three files at a time each, see vitest.config.ts) and the stack tests, which run one at a time.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { part: fast, args: "--project fast" }
+          - { part: containers 1/4, args: "--project containers --shard=1/4" }
+          - { part: containers 2/4, args: "--project containers --shard=2/4" }
+          - { part: containers 3/4, args: "--project containers --shard=3/4" }
+          - { part: containers 4/4, args: "--project containers --shard=4/4" }
+          - { part: stacks, args: "--project stacks" }
+    name: test (${{ matrix.part }})
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
       # The real builds fill a hosted runner's disk (run 47722695081 ended with "No space left on device"). Remove toolchains this
       # repository never uses (about 20 GB), and show what is free before and after the tests.
       - name: Free disk space for the builds
@@ -41,12 +67,12 @@ jobs:
       # The automatic builder runs rootless BuildKit, which Ubuntu's AppArmor stops under Docker's default profile. Load the profile the
       # installer loads on a real server, and have the build tests use it.
       - run: sh scripts/builder-apparmor.sh nomad-builder
-      # The full set: CAMP_SLOW_TESTS turns on the automatic-builder builds and the real install (see apps/server/test/slow.ts).
-      # Not the end-to-end test: e2e.yml runs it on its own, on the host as on a real server. Run here too it would install a
-      # second stack beside the real install test and the two would share one runner for 45 minutes.
-      - run: pnpm test --exclude 'e2e/**'
+      # A pull request into development runs the quicker set: the tests that build real apps with the automatic builder and install a
+      # whole server (CAMP_SLOW_TESTS, see apps/server/test/slow.ts) are left for a release. The full set runs on a pull request into
+      # main and on every push to main and development. The end-to-end test has its own workflow, e2e.yml, on every pull request.
+      - run: pnpm test ${{ matrix.args }} --exclude 'e2e/**'
         env:
-          CAMP_SLOW_TESTS: "1"
+          CAMP_SLOW_TESTS: ${{ (github.event_name == 'push' || github.base_ref == 'main') && '1' || '' }}
           CAMP_BUILDER_APPARMOR: nomad-builder
       - name: Disk left after the tests
         if: always()
