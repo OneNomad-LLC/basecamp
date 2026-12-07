@@ -316,8 +316,8 @@ describe("calls", () => {
     expect(c).toContain("ALIAS @ -> pixie.porkbun.com became A 44.227.65.245");
     expect(text(await mcp.callTool({ name: "get_dns_nameservers", arguments: { zone: "wines.com" } }))).toContain("At the registrar (porkbun): kelly.ns.cloudflare.com; DNSSEC off.");
     expect(seen[3]).toMatchObject({ method: "GET", path: "/v1/dns/zones/wines.com/nameservers" });
-    expect(text(await mcp.callTool({ name: "set_dns_nameservers", arguments: { zone: "wines.com", to: "droplet" } }))).toContain("Missing at the new provider: TLSA _25._tcp.mail 3 1 1 abcd");
-    expect(seen[4]).toMatchObject({ method: "PATCH", path: "/v1/dns/zones/wines.com/nameservers", body: { to: "droplet" } });
+    expect(text(await mcp.callTool({ name: "set_dns_nameservers", arguments: { zone: "wines.com", to: "droplet", force: true } }))).toContain("Missing at the new provider: TLSA _25._tcp.mail 3 1 1 abcd");
+    expect(seen[4]).toMatchObject({ method: "PATCH", path: "/v1/dns/zones/wines.com/nameservers", body: { to: "droplet", force: true } });
   });
 
   it("the firewall tools read the rules, send each change (dry_run on the changing ones), and plan with dry_run", async () => {

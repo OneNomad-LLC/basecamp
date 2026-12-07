@@ -2057,7 +2057,7 @@ Inputs:
 
 - `zone` (string, required): The zone's name, for example `example.com`, from list_dns_zones.
 - `to` (string, required): The connection to copy into.
-- `from` (string): The connection to copy from. Default: the one whose provider answers for the zone now.
+- `from` (string): The connection to copy from. Default: the one whose provider answers for the zone now; when only a provider that does not answer has the zone, the copy is refused (its records are not the live ones) unless you name it here.
 - `dry_run` (boolean): Say what would happen and change nothing. The answer has `dryRun: true` and a `plan`.
 
 Calls: `POST /v1/dns/zones/{zone}/copy`.
@@ -2076,7 +2076,7 @@ Calls: `GET /v1/dns/zones/{zone}/nameservers`.
 
 ### set_dns_nameservers
 
-Set a domain's nameservers at its registrar (a connected Porkbun that lists it): `to` a connection, or `nameservers` by name. Refused when the target does not have the zone, when DNSSEC is on at the registry, and when no connected registrar lists the domain. The plan lists the records the provider answering now has and the new one lacks. Resolvers follow within hours. Ask the person before switching. Needs the `domains` scope and the owner. Call with `dry_run: true` first.
+Set a domain's nameservers at its registrar (a connected Porkbun that lists it): `to` a connection, or `nameservers` by name. Refused when the target does not have the zone, when DNSSEC is on at the registry, and when no connected registrar lists the domain; also, unless `force`, when the new provider lacks records that answer now (`dns_records_missing`: copy them first) or the nameservers answering now are not a connected provider's (`dns_answering_unknown`). The plan lists the records the provider answering now has and the new one lacks. Resolvers follow within hours. Ask the person before switching. Needs the `domains` scope and the owner. Call with `dry_run: true` first.
 
 Kind: changes state, destructive (dry-run it first).
 
@@ -2085,6 +2085,7 @@ Inputs:
 - `zone` (string, required): The zone's name, for example `example.com`, from list_dns_zones.
 - `to` (string): The connection whose provider is to answer for the domain. It must have the zone (copy_dns_zone first).
 - `nameservers` (array of string): The nameservers to set instead, for a provider that is not connected.
+- `force` (boolean): Only when the person has seen the missing records and said to go ahead: switches even when the new provider lacks records that answer now, or Basecamp cannot read what answers now.
 - `dry_run` (boolean): Say what would happen and change nothing. The answer has `dryRun: true` and a `plan`.
 
 Calls: `PATCH /v1/dns/zones/{zone}/nameservers`.

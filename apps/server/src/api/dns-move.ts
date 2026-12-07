@@ -120,6 +120,11 @@ export default (handle: Registrar) => {
     if (!from) throw notFound(`No other connection has the zone ${zone} to copy from.`, "List the zones with `camp dns zones`.");
     if (from.id === to.id) throw invalid([{ path: "to", message: `${zone} would be copied from ${to.name} into itself. Copy it to another connection.` }]);
     if (!holding(from, zone)) throw notFound(`${from.name} does not have the zone ${zone}.`, "List the zones with `camp dns zones`.");
+    // Copying a zone another provider answers for would publish an old copy of it at the target: only when the caller names that source.
+    const stale = holding(from, zone)!.servedElsewhere;
+    if (stale && ctx.body.from === undefined) {
+      throw conflict("dns_zone_not_live", `${stale} answer for ${zone}, not ${named(from)}, so the records at ${from.name} are not the live ones.`, `Connect the provider that answers (for Cloudflare: \`camp dns connect cloudflare --provider cloudflare --token-stdin\`) and copy from it, or pass \`from\` (\`--from ${from.name}\`) to copy the records at ${from.name} anyway.`);
+    }
     const there = holding(to, zone);
     if (!there) refuseZoneCreate(to, zone);
     else if (!there.writable) throw conflict("dns_zone_read_only", `${zone} can be read but not changed at ${to.name}: ${there.note ?? "the provider does not let this token change it."}`, "Nothing was sent to the provider.");
@@ -206,6 +211,13 @@ export default (handle: Registrar) => {
       : [];
     const changed = before.join(" ") !== wanted.join(" ");
     const out = { zone, registrar: ref(reg).connection, before, nameservers: wanted, changed, to: to ? ref(to) : null, missing };
+    // A switch that would stop records answering, or away from nameservers Basecamp cannot read, needs `force`: an agent that skips the dry run must not cut off a domain's mail.
+    const forced = changed && (!current || missing.length > 0);
+    if (forced && !b.force) {
+      const anyway = "Pass `force` (`--force`) to switch anyway, once the person has seen what would stop answering.";
+      if (!current) throw conflict("dns_answering_unknown", `${live.join(", ") || "No nameservers"} answer for ${zone} now, and no connected provider with the zone runs them, so Basecamp cannot tell what they serve or check that the new nameservers have it.`, `Connect the provider that answers now (for Cloudflare: \`camp dns connect cloudflare --provider cloudflare --token-stdin\`) and copy the zone from it: \`camp dns copy ${zone} --to <connection>\`. ${anyway}`);
+      throw conflict("dns_records_missing", `${named(to!)} lacks ${missing.length === 1 ? "a record" : `${missing.length} records`} that ${missing.length === 1 ? "answers" : "answer"} for ${zone} now, which would stop answering: ${missing.join("; ")}.`, `Copy them first: \`camp dns copy ${zone} --to ${to!.name}\`, or add them there by hand. ${anyway}`);
+    }
 
     if (ctx.dryRun) {
       const unknown = !current && changed ? [`${live.join(", ") || "No nameservers"} answer for ${zone} now, and they are not a connected provider's, so Basecamp cannot list what the new nameservers lack.`] : [];
@@ -226,7 +238,7 @@ export default (handle: Registrar) => {
         const zones = await Promise.all(r.zones.map(async (z) => (z.name !== zone || !z.writable ? z : (await markServedElsewhere([{ name: z.name, writable: true, note: null }], r.provider as DnsProvider, async () => wanted))[0]!)));
         await tx.update(dnsConnection).set({ zones }).where(eq(dnsConnection.id, r.id));
       }
-      await recordAudit(tx, { by: p, action: routeAuditAction.dnsNameserversSet, target: target(zone), organisationId: p.organisationId, ip: ctx.ip, detail: { zone, registrar: reg.name, before, nameservers: wanted, to: to?.name ?? null, provider: to?.provider ?? null, missing: missing.length } });
+      await recordAudit(tx, { by: p, action: routeAuditAction.dnsNameserversSet, target: target(zone), organisationId: p.organisationId, ip: ctx.ip, detail: { zone, registrar: reg.name, before, nameservers: wanted, to: to?.name ?? null, provider: to?.provider ?? null, missing: missing.length, ...(forced ? { forced: true } : {}) } });
     });
     return out;
   });

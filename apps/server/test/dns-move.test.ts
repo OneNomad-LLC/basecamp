@@ -35,7 +35,7 @@ async function setup() {
     ] },
     "served.dev": { apiAccess: true, records: [], ns: CF_NS },
     "signed.net": { apiAccess: true, records: [], dnssec: { "2371": { keyTag: "2371", alg: "13", digestType: "2", digest: "1F98" } } },
-    "parked.org": { apiAccess: true, records: [], ns: ["ns1.example-host.net", "ns2.example-host.net"] },
+    "parked.org": { apiAccess: true, records: [{ name: "parked.org", type: "A", content: "198.51.100.20" }], ns: ["ns1.example-host.net", "ns2.example-host.net"] },
   }));
   const cloudflare = up(await fakeCloudflare(CF_TOKEN, {
     "served.dev": [{ type: "A", name: "served.dev", content: "203.0.113.5", proxied: true }, { type: "CNAME", name: "www.served.dev", content: "served.dev", ttl: 300 }],
@@ -60,7 +60,7 @@ async function setup() {
 const create = (as: Credentials, connection: string, name: string, dryRun = false) => t.call(routes.dnsZonesCreate, { as, params: { connection }, body: { name }, query: { dryRun } });
 const copy = (as: Credentials, zone: string, body: { to: string; from?: string }, dryRun = false) => t.call(routes.dnsZoneCopy, { as, params: { zone }, body, query: { dryRun } });
 const getNs = (as: Credentials, zone: string) => t.call(routes.dnsNameserversGet, { as, params: { zone } });
-const setNs = (as: Credentials, zone: string, body: { to?: string; nameservers?: string[] }, dryRun = false) => t.call(routes.dnsNameserversSet, { as, params: { zone }, body, query: { dryRun } });
+const setNs = (as: Credentials, zone: string, body: { to?: string; nameservers?: string[]; force?: boolean }, dryRun = false) => t.call(routes.dnsNameserversSet, { as, params: { zone }, body, query: { dryRun } });
 const writes = (p: FakeProvider) => p.seen.filter((s) => s.method !== "GET" && !/\/(retrieve|listAll|getNs|getDnssecRecords)\b/.test(s.path)).length;
 const actions = async () => (await t.db.select().from(auditEvent)).map((e) => e.action);
 const zonesOf = async (as: Credentials, connection: string) => dnsConnectionListSchema.parse((await t.call(routes.dnsConnectionsList, { as })).json()).items.find((c) => c.name === connection)!.zones;
@@ -151,6 +151,20 @@ describe("copy a zone", () => {
     expect(digitalocean.zones.get("served.dev")!.map((r) => `${r.type} ${r.name} ${r.data}`)).toEqual(expect.arrayContaining(["A @ 203.0.113.5", "CNAME www served.dev."]));
   });
 
+  it("refuses to copy a zone only a provider that does not answer has, unless that source is named", async () => {
+    const { owner, digitalocean } = await setup();
+    for (const dryRun of [true, false]) {
+      const res = await copy(owner, "parked.org", { to: "droplet" }, dryRun);
+      expect([res.statusCode, conflictReason(res)]).toEqual([409, "dns_zone_not_live"]);
+      expect(res.body).toContain("ns1.example-host.net, ns2.example-host.net answer for parked.org, not Porkbun (porkbun), so the records at porkbun are not the live ones.");
+      expect(res.body).toContain("--from porkbun");
+    }
+    expect(digitalocean.seen.filter((s) => s.method !== "GET")).toHaveLength(0);
+    const out = dnsZoneCopyResultSchema.parse((await copy(owner, "parked.org", { to: "droplet", from: "porkbun" })).json());
+    expect(out).toMatchObject({ from: { connection: { name: "porkbun" } }, created: true, added: 1 });
+    expect(digitalocean.zones.get("parked.org")!.map((r) => `${r.type} ${r.name} ${r.data}`)).toContain("A @ 198.51.100.20");
+  });
+
   it("refuses a target whose provider cannot make the zone, the same connection, an unknown one, and anyone but the owner, sending nothing", async () => {
     const { owner, member, digitalocean, porkbun, cloudflare } = await setup();
     for (const dryRun of [true, false]) {
@@ -189,10 +203,18 @@ describe("nameservers", () => {
     expect((await getNs(owner, "unknown.example")).statusCode).toBe(404);
   });
 
-  it("switches the nameservers to DigitalOcean once it has the zone: the plan lists what it lacks, and the zone is then changed there", async () => {
+  it("switches the nameservers to DigitalOcean once it has the zone: refused while it lacks a live record, then with force the zone is changed there", async () => {
     const { owner, porkbun } = await setup();
     await copy(owner, "wines.com", { to: "droplet" });
-    const dry = await setNs(owner, "wines.com", { to: "droplet" }, true);
+    for (const dryRun of [true, false]) {
+      const refused = await setNs(owner, "wines.com", { to: "droplet" }, dryRun);
+      expect([refused.statusCode, conflictReason(refused)]).toEqual([409, "dns_records_missing"]);
+      expect(refused.body).toContain("DigitalOcean (droplet) lacks a record that answers for wines.com now, which would stop answering: TLSA _25._tcp.mail 3 1 1 abcd.");
+      expect(refused.body).toContain("camp dns copy wines.com --to droplet");
+    }
+    expect(porkbun.seen.some((s) => s.path.includes("updateNs"))).toBe(false);
+
+    const dry = await setNs(owner, "wines.com", { to: "droplet", force: true }, true);
     expect(dry.statusCode, dry.body).toBe(200);
     const plan = dryRunPlanSchema.parse(dry.json());
     expect(plan.summary).toBe(`Would set the nameservers of wines.com at Porkbun (porkbun) from ${PB_NS.join(", ")} to ${DO_NS.join(", ")}, DigitalOcean (droplet)'s.`);
@@ -200,7 +222,7 @@ describe("nameservers", () => {
     expect(plan.warnings).toHaveLength(2); // the ALIAS counts as there: DigitalOcean answers the apex with its addresses
     expect(porkbun.ns.get("wines.com")).toEqual(PB_NS);
 
-    const res = await setNs(owner, "wines.com", { to: "droplet" });
+    const res = await setNs(owner, "wines.com", { to: "droplet", force: true });
     expect(res.statusCode, res.body).toBe(200);
     expect(dnsNameserversChangeSchema.parse(res.json())).toEqual({
       zone: "wines.com", registrar: { id: expect.any(String), name: "porkbun" }, before: PB_NS, nameservers: DO_NS, changed: true,
@@ -210,7 +232,7 @@ describe("nameservers", () => {
     expect((await zonesOf(owner, "droplet")).find((z) => z.name === "wines.com")).toMatchObject({ servedElsewhere: null, note: null });
     expect((await zonesOf(owner, "porkbun")).find((z) => z.name === "wines.com")).toMatchObject({ servedElsewhere: DO_NS.join(", ") });
     const event = (await t.db.select().from(auditEvent)).find((e) => e.action === "dns.nameservers_set")!;
-    expect(event.detail).toEqual({ zone: "wines.com", registrar: "porkbun", before: PB_NS, nameservers: DO_NS, to: "droplet", provider: "digitalocean", missing: 1 });
+    expect(event.detail).toEqual({ zone: "wines.com", registrar: "porkbun", before: PB_NS, nameservers: DO_NS, to: "droplet", provider: "digitalocean", missing: 1, forced: true });
 
     // A record added now goes to DigitalOcean, which answers, and is seen.
     const added = dnsRecordWrittenSchema.parse((await t.call(routes.dnsRecordsAdd, { as: owner, params: { zone: "wines.com" }, body: { name: "shop", type: "A", value: "203.0.113.9" } })).json());
@@ -222,11 +244,36 @@ describe("nameservers", () => {
     expect(porkbun.seen.filter((s) => s.path.includes("updateNs"))).toHaveLength(calls);
   });
 
-  it("sets nameservers by name, and names the connection they belong to", async () => {
+  it("sets nameservers by name and names the connection they belong to, with force when that one lacks what answers now", async () => {
     const { owner, porkbun } = await setup();
-    const out = dnsNameserversChangeSchema.parse((await setNs(owner, "served.dev", { nameservers: [...PB_NS].reverse() })).json());
-    expect(out).toMatchObject({ before: CF_NS, nameservers: PB_NS, changed: true, to: { connection: { name: "porkbun" } } });
+    const refused = await setNs(owner, "served.dev", { nameservers: [...PB_NS].reverse() });
+    expect([refused.statusCode, conflictReason(refused)]).toEqual([409, "dns_records_missing"]);
+    expect(refused.body).toContain("Porkbun (porkbun) lacks 2 records that answer for served.dev now");
+    const out = dnsNameserversChangeSchema.parse((await setNs(owner, "served.dev", { nameservers: [...PB_NS].reverse(), force: true })).json());
+    expect(out).toMatchObject({ before: CF_NS, nameservers: PB_NS, changed: true, to: { connection: { name: "porkbun" } }, missing: ["A @ 203.0.113.5", "CNAME www served.dev"] });
     expect(porkbun.ns.get("served.dev")).toEqual(PB_NS);
+  });
+
+  it("sets nameservers no connected provider runs when Basecamp can read what answers now", async () => {
+    const { owner, porkbun } = await setup();
+    const host = ["ns1.example-host.net", "ns2.example-host.net"];
+    const out = dnsNameserversChangeSchema.parse((await setNs(owner, "wines.com", { nameservers: host })).json());
+    expect(out).toMatchObject({ before: PB_NS, nameservers: host, changed: true, to: null, missing: [] });
+    expect(porkbun.ns.get("wines.com")).toEqual(host);
+  });
+
+  it("refuses to switch away from nameservers no connected provider runs, unless forced", async () => {
+    const { owner, porkbun } = await setup();
+    for (const dryRun of [true, false]) {
+      const res = await setNs(owner, "parked.org", { to: "porkbun" }, dryRun);
+      expect([res.statusCode, conflictReason(res)]).toEqual([409, "dns_answering_unknown"]);
+      expect(res.body).toContain("ns1.example-host.net, ns2.example-host.net answer for parked.org now, and no connected provider with the zone runs them");
+      expect(res.body).toContain("camp dns connect cloudflare");
+    }
+    expect(porkbun.seen.some((s) => s.path.includes("updateNs"))).toBe(false);
+    const out = dnsNameserversChangeSchema.parse((await setNs(owner, "parked.org", { to: "porkbun", force: true })).json());
+    expect(out).toMatchObject({ nameservers: PB_NS, changed: true, missing: [] });
+    expect((await t.db.select().from(auditEvent)).find((e) => e.action === "dns.nameservers_set")!.detail).toMatchObject({ zone: "parked.org", forced: true });
   });
 
   it("refuses a target without the zone, DNSSEC on at the registry, a domain no registrar lists, and a request that names neither or both, changing nothing", async () => {

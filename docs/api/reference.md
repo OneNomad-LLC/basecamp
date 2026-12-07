@@ -9919,6 +9919,7 @@ Body (JSON):
 
 - `to` (string): The connection whose provider is to answer for the domain: its nameservers are set. It must hold the zone; copy the zone there first.
 - `nameservers` (array of string): The nameservers to set instead, for a provider that is not connected.
+- `force` (boolean): Switch even when the provider answering now has records the new one lacks (`dns_records_missing`), or when Basecamp cannot tell what the nameservers answering now serve (`dns_answering_unknown`). Only when the person has seen what would stop answering and said to go ahead.
 
 Answer (status 200):
 

@@ -10,6 +10,8 @@ import { ChooseConnectionDialog, CopyPlanDialog, MovePlanDialog, NameserverCell,
 // another connection, moves its DNS there, or points its nameservers at its own provider (DnsMove.tsx).
 
 const cols = "minmax(0, 1.2fr) minmax(0, 0.7fr) minmax(0, 0.7fr) minmax(0, 1.2fr) minmax(0, 1.6fr) 28px";
+// A copy names its source only when that zone is the live one: otherwise the server picks the provider that answers, or refuses an old copy.
+const liveSource = (z: DnsZone): string | undefined => (z.servedElsewhere ? undefined : z.connection.name);
 type Step = { kind: "copy" | "move"; zone: DnsZone; to?: DnsConnection } | { kind: "switch"; zone: DnsZone; message?: string } | { kind: "new" };
 
 export function Dns() {
@@ -65,10 +67,10 @@ export function Dns() {
           onPick={(to) => setStep({ ...step, to })} />
       )}
       {step?.kind === "copy" && step.to && (
-        <CopyPlanDialog zone={step.zone.name} from={step.zone.connection.name} to={step.to} onClose={() => setStep(null)}
+        <CopyPlanDialog zone={step.zone.name} from={liveSource(step.zone)} to={step.to} onClose={() => setStep(null)}
           onDone={(n) => { done(); if (n?.canSwitch) setStep({ kind: "switch", zone: { ...step.zone, connection: n.connection, provider: n.provider }, message: n.message }); }} />
       )}
-      {step?.kind === "move" && step.to && <MovePlanDialog zone={step.zone.name} from={step.zone.connection.name} to={step.to} onClose={() => setStep(null)} onDone={done} />}
+      {step?.kind === "move" && step.to && <MovePlanDialog zone={step.zone.name} from={liveSource(step.zone)} to={step.to} onClose={() => setStep(null)} onDone={done} />}
       {step?.kind === "switch" && <SwitchNameserversDialog zone={step.zone.name} to={{ name: step.zone.connection.name, provider: step.zone.provider }} message={step.message} onClose={() => setStep(null)} onDone={done} />}
     </Shell>
   );

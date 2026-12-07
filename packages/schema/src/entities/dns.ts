@@ -206,6 +206,7 @@ export type DnsNameservers = z.infer<typeof dnsNameserversSchema>;
 export const setDnsNameserversInputSchema = z.object({
   to: connectionInput.optional().describe("The connection whose provider is to answer for the domain: its nameservers are set. It must hold the zone; copy the zone there first."),
   nameservers: z.array(hostname).min(2).max(13).optional().describe("The nameservers to set instead, for a provider that is not connected."),
+  force: z.boolean().optional().describe("Switch even when the provider answering now has records the new one lacks (`dns_records_missing`), or when Basecamp cannot tell what the nameservers answering now serve (`dns_answering_unknown`). Only when the person has seen what would stop answering and said to go ahead."),
 }).meta({ id: "SetDnsNameserversInput" });
 
 export const dnsNameserversChangeSchema = z.object({

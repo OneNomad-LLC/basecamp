@@ -80,6 +80,9 @@ export const conflictReasons = [
   "dns_zone_not_at_target", // the connection the nameservers are to point at does not hold the zone: copy it there first
   "dns_dnssec_on", // DNSSEC records are set at the registry: switching the nameservers would break the domain, so turn DNSSEC off first
   "dns_no_registrar", // no connected registrar lists the domain, so its nameservers cannot be changed from here
+  "dns_answering_unknown", // the nameservers answering now are not a connected provider's, so Basecamp cannot check the new provider has what they serve (switch anyway with force)
+  "dns_records_missing", // the new provider lacks records that answer now, so switching would stop them answering (copy them first, or switch anyway with force)
+  "dns_zone_not_live", // the only connection with the zone is not the one answering, so its records are not the live ones (name `from` to copy them anyway)
   "domain_dns_unmanaged", // no connected DNS zone can change the domain's name: make its record at the provider by hand
   "firewall_limit", // the project already has the most firewall rules or blocked addresses it may (`limit`)
   "firewall_duplicate", // the address or range is already on the block list

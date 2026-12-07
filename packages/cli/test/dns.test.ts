@@ -286,5 +286,20 @@ describe("moving a domain's DNS", () => {
     expect(declined.stdout).toContain("the nameservers were kept as they are");
     expect(sent(s.calls.slice(5))).toEqual(["GET /v1/dns/zones/wines.com/nameservers", "POST /v1/dns/zones/wines.com/copy", "PATCH /v1/dns/zones/wines.com/nameservers true"]);
     expect((await s.cli(["dns", "move", "wines.com", "--to", "droplet"])).code).toBe(2);
+
+    const forced = await s.cli(["dns", "move", "wines.com", "--to", "droplet", "--yes", "--force"]);
+    expect(forced.code, forced.stderr).toBe(0);
+    expect(s.calls.at(-1)!.body).toEqual({ to: "droplet", force: true });
+    expect((await s.cli(["dns", "nameservers", "wines.com", "--set", "a.example.net,b.example.net", "--yes", "--force"])).code).toBe(0);
+    expect(s.calls.at(-1)!.body).toEqual({ nameservers: ["a.example.net", "b.example.net"], force: true });
+  });
+
+  it("move stops at a refused copy, before anything is switched", async () => {
+    const stale = { code: "conflict", message: "kelly.ns.cloudflare.com answer for wines.com, not Porkbun (porkbun), so the records at porkbun are not the live ones.", hint: "Connect the provider that answers, or pass `from`.", status: 409, detail: { reason: "dns_zone_not_live" } };
+    const s = await fake((c) => (c.path.endsWith("/copy") ? [409, stale] : nsRoute(c)));
+    const r = await s.cli(["dns", "move", "wines.com", "--to", "droplet", "--yes"]);
+    expect(r.code).toBe(11);
+    expect(r.stderr).toContain("are not the live ones");
+    expect(sent(s.calls)).toEqual(["GET /v1/dns/zones/wines.com/nameservers", "POST /v1/dns/zones/wines.com/copy"]);
   });
 });

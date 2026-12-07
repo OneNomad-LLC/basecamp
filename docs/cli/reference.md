@@ -4299,7 +4299,7 @@ Arguments:
 Options:
 
 - `--to <connection>`: the connection to copy into (required)
-- `--from <connection>`: the connection to copy from (default: the one whose provider answers for the zone now)
+- `--from <connection>`: the connection to copy from (default: the one whose provider answers for the zone now; name one that does not answer to copy its records anyway)
 
 ````text
 Examples:
@@ -4308,6 +4308,7 @@ Examples:
 
 Records are added, changed or left alone at the target, never deleted. The apex NS and SOA (each provider keeps its own), types Basecamp does not copy, and records the target refuses are skipped with the reason.
 An ALIAS (or Cloudflare's CNAME at the apex) is resolved now to the A and AAAA records it answers with: those do not follow later changes to the target's addresses. A record Cloudflare proxied is copied with its address.
+Without --from, a zone that only a provider not answering for it has is refused: its records are not the live ones. Connect the provider that answers and copy from it, or name the source with --from.
 The copy is not seen until the domain's nameservers point to the target: `dns move` copies and switches in one go.
 Needs the owner and, for a token, the `domains` scope.
 
@@ -4335,6 +4336,7 @@ Options:
 
 - `--to <connection>`: switch them to this connection's provider (it must have the zone)
 - `--set <names>`: switch them to these nameservers, comma-separated
+- `--force`: switch even when the new provider lacks records that answer now, or what answers now is not a connected provider's (read the plan first)
 - `--yes`: do not ask first (with no terminal it never asks)
 
 ````text
@@ -4343,7 +4345,7 @@ Examples:
   camp dns nameservers example.com --to droplet --dry-run
   camp dns nameservers example.com --set ns1.example.net,ns2.example.net --yes
 
-Nameservers are switched at the registrar: a connected Porkbun that lists the domain. Refused when the target does not have the zone (copy it first), when DNSSEC is on at the registry (turn it off first), and when no connected registrar lists the domain.
+Nameservers are switched at the registrar: a connected Porkbun that lists the domain. Refused when the target does not have the zone (copy it first), when DNSSEC is on at the registry (turn it off first), and when no connected registrar lists the domain. Also refused, unless --force, when the target lacks records that answer now (copy them first) or the nameservers answering now are not a connected provider's, so Basecamp cannot check what they serve.
 The plan lists the records the provider answering now has and the new one lacks. Resolvers follow within hours; some keep the old nameservers for up to two days, so leave the old zone as it is until then.
 Needs the owner and, for a token, the `domains` scope.
 
@@ -4369,8 +4371,9 @@ Arguments:
 Options:
 
 - `--to <connection>`: the connection to move to (required)
-- `--from <connection>`: the connection to copy from (default: the one whose provider answers for the zone now)
+- `--from <connection>`: the connection to copy from (default: the one whose provider answers for the zone now; name one that does not answer to copy its records anyway)
 - `--yes`: switch without asking (with no terminal it never asks)
+- `--force`: switch even when the target lacks records that answer now (read the plan first)
 
 ````text
 Examples:
@@ -4379,7 +4382,7 @@ Examples:
   camp dns move example.com --to droplet --yes
 
 Copies the zone to the target (making it there when needed, as `dns copy` does), lists what the target will answer with and what it lacks, asks, then switches the nameservers at the registrar (as `dns nameservers --to`).
-Stops before copying anything when no connected registrar lists the domain or DNSSEC is on there, and before switching when a record could not be copied. --dry-run shows the whole plan and changes nothing.
+Stops before copying anything when no connected registrar lists the domain, DNSSEC is on there, or only a provider that does not answer has the zone (its records are not the live ones). Stops before switching when a record could not be copied, or when the target lacks a record that answers now (--force switches anyway). --dry-run shows the whole plan and changes nothing.
 The old zone is left as it is: keep it for two days while resolvers follow the change.
 Needs the owner and, for a token, the `domains` scope.
 

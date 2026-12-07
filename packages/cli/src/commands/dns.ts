@@ -311,7 +311,7 @@ export default function register(program: Command, ctx: Context): void {
   const copyZone = dns.command("copy").description("Copy a zone's records to another connection, making the zone there first when needed")
     .argument("<zone>", "the zone's name, for example example.com")
     .requiredOption("--to <connection>", "the connection to copy into")
-    .option("--from <connection>", "the connection to copy from (default: the one whose provider answers for the zone now)")
+    .option("--from <connection>", "the connection to copy from (default: the one whose provider answers for the zone now; name one that does not answer to copy its records anyway)")
     .action(async (zone: string, opts: { to: string; from?: string }) => {
       const res = await ctx.client().dnsZoneCopy({ params: { zone }, body: { to: opts.to, ...(opts.from !== undefined && { from: opts.from }) }, dryRun: ctx.dryRun, signal: ctx.signal });
       if ("dryRun" in res) return ctx.out.plan(res);
@@ -324,6 +324,7 @@ export default function register(program: Command, ctx: Context): void {
     [exitCodes.usage, exitCodes.forbidden, exitCodes.notFound, exitCodes.validation, exitCodes.conflict, exitCodes.operationFailed], [
       "Records are added, changed or left alone at the target, never deleted. The apex NS and SOA (each provider keeps its own), types Basecamp does not copy, and records the target refuses are skipped with the reason.",
       "An ALIAS (or Cloudflare's CNAME at the apex) is resolved now to the A and AAAA records it answers with: those do not follow later changes to the target's addresses. A record Cloudflare proxied is copied with its address.",
+      "Without --from, a zone that only a provider not answering for it has is refused: its records are not the live ones. Connect the provider that answers and copy from it, or name the source with --from.",
       "The copy is not seen until the domain's nameservers point to the target: `dns move` copies and switches in one go.",
       who,
     ].join("\n"));
@@ -332,15 +333,16 @@ export default function register(program: Command, ctx: Context): void {
     .argument("<zone>", "the zone's name, for example example.com")
     .option("--to <connection>", "switch them to this connection's provider (it must have the zone)")
     .option("--set <names>", "switch them to these nameservers, comma-separated")
+    .option("--force", "switch even when the new provider lacks records that answer now, or what answers now is not a connected provider's (read the plan first)")
     .option("--yes", "do not ask first (with no terminal it never asks)")
-    .action(async (zone: string, opts: { to?: string; set?: string; yes?: boolean }) => {
+    .action(async (zone: string, opts: { to?: string; set?: string; yes?: boolean; force?: boolean }) => {
       if (opts.to !== undefined && opts.set !== undefined) throw usageError("Give --to or --set, not both.");
       if (opts.to === undefined && opts.set === undefined) {
         const s = await ctx.client().dnsNameserversGet({ params: { zone }, signal: ctx.signal });
         const reg = s.registrar ? `At the registrar, ${dnsProviderLabel(s.registrar.provider)} (${s.registrar.connection.name}): ${s.registrar.error ?? `${hosts(s.registrar.nameservers)}; DNSSEC ${s.registrar.dnssec ? "on" : "off"}`}.` : `No connected registrar lists ${zone}, so its nameservers are set where it is registered.`;
         return ctx.out.result(s, [reg, `Answering now: ${hosts(s.answering)}.`, renderTable(["CONNECTION", "PROVIDER", "ZONE", "NAMESERVERS", "ANSWERING"], s.providers.map((p) => [p.connection.name, dnsProviderLabel(p.provider), p.holdsZone ? "has it" : "no", p.error ?? hosts(p.nameservers), p.answering ? "yes" : ""]), ctx.out.style)].join("\n"));
       }
-      const body = opts.to !== undefined ? { to: opts.to } : { nameservers: opts.set!.split(",").map((n) => n.trim()).filter(Boolean) };
+      const body = { ...(opts.to !== undefined ? { to: opts.to } : { nameservers: opts.set!.split(",").map((n) => n.trim()).filter(Boolean) }), ...(opts.force && { force: true }) };
       const command = `dns nameservers ${zone} ${opts.to !== undefined ? `--to ${opts.to}` : `--set ${opts.set}`}`;
       const ask = !ctx.dryRun && mustAsk(ctx, opts, zone, command);
       const plan = ctx.dryRun || ask ? await ctx.client().dnsNameserversSet({ params: { zone }, body, dryRun: true, signal: ctx.signal }) : null;
@@ -355,7 +357,7 @@ export default function register(program: Command, ctx: Context): void {
   ctx.supportsDryRun(nameservers);
   helpAfter(nameservers, [`${nd} dns nameservers example.com`, `${nd} dns nameservers example.com --to droplet --dry-run`, `${nd} dns nameservers example.com --set ns1.example.net,ns2.example.net --yes`],
     [exitCodes.usage, exitCodes.forbidden, exitCodes.notFound, exitCodes.validation, exitCodes.conflict], [
-      "Nameservers are switched at the registrar: a connected Porkbun that lists the domain. Refused when the target does not have the zone (copy it first), when DNSSEC is on at the registry (turn it off first), and when no connected registrar lists the domain.",
+      "Nameservers are switched at the registrar: a connected Porkbun that lists the domain. Refused when the target does not have the zone (copy it first), when DNSSEC is on at the registry (turn it off first), and when no connected registrar lists the domain. Also refused, unless --force, when the target lacks records that answer now (copy them first) or the nameservers answering now are not a connected provider's, so Basecamp cannot check what they serve.",
       "The plan lists the records the provider answering now has and the new one lacks. Resolvers follow within hours; some keep the old nameservers for up to two days, so leave the old zone as it is until then.",
       who,
     ].join("\n"));
@@ -363,13 +365,15 @@ export default function register(program: Command, ctx: Context): void {
   const move = dns.command("move").description("Move a domain's DNS to another connection: copy the zone there, then switch the nameservers")
     .argument("<zone>", "the zone's name, for example example.com")
     .requiredOption("--to <connection>", "the connection to move to")
-    .option("--from <connection>", "the connection to copy from (default: the one whose provider answers for the zone now)")
+    .option("--from <connection>", "the connection to copy from (default: the one whose provider answers for the zone now; name one that does not answer to copy its records anyway)")
     .option("--yes", "switch without asking (with no terminal it never asks)")
-    .action(async (zone: string, opts: { to: string; from?: string; yes?: boolean }) => {
+    .option("--force", "switch even when the target lacks records that answer now (read the plan first)")
+    .action(async (zone: string, opts: { to: string; from?: string; yes?: boolean; force?: boolean }) => {
       const client = ctx.client();
       const ask = !ctx.dryRun && mustAsk(ctx, opts, zone, `dns move ${zone} --to ${opts.to}`);
       const params = { zone };
       const copyBody = { to: opts.to, ...(opts.from !== undefined && { from: opts.from }) };
+      const nsBody = { to: opts.to, ...(opts.force && { force: true }) };
       const before = await client.dnsNameserversGet({ params, signal: ctx.signal });
       const refusal = moveRefusal(before);
       if (refusal) throw refusal;
@@ -378,7 +382,7 @@ export default function register(program: Command, ctx: Context): void {
       if (ctx.dryRun) {
         const copy = await client.dnsZoneCopy({ params, body: copyBody, dryRun: true, signal: ctx.signal });
         // Until the copy has made the zone at the target, the server cannot plan the switch, so it is said from the nameservers read above.
-        const ns = target?.holdsZone ? await client.dnsNameserversSet({ params, body: { to: opts.to }, dryRun: true, signal: ctx.signal })
+        const ns = target?.holdsZone ? await client.dnsNameserversSet({ params, body: nsBody, dryRun: true, signal: ctx.signal })
           : { dryRun: true as const, summary: `Then would set the nameservers of ${zone} at ${before.registrar!.connection.name} from ${hosts(before.registrar!.nameservers)} to ${hosts(target?.nameservers ?? [])}.`, wouldDo: [{ action: "set nameservers", target: zone }], warnings: [] };
         if (ctx.out.json) return ctx.out.result({ dryRun: true, copy, nameservers: ns });
         if ("dryRun" in copy) ctx.out.plan(copy);
@@ -392,20 +396,20 @@ export default function register(program: Command, ctx: Context): void {
       if (copied.failed) throw copyFailed(copied, ", so the nameservers were left as they are");
       ctx.out.info([`${copied.to.connection.name} will answer for ${zone} with:`, ...copied.results.filter((r) => r.ok).map((r) => `  ${r.type} ${r.name} -> ${r.value}`)].join("\n"));
       if (ask) {
-        const plan = await client.dnsNameserversSet({ params, body: { to: opts.to }, dryRun: true, signal: ctx.signal });
+        const plan = await client.dnsNameserversSet({ params, body: nsBody, dryRun: true, signal: ctx.signal });
         if ("dryRun" in plan) ctx.out.info(planLines(plan));
         if (!yes(await askLine(ctx, `Switch the nameservers of ${zone} to ${dnsProviderLabel(copied.to.provider)} (${copied.to.connection.name})? [y/N]`))) {
           return ctx.out.result({ copy: copied, nameservers: null }, `Copied; the nameservers were kept as they are. Switch later with \`${nd} dns nameservers ${zone} --to ${copied.to.connection.name}\`.`);
         }
       }
-      const set = await client.dnsNameserversSet({ params, body: { to: opts.to }, signal: ctx.signal });
+      const set = await client.dnsNameserversSet({ params, body: nsBody, signal: ctx.signal });
       if (!("dryRun" in set)) ctx.out.result({ copy: copied, nameservers: set }, switchedText(set));
     });
   ctx.supportsDryRun(move);
   helpAfter(move, [`${nd} dns move example.com --to droplet --dry-run`, `${nd} dns move example.com --to droplet`, `${nd} dns move example.com --to droplet --yes`],
     [exitCodes.usage, exitCodes.forbidden, exitCodes.notFound, exitCodes.validation, exitCodes.conflict, exitCodes.operationFailed], [
       "Copies the zone to the target (making it there when needed, as `dns copy` does), lists what the target will answer with and what it lacks, asks, then switches the nameservers at the registrar (as `dns nameservers --to`).",
-      "Stops before copying anything when no connected registrar lists the domain or DNSSEC is on there, and before switching when a record could not be copied. --dry-run shows the whole plan and changes nothing.",
+      "Stops before copying anything when no connected registrar lists the domain, DNSSEC is on there, or only a provider that does not answer has the zone (its records are not the live ones). Stops before switching when a record could not be copied, or when the target lacks a record that answers now (--force switches anyway). --dry-run shows the whole plan and changes nothing.",
       "The old zone is left as it is: keep it for two days while resolvers follow the change.",
       who,
     ].join("\n"));

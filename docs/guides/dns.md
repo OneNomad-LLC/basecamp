@@ -105,7 +105,7 @@ camp dns move example.com --to droplet           # copy, show, ask, switch
 The steps can also be taken one at a time:
 
 1. **Make the zone** at DigitalOcean: `camp dns zones create example.com --connection droplet`. Porkbun has a zone only for a domain registered there, and Basecamp does not make Cloudflare zones yet, so add those at Cloudflare.
-2. **Copy the records**: `camp dns copy example.com --to droplet` (dashboard: **Copy to…**). Records are added, changed or left alone at the target, never deleted. The copy makes the zone first when needed, so step 1 is optional.
+2. **Copy the records**: `camp dns copy example.com --to droplet` (dashboard: **Copy to…**). Records are added, changed or left alone at the target, never deleted. The copy makes the zone first when needed, so step 1 is optional. It copies from the connection whose provider answers for the domain. When only a provider that does not answer has the zone, such as Porkbun holding an old copy of a domain Cloudflare serves, the copy is refused, because those records are not the live ones. Connect the provider that answers and copy from it, or name the old copy with `--from porkbun` to copy it anyway. `camp dns move` stops here too, before anything is copied.
 3. **Switch the nameservers**: `camp dns nameservers example.com --to droplet`. You can also name them yourself with `--set ns1.example.net,ns2.example.net`.
 
 What a copy leaves out, and why:
@@ -115,10 +115,12 @@ What a copy leaves out, and why:
 - An ALIAS (Porkbun's, or Cloudflare's CNAME at the apex) has no equivalent at DigitalOcean. It is looked up when you copy and becomes the A and AAAA records it answers with. Those do not follow later changes to the target's addresses: if the site behind it moves, update them.
 - A record Cloudflare proxied is copied with its own address, so after the move it is answered without Cloudflare in front.
 
-The switch is refused, and nothing is sent, when:
+The switch is refused, and nothing is sent, when any of the following is true. For the two marked "unless forced", `--force` switches anyway, once you have read what would stop answering:
 
 - the target does not have the zone, because pointing the nameservers there would take the domain dark. Copy it first.
 - DNSSEC is on at the registrar. The registry holds DS records that the new provider's answers would not match, and validating resolvers would refuse the whole domain. Turn DNSSEC off at Porkbun first, wait a day for resolvers to forget the old records, then switch.
+- the new provider lacks records that answer now, such as a TLSA record the copy skipped, or a domain's MX. The refusal lists them. Copy them first, or add them by hand (unless forced).
+- the nameservers answering now are not a connected provider's. For example, Cloudflare answers but Cloudflare is not connected, so Basecamp cannot tell what they serve. Connect that provider and copy the zone from it (unless forced). Setting nameservers Basecamp does not manage (`--set`) is fine; this is about where the domain is answered from.
 - no connected registrar lists the domain. Basecamp switches nameservers only at Porkbun. For a domain registered elsewhere, copy the zone with Basecamp, then set the nameservers at that registrar: DigitalOcean's are `ns1.digitalocean.com`, `ns2.digitalocean.com` and `ns3.digitalocean.com`, Porkbun's are `curitiba.ns.porkbun.com`, `fortaleza.ns.porkbun.com`, `maceio.ns.porkbun.com` and `salvador.ns.porkbun.com`, and Cloudflare's are the pair it shows for the zone.
 
 Resolvers follow the new nameservers within hours, and some keep the old ones for up to two days. Basecamp leaves the old zone as it is, so leave it alone until then. `camp dns nameservers example.com` shows what the registrar has next to what is answering, and the DNS page shows both for every zone.

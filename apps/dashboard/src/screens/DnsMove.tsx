@@ -89,11 +89,11 @@ export function ChooseConnectionDialog({ title, lede, zone, from, connections, o
 }
 
 /** The copy's plan, then the copy. A failed record is said with the rest copied; `onDone` gets whether the copy is seen. */
-export function CopyPlanDialog({ zone, from, to, onClose, onDone }: { zone: string; from: string; to: DnsConnection; onClose: () => void; onDone: (notSeen: DnsNotSeen | null) => void }) {
-  const body = { from, to: to.name };
+export function CopyPlanDialog({ zone, from, to, onClose, onDone }: { zone: string; from?: string; to: DnsConnection; onClose: () => void; onDone: (notSeen: DnsNotSeen | null) => void }) {
+  const body = { to: to.name, ...(from && { from }) };
   return (
     <PlanDialog title="Copy Zone" submitLabel="Copy" busyLabel="Copying…" onClose={onClose}
-      lede={<>What copying <span className="mono">{zone}</span> from {from} to {dnsProviderLabel(to.provider)} ({to.name}) would do. Records are added or changed there, never deleted. Nothing is sent until you copy.</>}
+      lede={<>What copying <span className="mono">{zone}</span> from {from ?? "the connection that answers for it"} to {dnsProviderLabel(to.provider)} ({to.name}) would do. Records are added or changed there, never deleted. Nothing is sent until you copy.</>}
       plan={(signal) => api.dnsZoneCopy({ params: { zone }, body, dryRun: true, signal })}
       run={async () => {
         const r = await api.dnsZoneCopy({ params: { zone }, body });
@@ -105,12 +105,12 @@ export function CopyPlanDialog({ zone, from, to, onClose, onDone }: { zone: stri
 }
 
 /** The whole move planned in one: refused first when the nameservers cannot be switched, then the copy's plan and the switch's. */
-async function movePlan(zone: string, from: string, to: DnsConnection, signal: AbortSignal): Promise<DryRunPlan> {
+async function movePlan(zone: string, from: string | undefined, to: DnsConnection, signal: AbortSignal): Promise<DryRunPlan> {
   const s = await api.dnsNameserversGet({ params: { zone }, signal });
   if (!s.registrar) throw new Error(`No connected registrar lists ${zone}, so Basecamp cannot switch its nameservers. Copy the zone instead, and set the nameservers where the domain is registered.`);
   if (s.registrar.error) throw new Error(`${s.registrar.connection.name} could not be asked about ${zone}: ${s.registrar.error}`);
   if (s.registrar.dnssec) throw new Error(`DNSSEC is on for ${zone} at ${s.registrar.connection.name}. Turn it off at the registrar first (remove the DS records), wait a day, then move.`);
-  const copy = await api.dnsZoneCopy({ params: { zone }, body: { from, to: to.name }, dryRun: true, signal });
+  const copy = await api.dnsZoneCopy({ params: { zone }, body: { to: to.name, ...(from && { from }) }, dryRun: true, signal });
   const target = s.providers.find((p) => p.connection.id === to.id);
   // Until the copy has made the zone at the target, the server cannot plan the switch, so it is said from the nameservers read above.
   const ns = target?.holdsZone ? await api.dnsNameserversSet({ params: { zone }, body: { to: to.name }, dryRun: true, signal }) : null;
@@ -122,14 +122,14 @@ async function movePlan(zone: string, from: string, to: DnsConnection, signal: A
   };
 }
 
-export function MovePlanDialog({ zone, from, to, onClose, onDone }: { zone: string; from: string; to: DnsConnection; onClose: () => void; onDone: () => void }) {
+export function MovePlanDialog({ zone, from, to, onClose, onDone }: { zone: string; from?: string; to: DnsConnection; onClose: () => void; onDone: () => void }) {
   const label = `${dnsProviderLabel(to.provider)} (${to.name})`;
   return (
     <PlanDialog title="Move DNS" submitLabel="Move DNS" busyLabel="Moving…" onClose={onClose}
       lede={<>Copies <span className="mono">{zone}</span> to {label}, then points its nameservers there at the registrar. Nothing is sent until you move.</>}
       plan={(signal) => movePlan(zone, from, to, signal)}
       run={async () => {
-        const r = await api.dnsZoneCopy({ params: { zone }, body: { from, to: to.name } });
+        const r = await api.dnsZoneCopy({ params: { zone }, body: { to: to.name, ...(from && { from }) } });
         if (r.failed > 0) throw new Error(`${r.failed} of the records could not be copied, so the nameservers were left as they are. ${r.results.filter((x) => !x.ok).map((x) => `${x.type} ${x.name}: ${x.error}`).join(" ")}`);
         await api.dnsNameserversSet({ params: { zone }, body: { to: to.name } });
         toast(`${zone} is moving to ${label}. Resolvers follow within hours.`);
