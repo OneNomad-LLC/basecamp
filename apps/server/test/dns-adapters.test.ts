@@ -30,13 +30,13 @@ async function roundTrip(a: DnsAdapter, zone: string) {
 
 describe("DigitalOcean", () => {
   const zones = { "example.com": [
-    { type: "NS", name: "@", data: "ns1.digitalocean.com." },
+    { type: "NS", name: "@", data: "ns1.digitalocean.com" },
     { type: "A", name: "@", data: "203.0.113.1", ttl: 300 },
     { type: "CNAME", name: "www", data: "@" },
-    { type: "MX", name: "@", data: "mail.example.com.", priority: 10 },
-    { type: "MX", name: "@", data: "backup", priority: 20 },
+    { type: "MX", name: "@", data: "mail.example.com", priority: 10 },
+    { type: "MX", name: "@", data: "aspmx.l.google.com", priority: 20 }, // a name outside the zone comes back whole and without a dot, like every other
     { type: "TXT", name: "@", data: "v=spf1 -all" },
-    { type: "SRV", name: "_sip._tcp", data: "sip.example.com.", priority: 5, weight: 10, port: 5060 },
+    { type: "SRV", name: "_sip._tcp", data: "sip.example.com", priority: 5, weight: 10, port: 5060 },
     { type: "CAA", name: "@", data: "letsencrypt.org", flags: 0, tag: "issue" },
   ], "other.dev": [] };
 
@@ -53,7 +53,7 @@ describe("DigitalOcean", () => {
       "A @ 203.0.113.1 300 -",
       "CNAME www example.com 1800 -",
       "MX @ mail.example.com 1800 10",
-      "MX @ backup.example.com 1800 20",
+      "MX @ aspmx.l.google.com 1800 20",
       "TXT @ v=spf1 -all 1800 -",
       "SRV _sip._tcp 10 5060 sip.example.com 1800 5",
       'CAA @ 0 issue "letsencrypt.org" 1800 -',
@@ -70,7 +70,13 @@ describe("DigitalOcean", () => {
     await a.createRecord("example.com", { name: "_sip._udp", type: "SRV", value: "1 5061 sip2.example.com", priority: 3 });
     expect(p.seen.at(-1)!.body).toMatchObject({ data: "sip2.example.com.", priority: 3, weight: 1, port: 5061 });
     await a.createRecord("example.com", { name: "@", type: "CAA", value: '0 issue "digicert.com"' });
-    expect(p.seen.at(-1)!.body).toMatchObject({ data: "digicert.com", flags: 0, tag: "issue" });
+    expect(p.seen.at(-1)!.body).toMatchObject({ data: "digicert.com.", flags: 0, tag: "issue" });
+    await a.createRecord("example.com", { name: "@", type: "CAA", value: '0 iodef "mailto:security@example.com"' });
+    expect(p.seen.at(-1)!.body).toMatchObject({ data: "mailto:security@example.com", flags: 0, tag: "iodef" });
+    // A change of the TTL alone sends the value back as it was read: the same name, not one with the zone on its end.
+    const read = (await a.listRecords("example.com")).find((r) => r.id === mx.id)!;
+    await a.updateRecord("example.com", read.id, { ...read, ttl: 900 });
+    expect(p.seen.at(-1)!.body).toMatchObject({ type: "MX", data: "mx.example.net.", ttl: 900 });
     expect(p.seen.every((s) => s.headers.authorization === `Bearer ${TOKEN}` && !JSON.stringify(s.body).includes(TOKEN) && !s.path.includes(TOKEN))).toBe(true);
   });
 
