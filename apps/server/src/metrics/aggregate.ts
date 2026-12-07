@@ -19,6 +19,8 @@ export function addCell(map: Map<string, Row>, base: Row, c: Cell): void {
 
 /** Past this many distinct routes for one app and environment in one minute, the rest count as `other`: a scanner trying random paths must not fill the table. */
 export const MAX_ROUTES_PER_MINUTE = 100;
+/** The hourly table keeps this many routes for one app and environment in one hour, the busiest; the rest count as `other`. The minute's limit does not bound an hour: 100 new paths a minute are 6,000 routes in it. */
+export const MAX_ROUTES_PER_HOUR = 100;
 const MINUTE_MS = 60_000;
 
 /**

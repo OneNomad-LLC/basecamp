@@ -2,7 +2,8 @@ import { dnsMinTtl } from "@onenomad/schema/entities/dns";
 import { absolute, arr, callProvider, MAX_RECORD_PAGES, caaParts, caaValue, DnsProviderError, hostnameTypes, noDot, num, obj, refusal, relative, srvParts, str, type DnsAdapter, type DnsAdapterOptions, type DnsRecord, type DnsRecordInput, type DnsZoneInfo } from "./adapter.ts";
 
 // DigitalOcean API v2, domains (https://docs.digitalocean.com/reference/api/digitalocean/#tag/Domains and Domain Records). Bearer token. A record's name is
-// relative (`@` for the apex), a hostname in `data` is relative to the zone unless it ends in a dot, and an SRV record has its priority, weight and port beside `data`.
+// relative (`@` for the apex), a hostname in `data` comes back whole and without a trailing dot (`@` for the zone itself) and is sent with one, and an SRV record has
+// its priority, weight and port beside `data`.
 
 const NAME = "DigitalOcean";
 const PAGE = 200;
@@ -63,8 +64,8 @@ export class DigitalOceanAdapter implements DnsAdapter {
   }
 }
 
-/** A hostname DigitalOcean gave: `@` is the zone, a trailing dot is absolute, anything else is relative to the zone. */
-const hostFrom = (data: string, zone: string): string => (data === "@" ? zone : data.endsWith(".") ? noDot(data) : `${data}.${zone}`);
+/** A hostname DigitalOcean gave: `@` is the zone, anything else is the whole name, which it shows without the dot (its reference has an NS record's data as `ns1.digitalocean.com`). */
+const hostFrom = (data: string, zone: string): string => (data === "@" ? zone : noDot(data));
 
 export function fromDo(r: Record<string, unknown>, zone: string): DnsRecord {
   const type = (str(r.type) ?? "").toUpperCase();
@@ -89,7 +90,8 @@ export function toDo(input: DnsRecordInput): Record<string, unknown> {
   if (type === "CAA") {
     const c = caaParts(input.value);
     if (!c) throw new DnsProviderError("rejected", 'A CAA value is `flags tag "value"`, for example `0 issue "letsencrypt.org"`.');
-    return { ...body, data: c.value, flags: c.flags, tag: c.tag };
+    // The authority of an `issue` or `issuewild` is a hostname, sent with the dot like every other; what is not one (an `iodef` address, `;`) goes as written.
+    return { ...body, data: /^[\w.-]+$/.test(c.value) ? `${noDot(c.value)}.` : c.value, flags: c.flags, tag: c.tag };
   }
   if (type === "MX") return { ...body, data: `${noDot(input.value)}.`, priority: input.priority ?? 10 };
   if (hostTypes.includes(type)) return { ...body, data: `${noDot(input.value)}.` };

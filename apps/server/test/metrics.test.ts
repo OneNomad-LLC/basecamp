@@ -6,7 +6,7 @@ import { eq } from "drizzle-orm";
 import { idPrefixes, newId } from "@onenomad/schema/ids";
 import { routes } from "@onenomad/schema/routes/registry";
 import { environment, project, projectMember, requestLogCursor, requestMetric, requestMetricHourly } from "../src/db/schema.ts";
-import { MAX_ROUTES_PER_MINUTE } from "../src/metrics/aggregate.ts";
+import { MAX_ROUTES_PER_HOUR, MAX_ROUTES_PER_MINUTE } from "../src/metrics/aggregate.ts";
 import { GRACE_MS, startMetricsScheduler, type HostResolver } from "../src/metrics/scheduler.ts";
 import { appMetrics, overviewMetrics, prune, rollUp } from "../src/metrics/store.ts";
 import { seedDeployable } from "./deploy-seed.ts";
@@ -197,6 +197,20 @@ describe("keeping and reading", () => {
     const day = await production(w, "24h", now.getTime());
     expect(day.points.map((p) => [p.time, p.requests])).toEqual([[new Date(T0 + HOUR).toISOString(), 12], [new Date(T0 + 3 * HOUR).toISOString(), 2]]);
     expect((await production(w, "6h", now.getTime())).points).toHaveLength(5); // by the minute
+  });
+
+  it("keeps an hour's busiest routes for an app and environment, and counts the rest as `other`", async () => {
+    const w = await world();
+    // More routes in the hour than it keeps, spread over its minutes so that no minute is past its own limit: route i has i + 1 requests.
+    const n = MAX_ROUTES_PER_HOUR + 20;
+    await t.db.insert(requestMetric).values(Array.from({ length: n }, (_, i) => ({ appId: w.s.app.id, environmentId: w.s.env.id, at: new Date(T0 + (i % 60) * MIN), route: `/p${i}`, statusClass: 2, requests: i + 1, bytes: 10, hist: { "40": i + 1 } })));
+    await rollUp(t.db, new Date(T0));
+    const hourly = await t.db.select().from(requestMetricHourly);
+    expect(hourly).toHaveLength(MAX_ROUTES_PER_HOUR + 1);
+    expect(hourly.find((r) => r.route === "other")).toMatchObject({ requests: 210, bytes: 200, hist: { "40": 210 } }); // the 20 quietest: 1 + 2 + ... + 20
+    expect(hourly.some((r) => r.route === "/p19")).toBe(false);
+    expect(hourly.some((r) => r.route === "/p20")).toBe(true);
+    expect(hourly.reduce((s, r) => s + r.requests, 0)).toBe((n * (n + 1)) / 2);
   });
 
   it("says nothing for an app with no requests, and goes with the app when it is deleted", async () => {

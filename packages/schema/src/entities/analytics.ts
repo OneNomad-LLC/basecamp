@@ -14,6 +14,8 @@ export const analyticsLimits = {
   maxPathLength: 200, maxReferrerLength: 2048, maxSearchLength: 500, maxUtmLength: 100,
   /** Past this many distinct values for an app in one UTC day, the rest count as `other`, so a scanner inventing paths fills this many rows and no more. */
   maxPathsPerDay: 500, maxReferrersPerDay: 200, maxUtmPerDay: 200,
+  /** Past this many distinct mixes of path, referrer and UTM values for an app in one UTC day, a view with a new mix keeps its path and loses the rest: the daily figures have a row per mix, and the caps above do not bound how many mixes their values make. */
+  maxCombinationsPerDay: 2000,
   maxTop: 50,
 } as const;
 
