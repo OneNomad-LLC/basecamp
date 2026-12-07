@@ -1,6 +1,6 @@
 # DNS
 
-Basecamp can manage the DNS records of your domains at DigitalOcean, Porkbun and Cloudflare: list them, add, change and delete them, have a domain's own record made when you add the domain to an app, and import a zone exported from another host. All of it is optional. Without a connection, nothing here appears except the DNS record each domain shows for you to create by hand, as in [the domains guide](domains.md).
+Basecamp can manage the DNS records of your domains at DigitalOcean, Porkbun and Cloudflare: list them, add, change and delete them, have a domain's own record made when you add the domain to an app, export a zone as a zone file, and import a zone exported from another host. All of it is optional. Without a connection, nothing here appears except the DNS record each domain shows for you to create by hand, as in [the domains guide](domains.md).
 
 Basecamp does not answer DNS itself. It calls the provider's API with a token you give it, so the provider's nameservers stay in charge and nothing changes for visitors until a record changes.
 
@@ -70,7 +70,13 @@ camp dns change example.com <record-id> --value 203.0.113.11
 camp dns remove example.com <record-id>
 ```
 
-Names are relative to the zone (`@` is the apex, `www`, `*`), and a hostname value has no trailing dot. A, AAAA, CNAME, MX, TXT, CAA, SRV and NS (below the apex) can be edited; other types are shown and read only, as are the apex NS and SOA. A value is checked before anything is sent (an IP for A and AAAA, a hostname for CNAME, no CNAME beside other records of the same name), and every change is an audit event. `--dry-run` shows what would happen. The list's "used by" column names the app domain Basecamp serves on a name, and `camp dns remove --dry-run` names it too before you delete the record.
+Names are relative to the zone (`@` is the apex, `www`, `*`), and a hostname value has no trailing dot. A, AAAA, CNAME, MX, TXT, CAA, SRV and NS (below the apex) can be edited, and so can ALIAS at Porkbun; other types are shown and read only, as are the apex NS and SOA. A value is checked before anything is sent (an IP for A and AAAA, a hostname for CNAME, no CNAME beside other records of the same name), and every change is an audit event. `--dry-run` shows what would happen. The list's "used by" column names the app domain Basecamp serves on a name, and `camp dns remove --dry-run` names it too before you delete the record.
+
+An ALIAS points a name, the apex included, at a hostname, as Porkbun's parked domains do with `ALIAS @ uixie.porkbun.com`. Porkbun allows no A, AAAA, CNAME or second ALIAS beside one (MX, TXT, NS and CAA are fine), and Basecamp refuses those before asking Porkbun. DigitalOcean and Cloudflare have no ALIAS: use A and AAAA records there, or a CNAME, which Cloudflare flattens at the apex.
+
+```sh
+camp dns add example.com @ ALIAS site.example.net
+```
 
 ## Domains that get their own records
 
@@ -83,7 +89,7 @@ camp domains add www.example.com --project shop --app web
 - An **A record** to this server's IPv4 address is made for a name or an apex, `*` for a wildcard, and both names for `--www`.
 - **A domain gets A records only, never an AAAA**: the server has no IPv6 address on record, and an AAAA to anywhere else would send visitors to the wrong place. If the name already has an AAAA record, it is reported as in the next point.
 - The domain verifies at its next check; Basecamp also checks once right after the record is made.
-- A record the zone already has with another value, or a CNAME at the name, is shown and left alone until you pass `--replace-dns-record`. At a terminal, `camp domains add` shows what is there and asks first; the dashboard shows it as you type the name and asks with a checkbox. `--no-dns-record` makes none.
+- Porkbun's parking record (a new domain's ALIAS or CNAME to `uixie.porkbun.com` or `pixie.porkbun.com`) is replaced without asking. Any other record the zone already has with another value, or a CNAME or ALIAS at the name, is shown and left alone until you pass `--replace-dns-record`. At a terminal, `camp domains add` shows what is there and asks first; the dashboard shows it as you type the name and asks with a checkbox. `--no-dns-record` makes none.
 - A zone added at the provider after you connected it is found: when a name is in none of the zones Basecamp knows, it reads the provider's zones again (at most once a minute).
 - `camp domains dns-check <name>` shows where a name stands before you add it, and changes nothing. `camp domains dns-record <name>` makes the record of a domain that is already added, for example one added before its zone was connected; add `--replace` to replace what the name has.
 - Basecamp remembers which records it made. `camp domains rm` removes those, and only those (`--keep-dns-records` removes none).
@@ -112,7 +118,7 @@ What a copy leaves out, and why:
 
 - The apex NS and SOA records. Each provider keeps its own, and the nameservers are set at the registrar.
 - Types Basecamp does not edit (anything other than A, AAAA, CNAME, MX, TXT, CAA, SRV and NS), and any record the target refuses. Each one is listed with the reason, so you can add it by hand.
-- An ALIAS (Porkbun's, or Cloudflare's CNAME at the apex) has no equivalent at DigitalOcean. It is looked up when you copy and becomes the A and AAAA records it answers with. Those do not follow later changes to the target's addresses: if the site behind it moves, update them.
+- An ALIAS is copied as it is into Porkbun. DigitalOcean and Cloudflare have no ALIAS, so for them it (or Cloudflare's CNAME at the apex) is looked up when you copy and becomes the A and AAAA records it answers with. Those do not follow later changes to the target's addresses: if the site behind it moves, update them.
 - A record Cloudflare proxied is copied with its own address, so after the move it is answered without Cloudflare in front.
 
 The switch is refused, and nothing is sent, when any of the following is true. For the two marked "unless forced", `--force` switches anyway, once you have read what would stop answering:
@@ -138,7 +144,7 @@ For a zone you cannot reach from Basecamp, such as one at Vercel DNS, export a z
    camp dns import grvwines.com ./grvwines.com.zone --dry-run
    ```
 
-   It lists what would be added, changed (an A, AAAA or CNAME value for another) and left alone, and the lines skipped: the apex SOA and NS, and types Basecamp does not manage. A bad line refuses the whole import with its line number, and nothing is written. So does a file of more than 1,000 records: split it and import it in parts.
+   It lists what would be added, changed (an A, AAAA, CNAME or ALIAS value for another) and left alone, and the lines skipped: the apex SOA and NS, types Basecamp does not manage, and an ALIAS line anywhere but Porkbun or one that clashes with the zone. An ALIAS line never refuses the import. A bad line refuses the whole import with its line number, and nothing is written. So does a file of more than 1,000 records: split it and import it in parts.
 3. **Apply.**
 
    ```sh
@@ -146,8 +152,20 @@ For a zone you cannot reach from Basecamp, such as one at Vercel DNS, export a z
    cat export.txt | camp dns import grvwines.com -
    ```
 
-   The records go in one by one; each result is reported, and a provider failure on one does not stop the rest (the command then exits with the operation-failed code). A failure that is not the provider's (the database, say) stops the import and says how many records were already applied; run it again to finish. Running it again finds everything there and changes nothing. The zone page in the dashboard has the same as an Import panel.
+   The records go in one by one; each result is reported, and a provider failure on one does not stop the rest (the command then exits with the operation-failed code). A failure that is not the provider's (the database, say) stops the import and says how many records were already applied; run it again to finish. Running it again finds everything there and changes nothing. The zone page in the dashboard has the same as **Import Zone File**.
 4. **Switch the nameservers** as above, once the zone looks right.
+
+## Export a zone
+
+`camp dns export` writes a zone's records as a BIND zone file, read from the provider when you run it. Every record the provider lists is in it, including the apex NS, the SOA when the provider lists one, an ALIAS and types Basecamp does not edit. Names are relative to the zone, and hostnames end in a dot.
+
+```sh
+camp dns export example.com                           # prints the file
+camp dns export example.com --output example.com.zone # writes it
+camp dns export example.com --json                    # the file and its details
+```
+
+Keep it as a copy of the zone, or import it elsewhere: `camp dns import` reads it back, and into another zone its editable records come back as they were. A record whose TTL the provider chooses (Cloudflare's automatic) takes the file's `$TTL` of 3600 seconds. In the dashboard, **Export Zone File** on the zone page downloads `example.com.zone`. Exporting changes nothing and is not an audit event.
 
 ## When DNS is disconnected
 

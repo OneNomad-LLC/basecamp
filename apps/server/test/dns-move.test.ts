@@ -4,7 +4,7 @@ import { dryRunPlanSchema } from "@onenomad/schema/routes/define";
 import { routes } from "@onenomad/schema/routes/registry";
 import { auditEvent } from "../src/db/schema.ts";
 import { withTestApp, type Credentials } from "./app.ts";
-import { fakeCloudflare, fakeDigitalOcean, fakePorkbun, type FakeProvider } from "./dns-fakes.ts";
+import { fakeCloudflare, fakeDigitalOcean, fakePorkbun, porkbunAccounts, type FakeProvider } from "./dns-fakes.ts";
 
 // Moving a domain's DNS through the API against the fake providers, as a typical account is: domains registered at Porkbun (most served there, some by
 // Cloudflare), and a DigitalOcean connection with no zones. A zone is made at DigitalOcean, copied there (an ALIAS turned into addresses), and the domain's
@@ -163,6 +163,23 @@ describe("copy a zone", () => {
     const out = dnsZoneCopyResultSchema.parse((await copy(owner, "parked.org", { to: "droplet", from: "porkbun" })).json());
     expect(out).toMatchObject({ from: { connection: { name: "porkbun" } }, created: true, added: 1 });
     expect(digitalocean.zones.get("parked.org")!.map((r) => `${r.type} ${r.name} ${r.data}`)).toContain("A @ 198.51.100.20");
+  });
+
+  it("copies an ALIAS as an ALIAS into a Porkbun zone, here from a second Porkbun account", async () => {
+    const { owner, porkbun } = await setup();
+    const PB2 = { apiKey: "pk1_second_account_key", secretKey: "sk1_second_account_secret" };
+    const second = up(await fakePorkbun(PB2, { "served.dev": { apiAccess: true, ns: CF_NS, records: [
+      { name: "served.dev", type: "ALIAS", content: "pixie.porkbun.com" }, { name: "served.dev", type: "MX", content: "mail.served.dev", prio: "10" },
+    ] } }));
+    t.deps.config.dnsApiUrls!.porkbun = up(await porkbunAccounts([{ apiKey: PB.apiKey, fake: porkbun }, { apiKey: PB2.apiKey, fake: second }])).url;
+    expect((await t.call(routes.dnsConnectionsCreate, { as: owner, body: { name: "porkbun2", credentials: { provider: "porkbun", ...PB2 } } as never })).statusCode).toBe(201);
+
+    const plan = dryRunPlanSchema.parse((await copy(owner, "served.dev", { to: "porkbun", from: "porkbun2" }, true)).json());
+    expect(plan.summary).toBe("Would copy from Porkbun (porkbun2) into Porkbun (porkbun): add 2, change 0 and leave 0 alone; 0 skipped, 0 converted.");
+    expect(plan.warnings).toEqual([]);
+    const out = dnsZoneCopyResultSchema.parse((await copy(owner, "served.dev", { to: "porkbun", from: "porkbun2" })).json());
+    expect(out).toMatchObject({ added: 2, failed: 0, converted: [], skipped: [] });
+    expect(porkbun.zones.get("served.dev")!.map((r) => `${r.type} ${r.name} ${r.content}`).sort()).toEqual(["ALIAS served.dev pixie.porkbun.com", "MX served.dev mail.served.dev"]);
   });
 
   it("refuses a target whose provider cannot make the zone, the same connection, an unknown one, and anyone but the owner, sending nothing", async () => {

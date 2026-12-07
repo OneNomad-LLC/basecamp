@@ -11,6 +11,14 @@ export type Checked = DnsRecordInput & { ttl: number | null; priority: number | 
 const nameLabel = /^[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?$/;
 const hostName = (h: string): boolean => h.length <= 253 && h.split(".").every((l) => nameLabel.test(l));
 const caaTags = ["issue", "issuewild", "iodef"];
+/** The types that say where a name goes. An ALIAS allows none of the others beside it, and none of them allows an ALIAS (Porkbun's rule); MX, TXT, NS and CAA may share its name. */
+const addressing = ["A", "AAAA", "CNAME", "ALIAS"];
+/** Why a provider refuses an ALIAS record; null for Porkbun, the one provider that has the type. */
+const noAlias: Record<DnsProvider, string | null> = {
+  porkbun: null,
+  digitalocean: "DigitalOcean has no ALIAS records: add A and AAAA records, or a CNAME below the apex.",
+  cloudflare: "Cloudflare has no ALIAS type: add a CNAME, which Cloudflare flattens at the apex.",
+};
 
 /** Why a record cannot be changed from here; null when it can. */
 export function readOnlyReason(r: Pick<DnsRecord, "name" | "type">): string | null {
@@ -43,12 +51,15 @@ export function checkRecord(zone: string, provider: DnsProvider, input: DnsRecor
     else if (!labels.every((l, i) => (l === "*" && i === 0) || nameLabel.test(l)) || name.length > 253) bad("name", "A name is letters, digits, hyphens and underscores in labels of at most 63 characters, with `*` only as the first label.");
   }
 
+  const refused = type === "ALIAS" ? noAlias[provider] : null;
+  if (refused) bad("type", refused);
   if (type === "A" && !isIPv4(value)) bad("value", "An A record holds an IPv4 address, for example 203.0.113.10.");
   else if (type === "AAAA" && !isIPv6(value)) bad("value", "An AAAA record holds an IPv6 address, for example 2001:db8::10.");
-  else if (type === "CNAME" || type === "NS" || type === "MX") {
+  else if (type === "CNAME" || type === "NS" || type === "MX" || type === "ALIAS") {
     const host = noDot(value).toLowerCase();
-    if (!hostName(host)) bad("value", `A ${type} record holds a hostname such as ${type === "MX" ? "mail.example.com" : "target.example.com"}, without a trailing dot, an address or a path.`);
-    else if (isIPv4(host)) bad("value", `A ${type} record holds a hostname, not an IP address.`);
+    const a = type === "ALIAS" ? "An" : "A";
+    if (!hostName(host)) bad("value", `${a} ${type} record holds a hostname such as ${type === "MX" ? "mail.example.com" : "target.example.com"}, without a trailing dot, an address or a path.`);
+    else if (isIPv4(host)) bad("value", `${a} ${type} record holds a hostname, not an IP address.`);
     value = host;
   } else if (type === "SRV") {
     const s = srvParts(value);
@@ -70,9 +81,13 @@ export function checkRecord(zone: string, provider: DnsProvider, input: DnsRecor
   if (type === "CNAME" && name === "@") bad("name", "The apex cannot be a CNAME: it holds the zone's NS and SOA records. Use A and AAAA records, or CNAME a name below it.");
 
   const beside = others.filter((o) => o.name === name);
+  const full = absolute(name, zone);
+  const pointing = [...new Set(beside.filter((o) => addressing.includes(o.type)).map((o) => o.type))];
   let clash: string | null = null;
-  if (type === "CNAME" && beside.length) clash = cnameClash(absolute(name, zone), beside, true);
-  else if (type !== "CNAME" && beside.some((o) => o.type === "CNAME")) clash = cnameClash(absolute(name, zone), beside, false);
+  if (type === "CNAME" && beside.length) clash = cnameClash(full, beside, true);
+  else if (type !== "CNAME" && beside.some((o) => o.type === "CNAME")) clash = cnameClash(full, beside, false);
+  else if (type === "ALIAS" && pointing.length) clash = `${full} already has ${pointing.join(", ")} records, and an ALIAS cannot sit beside an A, AAAA, CNAME or another ALIAS. Remove them first, or use another name.`;
+  else if (addressing.includes(type) && pointing.includes("ALIAS")) clash = `${full} is an ALIAS, and no A, AAAA or CNAME record can sit beside one. Remove the ALIAS first, or use another name.`;
 
   return { record: { name, type, value, ttl, priority }, issues, clash };
 }

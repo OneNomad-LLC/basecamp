@@ -206,3 +206,63 @@ describe("add, change and delete", () => {
     expect(res.body).toContain("DigitalOcean did not accept the token");
   });
 });
+
+describe("ALIAS records", () => {
+  const creates = (p: FakeProvider) => p.seen.filter((s) => /\/dns\/(create|edit)\//.test(s.path)).length;
+
+  it("adds, changes and deletes an ALIAS at Porkbun, with its hostname sent and read without a trailing dot", async () => {
+    const { owner, porkbun } = await setup();
+    const res = await add(owner, "wines.com", { name: "@", type: "ALIAS", value: "Uixie.Porkbun.com." });
+    expect(res.statusCode, res.body).toBe(201);
+    const made = dnsRecordSchema.parse(res.json());
+    expect(made).toMatchObject({ name: "@", type: "ALIAS", value: "uixie.porkbun.com", priority: null, editable: true });
+    expect(porkbun.zones.get("wines.com")!.find((r) => r.id === made.id)).toMatchObject({ name: "wines.com", type: "ALIAS", content: "uixie.porkbun.com" });
+    expect((await list(owner, "wines.com")).items.find((r) => r.type === "ALIAS")).toMatchObject({ editable: true, readOnlyReason: null });
+
+    const changed = await change(owner, "wines.com", made.id, { value: "site.example.net" });
+    expect(changed.statusCode, changed.body).toBe(200);
+    expect(dnsRecordSchema.parse(changed.json())).toMatchObject({ type: "ALIAS", value: "site.example.net" });
+    expect(porkbun.zones.get("wines.com")!.find((r) => r.id === made.id)!.content).toBe("site.example.net");
+
+    expect((await remove(owner, "wines.com", made.id)).json()).toEqual({ id: made.id, deleted: true });
+    expect(porkbun.zones.get("wines.com")).toHaveLength(0);
+    expect((await t.db.select().from(auditEvent)).filter((e) => e.action.startsWith("dns.record")).map((e) => (e.detail as { record: { type: string } }).record.type)).toEqual(["ALIAS", "ALIAS", "ALIAS"]);
+  });
+
+  it("refuses an A, AAAA, CNAME or second ALIAS beside an ALIAS, and an ALIAS beside them, before calling Porkbun; MX, TXT, NS and CAA may share its name", async () => {
+    const { owner, porkbun } = await setup();
+    expect((await add(owner, "wines.com", { name: "@", type: "ALIAS", value: "uixie.porkbun.com" })).statusCode).toBe(201);
+    expect((await add(owner, "wines.com", { name: "shop", type: "ALIAS", value: "shops.example.net" })).statusCode).toBe(201);
+    const www = dnsRecordSchema.parse((await add(owner, "wines.com", { name: "www", type: "A", value: "203.0.113.5" })).json());
+    const before = creates(porkbun);
+    const clash = async (res: { statusCode: number; body: string }, says: string) => { expect(res.statusCode, res.body).toBe(409); expect(res.body).toContain("dns_record_clash"); expect(res.body).toContain(says); };
+    await clash(await add(owner, "wines.com", { name: "@", type: "A", value: "203.0.113.6" }), "wines.com is an ALIAS");
+    await clash(await add(owner, "wines.com", { name: "@", type: "AAAA", value: "2001:db8::6" }), "wines.com is an ALIAS");
+    await clash(await add(owner, "wines.com", { name: "@", type: "ALIAS", value: "other.example.net" }), "already has ALIAS records");
+    await clash(await add(owner, "wines.com", { name: "shop", type: "CNAME", value: "other.example.net" }), "a CNAME cannot sit beside");
+    await clash(await add(owner, "wines.com", { name: "www", type: "ALIAS", value: "other.example.net" }), "www.wines.com already has A records, and an ALIAS cannot sit beside");
+    await clash(await change(owner, "wines.com", www.id, { name: "shop" }), "shop.wines.com is an ALIAS");
+    expect(creates(porkbun)).toBe(before);
+    for (const body of [{ type: "MX", value: "mail.wines.com" }, { type: "TXT", value: "v=spf1 -all" }, { type: "CAA", value: '0 issue "letsencrypt.org"' }]) {
+      const res = await add(owner, "wines.com", { name: "@", ...body });
+      expect(res.statusCode, res.body).toBe(201);
+    }
+    expect((await add(owner, "wines.com", { name: "shop", type: "NS", value: "ns1.other.net" })).statusCode).toBe(201);
+  });
+
+  it("refuses an ALIAS at DigitalOcean and Cloudflare, and a value that is not a hostname, saying what to use instead", async () => {
+    const { owner, digitalocean, cloudflare, porkbun } = await setup();
+    const cases: [string, Record<string, unknown>, string][] = [
+      ["example.com", { name: "@", type: "ALIAS", value: "site.example.net" }, "DigitalOcean has no ALIAS records: add A and AAAA records, or a CNAME below the apex."],
+      ["cf-site.io", { name: "@", type: "ALIAS", value: "site.example.net" }, "Cloudflare has no ALIAS type: add a CNAME, which Cloudflare flattens at the apex."],
+      ["wines.com", { name: "@", type: "ALIAS", value: "203.0.113.5" }, "An ALIAS record holds a hostname, not an IP address."],
+      ["wines.com", { name: "@", type: "ALIAS", value: "https://site.example.net/" }, "An ALIAS record holds a hostname such as target.example.com"],
+    ];
+    for (const [zone, body, why] of cases) {
+      const res = await add(owner, zone, body);
+      expect(res.statusCode, res.body).toBe(400);
+      expect(res.body).toContain(why);
+    }
+    expect([writes(digitalocean), writes(cloudflare), creates(porkbun)]).toEqual([0, 0, 0]);
+  });
+});

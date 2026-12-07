@@ -59,6 +59,7 @@ export const coverage: Record<OperationId, Coverage> = {
   dnsRecordsUpdate: by("update_dns_record"),
   dnsRecordsRemove: by("delete_dns_record"),
   dnsZoneImport: by("import_dns_zone"),
+  dnsZoneExport: by("export_dns_zone"),
   dnsZonesCreate: by("create_dns_zone"),
   dnsZoneCopy: by("copy_dns_zone"),
   dnsNameserversGet: by("get_dns_nameservers"),

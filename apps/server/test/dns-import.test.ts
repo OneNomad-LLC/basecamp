@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { dnsConnectionSchema, dnsImportResultSchema, dnsRecordListSchema } from "@onenomad/schema/entities/dns";
+import { dnsConnectionSchema, dnsImportResultSchema, dnsRecordListSchema, dnsZoneExportSchema } from "@onenomad/schema/entities/dns";
 import { dryRunPlanSchema } from "@onenomad/schema/routes/define";
 import { routes } from "@onenomad/schema/routes/registry";
 import { sql } from "drizzle-orm";
@@ -28,7 +28,26 @@ async function setup(refuse?: Parameters<typeof fakeDigitalOcean>[2]) {
     { type: "CNAME", name: "www", data: "old.example.com." },
     { type: "TXT", name: "_dmarc", data: "v=DMARC1; p=none; rua=mailto:dmarc@grvwines.com" },
   ] }, refuse));
-  const porkbun = up(await fakePorkbun(PB, { "wines.com": { apiAccess: true, records: [] } }));
+  const porkbun = up(await fakePorkbun(PB, {
+    "wines.com": { apiAccess: true, records: [] },
+    // Porkbun parks a new domain with an ALIAS at the apex.
+    "parked.com": { apiAccess: true, records: [{ name: "parked.com", type: "ALIAS", content: "uixie.porkbun.com" }, { name: "parked.com", type: "NS", content: "curitiba.ns.porkbun.com" }] },
+    "source.com": { apiAccess: true, records: [
+      { name: "source.com", type: "ALIAS", content: "uixie.porkbun.com" },
+      { name: "source.com", type: "MX", content: "mail.source.com", prio: "10", ttl: "3600" },
+      { name: "source.com", type: "TXT", content: "v=spf1 -all" },
+      { name: "source.com", type: "CAA", content: '0 issue "letsencrypt.org"' },
+      { name: "source.com", type: "NS", content: "curitiba.ns.porkbun.com" },
+      { name: "*.source.com", type: "A", content: "203.0.113.10" },
+      { name: "www.source.com", type: "CNAME", content: "source.com" },
+      { name: "_sip._tcp.source.com", type: "SRV", content: "60 5060 sip.source.com", prio: "10" },
+      { name: "google._domainkey.source.com", type: "TXT", content: `v=DKIM1; k=rsa; p=${"B".repeat(300)}` },
+      { name: "quoted.source.com", type: "TXT", content: 'say "hi" \\ there' },
+      { name: "v6.source.com", type: "AAAA", content: "2001:db8::1" },
+      { name: "sub.source.com", type: "NS", content: "ns1.other.net" },
+      { name: "_25._tcp.mail.source.com", type: "TLSA", content: "3 1 1 abcd" },
+    ] },
+  }));
   t.deps.config.dnsApiUrls = { digitalocean: digitalocean.url, porkbun: porkbun.url };
   const owner = await t.signedInOwner();
   for (const [name, credentials] of [["droplet", { provider: "digitalocean", token: DO_TOKEN }], ["porkbun", { provider: "porkbun", ...PB }]] as const) {
@@ -161,5 +180,64 @@ describe("import", () => {
     expect((await run(owner, "nope.dev", "a A 192.0.2.1\n")).statusCode).toBe(404);
     const member = await t.signedIn({ organisationId: owner.organisationId, isOwner: false });
     expect((await run(member, "grvwines.com", "a A 192.0.2.1\n")).statusCode).toBe(403);
+  });
+});
+
+describe("ALIAS lines", () => {
+  it("imports an ALIAS into a Porkbun zone, replacing the parked one; one that clashes or is not a hostname is skipped with the reason and the rest go in", async () => {
+    const { owner } = await setup();
+    const file = "$ORIGIN parked.com.\n@ 600 IN ALIAS site.example.net.\n@ 600 IN MX 10 mail.example.net.\nweb 600 IN A 192.0.2.1\nweb 600 IN ALIAS other.example.net.\nbad 600 IN ALIAS 192.0.2.9.\n";
+    const res = await run(owner, "parked.com", file);
+    expect(res.statusCode, res.body).toBe(200);
+    const out = dnsImportResultSchema.parse(res.json());
+    expect(out).toMatchObject({ added: 2, changed: 1, left: 0, failed: 0 });
+    expect(out.skipped.map((s) => [s.line, s.why])).toEqual([
+      [5, "web.parked.com already has A records, and an ALIAS cannot sit beside an A, AAAA, CNAME or another ALIAS. Remove them first, or use another name."],
+      [6, "An ALIAS record holds a hostname, not an IP address."],
+    ]);
+    expect(await records(owner, "parked.com")).toEqual(["@ ALIAS site.example.net", "@ MX mail.example.net /10", "@ NS curitiba.ns.porkbun.com", "web A 192.0.2.1"]);
+  });
+
+  it("skips an ALIAS for DigitalOcean with the reason, on a dry run and on apply, and imports the rest", async () => {
+    const { owner } = await setup();
+    const file = "@ 600 IN ALIAS site.example.net.\nweb 600 IN A 192.0.2.1\n";
+    const plan = dryRunPlanSchema.parse((await run(owner, "grvwines.com", file, true)).json());
+    expect(plan.summary).toBe("Would add 1, change 0 and leave 0 alone at DigitalOcean; 1 skipped.");
+    expect(plan.warnings).toEqual(["Line 1 skipped: DigitalOcean has no ALIAS records: add A and AAAA records, or a CNAME below the apex."]);
+    const out = dnsImportResultSchema.parse((await run(owner, "grvwines.com", file)).json());
+    expect(out).toMatchObject({ added: 1, failed: 0, skipped: [{ line: 1, text: "ALIAS @ site.example.net", why: expect.stringContaining("DigitalOcean has no ALIAS records") }] });
+  });
+});
+
+describe("export", () => {
+  const exportZone = (as: Credentials, zone: string) => t.call(routes.dnsZoneExport, { as, params: { zone } });
+
+  it("exports every record the provider lists as a zone file, writes no audit event, and the file imports into another zone with the same editable records", async () => {
+    const { owner } = await setup();
+    const events = (await t.db.select().from(auditEvent)).length;
+    const res = await exportZone(owner, "source.com");
+    expect(res.statusCode, res.body).toBe(200);
+    const out = dnsZoneExportSchema.parse(res.json());
+    expect(out).toMatchObject({ zone: "source.com", provider: "porkbun", connection: { name: "porkbun" }, records: 13 });
+    expect(out.zoneFile.split("\n").slice(0, 3)).toEqual([`; source.com, as Porkbun listed it at ${out.exportedAt}. Exported by Nomad Basecamp.`, "$ORIGIN source.com.", "$TTL 3600"]);
+    expect(out.zoneFile).toContain("@\t600\tIN\tALIAS\tuixie.porkbun.com.\n");
+    expect(out.zoneFile).toContain("_25._tcp.mail\t600\tIN\tTLSA\t3 1 1 abcd\n");
+    expect((await t.db.select().from(auditEvent)).length).toBe(events);
+
+    // The file names its zone only in $ORIGIN: pointed at wines.com, it imports there.
+    const imported = dnsImportResultSchema.parse((await run(owner, "wines.com", out.zoneFile.replace("$ORIGIN source.com.", "$ORIGIN wines.com."))).json());
+    expect(imported).toMatchObject({ added: 11, changed: 0, failed: 0 });
+    expect(imported.skipped.map((s) => s.text.split(" ")[3])).toEqual(["NS", "TLSA"]);
+    const editable = async (zone: string) => dnsRecordListSchema.parse((await t.call(routes.dnsRecordsList, { as: owner, params: { zone } })).json()).items
+      .filter((r) => r.editable).map((r) => `${r.name} ${r.type} ${r.value} ${r.ttl} ${r.priority}`).sort();
+    expect(await editable("wines.com")).toEqual(await editable("source.com"));
+    expect(await editable("wines.com")).toHaveLength(11);
+  });
+
+  it("answers 404 for a zone no connection reaches, and 403 to anyone but the owner", async () => {
+    const { owner } = await setup();
+    expect((await exportZone(owner, "nope.dev")).statusCode).toBe(404);
+    const member = await t.signedIn({ organisationId: owner.organisationId, isOwner: false });
+    expect((await exportZone(member, "source.com")).statusCode).toBe(403);
   });
 });

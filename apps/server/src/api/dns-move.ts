@@ -37,10 +37,10 @@ const PROXIED_NOTE = "Proxied by Cloudflare at the source: here it answers with 
 
 /**
  * The source zone's records as the import plan takes them. The apex NS and SOA are skipped (each provider keeps its own), and so is a type Basecamp does not copy;
- * an ALIAS is resolved now to the A and AAAA records it answers with. Each record keeps its place in the source list as its `line`; records made from an ALIAS
- * come after the rest.
+ * an ALIAS is copied as it is into Porkbun, the one provider that has the type, and elsewhere resolved now to the A and AAAA records it answers with. Each record
+ * keeps its place in the source list as its `line`; records made from an ALIAS come after the rest.
  */
-async function copyable(records: readonly ProviderRecord[], lookup: ReturnType<typeof addressLookup>) {
+async function copyable(records: readonly ProviderRecord[], lookup: ReturnType<typeof addressLookup>, to: DnsProvider) {
   const parsed: ParsedRecord[] = [];
   const skipped: SkippedLine[] = [];
   const converted: Converted[] = [];
@@ -50,7 +50,7 @@ async function copyable(records: readonly ProviderRecord[], lookup: ReturnType<t
     const line = i + 1;
     if (r.type === "SOA") skipped.push({ line, text: recordText(r), why: "The SOA record is kept by each provider." });
     else if (r.type === "NS" && r.name === "@") skipped.push({ line, text: recordText(r), why: "The apex NS records name the zone's nameservers, which are set at the registrar." });
-    else if (aliasLike(r)) {
+    else if (aliasLike(r) && !(r.type === "ALIAS" && to === "porkbun")) {
       const [v4, v6] = lookup ? await Promise.all([lookup.resolve4(r.value).catch(() => []), lookup.resolve6?.(r.value).catch(() => []) ?? []]) : [[], []];
       if (!v4.length && !v6.length) { skipped.push({ line, text: recordText(r), why: `${r.value} has no address to copy in its place. Add the record at the target by hand.` }); continue; }
       const made = [...v4.map((value) => ({ type: "A", value })), ...v6.map((value) => ({ type: "AAAA", value }))];
@@ -132,7 +132,7 @@ export default (handle: Registrar) => {
     const toAdapter = adapterOf(ctx, to);
     const source = await viaProvider(() => adapterOf(ctx, from).listRecords(zone));
     const existing = there ? await viaProvider(() => toAdapter.listRecords(zone)) : [];
-    const c = await copyable(source, addressLookup(ctx.deps));
+    const c = await copyable(source, addressLookup(ctx.deps), to.provider as DnsProvider);
     const plan = planImport(zone, to.provider as DnsProvider, c.parsed, c.skipped, existing);
     // A record the target cannot take as it is (a value its checks refuse, a CNAME beside a record it already has) is skipped with the reason, not the whole copy.
     const bad = new Map(plan.bad.map((b) => [b.line, b.message]));

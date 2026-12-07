@@ -233,6 +233,7 @@ export const routeAuditAction = {
   dnsRecordsUpdate: "dns.record_update",
   dnsRecordsRemove: "dns.record_remove",
   dnsZoneImport: "dns.zone_import",
+  dnsZoneExport: null,
   dnsZonesCreate: "dns.zone_create",
   dnsZoneCopy: "dns.zone_copy",
   dnsNameserversGet: null,

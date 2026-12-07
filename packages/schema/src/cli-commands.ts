@@ -51,6 +51,7 @@ export const cliCommands: Record<string, readonly string[]> = {
   dnsRecordsRemove: ["camp dns remove"],
   dnsRecordsUpdate: ["camp dns change"],
   dnsZoneCopy: ["camp dns copy","camp dns move"],
+  dnsZoneExport: ["camp dns export"],
   dnsZoneImport: ["camp dns import"],
   dnsZonesCreate: ["camp dns zones create"],
   dnsZonesList: ["camp dns zones"],

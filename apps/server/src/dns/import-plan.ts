@@ -17,9 +17,9 @@ export interface PlanItem {
 }
 export interface ImportPlan { items: PlanItem[]; skipped: SkippedLine[]; bad: BadLine[] }
 
-/** A, AAAA and CNAME at one name: when the zone and the file each have just one, the file's value replaces the zone's. Other types may hold several values, so a new one is added. */
-const replaceable = new Set(["A", "AAAA", "CNAME"]);
-const lowerTypes = new Set(["A", "AAAA", "CNAME", "MX", "NS", "SRV"]);
+/** A, AAAA, CNAME and ALIAS at one name: when the zone and the file each have just one, the file's value replaces the zone's. Other types may hold several values, so a new one is added. */
+const replaceable = new Set(["A", "AAAA", "CNAME", "ALIAS"]);
+const lowerTypes = new Set(["A", "AAAA", "CNAME", "MX", "NS", "SRV", "ALIAS"]);
 const same = (a: { type: string; value: string; priority: number | null }, b: { type: string; value: string; priority: number | null }): boolean =>
   a.type === b.type && a.priority === b.priority && (lowerTypes.has(a.type) ? a.value.toLowerCase() === b.value.toLowerCase() : a.value === b.value);
 
@@ -36,6 +36,8 @@ export function planImport(zone: string, provider: DnsProvider, parsed: readonly
     let ttl = p.ttl;
     if (ttl !== null && ttl < min && !(provider === "cloudflare" && ttl === 1)) { notes.push(`TTL raised from ${ttl} to ${min}, the lowest ${dnsProviderLabel(provider)} takes.`); ttl = min; }
     const { record, issues } = checkRecord(zone, provider, { name: p.name, type: p.type, value: p.value, ttl, priority: p.priority }, []);
+    // An ALIAS the provider cannot hold (only Porkbun has the type), or with a bad value, is skipped with the reason: it never refuses the whole import.
+    if (issues.length && record.type === "ALIAS") { plan.skipped.push({ line: p.line, text: `${p.type} ${p.name} ${p.value}`, why: issues.map((i) => i.message).join(" ") }); continue; }
     for (const i of issues) plan.bad.push({ line: p.line, message: i.message });
     const key = `${record.name} ${record.type} ${record.value.toLowerCase()} ${record.priority ?? ""}`;
     const first = seen.get(key);
@@ -66,12 +68,19 @@ export function planImport(zone: string, provider: DnsProvider, parsed: readonly
     ...existing.filter((e) => !items.some((i) => i.action === "change" && i.existing === e)).map((e) => ({ key: e.id, rec: e })),
     ...items.filter((i) => i.action !== "leave").map((i) => ({ key: `line ${i.line}`, rec: { id: `line ${i.line}`, ...i.record, proxied: null } as DnsRecord })),
   ];
-  for (const i of items) {
+  // ALIAS lines go first: one that clashes is skipped with the reason and taken out of the zone as it will be (a change leaves the old ALIAS in place), so
+  // it never refuses the import and the other lines are checked without it.
+  const dropped = new Set<PlanItem>();
+  for (const i of [...items].sort((a, b) => Number(b.record.type === "ALIAS") - Number(a.record.type === "ALIAS"))) {
     const own = i.action === "leave" ? i.existing!.id : `line ${i.line}`;
     const { clash } = checkRecord(zone, provider, i.record, after.filter((a) => a.key !== own).map((a) => a.rec));
-    if (clash) plan.bad.push({ line: i.line, message: clash });
+    if (!clash) continue;
+    if (i.record.type !== "ALIAS") { plan.bad.push({ line: i.line, message: clash }); continue; }
+    dropped.add(i);
+    plan.skipped.push({ line: i.line, text: `ALIAS ${i.record.name} ${i.record.value}`, why: clash });
+    if (i.action !== "leave") after.splice(after.findIndex((a) => a.key === own), 1, ...(i.existing ? [{ key: i.existing.id, rec: i.existing }] : []));
   }
-  plan.items = items;
+  plan.items = items.filter((i) => !dropped.has(i));
   plan.bad.sort((a, b) => a.line - b.line);
   plan.skipped.sort((a, b) => a.line - b.line);
   return plan;

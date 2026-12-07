@@ -146,6 +146,15 @@ describe("Porkbun", () => {
     expect(p.seen.every((s) => !s.path.includes(KEYS.apiKey) && !s.path.includes(KEYS.secretKey))).toBe(true);
   });
 
+  it("reads and writes an ALIAS's hostname without a trailing dot", async () => {
+    const p = up(await fakePorkbun(KEYS, { "parked.com": { apiAccess: true, records: [{ name: "parked.com", type: "ALIAS", content: "uixie.porkbun.com." }] } }));
+    const a = new PorkbunAdapter(KEYS.apiKey, KEYS.secretKey, { baseUrl: p.url });
+    expect(await a.listRecords("parked.com")).toEqual([{ id: expect.any(String), name: "@", type: "ALIAS", value: "uixie.porkbun.com", ttl: 600, priority: null, proxied: null }]);
+    const made = await a.createRecord("parked.com", { name: "shop", type: "ALIAS", value: "site.example.net.", ttl: 600 });
+    expect(p.seen.at(-2)!.body).toMatchObject({ name: "shop", type: "ALIAS", content: "site.example.net" });
+    expect(made).toMatchObject({ name: "shop", type: "ALIAS", value: "site.example.net" });
+  });
+
   it("keeps to the 600 second minimum and says so before calling", async () => {
     const p = up(await fakePorkbun(KEYS, zones));
     const a = new PorkbunAdapter(KEYS.apiKey, KEYS.secretKey, { baseUrl: p.url });
