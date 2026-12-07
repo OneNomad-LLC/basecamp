@@ -1747,11 +1747,7 @@ sudo journalctl -u nomad-updater.service --no-pager -n 20
 
 Do not write a `request` file yourself. To upgrade from the server, use `camp-admin upgrade` (13.2).
 
-**A server installed before the updater existed** gets it the first time an installer that has it runs. Upgrade that server by hand once (13.2), then check with `sudo systemctl is-enabled nomad-updater.path`:
-
-- With `--build-from`, the checkout's own installer runs, and the updater is in place after that one upgrade.
-- With `--version` alone, `camp-admin upgrade` runs the installer the old version kept, which does not know the updater. It upgrades the server and keeps the new version's installer. Run the same command once more: that run is the new installer's, and it installs the updater. It replaces the server container again, so the dashboard is down for those seconds.
-- The one-line command of "Published install" below, run on the installed server with the new version and without `--public-url`, is the new installer from the start: one run upgrades the server and installs the updater.
+**A server installed before the updater existed** (from a checkout: every published release has it) gets it at its next upgrade with `--build-from` (13.2), because the checkout's own installer runs. Check with `sudo systemctl is-enabled nomad-updater.path`: it prints `enabled`.
 
 **To turn it off**, so that nothing on the host acts on the dashboard:
 

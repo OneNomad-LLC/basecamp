@@ -134,6 +134,11 @@ The first public release, and a beta. Everything below is new.
   container (apps keep answering), and puts the old version back by itself if the new one does not become healthy or the upgrade is
   interrupted (Ctrl-C, a dropped SSH session). A run after an upgrade that was killed outright keeps the way back that one saved. A
   downgrade is refused. `camp server doctor` checks the server's health.
+- Updates from the dashboard: the server checks GitHub for newer releases every 6 hours and on demand (one anonymous request; it can be
+  turned off), and the owner installs one from the dashboard (Settings, Updates), the CLI (`camp server update`, `check`, `apply`) or MCP.
+  An updater the installer sets up on the host (systemd) runs the same upgrade, with the same backup and rollback.
+- An update with breaking changes shows a warning with the release notes and must be confirmed explicitly. "Update Automatically" (off by
+  default) installs newer releases by itself, never one with breaking changes: that one waits, and the server's notification channels are told.
 
 ### Known limits
 
@@ -149,11 +154,12 @@ The first public release, and a beta. Everything below is new.
 - **Next.js** features were tested with a Next.js 16 fixture, not with a large real app; the skew-protection window is per app, not per route.
 - **Memory.** A 4 GB server is the minimum; the server's memory peaks at about 410 MiB while it starts. A very large build can run out of
   memory on it; the guide says to ask before adding swap.
+- **Updates from the dashboard** were tested in two halves that have not yet run together on a real server: the server against a stand-in for
+  GitHub, and the host's updater without systemd.
 - **Upgrading from a published release** was run against a local registry, not against `ghcr.io`. `camp-admin upgrade` recreates Postgres (same
   major version only) and Caddy as well as the server when the release's `compose.yml` changes them; the apps' ports stop answering for the
   seconds Caddy takes to restart (measured at about 0.2 seconds on Docker Desktop, not on a real server), and `camp-admin doctor` warns when a
   container does not match the file. A change of Postgres's major version is still refused.
-- **Account recovery.** There is no recovery for a lost owner password except `camp-admin setup-link` on the server; there is no automatic
-  update check (by choice).
+- **Account recovery.** There is no recovery for a lost owner password except `camp-admin setup-link` on the server.
 - **Apps share one network.** An app can reach another app's port on the server's internal network; only the builder and the cloud metadata
   address are fenced off.

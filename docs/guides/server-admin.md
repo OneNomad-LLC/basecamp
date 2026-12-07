@@ -127,7 +127,7 @@ It refuses a version older than the running one (exit 33), because database chan
 
 **Keep the backup file the upgrade names** until the person says it can go.
 
-### From the dashboard
+### The updater on the host
 
 The dashboard can run the same upgrade, to a published version. The server cannot replace its own container, so a small part on the host does it: the updater. The installer sets it up at every install and every upgrade, on a server with systemd. The details are in the install guide's [section 13.4](../agents/INSTALL.md#134-updates-from-the-dashboard). In short:
 
@@ -141,7 +141,7 @@ sudo cat /var/lib/nomad/data/update/status
 sudo tail -n 40 /var/lib/nomad/data/update/log
 ```
 
-**A server installed before the updater existed** needs one upgrade by hand to get it, run by the new version's installer. With `--build-from` that is the first upgrade. With `--version` alone the first upgrade is run by the old installer, which does not know the updater: run the same `camp-admin upgrade` once more. Check with the first command above: it prints `enabled`.
+**A server installed before the updater existed** (from a checkout: every published release has it) gets it at its next upgrade with `--build-from`. Check with the first command above: it prints `enabled`.
 
 **To turn it off:**
 
@@ -165,7 +165,7 @@ A server without systemd has no updater: the installer says so in a warning, and
 |---|---|---|
 | The install folder | `/opt/nomad` | `compose.yml` (the platform's three containers), `.env` (settings, **including the database password**), a copy of the installer, the builder's firewall script, the updater's script |
 | The data folder | `/var/lib/nomad/data` | uploads, logs, the backups folder (`backups/`), and the updater's folder (`update/`: the dashboard's request, and how the last update went) |
-| The updater's units | `/etc/systemd/system/nomad-updater.path` and `nomad-updater.service` | they run an upgrade as root when the dashboard asks: [from the dashboard](#from-the-dashboard) |
+| The updater's units | `/etc/systemd/system/nomad-updater.path` and `nomad-updater.service` | they run an upgrade as root when the dashboard asks: [the updater on the host](#the-updater-on-the-host) |
 | **The key file** | `/var/lib/nomad/secrets/secret.key` | opens every secret the server stores. **No backup holds it.** Lose it and every stored secret is lost for good |
 | The database | the Docker volume `nomad_pgdata` | the platform's own data |
 | Certificates | the Docker volume `nomad_caddy_data` | the certificates and the account with Let's Encrypt |
