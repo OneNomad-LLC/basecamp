@@ -139,8 +139,8 @@ describe("install.sh --version", () => {
     expect(built.err).toContain("the checkout's package.json says version 0.3.0");
     const pulled = upgrade("--version 0.3.0 --dry-run");
     expect(pulled.code, pulled.err).toBe(0);
-    expect(pulled.json).toMatchObject({ upgrade: { to: "0.3.0", mode: "pull", image: "ghcr.io/onenomad/basecamp-server:0.3.0" } });
-    expect(pulled.err).toContain("checked them against https://github.com/onenomad/basecamp/releases/download/v0.3.0/SHA256SUMS");
+    expect(pulled.json).toMatchObject({ upgrade: { to: "0.3.0", mode: "pull", image: "ghcr.io/onenomad-llc/basecamp-server:0.3.0" } });
+    expect(pulled.err).toContain("checked them against https://github.com/OneNomad-LLC/basecamp/releases/download/v0.3.0/SHA256SUMS");
     const given = upgrade("--version 0.3.0 --image registry.example.test/x:0.3.0 --dry-run");
     expect(given.json).toMatchObject({ upgrade: { mode: "pull", image: "registry.example.test/x:0.3.0" } });
   });

@@ -25,7 +25,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  IMAGE: ghcr.io/onenomad/basecamp-server
+  IMAGE: ghcr.io/onenomad-llc/basecamp-server
   # Publishing happens only on a tag, and only when this is not a dry run (a tag push has no dry_run input, so it publishes).
   PUBLISH: ${{ github.ref_type == 'tag' && !inputs.dry_run }}
   # While the repository is private a release is the GitHub release alone: npm provenance refuses a private repository, and the image
@@ -134,7 +134,7 @@ jobs:
         run: |
           set -euo pipefail
           docker build --build-arg "CAMP_VERSION=$VERSION" \
-            --label "org.opencontainers.image.source=https://github.com/onenomad/basecamp" --label "org.opencontainers.image.version=$VERSION" \
+            --label "org.opencontainers.image.source=https://github.com/OneNomad-LLC/basecamp" --label "org.opencontainers.image.version=$VERSION" \
             -f apps/server/Dockerfile -t "basecamp-server:check" .
           label="$(docker image inspect -f '{{index .Config.Labels "com.nomad-deploy.version"}}' basecamp-server:check)"
           test "$label" = "$VERSION" || { echo "::error::The image says version '$label', not $VERSION"; exit 1; }
@@ -160,7 +160,7 @@ jobs:
           fi
           # shellcheck disable=SC2086  # $TAGS and $out are several words on purpose
           docker buildx build --platform "$PLATFORMS" --build-arg "CAMP_VERSION=$VERSION" \
-            --label "org.opencontainers.image.source=https://github.com/onenomad/basecamp" --label "org.opencontainers.image.version=$VERSION" \
+            --label "org.opencontainers.image.source=https://github.com/OneNomad-LLC/basecamp" --label "org.opencontainers.image.version=$VERSION" \
             -f apps/server/Dockerfile $TAGS $out .
 
   npm:
@@ -242,7 +242,7 @@ jobs:
           else
             {
               echo
-              echo "Install: \`curl -fsSL https://raw.githubusercontent.com/onenomad/basecamp/v$version/install/install.sh | sudo sh -s -- --version $version --public-url https://<server-ip>\`"
+              echo "Install: \`curl -fsSL https://raw.githubusercontent.com/OneNomad-LLC/basecamp/v$version/install/install.sh | sudo sh -s -- --version $version --public-url https://<server-ip>\`"
               echo "Command line: \`npm install -g @onenomad/cli\`"
             } >> "$RUNNER_TEMP/notes.md"
           fi

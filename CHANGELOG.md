@@ -161,4 +161,4 @@ This release is private: no server image is published and nothing is on npm. Ins
 - **Account recovery.** There is no recovery for a lost owner password except `camp-admin setup-link` on the server; there is no automatic
   update check (by choice).
 - **Wording.** The names (`camp`, `Nomad Basecamp`, `@onenomad`) are final for this release. The repository is `OneNomad-LLC/basecamp` and
-  private; the install one-liner and the image name still say `onenomad/basecamp`, to be set right before a public release.
+  private; the install one-liner and the image name still say `OneNomad-LLC/basecamp`, to be set right before a public release.

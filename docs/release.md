@@ -6,10 +6,10 @@ here, in order. Nothing in the repository has published anything, and agents nev
 
 Two things this assumes, to confirm as you go:
 
-- **The repository is `onenomad/basecamp`** (the GitHub organisation `onenomad`, from Q-13). The name appears in the install
-  one-liner, the raw file addresses in `install/install.sh` (`RAW_BASE`), the image name (`ghcr.io/onenomad/basecamp-server`, in
+- **The repository is `OneNomad-LLC/basecamp`** (the GitHub organisation `onenomad`, from Q-13). The name appears in the install
+  one-liner, the raw file addresses in `install/install.sh` (`RAW_BASE`), the image name (`ghcr.io/onenomad-llc/basecamp-server`, in
   `install/install.sh` and `.github/workflows/release.yml`), the packages' `repository` field and the docs. If you choose another
-  name, change it everywhere in one go: `git grep onenomad/basecamp`.
+  name, change it everywhere in one go: `git grep OneNomad-LLC/basecamp`.
 - **The npm organisation is `onenomad`**, so the packages are `@onenomad/schema`, `@onenomad/sdk`, `@onenomad/flags`, `@onenomad/mcp` and `@onenomad/cli`.
 
 ## 1. Before anything: check the code
@@ -27,10 +27,10 @@ Two things this assumes, to confirm as you go:
 
 ## 2. GitHub
 
-5. **Create the repository** `onenomad/basecamp` under the OneNomad organisation, **public** (npm provenance, which the workflow uses, only
+5. **Create the repository** `OneNomad-LLC/basecamp` under the OneNomad organisation, **public** (npm provenance, which the workflow uses, only
    works for a public repository), with no files in it.
 6. **Push the branch and open the pull request.** From this checkout:
-   `git remote add origin git@github.com:onenomad/basecamp.git`, `git push -u origin development`, then open a pull request from `development` into
+   `git remote add origin git@github.com:OneNomad-LLC/basecamp.git`, `git push -u origin development`, then open a pull request from `development` into
    `main` (the repository is new, so the pull request carries the whole history). Work lands on `development` and a release promotes it
    into `main` ([CONTRIBUTING.md](../CONTRIBUTING.md)).
 7. **Wait for CI to be green** on the pull request: `ci.yml` (lint, typecheck, the full tests) and `e2e.yml` (the core loop on a runner).
@@ -64,7 +64,7 @@ Two things this assumes, to confirm as you go:
     git tag -a v0.1.0 -m "Nomad Basecamp 0.1.0"
     git push origin v0.1.0
     ```
-    The workflow then publishes the image to `ghcr.io/onenomad/basecamp-server:0.1.0` and `:latest`, then, once that has succeeded, the six packages to npm (schema, sdk, flags, insights, mcp, cli) with provenance,
+    The workflow then publishes the image to `ghcr.io/onenomad-llc/basecamp-server:0.1.0` and `:latest`, then, once that has succeeded, the six packages to npm (schema, sdk, flags, insights, mcp, cli) with provenance,
     and creates the GitHub release with the changelog section and `install.sh`, `compose.yml`, `camp-admin` and `SHA256SUMS` attached. The
     workflow makes `SHA256SUMS` from those three files; `install.sh --version` (a piped install or an upgrade, dry run too) downloads the files from the
     tag and the sums from the release, and stops with exit 20 (`files_checksum`) before changing anything if a file does not match or the sums are missing.
@@ -76,12 +76,12 @@ Two things this assumes, to confirm as you go:
 
 15. On a fresh server (Ubuntu 24.04, 4 GB or more, `curl` installed), first the dry run, then the real thing:
     ```sh
-    curl -fsSL https://raw.githubusercontent.com/onenomad/basecamp/v0.1.0/install/install.sh | sudo sh -s -- --version 0.1.0 --public-url "https://<server-ip>" --dry-run
-    curl -fsSL https://raw.githubusercontent.com/onenomad/basecamp/v0.1.0/install/install.sh | sudo sh -s -- --version 0.1.0 --public-url "https://<server-ip>"
+    curl -fsSL https://raw.githubusercontent.com/OneNomad-LLC/basecamp/v0.1.0/install/install.sh | sudo sh -s -- --version 0.1.0 --public-url "https://<server-ip>" --dry-run
+    curl -fsSL https://raw.githubusercontent.com/OneNomad-LLC/basecamp/v0.1.0/install/install.sh | sudo sh -s -- --version 0.1.0 --public-url "https://<server-ip>"
     ```
     Open the setup link it prints. Then `camp-admin status` (version 0.1.0) and `camp-admin doctor`.
 16. On your own machine: `npm install -g @onenomad/cli`, then `camp --version` (prints `0.1.0`) and `camp agent-guide`.
-17. `docker pull ghcr.io/onenomad/basecamp-server:0.1.0` from a machine that is not signed in to GitHub.
+17. `docker pull ghcr.io/onenomad-llc/basecamp-server:0.1.0` from a machine that is not signed in to GitHub.
 18. Check the GitHub release page: the notes, and the four attached files (`install.sh`, `compose.yml`, `camp-admin`, `SHA256SUMS`).
     `sha256sum -c SHA256SUMS` in a folder with the three downloads should print three `OK`.
 19. Do the README quickstart once from the installed `camp`: login, deploy a small app, roll back.
@@ -96,7 +96,7 @@ Two things this assumes, to confirm as you go:
 - **A published version is bad.** Never reuse the number: fix, bump (`node scripts/version.ts 0.1.1`, add a CHANGELOG section) and
   release 0.1.1. Mark the bad one with `npm deprecate @onenomad/cli@0.1.0 "use 0.1.1"` for each package, and edit the GitHub release.
   npm allows removing a version only within 72 hours and only if nothing depends on it; do not rely on that.
-- **The install one-liner returns 404:** the tag does not exist yet, or the repository is private, or its name is not `onenomad/basecamp`.
+- **The install one-liner returns 404:** the tag does not exist yet, or the repository is private, or its name is not `OneNomad-LLC/basecamp`.
 
 ## Release after this one
 

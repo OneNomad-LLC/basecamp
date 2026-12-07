@@ -19,12 +19,12 @@ set -eu
 DEFAULT_IMAGE=""
 # Where `--version <v>` pulls version <v> from when neither --image nor --build-from is given. The release workflow pushes it on a tag
 # (docs/release.md); until the first release is out the pull fails with exit 21, and --build-from <checkout> is the way.
-PUBLISHED_IMAGE="ghcr.io/onenomad/basecamp-server"
+PUBLISHED_IMAGE="ghcr.io/onenomad-llc/basecamp-server"
 # Where a piped install (curl ... | sudo sh -s -- --version <v>) gets compose.yml, camp-admin and a copy of this script from: the same
-# repository as the one-line command, at the tag v<v>. ASSUMPTION to confirm: the repository is onenomad/basecamp (docs/release.md).
-RAW_BASE="https://raw.githubusercontent.com/onenomad/basecamp"
+# repository as the one-line command, at the tag v<v>. ASSUMPTION to confirm: the repository is OneNomad-LLC/basecamp (docs/release.md).
+RAW_BASE="https://raw.githubusercontent.com/OneNomad-LLC/basecamp"
 # Where the release's SHA256SUMS (the checksums of the three install files, attached by the release workflow: docs/release.md) is downloaded from.
-RELEASE_BASE="https://github.com/onenomad/basecamp/releases/download"
+RELEASE_BASE="https://github.com/OneNomad-LLC/basecamp/releases/download"
 LOCAL_IMAGE="nomad-server"   # the name a built image gets: nomad-server:<version>, and nomad-server:previous for the one before an upgrade
 MIN_MEM_MB=3500        # "4 GB" servers report 3.7 to 3.9 GB of usable memory (about 3,800 MB); "2 GB" ones about 1,950 and "3 GB" ones about 2,900: both refused
 MIN_DISK_MB=10240      # free space where Docker keeps its images
@@ -136,9 +136,9 @@ Options:
                        One of --image or --build-from is required the first time; later runs reuse the last.
   --data-dir <path>    Where uploads, logs and the encryption key live on this host. Default /var/lib/nomad.
   --version <v>        On a server with nothing installed: install version <v> (for example 0.1.0), pulling
-                       ghcr.io/onenomad/basecamp-server:<v> (or --image), and, when this script was piped from curl, fetching
+                       ghcr.io/onenomad-llc/basecamp-server:<v> (or --image), and, when this script was piped from curl, fetching
                        compose.yml, camp-admin and a copy of this script for that version from
-                       https://raw.githubusercontent.com/onenomad/basecamp/v<v>/install/. That is the one-line install.
+                       https://raw.githubusercontent.com/OneNomad-LLC/basecamp/v<v>/install/. That is the one-line install.
                        On a server that is installed: UPGRADE it to version <v> instead (camp-admin upgrade runs this; needs one
                        of --image or --build-from, and given alone <v> is pulled from the same image). It keeps the old image as
                        nomad-server:previous, builds or pulls the new one, saves the database just before the switch, replaces

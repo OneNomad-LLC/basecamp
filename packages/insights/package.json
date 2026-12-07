@@ -3,8 +3,8 @@
   "version": "0.1.1",
   "description": "Speed Insights for apps deployed with Basecamp: the script tag and a React component for Next.js. Measures Core Web Vitals in the visitor's browser and reports them to your own server. No cookies, no third party.",
   "license": "MIT",
-  "repository": { "type": "git", "url": "git+https://github.com/onenomad/basecamp.git", "directory": "packages/insights" },
-  "homepage": "https://github.com/onenomad/basecamp#readme",
+  "repository": { "type": "git", "url": "git+https://github.com/OneNomad-LLC/basecamp.git", "directory": "packages/insights" },
+  "homepage": "https://github.com/OneNomad-LLC/basecamp#readme",
   "type": "module",
   "engines": { "node": ">=20" },
   "exports": {

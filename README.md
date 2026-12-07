@@ -30,7 +30,7 @@ Run it with `--dry-run` first: it checks the server and changes nothing. The ful
 After the first release is published (not before), the server installs with one line, which pulls the release's image and needs nothing else on the server but `curl`:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/onenomad/basecamp/v0.1.0/install/install.sh | sudo sh -s -- --version 0.1.0 --public-url "https://<server-ip>"
+curl -fsSL https://raw.githubusercontent.com/OneNomad-LLC/basecamp/v0.1.0/install/install.sh | sudo sh -s -- --version 0.1.0 --public-url "https://<server-ip>"
 ```
 
 The command line needs Node 24 or newer. After the first release is published it installs with `npm install -g @onenomad/cli`. Until then, run it from a copy of the repository (`pnpm install`, then `packages/cli/bin/camp.js`); the install guide shows how to make it a `camp` program.

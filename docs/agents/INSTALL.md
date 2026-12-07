@@ -50,8 +50,8 @@ Nothing is published until the first release (0.1.0) is out, so some values do n
 |---|---|
 | `<REPO-URL>` | the address the source repository is cloned from. Today: the address you were given for this repository, which is where you got this file |
 | `<VERSION>` | the release to install: `0.1.0` for the first one |
-| `<INSTALL-URL>` | the install script of that release, which fetches `compose.yml` and `camp-admin` of the same release itself: `https://raw.githubusercontent.com/onenomad/basecamp/v<VERSION>/install/install.sh`, with `<VERSION>` filled in. The repository name `onenomad/basecamp` is to be confirmed |
-| `<IMAGE-REF>` | the release's server image, which `--version` pulls itself: `ghcr.io/onenomad/basecamp-server:<VERSION>` |
+| `<INSTALL-URL>` | the install script of that release, which fetches `compose.yml` and `camp-admin` of the same release itself: `https://raw.githubusercontent.com/OneNomad-LLC/basecamp/v<VERSION>/install/install.sh`, with `<VERSION>` filled in. The repository name `OneNomad-LLC/basecamp` is to be confirmed |
+| `<IMAGE-REF>` | the release's server image, which `--version` pulls itself: `ghcr.io/onenomad-llc/basecamp-server:<VERSION>` |
 | `<NPM-PACKAGE>` | the published command-line package, for `npm install -g`: `@onenomad/cli` |
 
 These names are stand-ins today and will change with the final name (Q-1). Use them exactly as written now.
@@ -1678,7 +1678,7 @@ camp version --json
 camp server doctor
 ```
 
-`version` must be the new one. A published image is pulled when you give `--version` alone (it pulls `ghcr.io/onenomad/basecamp-server:$NEW_VERSION`) or `--image`; nothing is published there yet, so it fails with exit 21 today: use `--build-from`.
+`version` must be the new one. A published image is pulled when you give `--version` alone (it pulls `ghcr.io/onenomad-llc/basecamp-server:$NEW_VERSION`) or `--image`; nothing is published there yet, so it fails with exit 21 today: use `--build-from`.
 
 The exit codes are the installer's (section 9, "Installer exit codes"): 0 success; 2 a version that is not three numbers, or no installed server; 21 the image could not be built or pulled (nothing changed); 26 another run is going; 29 the database could not be saved first (nothing changed); 33 a downgrade (below); 34 the new server failed and the old one is back; 35 the new server failed and the old one could not be put back.
 
@@ -1704,7 +1704,7 @@ The one case nothing can handle at the time is an upgrade killed outright (`kill
 
 ## Published install (after the first release is published)
 
-Nothing in this section works until the first release (0.1.0) is published: before that there is no image under that name and no package on npm, so do not run it. The commands are final; the placeholders in them are in the table at the top (`<VERSION>` is `0.1.0`). The repository name `onenomad/basecamp` is an assumption that is confirmed when the repository is created (`docs/release.md`).
+Nothing in this section works until the first release (0.1.0) is published: before that there is no image under that name and no package on npm, so do not run it. The commands are final; the placeholders in them are in the table at the top (`<VERSION>` is `0.1.0`). The repository name `OneNomad-LLC/basecamp` is an assumption that is confirmed when the repository is created (`docs/release.md`).
 
 The server, on a fresh server, in one line. The script comes from the release's tag, and with `--version` it downloads that tag's `compose.yml`, `camp-admin` and a copy of itself, pulls `<IMAGE-REF>` (the image the release published) and installs it. It needs `curl`:
 

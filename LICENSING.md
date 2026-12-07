@@ -6,7 +6,7 @@ text of the GNU Affero General Public License, because most of the code is the s
 
 | Package | Licence | Published to npm |
 | --- | --- | --- |
-| `apps/server` (`@onenomad/server`) | AGPL-3.0-only | no: shipped as the container image `ghcr.io/onenomad/basecamp-server` |
+| `apps/server` (`@onenomad/server`) | AGPL-3.0-only | no: shipped as the container image `ghcr.io/onenomad-llc/basecamp-server` |
 | `apps/dashboard` (`@onenomad/dashboard`) | AGPL-3.0-only | no: built into the server image |
 | `packages/schema` (`@onenomad/schema`) | MIT | yes |
 | `packages/sdk` (`@onenomad/sdk`) | MIT | yes |
