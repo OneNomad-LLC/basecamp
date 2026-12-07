@@ -371,8 +371,8 @@ function DomainCard({ d, onVerify, onEdit, onRemove, onDns, check: fresh, verify
             <Dns record={d.record} alternative={d.alternative} />
             {check && (
               <div className="check-result" role="status">
-                <div className="medium">Not pointing at this server yet</div>
-                <div>{check.message}</div>
+                <div className="medium">{dnsAction === "waiting" ? "Waiting for DNS" : "Not pointing at this server yet"}</div>
+                <div>{dnsAction === "waiting" ? <>The record is in <span className="mono">{where}</span>, but its nameservers have not answered with it yet. Nothing to do: the domain verifies itself once they do.</> : check.message}</div>
                 <dl className="stack-2 mt-2">
                   {check.expected && <div><dt className="fact-label">Expected</dt><dd className="mono">{check.expected}</dd></div>}
                   <div><dt className="fact-label">Found</dt><dd className="mono">{check.found.length ? check.found.join(", ") : "No answer"}</dd></div>
