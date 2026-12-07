@@ -8,6 +8,13 @@ describe("ttlOf", () => {
   it("reads seconds and BIND's unit suffixes", () => {
     expect([ttlOf("300"), ttlOf("1h"), ttlOf("1h30m"), ttlOf("2D"), ttlOf("1w"), ttlOf("abc"), ttlOf("IN")]).toEqual([300, 3600, 5400, 172800, 604800, null, null]);
   });
+
+  it("answers at once for a long run of digits that ends in a wrong letter, and the line is reported", () => {
+    const started = Date.now();
+    expect(ttlOf(`${"1".repeat(60)}x`)).toBeNull();
+    expect(parseZoneFile(`$TTL ${"1".repeat(60)}x\n`, "example.com").bad).toEqual([{ line: 1, message: "$TTL needs a number of seconds." }]);
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
 });
 
 describe("parseZoneFile", () => {

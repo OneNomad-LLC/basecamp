@@ -70,6 +70,13 @@ describe("a folder with one app", () => {
     expect(detect(repo({ Dockerfile: "FROM busybox\n" }), ".").notes.join(" ")).toMatch(/does not EXPOSE/);
   });
 
+  it("reads a Dockerfile that is 256 KB of blank lines at once, and still finds an indented EXPOSE", () => {
+    const started = Date.now();
+    expect(detect(repo({ Dockerfile: `FROM busybox${"\n".repeat(256 * 1024)}` }), ".").port).toBeNull();
+    expect(Date.now() - started).toBeLessThan(2000);
+    expect(detect(repo({ Dockerfile: "FROM busybox\n\n\t expose 8080\n" }), ".").port).toBe(8080);
+  });
+
   it.each([
     ["Python (Django)", { "requirements.txt": "Django==5.1\ngunicorn\n" }, "python"],
     ["Python (Flask)", { "requirements.txt": "flask>=3\n" }, "python"],
