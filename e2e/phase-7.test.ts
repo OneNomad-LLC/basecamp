@@ -35,8 +35,10 @@ const nodeImage = "node:24.23.0-bookworm-slim";
 const appBody = "hello from sample-app v1\n"; // e2e/fixtures/sample-app
 const registryPort = 30000 + Math.floor(Math.random() * 10000);
 const registryName = `${id}-registry`;
-const [major, minor, patch] = (JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { version: string }).version.split(".").map(Number) as [number, number, number];
-const v0 = `${major}.${minor}.${patch}`, v1 = `${major}.${minor}.${patch + 1}`, v2 = `${major}.${minor}.${patch + 2}`;
+// The checkout's version may be a pre-release (0.1.0-beta.1): the next two are the patch numbers after its three numbers, which sort above it.
+const v0 = (JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { version: string }).version;
+const [major, minor, patch] = v0.split("-")[0]!.split(".").map(Number) as [number, number, number];
+const v1 = `${major}.${minor}.${patch + 1}`, v2 = `${major}.${minor}.${patch + 2}`;
 const image = (v: string) => `${id}-server:${v}`;
 
 interface Ran { code: number | null; stdout: string; stderr: string }

@@ -19,8 +19,10 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const stack = newStack(root, false);
 // The versions the steps use: the checkout's own (what an install built from it reports), then the next two patch numbers. The names and comments
 // below say 0.0.0, 0.0.1 and 0.0.2 for these, as they did when the checkout was at 0.0.0.
-const [major, minor, patch] = (JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { version: string }).version.split(".").map(Number) as [number, number, number];
-const v0 = `${major}.${minor}.${patch}`, v1 = `${major}.${minor}.${patch + 1}`, v2 = `${major}.${minor}.${patch + 2}`;
+// The checkout's version may be a pre-release (0.1.0-beta.1): the next two are the patch numbers after its three numbers, which sort above it.
+const v0 = (JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { version: string }).version;
+const [major, minor, patch] = v0.split("-")[0]!.split(".").map(Number) as [number, number, number];
+const v1 = `${major}.${minor}.${patch + 1}`, v2 = `${major}.${minor}.${patch + 2}`;
 const { names, id } = stack;
 const nodeImage = "node:24.23.0-bookworm-slim";
 const tmp = mkdtempSync(join(tmpdir(), "nd-upgrade-"));
