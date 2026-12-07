@@ -1,0 +1,5 @@
+{
+  "extends": "../../tsconfig.build.json",
+  // The evaluator is read from schema's build output (so schema must be built first: `pnpm build` does that) and copied into dist by scripts/inline-evaluator.ts.
+  "compilerOptions": { "paths": { "@onenomad/schema/*": ["../schema/dist/*"] } }
+}

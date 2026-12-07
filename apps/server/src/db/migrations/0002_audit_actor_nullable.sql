@@ -1,0 +1,1 @@
+ALTER TABLE "audit_event" ALTER COLUMN "actor_user_id" DROP NOT NULL;

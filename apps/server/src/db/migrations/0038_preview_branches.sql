@@ -1,0 +1,1 @@
+ALTER TABLE "app" ADD COLUMN "preview_branches" jsonb DEFAULT '{"enabled":true,"patterns":[]}'::jsonb NOT NULL;

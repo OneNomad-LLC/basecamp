@@ -1,0 +1,5 @@
+{
+  "extends": "../../tsconfig.build.json",
+  // The sibling package is read from its build output, so schema must be built first (`pnpm build` does that).
+  "compilerOptions": { "paths": { "@onenomad/schema/*": ["../schema/dist/*"] } }
+}

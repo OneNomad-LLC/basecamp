@@ -1,0 +1,45 @@
+{
+  "name": "@onenomad/server",
+  "version": "0.1.0",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "exports": {
+    "./*": "./src/*.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p .",
+    "db:generate": "drizzle-kit generate",
+    "start": "node src/main.ts"
+  },
+  "dependencies": {
+    "@fastify/cookie": "11.1.5",
+    "@fastify/multipart": "10.1.9",
+    "@fastify/rate-limit": "11.3.0",
+    "@modelcontextprotocol/fastify": "2.0.1",
+    "@modelcontextprotocol/server": "2.4.0",
+    "@node-rs/argon2": "2.2.2",
+    "@onenomad/mcp": "workspace:*",
+    "@onenomad/schema": "workspace:*",
+    "@onenomad/sdk": "workspace:*",
+    "dockerode": "5.0.1",
+    "drizzle-orm": "0.45.4",
+    "fastify": "5.12.8",
+    "fastify-type-provider-zod": "7.0.0",
+    "ignore": "7.0.17",
+    "maxmind": "5.1.1",
+    "pg": "8.23.1",
+    "tar": "8.1.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "2.4.0",
+    "@testcontainers/postgresql": "12.2.2",
+    "@types/dockerode": "4.0.2",
+    "@types/pg": "8.23.1",
+    "@onenomad/flags": "workspace:*",
+    "drizzle-kit": "0.31.11",
+    "testcontainers": "12.2.2"
+  }
+}

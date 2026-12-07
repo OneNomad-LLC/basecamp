@@ -1,0 +1,132 @@
+#!/bin/sh
+# camp-admin: run the server-only admin command inside the running server container.
+#
+#   camp-admin setup-link [--json]
+#   camp-admin token create --name <name> [--project <id|slug>] [--expires <date>] [--json]
+#   camp-admin status [--json]
+#   camp-admin key export [--out <path>]
+#   camp-admin key offsite enable --passphrase-stdin | disable
+#   camp-admin restore --from <folder|s3://bucket/prefix> --key-file <path> [--passphrase-stdin] [--force] (restarts the server when it succeeds)
+#   camp-admin backup [--json] (a platform backup now, waited for)
+#   camp-admin doctor [--json] (the server's health checks; exit 6 when one failed; with the server down, what this host can see)
+#   camp-admin upgrade --version <v> [--build-from <checkout> | --image <ref>] [--force] [--dry-run] [--json] (runs the installer's upgrade; see install.sh --help)
+#   camp-admin --help
+#
+# Arguments go through unchanged. Running it needs access to Docker on this host (root or the docker
+# group); that is the whole access control, so only someone who already controls the machine can use it.
+set -eu
+
+# Defined once. Must match the container_name of the server in install/compose.yml (task 1.36).
+# shortcut: the old ND_SERVER_CONTAINER name still works, for a shell profile that sets it; drop it once none does.
+CAMP_SERVER_CONTAINER="${CAMP_SERVER_CONTAINER:-${ND_SERVER_CONTAINER:-nomad-server}}"
+
+command -v docker >/dev/null 2>&1 || {
+  echo "camp-admin: Docker is not installed or not on PATH. Install Docker, or run this as a user that can reach it." >&2
+  exit 127
+}
+
+# `upgrade` replaces the server container, which the server cannot do from inside, so it is the installer's job (install.sh --version):
+# its lock, its exit codes (33 to 35 and the rest, see its --help and the guide), its image build and pull. The installer keeps a copy of
+# itself in the install directory for this; with --build-from, the checkout's own (newer) installer is the one that runs.
+if [ "${1:-}" = "upgrade" ]; then
+  shift
+  installer="${CAMP_INSTALL_DIR:-/opt/nomad}/install.sh"
+  prev=""
+  for a in "$@"; do
+    case "$prev" in --build-from) [ -f "$a/install/install.sh" ] && installer="$a/install/install.sh" ;; esac
+    case "$a" in --build-from=*) [ -f "${a#*=}/install/install.sh" ] && installer="${a#*=}/install/install.sh" ;; esac
+    prev="$a"
+  done
+  [ -f "$installer" ] || {
+    echo "camp-admin: the installer $installer is not there. Run it from the checkout of the new version: sh <checkout>/install/install.sh --version <version> --build-from <checkout>" >&2
+    exit 20
+  }
+  case " $* " in *" --version "*|*" --version="*) ;; *) echo "camp-admin upgrade: --version <version> is required, for example: camp-admin upgrade --version 0.2.0 --build-from /path/to/checkout" >&2; exit 2 ;; esac
+  exec sh "$installer" "$@"
+fi
+
+# doctor: which of postgres and caddy run something other than the installed compose.yml defines, by Compose's own hash of the service's
+# config against the one it stored on the container (the test install.sh upgrade uses). Prints the names; fails when it cannot tell (no file, no Compose).
+compose_drift() {
+  c_prefix="${CAMP_SERVER_CONTAINER%-server}"; c_dir="${CAMP_INSTALL_DIR:-/opt/nomad}"
+  [ -f "$c_dir/compose.yml" ] && [ -f "$c_dir/.env" ] || return 1
+  c_hashes=$(docker compose -p "$c_prefix" --env-file "$c_dir/.env" -f "$c_dir/compose.yml" config --hash="postgres,caddy" 2>/dev/null </dev/null) && [ -n "$c_hashes" ] || return 1
+  for c_svc in postgres caddy; do
+    c_want=$(printf '%s\n' "$c_hashes" | sed -n "s/^$c_svc //p")
+    c_have=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.config-hash"}}' "$c_prefix-$c_svc" 2>/dev/null || true)
+    [ -z "$c_want" ] || [ -z "$c_have" ] || [ "$c_want" = "$c_have" ] || printf '%s ' "$c_svc"
+  done
+  return 0
+}
+
+running=$(docker inspect -f '{{.State.Running}}' "$CAMP_SERVER_CONTAINER" 2>/dev/null || true)
+if [ "$running" != "true" ] && [ "${1:-}" = "doctor" ]; then
+  # The server's own doctor needs the server. Without it, say what the host can see, in the same shape, so there is still something to read.
+  json=0; for a in "$@"; do [ "$a" = "--json" ] && json=1; done
+  prefix="${CAMP_SERVER_CONTAINER%-server}"
+  envf="${CAMP_INSTALL_DIR:-/opt/nomad}/.env"
+  checks=""; text=""; failed=0
+  esc() { printf '%s' "$1" | tr '\n\r\t' '   ' | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'; }
+  add() { # name status message fix
+    [ "$2" != fail ] || failed=1
+    if [ -n "$4" ]; then fixj="\"$(esc "$4")\""; else fixj=null; fi
+    checks="${checks}${checks:+,}{\"name\":\"$1\",\"status\":\"$2\",\"message\":\"$(esc "$3")\",\"fix\":$fixj}"
+    case "$2" in ok) m="ok   " ;; warn) m="WARN " ;; *) m="FAIL " ;; esac
+    text="${text}${m} $1: $3
+"
+    [ -z "$4" ] || text="${text}      fix: $4
+"
+  }
+  if docker info >/dev/null 2>&1; then add docker ok "Docker answers." ""; else add docker fail "Docker does not answer." "Start it: systemctl start docker."; fi
+  state=$(docker inspect -f '{{.State.Status}}' "$CAMP_SERVER_CONTAINER" 2>/dev/null || true); [ -n "$state" ] || state=missing
+  tail=$(docker logs --tail 5 "$CAMP_SERVER_CONTAINER" 2>&1 | tr '\n' '|' || true)
+  add server fail "The server container $CAMP_SERVER_CONTAINER is $state.${tail:+ Its last log lines: $tail}" "Read 'docker logs $CAMP_SERVER_CONTAINER', fix the cause, then start it: docker compose -p $prefix --env-file ${envf} -f $(dirname "$envf")/compose.yml up -d. If an upgrade just failed and the server is not back, see the upgrade section of docs/agents/INSTALL.md."
+  for c in postgres caddy; do
+    s=$(docker inspect -f '{{.State.Status}}' "$prefix-$c" 2>/dev/null || true); [ -n "$s" ] || s=missing
+    if [ "$s" = running ]; then add "$c" ok "The $c container is running." ""; else add "$c" fail "The $c container $prefix-$c is $s." "Start it: docker compose -p $prefix --env-file ${envf} -f $(dirname "$envf")/compose.yml up -d $c."; fi
+  done
+  if drift=$(compose_drift); then
+    if [ -z "$drift" ]; then add compose ok "Postgres and Caddy run what compose.yml defines." ""
+    else add compose warn "${drift% } run an older definition than compose.yml (a release changed it and the upgrade that brought it did not apply it, or the file was edited)." "Apply it: camp-admin upgrade --version <the running version> (add --build-from <checkout> when this server was installed from a checkout). It saves the database first, recreates only what changed, and puts the old file and containers back if anything fails."; fi
+  fi
+  dir=$(sed -n 's/^CAMP_DATA_DIR=//p' "$envf" 2>/dev/null | tail -n 1)
+  if [ -n "$dir" ] && [ -d "$dir" ]; then
+    set -- $(df -Pk "$dir" | awk 'NR==2 { print $2, $4 }')
+    pct=$(( $2 * 100 / $1 ))
+    if [ "$pct" -lt 5 ]; then add disk fail "Only ${pct}% of the disk holding $dir is free." "Free space: remove what is not needed, docker image prune."
+    elif [ "$pct" -lt 15 ]; then add disk warn "${pct}% of the disk holding $dir is free." "Free space soon: remove what is not needed, docker image prune."
+    else add disk ok "${pct}% of the disk holding $dir is free." ""; fi
+  fi
+  now=$(date -u +%Y-%m-%dT%H:%M:%S.000Z)
+  if [ "$json" = 1 ]; then printf '{"ok":false,"version":"unknown","checkedAt":"%s","checks":[%s]}\n' "$now" "$checks"
+  else printf 'The server is down, so only what this host can see is checked.\n%s\n' "$text"; fi
+  exit 6
+fi
+[ "$running" = "true" ] || {
+  echo "camp-admin: the server container \"$CAMP_SERVER_CONTAINER\" is not running. Start it (docker compose up -d in the install directory) and try again. If Docker needs root here, run this with sudo." >&2
+  exit 126
+}
+
+# The doctor also gets what only this host can see: whether compose.yml matches the containers (the server has no copy of that file).
+doctor_env=""
+if [ "${1:-}" = "doctor" ] && drift=$(compose_drift); then doctor_env="CAMP_COMPOSE_DRIFT=$drift"; fi
+
+# A TTY only when one is attached, so piping and --json output stay clean. Standard input is passed on only when it is piped
+# (the secrets of `key offsite enable` and `restore` are read from it, never from the command line).
+tty=""
+if [ -t 0 ] && [ -t 1 ]; then tty="-t"; fi
+stdin=""
+if [ ! -t 0 ]; then stdin="-i"; fi
+# The container's working directory is apps/server (task 1.36's Dockerfile must set it).
+# shellcheck disable=SC2086
+if [ -n "$doctor_env" ]; then exec docker exec $tty $stdin -e "$doctor_env" "$CAMP_SERVER_CONTAINER" node src/admin/cli.ts "$@"; fi
+if [ "${1:-}" != "restore" ]; then exec docker exec $tty $stdin "$CAMP_SERVER_CONTAINER" node src/admin/cli.ts "$@"; fi
+
+# A whole-server restore replaces the database and the key under the running server, so the server is started again when it has succeeded
+# (the restore keeps it from serving until then). On a failure it is left as it is: the command says what to do.
+# shellcheck disable=SC2086
+docker exec $tty $stdin "$CAMP_SERVER_CONTAINER" node src/admin/cli.ts "$@" || exit $?
+case " $* " in *" --help "*|*" -h "*) exit 0 ;; esac
+echo "camp-admin: restarting the server to finish the restore ..." >&2
+docker restart "$CAMP_SERVER_CONTAINER" >/dev/null
+echo "camp-admin: the server is starting. It builds the apps again in the background; follow them in the dashboard." >&2

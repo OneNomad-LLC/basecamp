@@ -1,0 +1,16 @@
+{
+  // Shared by the three published packages; each package's tsconfig.build.json extends this one.
+  // The release steps are in packages/cli/README.md ("Releasing").
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "outDir": "${configDir}/dist",
+    "rootDir": "${configDir}/src",
+    "declaration": true,
+    // `./x.ts` imports are written as `./x.js` in the output.
+    "rewriteRelativeImportExtensions": true,
+    "allowImportingTsExtensions": false
+  },
+  "include": ["${configDir}/src"],
+  "exclude": ["${configDir}/src/**/*.test.ts", "${configDir}/src/testing.ts"]
+}

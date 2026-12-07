@@ -1,6 +1,6 @@
 // Prototype shell: sidebar, top bar, mock data, row renderers, state switching.
 // The product name lives here only, so the placeholder is one line to change.
-const BRAND = "Nomad Deploy";
+const BRAND = "Nomad Basecamp";
 const WORKSPACE = "Tidewater";
 
 const icon = (name, cls = "") => `<svg class="icon ${cls}" viewBox="0 0 24 24" aria-hidden="true">${window.ICONS[name] || ""}</svg>`;
@@ -83,7 +83,7 @@ const depHref = (d) => `deployment.html?state=${d.s === "failed" ? "failed" : d.
 
 function depRow(d) {
   const ref = d.upload
-    ? `<div data-c="sha" class="gitref fg-2">${icon("terminal", "icon-sm")}<span>Folder</span></div><div data-c="branch" class="gitref fg-2"><span class="truncate">Uploaded with nd deploy</span></div>`
+    ? `<div data-c="sha" class="gitref fg-2">${icon("terminal", "icon-sm")}<span>Folder</span></div><div data-c="branch" class="gitref fg-2"><span class="truncate">Uploaded with camp deploy</span></div>`
     : `<div data-c="sha" class="gitref">${icon("git-commit-horizontal", "icon-sm")}<span class="mono">${d.sha}</span></div><div data-c="branch" class="gitref">${icon("git-branch", "icon-sm")}<span class="mono truncate">${esc(d.branch)}</span></div>`;
   return `<div class="list-row dep-row">
     <div data-c="msg" class="truncate"><a class="row-title truncate" style="display:block" href="${depHref(d)}">${esc(d.msg)}</a></div>

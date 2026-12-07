@@ -1,0 +1,89 @@
+/* The plain setup, sign-in and approval pages. Colours and spacing follow design/tokens.css (light and
+   dark); system fonts only. The phase 4 dashboard replaces these pages and this file. */
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(oklch(0.985 0 0), oklch(0 0 0));
+  --surface: light-dark(oklch(1 0 0), oklch(0.13 0 0));
+  --fg: light-dark(oklch(0.18 0 0), oklch(0.945 0 0));
+  --fg-2: light-dark(oklch(0.44 0 0), oklch(0.83 0 0));
+  --line: light-dark(oklch(0.915 0 0), oklch(0.235 0 0));
+  --control-line: light-dark(oklch(0.53 0 0), oklch(0.6 0 0));
+  --action: light-dark(oklch(0.18 0 0), oklch(0.945 0 0));
+  --on-action: light-dark(oklch(1 0 0), oklch(0.13 0 0));
+  --focus-ring: light-dark(oklch(0.55 0.19 255), oklch(0.7 0.15 255));
+  --link: light-dark(oklch(0.46 0.17 255), oklch(0.81 0.11 255));
+  --bad-fg: light-dark(oklch(0.45 0.17 25), oklch(0.82 0.11 25));
+  --bad-bg: light-dark(oklch(0.965 0.02 25), oklch(0.2 0.04 25));
+  --bad-line: light-dark(oklch(0.88 0.06 25), oklch(0.4 0.1 25));
+  --ok-fg: light-dark(oklch(0.4 0.1 160), oklch(0.86 0.11 165));
+  --ok-bg: light-dark(oklch(0.96 0.03 160), oklch(0.2 0.04 165));
+  --ok-line: light-dark(oklch(0.87 0.06 160), oklch(0.4 0.08 165));
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--bg); color: var(--fg);
+  font: 400 1rem/1.5 var(--font);
+}
+main { max-width: 26rem; margin: 0 auto; padding: 32px 16px 48px; }
+[hidden] { display: none !important; }
+
+.brand { margin: 0 0 24px; font-weight: 600; color: var(--fg-2); }
+h1 { margin: 0 0 8px; font-size: 1.5rem; line-height: 2rem; letter-spacing: -0.03em; font-weight: 600; }
+h2 { margin: 0 0 8px; font-size: 1rem; font-weight: 600; }
+p { margin: 0 0 16px; overflow-wrap: anywhere; }
+.lede { color: var(--fg-2); }
+a { color: var(--link); text-underline-offset: 3px; }
+code {
+  font-family: var(--mono); font-size: 0.875em;
+  padding: 1px 4px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface);
+  overflow-wrap: anywhere;
+}
+
+form { margin-top: 24px; }
+.field { margin-bottom: 16px; }
+label, legend { display: block; margin-bottom: 4px; font-weight: 500; }
+.hint { margin: 0 0 4px; font-size: 0.875rem; color: var(--fg-2); }
+input[type="text"], input[type="email"], input[type="password"] {
+  width: 100%; min-height: 40px; padding: 0 12px;
+  border: 1px solid var(--control-line); border-radius: 6px;
+  background: var(--surface); color: var(--fg); font: inherit;
+}
+input[aria-invalid="true"] { border-color: var(--bad-fg); }
+:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+
+.error, .notice {
+  margin: 4px 0 0; padding: 8px 12px; border: 1px solid var(--bad-line); border-radius: 6px;
+  background: var(--bad-bg); color: var(--bad-fg); font-size: 0.9375rem;
+}
+.notice { margin: 0 0 16px; }
+.notice.ok { border-color: var(--ok-line); background: var(--ok-bg); color: var(--ok-fg); }
+.notice.info { border-color: var(--line); background: var(--surface); color: var(--fg); }
+
+.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+button {
+  min-height: 40px; padding: 0 16px; border-radius: 6px; font: inherit; font-weight: 500; cursor: pointer;
+  border: 1px solid var(--control-line); background: var(--surface); color: var(--fg);
+}
+button.primary { border-color: var(--action); background: var(--action); color: var(--on-action); }
+button:disabled { opacity: 0.6; cursor: not-allowed; }
+
+.cmd { margin: 0 0 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); font: 0.9375rem/1.4 var(--mono); overflow-wrap: anywhere; }
+.code {
+  margin: 0 0 16px; padding: 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface);
+  font: 600 1.5rem/2rem var(--mono); letter-spacing: 0.08em; text-align: center; overflow-wrap: anywhere;
+}
+fieldset { margin: 0 0 16px; padding: 0; border: 0; min-width: 0; }
+ul.plain { margin: 0 0 16px; padding-left: 20px; }
+ul.plain li { margin-bottom: 4px; }
+.scope { display: flex; gap: 8px; align-items: flex-start; margin-bottom: 8px; }
+.scope input { flex: none; width: 18px; height: 18px; margin: 3px 0 0; }
+.scope label { margin: 0; font-weight: 400; }
+.scope strong { display: block; font-weight: 600; }
+.scope span { color: var(--fg-2); font-size: 0.9375rem; }
+dl { margin: 0 0 16px; }
+dt { color: var(--fg-2); font-size: 0.875rem; }
+dd { margin: 0 0 8px; overflow-wrap: anywhere; }

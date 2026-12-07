@@ -1,0 +1,20 @@
+# Used because the Dockerfile is built from the repository root with -f apps/server/Dockerfile.
+# Keeps out host node_modules (they may be for another OS), version-control data, and everything the
+# server does not run. design/ and packages/sdk are here for the dashboard build stage only; the final image copies
+# neither. The dashboard's own dist/ is built in the image, never taken from the host.
+**/node_modules
+.git
+.*
+docs
+# The dashboard bundles these docs at build time (its Docs section); the rest of docs/ stays out.
+!docs/guides
+!docs/agents
+!docs/cli
+!docs/mcp
+!docs/api
+e2e
+install
+packages/cli
+**/*.test.ts
+**/test
+apps/dashboard/dist

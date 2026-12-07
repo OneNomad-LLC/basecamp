@@ -1,0 +1,149 @@
+# The three containers of a Nomad Basecamp server: the server, Postgres and Caddy.
+# install.sh copies this file to the install directory and runs it with the values in the env file next to it.
+# Do not run it by hand without that env file: docker compose --env-file /opt/nomad/.env -p nomad -f /opt/nomad/compose.yml ...
+#
+# Pinned versions. Change them here, in one place each.
+#   postgres 17.6, caddy 2.11.2, the server image from CAMP_IMAGE (set by install.sh).
+#
+# Networks (none of these is reachable from outside the host except Caddy's ports 80 and 443):
+#   db     server <-> Postgres. Internal: no route out, nothing else joins it.
+#   admin  Caddy <-> server, at fixed addresses (Caddy .2, server .3). Internal, never published. Two jobs:
+#          Caddy's admin API (it can change what the whole server serves and has no login) listens on .2 only,
+#          so the apps network cannot reach it; and Caddy sends visitors to the server at .3:3000, so every
+#          request that comes through Caddy reaches the server from the one known address .2, which is the only
+#          address the server believes forwarded headers from (CAMP_TRUST_PROXY).
+#   apps   ${CAMP_NAME}-apps, created by install.sh. Caddy, the server and the app containers the server starts.
+#          The server must be here: its deploy job health-checks a new container at its address on this network.
+#          Apps cannot reach Postgres (db) or Caddy's admin API (admin); they can reach the server's API port.
+name: ${CAMP_NAME:-nomad}
+
+# The same rotation the server gives the app containers it starts (apps/server/src/docker/containers.ts LOG_ROTATION):
+# the server logs every request and its health check calls it every 10 seconds, so without a limit the log of the
+# platform's own containers grows until the disk is full.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
+services:
+  postgres:
+    image: postgres:17.6-alpine
+    container_name: ${CAMP_NAME:?}-postgres
+    restart: unless-stopped
+    logging: *logging
+    # Docker's default is 10 seconds, then it kills the database. A reboot or an update should let it finish its shutdown checkpoint.
+    stop_grace_period: 60s
+    # Small on purpose: the whole platform has to idle well inside 4 GB.
+    command: ["postgres", "-c", "shared_buffers=64MB", "-c", "max_connections=50"]
+    environment:
+      POSTGRES_USER: nomad
+      POSTGRES_DB: nomad
+      POSTGRES_PASSWORD: ${CAMP_POSTGRES_PASSWORD:?}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks: [db]
+    healthcheck:
+      # Over TCP, not the socket: on a first boot the image's start-up script runs a temporary server that listens on the
+      # socket only, so a socket check can say healthy before the real server listens, and the server container dials TCP.
+      # (Not seen to differ on a fast machine: both answered within 0.2 s of each other. Kept because it is the safe side.)
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U nomad -d nomad"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  server:
+    image: ${CAMP_IMAGE:?}
+    container_name: ${CAMP_NAME:?}-server
+    restart: unless-stopped
+    logging: *logging
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      CAMP_DATABASE_URL: postgres://nomad:${CAMP_POSTGRES_PASSWORD:?}@postgres:5432/nomad
+      CAMP_DATA_DIR: /var/lib/nomad
+      CAMP_KEY_FILE: /secrets/secret.key
+      CAMP_PUBLIC_BASE_URL: ${CAMP_PUBLIC_BASE_URL:?}
+      CAMP_HOST: 0.0.0.0
+      CAMP_PORT: "3000"
+      # Only Caddy's address on the admin network. Never "true" here: app containers can reach this port directly
+      # and would forge the caller's address in rate limits and the audit log.
+      CAMP_TRUST_PROXY: ${CAMP_ADMIN_NET:?}.2
+      CAMP_CADDY_ADMIN_URL: http://${CAMP_ADMIN_NET:?}.2:2019
+      # Where Caddy reaches this server (the address in the network comment above): an app's Speed Insights route sends /_basecamp/insights/* here (task 9.3).
+      CAMP_SERVER_DIAL: ${CAMP_ADMIN_NET:?}.3:3000
+      CAMP_APPS_NETWORK: ${CAMP_NAME:?}-apps
+      # The automatic builder's own network and AppArmor profile, both made by install.sh (see docs/builder-confinement.md).
+      CAMP_BUILDER_NETWORK: ${CAMP_NAME:?}-build
+      CAMP_BUILDER_APPARMOR: ${CAMP_BUILDER_APPARMOR:-}
+      CAMP_PRUNE_IMAGE_LAYERS: ${CAMP_PRUNE_IMAGE_LAYERS:-true}
+      # Domain mode (an https CAMP_PUBLIC_BASE_URL at a name): the server's IPv4 address, where certificates come from (acme is
+      # Let's Encrypt, acme-staging its rehearsal directory, internal Caddy's own test authority) and a contact address for the
+      # authority. In IP mode with HTTPS (an https CAMP_PUBLIC_BASE_URL at an address) only the issuer is used; plain IP mode
+      # ignores all three. See install.sh.
+      CAMP_SERVER_IP: ${CAMP_SERVER_IP:-}
+      CAMP_TLS_ISSUER: ${CAMP_TLS_ISSUER:-acme}
+      CAMP_ACME_EMAIL: ${CAMP_ACME_EMAIL:-}
+      # Caddy's access log (request metrics, 9.1): the file Caddy writes in its own /config, which the server reads through the mount below.
+      # The server tells Caddy to write it at every start, and only when this folder is there, so an upgrade that brings this line turns it on.
+      CAMP_ACCESS_LOG_FILE: /caddy-config/access.log
+    volumes:
+      # The only container with the Docker socket: it builds and starts the app containers.
+      - /var/run/docker.sock:/var/run/docker.sock
+      # Uploads and logs.
+      - ${CAMP_DATA_DIR:?}/data:/var/lib/nomad
+      # The encryption key, on its own so it is never inside the database volume.
+      - ${CAMP_DATA_DIR:?}/secrets:/secrets
+      # Caddy's config volume, read only: the access log is in it (Caddy rotates it: 50 MB, three old files). It holds no certificates or keys: those are in caddy_data.
+      - caddy_config:/caddy-config:ro
+    networks:
+      db: {}
+      admin:
+        ipv4_address: ${CAMP_ADMIN_NET:?}.3
+      # What an app container can now reach that it could not before: this server's API port (3000), by the name
+      # "server" or its address. It is the same API the public address serves, and every route that matters still
+      # needs a session or a token, so reaching it is not a hole. What stays out of reach: Postgres (db network,
+      # no app is on it) and Caddy's admin API (admin network, same). This network is also the server's way out
+      # to the internet (image pulls, builder downloads).
+      apps: {}
+
+  caddy:
+    image: caddy:2.11.2-alpine
+    container_name: ${CAMP_NAME:?}-caddy
+    restart: unless-stopped
+    logging: *logging
+    # First start reads this boot config (admin API on the admin network's address only). After that Caddy
+    # resumes its own saved config, which holds the routes the server adds. In domain mode that config lists the
+    # certificates' issuer, and the certificates themselves, the ACME account and Caddy's own test authority are in
+    # the caddy_data volume: removing that volume loses them (Caddy asks again; mind the authority's rate limits).
+    environment:
+      CAMP_CADDY_BOOT: '{"admin":{"listen":"${CAMP_ADMIN_NET:?}.2:2019","origins":["${CAMP_ADMIN_NET:?}.2:2019"]}}'
+    entrypoint: ["sh", "-c", 'printf "%s" "$$CAMP_CADDY_BOOT" > /tmp/boot.json && exec caddy run --config /tmp/boot.json --resume']
+    ports:
+      - "${CAMP_HTTP_PORT:-80}:80"
+      - "${CAMP_HTTPS_PORT:-443}:443"
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      apps: {}
+      admin:
+        ipv4_address: ${CAMP_ADMIN_NET:?}.2
+
+networks:
+  db:
+    internal: true
+  admin:
+    internal: true
+    ipam:
+      config:
+        - subnet: ${CAMP_ADMIN_NET:?}.0/29
+  apps:
+    external: true
+    name: ${CAMP_NAME:?}-apps
+
+volumes:
+  pgdata: {}
+  caddy_data: {}
+  caddy_config: {}
