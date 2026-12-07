@@ -6,7 +6,7 @@ Every route of the API (218 in all), grouped by area. The same facts, as an Open
 
 ## Using the API
 
-- Examples use `$SERVER_URL` (the server's address, for example `https://basecamp.example.com`) and `$TOKEN` (an API token made in the dashboard or with `camp tokens create`). A token goes in the `Authorization: Bearer` header. A browser session (the `camp_session` cookie) works on the routes that allow a session.
+- Examples use `$SERVER_URL` (the server's address, for example `https://basecamp.example.com`) and `$TOKEN` (an API token made in the dashboard or with `camp tokens create`). A token goes in the `Authorization: Bearer` header. A browser session (the `__Host-camp_session` cookie; `camp_session` on a server without https) works on the routes that allow a session.
 - A token needs the scope a route names, and may be limited to some projects. A person's role on a project decides what a token of theirs can do: a token never exceeds its person.
 - Every error is a JSON object with `code`, `message`, `hint`, `status` and sometimes `detail`. The codes under each route are the ones it can return.
 - Every route that changes something takes `?dryRun=true`. Lists take `limit` and `cursor`; pass the answer's `nextCursor` as `cursor` for the next page.

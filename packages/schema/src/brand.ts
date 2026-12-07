@@ -20,7 +20,8 @@ export const campfireSvg = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0
   "<g stroke='#a16207' stroke-width='3.4' stroke-linecap='round'><path d='M5 29l22-5.5'/><path d='M5 23.5L27 29'/></g></svg>";
 export const faviconHref = `data:image/svg+xml,${encodeURIComponent(campfireSvg)}`;
 
-/** The name of the cookie a browser session travels in. The server sets it and the OpenAPI document names it, from this one constant. */
+/** The name of the cookie a browser session travels in. The server sets it and the OpenAPI document names it, from this one constant: over https with the
+ *  `__Host-` prefix before it (the server's http/cookie.ts), which keeps an app on a subdomain from setting it. */
 export const sessionCookieName = `${brand.cliCommand}_session`;
 
 /** What a failed or cancelled deploy tells people to run to try again. The CLI and the server's diagnosis both print this one string. */

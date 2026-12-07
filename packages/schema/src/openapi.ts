@@ -32,7 +32,7 @@ const errorResponses = (codes: readonly ErrorCode[]): Responses => {
 };
 
 // The return type is written out so the declaration build can name it (otherwise TS2883).
-export function generateOpenApi(version = "0.0.0", extras: RouteExtras = {}): ReturnType<OpenApiGeneratorV31["generateDocument"]> {
+export function generateOpenApi(version = "0.0.0", extras: RouteExtras = {}, cookieName: string = sessionCookieName): ReturnType<OpenApiGeneratorV31["generateDocument"]> {
   const registry = new OpenAPIRegistry();
   // One component per error code that has a detail, so a client generator can name the shapes.
   const detailRefs: Record<string, string> = {};
@@ -43,7 +43,7 @@ export function generateOpenApi(version = "0.0.0", extras: RouteExtras = {}): Re
     detailRefs[code] = `#/components/schemas/${detailName(code)}`;
   }
   registry.registerComponent("securitySchemes", "bearerToken", { type: "http", scheme: "bearer" });
-  registry.registerComponent("securitySchemes", "sessionCookie", { type: "apiKey", in: "cookie", name: sessionCookieName });
+  registry.registerComponent("securitySchemes", "sessionCookie", { type: "apiKey", in: "cookie", name: cookieName });
 
   for (const r of routeList) {
     const security =
