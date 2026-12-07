@@ -89,7 +89,13 @@ async function logs(name: string): Promise<string> {
   const buf = (await docker().getContainer(name).logs({ stdout: true, stderr: true })) as unknown as Buffer;
   return buf.toString("utf8");
 }
-const calls = async (name: string) => (await logs(name)).split("\n").filter((l) => l.includes("CALL ") && !l.includes(`/${READY}`)).map((l) => JSON.parse(l.slice(l.indexOf("CALL ") + 5)) as { method: string; path: string; auth: string | null; ua: string | null });
+// Docker hands a container's output over a moment after it is written, and later on a loaded runner: `atLeast` waits for that many calls to show.
+const calls = async (name: string, atLeast = 0) => {
+  let seen = await callsNow(name);
+  for (let i = 0; seen.length < atLeast && i < 50; i++) { await new Promise((r) => setTimeout(r, 200)); seen = await callsNow(name); }
+  return seen;
+};
+const callsNow = async (name: string) => (await logs(name)).split("\n").filter((l) => l.includes("CALL ") && !l.includes(`/${READY}`)).map((l) => JSON.parse(l.slice(l.indexOf("CALL ") + 5)) as { method: string; path: string; auth: string | null; ua: string | null });
 
 const make = (holder = "test-a", extra: Partial<Parameters<typeof startScheduler>[0]> = {}): Scheduler =>
   startScheduler({ db: t.db, key: t.deps.key, clock: () => new Date(), holder, manual: true, ...extra });
@@ -110,7 +116,7 @@ describe("calling the live container", () => {
     expect(run!.durationMs).toBeGreaterThanOrEqual(0);
     expect(run!.finishedAt).not.toBeNull();
     expect(cronRunSchema.parse({ ...run, id: run!.id, scheduledFor: run!.scheduledFor.toISOString(), startedAt: run!.startedAt.toISOString(), finishedAt: run!.finishedAt!.toISOString() }).outcome).toBe("succeeded");
-    expect(await calls(name)).toEqual([{ method: "GET", path: "/ok", auth: `Bearer ${SECRET_IN_CONTAINER}`, ua: USER_AGENT }]);
+    expect(await calls(name, 1)).toEqual([{ method: "GET", path: "/ok", auth: `Bearer ${SECRET_IN_CONTAINER}`, ua: USER_AGENT }]);
     expect(USER_AGENT).toBe("Nomad-Basecamp-cron/1");
     expect(await eventsOf()).toEqual([]);
     // the next run is worked out and in the future: the job is not called again at once
@@ -154,7 +160,7 @@ describe("calling the live container", () => {
     const [run] = await runsOf(job.id);
     expect(run).toMatchObject({ outcome: "failed", statusCode: 302 });
     expect(run!.error).toMatch(/redirect/);
-    expect((await calls(name)).map((c) => c.path)).toEqual(["/redirect"]);
+    expect((await calls(name, 1)).map((c) => c.path)).toEqual(["/redirect"]);
   }, 120_000);
 
   it("records a timeout when the app does not answer in time", async () => {
@@ -185,7 +191,7 @@ describe("calling the live container", () => {
     await make().tick();
     await idle();
     expect((await runsOf(job.id))[0]).toMatchObject({ outcome: "succeeded", statusCode: 200 });
-    expect((await calls(name))[0]!.auth).toBe("Bearer the-apps-own-secret");
+    expect((await calls(name, 1))[0]!.auth).toBe("Bearer the-apps-own-secret");
   }, 120_000);
 
   it("runs a job now through the API", async () => {
@@ -197,7 +203,7 @@ describe("calling the live container", () => {
     await idle();
     const [run] = await runsOf(job.id);
     expect(run).toMatchObject({ id: started.id, outcome: "succeeded", statusCode: 200, trigger: "manual" });
-    expect((await calls(name)).map((c) => c.path)).toEqual(["/ok"]);
+    expect((await calls(name, 1)).map((c) => c.path)).toEqual(["/ok"]);
     // and it shows as the job's last run
     const list = (await t.call(routes.cronList, { as: owner, params })).json();
     expect(list.items[0].lastRun).toMatchObject({ id: started.id, outcome: "succeeded" });
@@ -221,7 +227,7 @@ describe("one run of a job at a time", () => {
     expect(rows[1]!.statusCode).toBeNull();
     await idle();
     expect((await runsOf(job.id)).map((r) => r.outcome)).toEqual(["succeeded", "skipped"]);
-    expect(await calls(name)).toHaveLength(1);
+    expect(await calls(name, 1)).toHaveLength(1);
     expect(await eventsOf()).toEqual([]); // a skipped run is not a failure
   }, 120_000);
 
