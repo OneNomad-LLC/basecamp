@@ -6,7 +6,7 @@ import type { ServerUpdate } from "@onenomad/schema/entities/update";
 // The server cannot replace its own container: an updater on the host does it. The two meet in `<data dir>/update/`, which both see.
 // Every file is `key=value` lines, a value running to the end of its line:
 //   updater   written by the installer (`format=1`): this host can update from the dashboard
-//   request   written here: `id`, `version`, `requested_at`
+//   request   written here: `id`, `version`, `requested_at`. The updater takes it away (as `request.taken`, while its run lasts)
 //   status    written by the updater: `id`, `version`, `state` (running, succeeded, failed), `started_at`, then `finished_at`, `exit_code`, `code`, `message`
 //   log       the installer's output of the last run
 
@@ -59,7 +59,8 @@ function logTail(dataDir: string): string[] {
 /** Whether this host has an updater, and how the update last asked for is going. */
 export function readHost(dataDir: string, now: Date): { canUpdate: boolean; run: UpdateRun } {
   const canUpdate = file(dataDir, "updater")?.["format"] === "1";
-  const request = file(dataDir, "request");
+  // The updater renames the request to `request.taken` for as long as its run lasts, a moment before it writes the status.
+  const request = file(dataDir, "request") ?? file(dataDir, "request.taken");
   const status = file(dataDir, "status");
   const none: UpdateRun = { state: "none", version: null, requestedAt: null, startedAt: null, finishedAt: null, exitCode: null, code: null, message: null, notPickedUp: false, log: [] };
   if (request?.["id"] && status?.["id"] !== request["id"]) {

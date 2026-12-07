@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -272,6 +272,25 @@ describe("how the update is going", () => {
 
     // After a failure the owner may try again.
     expect((await start(owner)).statusCode).toBe(202);
+  });
+
+  it("is still requested once the updater has taken the request and not yet written its status, whatever the last update's status says", async () => {
+    const owner = await t.signedInOwner();
+    hasUpdater();
+    offer(gh("0.2.1"));
+    await check(owner);
+    put("status", "id=earlier\nversion=0.2.0\nstate=succeeded\nstarted_at=2026-12-01T10:00:05Z\nfinished_at=2026-12-01T10:02:00Z\nexit_code=0\n");
+    await start(owner);
+    const id = request()["id"];
+    renameSync(join(folder(), "request"), join(folder(), "request.taken"));
+    expect((await get(owner)).update).toMatchObject({ state: "requested", version: "0.2.1" });
+    expect((await start(owner)).statusCode).toBe(409);
+
+    put("status", `id=${id}\nversion=0.2.1\nstate=running\nstarted_at=2026-12-07T10:00:05Z\n`);
+    expect((await get(owner)).update).toMatchObject({ state: "running", requestedAt: "2026-12-07T10:00:00.000Z" });
+    rmSync(join(folder(), "request.taken"));
+    put("status", `id=${id}\nversion=0.2.1\nstate=succeeded\nstarted_at=2026-12-07T10:00:05Z\nfinished_at=2026-12-07T10:02:00Z\nexit_code=0\nmessage=The server is now version 0.2.1.\n`);
+    expect((await get(owner)).update).toMatchObject({ state: "succeeded", version: "0.2.1", message: "The server is now version 0.2.1." });
   });
 });
 
