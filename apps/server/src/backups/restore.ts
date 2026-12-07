@@ -3,7 +3,7 @@ import { cp, copyFile, mkdir, readdir, readFile, rename, stat } from "node:fs/pr
 import { join, resolve } from "node:path";
 import { and, eq, inArray, ne } from "drizzle-orm";
 import { deploymentStepNames as stepNames } from "@onenomad/schema/entities/deployment";
-import { idPrefixes, newId } from "@onenomad/schema/ids";
+import { idPrefixes, isId, newId } from "@onenomad/schema/ids";
 import { recordAudit, serverOrigin } from "../audit.ts";
 import { getSetupStatus, serverRecordFor } from "../auth/setup.ts";
 import { enqueueBuild } from "../build/build.job.ts";
@@ -50,6 +50,9 @@ export function newestOf(all: Manifest[]): { platform: Manifest | null; services
   return { platform: byNew.find((m) => m.kind === "platform") ?? null, services };
 }
 
+/** Whether a manifest names its backup the way run.ts writes one: a backup id, and `<id>.dump` as the file. Both become file names here, so a manifest that says anything else (a path out of the folder, say) is not used. */
+const ownNames = (m: Manifest): boolean => isId(m.id, idPrefixes.backup) && m.file === `${m.id}.dump`;
+
 async function manifestsIn(dir: string, kind: string): Promise<Manifest[]> {
   const out: Manifest[] = [];
   if (!existsSync(join(dir, kind))) return out;
@@ -57,6 +60,7 @@ async function manifestsIn(dir: string, kind: string): Promise<Manifest[]> {
     if (!f.endsWith(".json")) continue;
     try {
       const m = JSON.parse(await readFile(join(dir, kind, f), "utf8")) as Manifest;
+      if (!ownNames(m)) continue;
       // The dump must be whole: a copy that stopped half way has another size than its manifest says.
       const size = await stat(join(dir, kind, m.file)).then((s) => s.size, () => -1);
       if (m.kind === kind && size === m.sizeBytes && Number.isFinite(Date.parse(m.finishedAt))) out.push(m);
@@ -90,7 +94,7 @@ export async function fetchSet(t: S3Target, into: string, log: (line: string) =>
     for (const key of await s3List(t, keyOf(t, `${kind}/`))) {
       if (!key.endsWith(".json")) continue;
       const body = await s3GetBuffer(t, key);
-      try { const m = JSON.parse(body?.toString("utf8") ?? "") as Manifest; if (m.kind === kind) manifests.push(m); } catch { /* skip what is not a manifest */ }
+      try { const m = JSON.parse(body?.toString("utf8") ?? "") as Manifest; if (m.kind === kind && ownNames(m)) manifests.push(m); } catch { /* skip what is not a manifest */ }
     }
   }
   const n = newestOf(manifests);
