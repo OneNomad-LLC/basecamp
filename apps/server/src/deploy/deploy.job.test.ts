@@ -1454,8 +1454,9 @@ describe("Next.js caches survive a redeploy (task 5.2)", () => {
 });
 
 describe("skew protection: the previous version of a Next.js app is kept for a window (task 5.3)", () => {
-  const WINDOW_MS = 4_000;
-  const gone = (id: string, appId: string) => until(async () => (await containersOf(id, appId)).length === 0, `the container of ${id} to be removed`, 20_000);
+  // Long enough for the rest of the deploy and the checks below on a busy CI runner: 4 s ran out before them once.
+  const WINDOW_MS = 15_000;
+  const gone = (id: string, appId: string) => until(async () => (await containersOf(id, appId)).length === 0, `the container of ${id} to be removed`, 30_000);
   const running = async (id: string, appId: string) => (await containersOf(id, appId)).some((c) => c.running);
   const next = (s: Seeded, image: string) => seedDeployment(s, image, { framework: "nextjs", skew: true });
 
@@ -1471,11 +1472,13 @@ describe("skew protection: the previous version of a Next.js app is kept for a w
     expect((await getRoute(host, { adminUrl }))!.previous).toBeUndefined(); // nothing before it
 
     const second = await next(s, images.b);
+    const switching = Date.now();
     await run(s, second, { skewWindowMs: WINDOW_MS });
     expect((await row(second)).status).toBe("live");
     const old = await row(first);
     expect(old.status).toBe("superseded");
-    expect(old.keptUntil!.getTime()).toBeGreaterThan(Date.now() - 1000);
+    expect(old.keptUntil!.getTime()).toBeGreaterThanOrEqual(switching + WINDOW_MS); // the window starts at the switch
+    expect(old.keptUntil!.getTime()).toBeLessThanOrEqual(Date.now() + WINDOW_MS);
     await sleep(600); // the grace period (300 ms) has passed: the old container is still here
     expect(await running(first, s.appId)).toBe(true);
     expect(await getRoute(host, { adminUrl })).toEqual({
