@@ -64,7 +64,7 @@ Two things this assumes, to confirm as you go:
     git tag -a v0.1.0 -m "Nomad Basecamp 0.1.0"
     git push origin v0.1.0
     ```
-    The workflow then publishes the image to `ghcr.io/onenomad/basecamp-server:0.1.0` and `:latest`, the six packages to npm (schema, sdk, flags, insights, mcp, cli) with provenance,
+    The workflow then publishes the image to `ghcr.io/onenomad/basecamp-server:0.1.0` and `:latest`, then, once that has succeeded, the six packages to npm (schema, sdk, flags, insights, mcp, cli) with provenance,
     and creates the GitHub release with the changelog section and `install.sh`, `compose.yml`, `camp-admin` and `SHA256SUMS` attached. The
     workflow makes `SHA256SUMS` from those three files; `install.sh --version` (a piped install or an upgrade, dry run too) downloads the files from the
     tag and the sums from the release, and stops with exit 20 (`files_checksum`) before changing anything if a file does not match or the sums are missing.
@@ -90,8 +90,9 @@ Two things this assumes, to confirm as you go:
 
 - **The workflow fails before it publishes anything** (the checks, the tag check): fix it, delete the tag
   (`git push origin :refs/tags/v0.1.0` and `git tag -d v0.1.0`), and tag the fixed commit again.
-- **It fails part way through publishing** (some packages are on npm, the image is not): run the workflow again from the same tag
-  (Actions, the failed run, Re-run failed jobs). It skips packages already on npm, and pushing the image again is harmless.
+- **It fails part way through publishing.** The image is pushed first and the packages only after it, because a version on npm can
+  never be published again: so either nothing is on npm yet, or the image is out and some packages are missing. Run the workflow again
+  from the same tag (Actions, the failed run, Re-run failed jobs). It skips packages already on npm, and pushing the image again is harmless.
 - **A published version is bad.** Never reuse the number: fix, bump (`node scripts/version.ts 0.1.1`, add a CHANGELOG section) and
   release 0.1.1. Mark the bad one with `npm deprecate @onenomad/cli@0.1.0 "use 0.1.1"` for each package, and edit the GitHub release.
   npm allows removing a version only within 72 hours and only if nothing depends on it; do not rely on that.

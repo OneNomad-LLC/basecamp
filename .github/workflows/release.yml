@@ -145,8 +145,12 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          docker run --privileged --rm tonistiigi/binfmt:qemu-v9.2.2 --install all
-          docker buildx create --name release --driver docker-container --use
+          # QEMU's emulators (run privileged) and the BuildKit that builds the image, both pinned by digest like every action and base image
+          # here. The digest is the multi-platform index's and is what is pulled; the tag is for the reader. To move one, take the new
+          # tag's "Digest:" line from `docker buildx imagetools inspect <name>:<tag>` and change both together.
+          docker run --privileged --rm tonistiigi/binfmt:qemu-v9.2.2@sha256:1b804311fe87047a4c96d38b4b3ef6f62fca8cd125265917a9e3dc3c996c39e6 --install all
+          docker buildx create --name release --driver docker-container --use \
+            --driver-opt image=moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
           if [ "$PUBLISH" = true ]; then
             echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
             out="--push"
@@ -160,7 +164,9 @@ jobs:
             -f apps/server/Dockerfile $TAGS $out .
 
   npm:
-    needs: [check, test]
+    # After the image, not beside it: a version on npm can never be published again, so nothing goes there until the image is built and
+    # pushed. A failed image job skips this one (no status function in `if`, so success() of every need is implied).
+    needs: [check, test, image]
     if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -208,7 +214,8 @@ jobs:
 
   release:
     needs: [image, npm]
-    # npm is skipped while the repository is private (PRIVATE above); a failed or cancelled job still stops the release.
+    # npm is skipped while the repository is private (PRIVATE above); a failed or cancelled job still stops the release. (npm is also
+    # skipped when the image job failed, and then the image's own result stops the release.)
     if: ${{ !cancelled() && needs.image.result == 'success' && (needs.npm.result == 'success' || needs.npm.result == 'skipped') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
