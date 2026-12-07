@@ -47,6 +47,8 @@ Tried and not needed here: `umount`, `setdomainname`, and the newer mount calls 
 
 Package and image registries still work: all other outbound traffic is allowed.
 
+The same script carries one thing that is not the builder's: two `DOCKER-USER` rules that drop what the apps network (`<name>-apps`) sends to `169.254.0.0/16`, so a deployed app cannot read the cloud's metadata either. They match the network's subnet as the source (its bridge has no fixed name), and leave port 53 open because on some clouds the DNS resolver is at the metadata address. Nothing else of an app's traffic is touched. An upgrade writes and runs the script again, which is how these rules reach a server installed before they existed.
+
 A build may also reach this server's own web entrance, the way anyone on the internet does: a connection to ports 80 or 443 that Docker forwards to a published port (Caddy) is let through before the private-range drops (`--ctstate DNAT`, ports 80 and 443). Without it, a build that fetches from another app on the same server (a site whose build reads its content from a CMS hosted here) times out, because Caddy's container address is in 172.16/12.
 
 Not privileged, no Docker socket, no host mounts, and the limits are unchanged (memory, CPU, 4096 processes, time).
@@ -57,15 +59,16 @@ Not privileged, no Docker socket, no host mounts, and the limits are unchanged (
 2. **No process sandbox.** `--oci-worker-no-process-sandbox` (as before): a step can see and signal the other processes in the builder container, including BuildKit. Only that container. The alternative, `systempaths=unconfined`, relaxes more.
 3. **AppArmor allows `mount` and `pivot_root`** (all mount types and targets that the kernel's own checks allow). Everything else in `docker-default` stays denied.
 4. **A build step can reach the internet**, which package registries need. On a cloud provider's private network it can also reach the provider's private-network neighbours (RFC 1918 addresses); only the link-local metadata range and the host itself are blocked.
-5. **The rules are the installer's.** A server whose installer was not run again after this change has builders on the new network without the firewall rules (still no route to the platform's containers; the metadata address and host ports open as before). An install that skips them with `CAMP_INSTALL_BUILDER_HOST_RULES=skip` (the installer's own tests do, because the script runs in a container there) says so in a warning.
+5. **The rules are the installer's.** A server whose installer was not run again after this change (as an install or as an upgrade: both write and run the script) has builders on the new network without the firewall rules (still no route to the platform's containers; the metadata address and host ports open as before). An install that skips them with `CAMP_INSTALL_BUILDER_HOST_RULES=skip` (the installer's own tests do, because the script runs in a container there) says so in a warning.
 6. **Not verified on Ubuntu yet.** Everything above was measured on Docker Desktop (Windows, kernel 6.18 in WSL2), which has no AppArmor and an `iptables-nft` firewall. The AppArmor profile and Ubuntu 24.04's `kernel.apparmor_restrict_unprivileged_userns` setting are untested; see "To check on the real server".
 
 ## To check on the real server (Ubuntu 24.04)
 
 ```sh
-sudo sh install/install.sh ...            # prints: AppArmor profile nomad-builder loaded; builder firewall rules in place for bb-nomad-build
+sudo sh install/install.sh ...            # prints: AppArmor profile nomad-builder loaded; builder firewall rules in place for bb-nomad-build, and apps on nomad-apps cannot reach the cloud metadata address
 sudo aa-status | grep nomad-builder
 sudo iptables -S DOCKER-USER | grep bb-nomad-build; sudo iptables -S INPUT | grep bb-nomad-build
+sudo iptables -S DOCKER-USER | grep 169.254   # also two lines with -s <the subnet of nomad-apps>; from an app, curl -m 5 http://169.254.169.254/ must fail
 sudo systemctl is-enabled nomad-builder-firewall.service
 # deploy the three fixtures (static site, Node API, Next.js), then from a build command try
 #   curl -m 5 http://169.254.169.254/ ; curl -m 5 http://<gateway of nomad-build>:22

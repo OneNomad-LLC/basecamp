@@ -111,6 +111,7 @@ describe("install.sh --version", () => {
     const plan = (r.json.plan as string[]).join("\n");
     expect(plan).toContain("build the server image nomad-server:0.1.0");
     expect(plan).toContain("nomad-server:previous");
+    expect(plan).toContain("write /opt/nomad/builder-firewall.sh again and run it");
     expect(plan).toContain("recreate the server container");
     // In the order of the real run: every image first, the backup last before anything is replaced.
     const at = (text: string) => { expect(plan).toContain(text); return plan.indexOf(text); };
@@ -187,21 +188,22 @@ case "$1" in
       # The moment the server is replaced is when a test takes the terminal away: the reader of the installer's stderr dies here.
       if [ -f /tmp/reader.pid ]; then kill "$(cat /tmp/reader.pid)"; rm /tmp/reader.pid; sleep 0.5; fi ;;
     esac ;;
+  network) case "$*" in *nomad-apps*) echo 172.31.0.0/16 ;; *) echo 172.30.0.0/16 ;; esac ;;
 esac
 exit 0
 STUB
 echo "healthy running 0" > /tmp/new-server
 `;
-interface RealRun { code: number; out: string; err: string; docker: string[]; env: string; files: string[]; dumps: string[]; log: string; json: Record<string, unknown> }
+interface RealRun { code: number; out: string; err: string; docker: string[]; env: string; files: string[]; dumps: string[]; log: string; iptables: string[]; json: Record<string, unknown> }
 /** Runs \`script\` on the installed server above (it leaves the installer's exit code in $code, its stdout in /tmp/out and its stderr in /tmp/err) and reports what it left. */
 function realRun(script: string): RealRun {
   const r = sh(`${installed} ${statefulDocker} export CAMP_INSTALL_BUILDER_HOST_RULES=skip
 ${script}
-for part in code out err docker env files dumps log; do
+for part in code out err docker env files dumps log iptables; do
   echo "@@$part"
   case $part in
     code) echo "$code" ;; out) cat /tmp/out ;; err) cat /tmp/err ;; docker) grep -v '^inspect ' /tmp/docker.log ;; env) cat /opt/nomad/.env ;;
-    files) ls -A /opt /opt/nomad ;; dumps) ls /var/lib/nomad/backups ;; log) cat /opt/nomad/upgrade-interrupted.log 2>/dev/null ;;
+    files) ls -A /opt /opt/nomad ;; dumps) ls /var/lib/nomad/backups ;; log) cat /opt/nomad/upgrade-interrupted.log 2>/dev/null ;; iptables) cat /tmp/iptables.log 2>/dev/null ;;
   esac
 done`);
   const parts: Record<string, string[]> = {};
@@ -210,7 +212,7 @@ done`);
   const part = (n: string) => (parts[n] ?? []).join("\n").trim();
   let json: Record<string, unknown> = {};
   try { json = JSON.parse(part("out").split("\n").at(-1) ?? "") as Record<string, unknown>; } catch { /* not JSON */ }
-  return { code: Number(part("code") || -1), out: part("out"), err: part("err"), docker: part("docker").split("\n"), env: part("env"), files: part("files").split("\n"), dumps: part("dumps").split("\n"), log: part("log"), json };
+  return { code: Number(part("code") || -1), out: part("out"), err: part("err"), docker: part("docker").split("\n"), env: part("env"), files: part("files").split("\n"), dumps: part("dumps").split("\n"), log: part("log"), iptables: part("iptables").split("\n"), json };
 }
 const installer = "sh /install/install.sh --json --version 0.3.0 --build-from /src >/tmp/out 2>/tmp/err";
 // The same in the background, until the new server container has been started (the stub's log says so) and the installer waits for its health.
@@ -231,6 +233,22 @@ describe("install.sh --version, for real", () => {
     expect(r.docker.slice(at("pg_dump") + 1, at("up -d --no-deps server")), "nothing between the backup and the switch").toEqual([]);
     expect(r.env).toContain("CAMP_IMAGE=nomad-server:0.3.0");
     expect(r.files, "nothing of the way back is left after a finished upgrade").not.toContain(".upgrading");
+    // realRun sets CAMP_INSTALL_BUILDER_HOST_RULES=skip: no firewall script, no iptables, and a warning that says so.
+    expect(r.err).toContain("CAMP_INSTALL_BUILDER_HOST_RULES=skip");
+    expect(r.files).not.toContain("builder-firewall.sh");
+  });
+
+  it("writes the firewall script again and runs it, so a server installed before a rule existed gets it: apps and the metadata range", () => {
+    // An iptables that records what it is asked and says no rule is there yet (-C fails), so each one is added.
+    const r = realRun(`unset CAMP_INSTALL_BUILDER_HOST_RULES
+printf '#!/bin/sh\\necho "$*" >> /tmp/iptables.log\\ncase " $* " in *" -C "*) exit 1 ;; esac\\n' > /usr/local/bin/iptables; chmod +x /usr/local/bin/iptables
+${installer}; code=$?`);
+    expect(r.code, r.err).toBe(0);
+    expect(r.files).toContain("builder-firewall.sh");
+    for (const p of ["tcp", "udp"]) expect(r.iptables).toContain(`-w -I DOCKER-USER 1 -s 172.31.0.0/16 -d 169.254.0.0/16 -p ${p} ! --dport 53 -j DROP`);
+    expect(r.iptables).toContain("-w -I DOCKER-USER 1 -i bb-nomad-build -d 169.254.0.0/16 -j DROP"); // the builder's own rules too
+    expect(r.iptables.filter((l) => l.includes("172.31.0.0/16") && l.includes(" -I ")), "only the link-local range is closed to apps").toHaveLength(2);
+    expect(r.err).toContain("apps on nomad-apps cannot reach the cloud metadata address");
   });
 
   // What every rollback below must have done, in this order, and left behind.

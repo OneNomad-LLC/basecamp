@@ -408,9 +408,10 @@ describe("the install guide: back up and restore (section 12)", () => {
 });
 
 describe("the install guide: security notes", () => {
-  it("states the accepted risk of apps reaching the metadata address and the host's ports", () => {
+  it("states that apps are kept from the metadata address, and the accepted risk of apps reaching the host's ports", () => {
     const notes = section("### Security notes");
     expect(notes).toContain("169.254.169.254");
+    expect(notes).toContain("An app cannot reach the cloud provider's metadata address");
     expect(notes).toContain("accepted risk");
     expect(notes).toMatch(/everyone who can deploy is trusted/);
   });
