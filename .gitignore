@@ -17,11 +17,3 @@ design/taste/picks.draft.json
 # editor and OS
 .DS_Store
 Thumbs.db
-
-# local worktrees
-.worktrees/
-
-# Planning and working notes, kept on the maintainer's machine and not in the repository
-docs/SOW.md
-docs/api-changes-phase-1-review.md
-design/BRIEF.md

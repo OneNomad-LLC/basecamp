@@ -1,9 +1,9 @@
 # The same patterns as apps/server/Dockerfile.dockerignore (a test keeps them equal). BuildKit reads that file for the server
 # image; the classic builder has no per-Dockerfile ignore file and reads this one, so the build context is the same either way.
-# Keeps out host node_modules (they may be for another OS), version-control data, and everything the server does not run.
+# Keeps out host node_modules (they may be for another OS), every dot-file and dot-folder at the root (version-control data, local
+# settings, tool folders), and everything the server does not run.
 # design/ and packages/sdk are in the context for the dashboard build stage only; the final image copies neither.
 **/node_modules
-.git
 .*
 docs
 # The dashboard bundles these docs at build time (its Docs section); the rest of docs/ stays out.
