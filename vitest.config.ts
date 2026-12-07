@@ -56,12 +56,8 @@ const stackTests = [
   "apps/server/test/buckets.e2e.test.ts",
   "apps/server/test/garage-backup.e2e.test.ts",
   "apps/server/test/restore.e2e.test.ts",
-  "e2e/core-loop.test.ts",
-  "e2e/mcp.test.ts",
-  "e2e/phase-2.test.ts",
-  "e2e/phase-5.test.ts",
-  "e2e/phase-6.test.ts",
-  "e2e/phase-7.test.ts",
+  // Every end-to-end test installs a stack. A glob, so a new phase test cannot land in the fast project by mistake.
+  "e2e/**/*.test.ts",
 ];
 
 /** How many container test files run at once. */
