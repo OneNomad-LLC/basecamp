@@ -16,7 +16,7 @@ const channelFields = {
   url: z.string().optional().describe("A webhook's address (it carries a token and is never shown again)."),
   format: z.enum(webhookFormats).optional().describe("A webhook's message format."),
   to: z.array(z.string()).optional().describe("An email channel's recipients; the owner must have saved SMTP settings."),
-  events: events.optional().describe("The events it hears about: `deploy.failed`, `app.down` (also sends the recovery), `cron.failed`, `backup.failed`, `domain.misconfigured` (also sends the recovery)."),
+  events: events.optional().describe("The events it hears about: `deploy.failed`, `app.down` (also sends the recovery), `cron.failed`, `backup.failed`, `domain.misconfigured` (also sends the recovery), `update.waiting` (a server channel only: a newer release with breaking changes that automatic updates did not install)."),
 };
 type Format = (typeof webhookFormats)[number];
 type NotificationEvent = (typeof notificationEvents)[number];

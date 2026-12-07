@@ -106,7 +106,7 @@ describe("channels: create, show masked, change, delete", () => {
     const x = await seed();
     const url = `https://hooks.slack.com/services/T000/B000/${TOKEN}`;
     const ch = await addChannel(x, url, { format: "slack" });
-    expect(ch).toMatchObject({ name: "ops", kind: "webhook", format: "slack", to: [], projectId: x.s.project.id, events: ["deploy.failed", "app.down", "cron.failed", "backup.failed", "domain.misconfigured"] });
+    expect(ch).toMatchObject({ name: "ops", kind: "webhook", format: "slack", to: [], projectId: x.s.project.id, events: ["deploy.failed", "app.down", "cron.failed", "backup.failed", "domain.misconfigured", "update.waiting"] });
     expect(ch.url).toBe("https://hooks.slack.com/…alue");
     const listed = await t.call(routes.notificationsList, { as: x.owner, params });
     expect(channelListSchema.parse(listed.json()).items).toHaveLength(1);

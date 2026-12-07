@@ -25,6 +25,8 @@ const cases: [string, EventView, { title: string; says: string[]; link: string; 
     { title: "Backup failed: shop/main", says: ["off-server copy", "AccessDenied", "kept"], link: "https://basecamp.example.test/settings", tone: "bad" }],
   ["a platform backup", view("backup.failed", { target: "platform", stage: "dump", error: "pg_dump failed" }, { app: null, project: null }),
     { title: "Backup failed: platform", says: ["The server", "pg_dump failed"], link: "https://basecamp.example.test/settings", tone: "bad" }],
+  ["update.waiting", view("update.waiting", { version: "0.3.1", running: "0.2.0", breaking: ["0.3.0"] }, { app: null, project: null }),
+    { title: "Update waiting: version 0.3.1", says: ["The server", "breaking changes (in 0.3.0)", "not installed automatically"], link: "https://basecamp.example.test/settings", tone: "info" }],
   ["test", view("test", {}, { app: null }),
     { title: "Test message", says: ["test message from Nomad Basecamp"], link: "https://basecamp.example.test/projects/shop/settings", tone: "info" }],
 ];

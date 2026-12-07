@@ -7209,7 +7209,7 @@ Body (JSON):
 - `url` (string (uri)): A webhook's address. Required for `webhook`.
 - `format` ("slack" | "discord" | "json"): A webhook's message format. Default `json`.
 - `to` (array of string (email)): An email channel's recipients. Required for `email`; needs the owner's SMTP settings.
-- `events` (array of "deploy.failed" | "app.down" | "cron.failed" | "backup.failed" | "domain.misconfigured"): The events it hears about. Default: every event.
+- `events` (array of "deploy.failed" | "app.down" | "cron.failed" | "backup.failed" | "domain.misconfigured" | "update.waiting"): The events it hears about. Default: every event.
 
 Answer (status 201):
 
@@ -7260,7 +7260,7 @@ Body (JSON):
 - `url` (string (uri)): Replaces a webhook's address.
 - `format` ("slack" | "discord" | "json")
 - `to` (array of string (email))
-- `events` (array of "deploy.failed" | "app.down" | "cron.failed" | "backup.failed" | "domain.misconfigured"): Replaces the list of events it hears about. An empty list silences it.
+- `events` (array of "deploy.failed" | "app.down" | "cron.failed" | "backup.failed" | "domain.misconfigured" | "update.waiting"): Replaces the list of events it hears about. An empty list silences it.
 
 Answer (status 200):
 
@@ -7375,7 +7375,7 @@ Answer (status 200):
   - `items[].channelId` (string, required)
   - `items[].channelName` (string, required)
   - `items[].eventId` (string, required)
-  - `items[].event` (string, required): One of the known values (deploy.failed, app.down, cron.failed, backup.failed, domain.misconfigured, app.recovered, domain.recovered). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
+  - `items[].event` (string, required): One of the known values (deploy.failed, app.down, cron.failed, backup.failed, domain.misconfigured, update.waiting, app.recovered, domain.recovered). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
   - `items[].status` (string, required): One of the known values (pending, sent, failed, skipped). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
   - `items[].attempts` (integer, required)
   - `items[].lastError` (string or null, required)
@@ -7447,7 +7447,7 @@ Body (JSON):
 - `url` (string (uri)): A webhook's address. Required for `webhook`.
 - `format` ("slack" | "discord" | "json"): A webhook's message format. Default `json`.
 - `to` (array of string (email)): An email channel's recipients. Required for `email`; needs the owner's SMTP settings.
-- `events` (array of "deploy.failed" | "app.down" | "cron.failed" | "backup.failed" | "domain.misconfigured"): The events it hears about. Default: every event.
+- `events` (array of "deploy.failed" | "app.down" | "cron.failed" | "backup.failed" | "domain.misconfigured" | "update.waiting"): The events it hears about. Default: every event.
 
 Answer (status 201):
 
@@ -7497,7 +7497,7 @@ Body (JSON):
 - `url` (string (uri)): Replaces a webhook's address.
 - `format` ("slack" | "discord" | "json")
 - `to` (array of string (email))
-- `events` (array of "deploy.failed" | "app.down" | "cron.failed" | "backup.failed" | "domain.misconfigured"): Replaces the list of events it hears about. An empty list silences it.
+- `events` (array of "deploy.failed" | "app.down" | "cron.failed" | "backup.failed" | "domain.misconfigured" | "update.waiting"): Replaces the list of events it hears about. An empty list silences it.
 
 Answer (status 200):
 
@@ -7606,7 +7606,7 @@ Answer (status 200):
   - `items[].channelId` (string, required)
   - `items[].channelName` (string, required)
   - `items[].eventId` (string, required)
-  - `items[].event` (string, required): One of the known values (deploy.failed, app.down, cron.failed, backup.failed, domain.misconfigured, app.recovered, domain.recovered). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
+  - `items[].event` (string, required): One of the known values (deploy.failed, app.down, cron.failed, backup.failed, domain.misconfigured, update.waiting, app.recovered, domain.recovered). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
   - `items[].status` (string, required): One of the known values (pending, sent, failed, skipped). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
   - `items[].attempts` (integer, required)
   - `items[].lastError` (string or null, required)

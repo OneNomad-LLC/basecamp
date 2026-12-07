@@ -3,14 +3,16 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { eq } from "drizzle-orm";
+import { asc, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { serverUpdateSchema } from "@onenomad/schema/entities/update";
+import { idPrefixes, newId } from "@onenomad/schema/ids";
 import { dryRunPlanSchema } from "@onenomad/schema/routes/define";
 import { routes } from "@onenomad/schema/routes/registry";
-import { auditEvent } from "../src/db/schema.ts";
+import { appEvent, auditEvent, notificationChannel } from "../src/db/schema.ts";
 import { CHECK_EVERY_MS, startUpdateScheduler } from "../src/update/check.ts";
 import { withTestApp, type Credentials } from "./app.ts";
+import { seedOrganisation, seedProject } from "./db.ts";
 
 // The server's own updates, through the API: the check against a local stand-in for GitHub's releases API, the files shared with the host's
 // updater in a data folder of the test's own, and a clock the test moves.
@@ -356,10 +358,43 @@ describe("the automatic check and the automatic update", () => {
     await s.tick();
     expect(await check(owner)).toMatchObject({ breaking: true, update: { state: "none" } });
     expect(readdirSync(folder())).toEqual(["updater"]);
+    // The owner is told once for that release, through the server's notification channels.
+    const waiting = async () => (await t.db.select().from(appEvent).where(eq(appEvent.type, "update.waiting")).orderBy(asc(appEvent.createdAt))).map((e) => ({ projectId: e.projectId, ...e.detail }));
+    expect(await waiting()).toEqual([{ projectId: null, version: "0.3.1", running: "0.2.0", breaking: ["0.3.0"] }]);
 
+    now = new Date(now.getTime() + 1000);
     offer(gh("1.0.0"));
     await check(owner);
     expect(readdirSync(folder())).toEqual(["updater"]);
+    expect((await waiting())[1]).toEqual({ projectId: null, version: "1.0.0", running: "0.2.0", breaking: ["1.0.0"] });
+    expect(await waiting()).toHaveLength(2);
+  });
+
+  it("says nothing about a waiting release while Update Automatically is off", async () => {
+    const owner = await t.signedInOwner();
+    hasUpdater();
+    offer(gh("0.3.0", "## Breaking changes\n- x"));
+    await check(owner);
+    expect(await t.db.select().from(appEvent)).toEqual([]);
+  });
+
+  it("migration 0042 gives the event to the server channels that hear about failed backups, and to no other", async () => {
+    const org = await seedOrganisation(t.db);
+    const proj = await seedProject(t.db, org.id);
+    const channel = async (name: string, events: string[], projectId: string | null = null) => {
+      const id = newId(idPrefixes.notificationTarget);
+      await t.db.insert(notificationChannel).values({ id, organisationId: org.id, projectId, name, kind: "webhook", config: "x", events });
+      return id;
+    };
+    const hears = await channel("hears", ["backup.failed"]);
+    const not = await channel("not", ["deploy.failed"]);
+    const projects = await channel("projects", ["backup.failed"], proj.id);
+    const migration = readFileSync(join(import.meta.dirname, "..", "src", "db", "migrations", "0042_server_update.sql"), "utf8");
+    for (let i = 0; i < 2; i++) for (const statement of migration.split("--> statement-breakpoint")) if (statement.includes("UPDATE \"notification_channel\"")) await t.db.execute(sql.raw(statement));
+    const events = async (id: string) => (await t.db.select().from(notificationChannel).where(eq(notificationChannel.id, id)))[0]!.events;
+    expect(await events(hears)).toEqual(["backup.failed", "update.waiting"]);
+    expect(await events(not)).toEqual(["deploy.failed"]);
+    expect(await events(projects)).toEqual(["backup.failed"]);
   });
 
   it("does not ask a host without an updater, and a check that failed starts nothing", async () => {

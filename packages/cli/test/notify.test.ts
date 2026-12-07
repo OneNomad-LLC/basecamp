@@ -16,7 +16,7 @@ const ntf = newId(idPrefixes.notificationTarget);
 const URL_WITH_TOKEN = "https://hooks.slack.com/services/T000/B000/XXXXsecretYYYY";
 const channelOf = (over: Record<string, unknown> = {}) => ({
   id: ntf, projectId: newId(idPrefixes.project), name: "ops", kind: "webhook", format: "slack", url: "https://hooks.slack.com/…YYYY", to: [],
-  events: ["deploy.failed", "app.down", "cron.failed", "backup.failed", "domain.misconfigured"], createdAt: stamp, updatedAt: stamp, ...over,
+  events: ["deploy.failed", "app.down", "cron.failed", "backup.failed", "domain.misconfigured", "update.waiting"], createdAt: stamp, updatedAt: stamp, ...over,
 });
 const plan = { dryRun: true, summary: "Would do it.", wouldDo: [{ action: "x", target: "ops" }], warnings: [] };
 

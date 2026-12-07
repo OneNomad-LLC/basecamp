@@ -427,7 +427,7 @@ ${r.startedAt} ${r.outcome}${r.statusCode ? ` ${r.statusCode}` : ""}${r.duration
     ...flagTools,
     tool({
       name: "list_notification_channels", title: "List notification channels", ops: ["notificationsList"], input: z.object({ project }),
-      description: "List a project's notification channels (webhooks and email): what each is, where it goes (a webhook's address is masked, never shown) and which of `deploy.failed`, `app.down` (also sends the recovery), `cron.failed`, `backup.failed` and `domain.misconfigured` (also sends the recovery) it hears about. Needs the `deploy` scope and a project admin (or the owner) behind the token. Returns `{ items }`.",
+      description: "List a project's notification channels (webhooks and email): what each is, where it goes (a webhook's address is masked, never shown) and which of `deploy.failed`, `app.down` (also sends the recovery), `cron.failed`, `backup.failed`, `domain.misconfigured` (also sends the recovery) and `update.waiting` (the server's channels only) it hears about. Needs the `deploy` scope and a project admin (or the owner) behind the token. Returns `{ items }`.",
       run: async (a, { client, signal }) => {
         const l = await client.notificationsList({ params: { project: a.project }, signal });
         return read(l, `${plural(l.items.length, "channel")}${l.items.map((c) => `\n${c.name} ${c.kind}${c.format ? ` (${c.format})` : ""} -> ${c.kind === "email" ? c.to.join(", ") : c.url}: ${c.events.join(", ") || "silenced"}`).join("")}`);

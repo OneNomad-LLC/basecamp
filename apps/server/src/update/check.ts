@@ -1,9 +1,10 @@
-import { eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { brand } from "@onenomad/schema/brand";
 import { upgradeCommand, type ServerUpdate } from "@onenomad/schema/entities/update";
+import { idPrefixes, newId } from "@onenomad/schema/ids";
 import { takeLease } from "../cron/scheduler.ts";
 import type { Db } from "../db/client.ts";
-import { organisation, serverUpdate } from "../db/schema.ts";
+import { appEvent, organisation, serverUpdate } from "../db/schema.ts";
 import { githubUrls } from "../github/client.ts";
 import type { Deps } from "../http/deps.ts";
 import { logError, type Logger } from "../logger.ts";
@@ -55,7 +56,7 @@ async function fetchReleases(config: Deps["config"], stop?: AbortSignal): Promis
 /**
  * Asks GitHub for the releases and stores the ones newer than the running version. A check that fails stores why and keeps the releases of
  * the last one that worked. Then, with `updateAutomatically` on, asks the host's updater for the newest release, unless the way to it
- * crosses a breaking release (that waits for a person), an update is already under way, or the same update has just failed.
+ * crosses a breaking release (that waits for a person, who is notified), an update is already under way, or the same update has just failed.
  */
 export async function checkForUpdates(deps: UpdateDeps, organisationId: string, stop?: AbortSignal): Promise<void> {
   const { db, config } = deps;
@@ -76,8 +77,14 @@ export async function checkForUpdates(deps: UpdateDeps, organisationId: string, 
   const host = readHost(config.dataDir, now);
   if (!newest || !host.canUpdate || host.run.state === "requested" || host.run.state === "running") return;
   if (host.run.state === "failed" && host.run.version === newest.version) return;
-  if (releases.some((r) => r.breaking)) return;
-  writeRequest(config.dataDir, newest.version, now);
+  const breaking = releases.filter((r) => r.breaking).map((r) => r.version);
+  if (breaking.length === 0) { writeRequest(config.dataDir, newest.version, now); return; }
+  // It waits for a person, who is told once per release: `update.waiting` goes to the server's notification channels.
+  await db.transaction(async (tx) => {
+    const claimed = await tx.update(serverUpdate).set({ notifiedVersion: newest.version })
+      .where(and(eq(serverUpdate.organisationId, organisationId), sql`${serverUpdate.notifiedVersion} is distinct from ${newest.version}`)).returning({ id: serverUpdate.organisationId });
+    if (claimed.length > 0) await tx.insert(appEvent).values({ id: newId(idPrefixes.event), organisationId, projectId: null, type: "update.waiting", detail: { version: newest.version, running: config.version, breaking }, createdAt: now });
+  });
 }
 
 export interface UpdateSchedulerOptions extends UpdateDeps {
