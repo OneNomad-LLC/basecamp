@@ -30,13 +30,24 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
       - run: pnpm typecheck
-      # The full set: CAMP_SLOW_TESTS turns on the automatic-builder builds and the real install (see apps/server/test/slow.ts).
-      # Not the end-to-end test: e2e.yml runs it on its own, on the host as on a real server. Run here too it would install a
-      # second stack beside the real install test and the two would share one runner for 45 minutes.
+      # The real builds fill a hosted runner's disk (run 47722695081 ended with "No space left on device"). Remove toolchains this
+      # repository never uses (about 20 GB), and show what is free before and after the tests.
+      - name: Free disk space for the builds
+        run: |
+          set -euo pipefail
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
       # The automatic builder runs rootless BuildKit, which Ubuntu's AppArmor stops under Docker's default profile. Load the profile the
       # installer loads on a real server, and have the build tests use it.
       - run: sh scripts/builder-apparmor.sh nomad-builder
+      # The full set: CAMP_SLOW_TESTS turns on the automatic-builder builds and the real install (see apps/server/test/slow.ts).
+      # Not the end-to-end test: e2e.yml runs it on its own, on the host as on a real server. Run here too it would install a
+      # second stack beside the real install test and the two would share one runner for 45 minutes.
       - run: pnpm test --exclude 'e2e/**'
         env:
           CAMP_SLOW_TESTS: "1"
           CAMP_BUILDER_APPARMOR: nomad-builder
+      - name: Disk left after the tests
+        if: always()
+        run: df -h / && docker system df
