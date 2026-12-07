@@ -103,12 +103,45 @@ It refuses a version older than the running one (exit 33), because database chan
 
 **Keep the backup file the upgrade names** until the person says it can go.
 
+### From the dashboard
+
+The dashboard can run the same upgrade, to a published version. The server cannot replace its own container, so a small part on the host does it: the updater. The installer sets it up at every install and every upgrade, on a server with systemd. The details are in the install guide's [section 13.4](../agents/INSTALL.md#134-updates-from-the-dashboard). In short:
+
+- The server writes a request file in `/var/lib/nomad/data/update/`. The unit `nomad-updater.path` sees it and starts `nomad-updater.service`, which runs `/opt/nomad/updater.sh` as root.
+- The runner takes only the version from the request, and runs what `camp-admin upgrade --version <version>` runs: the backup first, the rollback if the new server does not start. It never builds from a checkout, uses another image or forces an older version.
+- How it went is in `/var/lib/nomad/data/update/status` (`state` is `running`, `succeeded` or `failed`, with the installer's exit code and a message). The installer's output is in the `log` file beside it. A run that never finished, because the runner was killed or the server lost power, is marked `failed` with `code=interrupted` when the runner next starts (the unit starts it for that, also at the next boot).
+
+```sh
+sudo systemctl is-enabled nomad-updater.path
+sudo cat /var/lib/nomad/data/update/status
+sudo tail -n 40 /var/lib/nomad/data/update/log
+```
+
+**A server installed before the updater existed** needs one upgrade by hand to get it, run by the new version's installer. With `--build-from` that is the first upgrade. With `--version` alone the first upgrade is run by the old installer, which does not know the updater: run the same `camp-admin upgrade` once more. Check with the first command above: it prints `enabled`.
+
+**To turn it off:**
+
+```sh
+sudo systemctl disable --now nomad-updater.path
+sudo rm -f /var/lib/nomad/data/update/updater
+```
+
+The first line stops the host from acting on a request. The second tells the server, so the dashboard stops offering the update. Later upgrades leave it off. To turn it on again, enable the unit and put the file back:
+
+```sh
+sudo systemctl enable --now nomad-updater.path
+printf 'format=1\n' | sudo tee /var/lib/nomad/data/update/updater >/dev/null
+```
+
+A server without systemd has no updater: the installer says so in a warning, and `camp-admin upgrade` is the way.
+
 ## The install's files and secrets
 
 | What | Where | Why it matters |
 |---|---|---|
-| The install folder | `/opt/nomad` | `compose.yml` (the platform's three containers), `.env` (settings, **including the database password**), a copy of the installer, the builder's firewall script |
-| The data folder | `/var/lib/nomad/data` | uploads, logs, and the backups folder (`backups/`) |
+| The install folder | `/opt/nomad` | `compose.yml` (the platform's three containers), `.env` (settings, **including the database password**), a copy of the installer, the builder's firewall script, the updater's script |
+| The data folder | `/var/lib/nomad/data` | uploads, logs, the backups folder (`backups/`), and the updater's folder (`update/`: the dashboard's request, and how the last update went) |
+| The updater's units | `/etc/systemd/system/nomad-updater.path` and `nomad-updater.service` | they run an upgrade as root when the dashboard asks: [from the dashboard](#from-the-dashboard) |
 | **The key file** | `/var/lib/nomad/secrets/secret.key` | opens every secret the server stores. **No backup holds it.** Lose it and every stored secret is lost for good |
 | The database | the Docker volume `nomad_pgdata` | the platform's own data |
 | Certificates | the Docker volume `nomad_caddy_data` | the certificates and the account with Let's Encrypt |
