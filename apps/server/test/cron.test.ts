@@ -116,10 +116,11 @@ describe("changing and deleting", () => {
   it("changes the fields given and works out the next run from now", async () => {
     const { owner } = await seed();
     const made = cronJobChangedSchema.parse((await create(owner)).json());
-    const res = await update(owner, made.id, { schedule: "0 3 * * *", timeZone: "Europe/London", timeoutSeconds: 120 });
+    // Minute 7 is never one of every-15-minutes' runs, so the next run differs at any time of day (03:00 London and the quarter hour once matched).
+    const res = await update(owner, made.id, { schedule: "7 3 * * *", timeZone: "Europe/London", timeoutSeconds: 120 });
     expect(res.statusCode, res.body).toBe(200);
     const job = cronJobChangedSchema.parse(res.json());
-    expect(job).toMatchObject({ schedule: "0 3 * * *", timeZone: "Europe/London", timeoutSeconds: 120, path: "/api/cron/cleanup" });
+    expect(job).toMatchObject({ schedule: "7 3 * * *", timeZone: "Europe/London", timeoutSeconds: 120, path: "/api/cron/cleanup" });
     expect(job.nextRunAt).not.toBe(made.nextRunAt);
     expect(await actions()).toEqual(["cron.create", "cron.update"]);
   });

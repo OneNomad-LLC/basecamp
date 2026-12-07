@@ -3,6 +3,7 @@ import { dnsProviderLabel } from "@onenomad/schema/entities/dns";
 import type { Domain, DomainAdded, DomainDnsCheckItem, DnsRecord } from "@onenomad/schema/entities/domain";
 import { defaultRedirectStatus, domainPairs, domainProblem, isWildcard, redirectsHere, redirectStatuses, wildcardNote, wwwPair } from "@onenomad/schema/entities/domain";
 import { api, problemOf, useLoad, type Problem } from "../api.ts";
+import { domainDnsAction } from "../domain-dns.ts";
 import { agoInline } from "../format.ts";
 import { useSession } from "../session.tsx";
 import { Shell } from "../shell.tsx";
@@ -137,9 +138,9 @@ export function DnsRecordDialog({ project, app, domain, onClose, onDone }: { pro
     } catch (e) { setProblem(problemOf(e)); setBusy(false); }
   };
   return (
-    <Dialog title="DNS Record" onClose={onClose} onSubmit={() => { if (can && !busy) void go(); }}
-      lede={<>Where <span className="mono">{domain.hostname}</span> stands at your connected DNS providers.</>}
-      foot={<><button className="btn" type="button" onClick={onClose}>{can ? "Cancel" : "Close"}</button>{(item?.state === "missing" || item?.state === "conflict") && <button className="btn btn-primary" type="submit" disabled={!can || busy}>{busy ? "Saving…" : item.state === "conflict" ? "Replace Record" : "Create Record"}</button>}</>}>
+    <Dialog title="Apply DNS Changes" onClose={onClose} onSubmit={() => { if (can && !busy) void go(); }}
+      lede={<>What <span className="mono">{domain.hostname}</span> needs at your connected DNS provider, and what Basecamp would change there. Nothing is sent until you apply.</>}
+      foot={<><button className="btn" type="button" onClick={onClose}>{can ? "Cancel" : "Close"}</button>{(item?.state === "missing" || item?.state === "conflict") && <button className="btn btn-primary" type="submit" disabled={!can || busy}>{busy ? "Applying…" : item.state === "conflict" ? "Replace and Apply" : "Apply Changes"}</button>}</>}>
       {check.loading && !check.data && <div className="fg-2">Checking your DNS providers…</div>}
       {check.error && <ProblemNote problem={check.error} />}
       {item && (
@@ -342,14 +343,18 @@ function DomainCard({ d, onVerify, onEdit, onRemove, onDns, check: fresh, verify
   const invalid = !pending && d.misconfiguredSince !== null;
   // What Verify just found, else what the server's own last check found.
   const check: Check | undefined = fresh ?? (d.check && !d.check.passed ? d.check : undefined);
+  // Only the owner changes DNS (onDns); a managed zone gets the record made from here instead of by hand.
+  const dnsAction = onDns ? domainDnsAction(d) : null;
+  const where = d.dns ? `${d.dns.zone} at ${dnsProviderLabel(d.dns.provider)}` : "";
   return (
     <section className="card" aria-label={d.hostname}>
       <div className="card-head">
         <h2 className="card-title"><span className="mono">{d.hostname}</span><DomainStatus d={d} />{d.branch && <span className="help">Preview of <span className="mono">{d.branch}</span></span>}</h2>
         <div className="card-actions">
+          {dnsAction === "apply" && <button className="btn btn-primary" type="button" onClick={onDns}><Icon name="check" />Apply Changes</button>}
           {(pending || invalid) && <button className="btn" type="button" onClick={onVerify} disabled={verifying}><Icon name="refresh-cw" />{verifying ? "Checking…" : pending ? "Verify" : "Check Again"}</button>}
           {!pending && !isWildcard(d.hostname) && <a className="btn" href={d.url} target="_blank" rel="noreferrer">Visit<Icon name="arrow-up-right" className="icon-sm" /></a>}
-          <Menu label={`Actions for ${d.hostname}`} items={[{ label: "Edit", icon: "link", onSelect: onEdit }, ...(onDns && (pending || invalid) ? [{ label: "DNS Record", icon: "globe", onSelect: onDns }] : []), { label: "Remove", icon: "trash-2", onSelect: onRemove, danger: true }]} />
+          <Menu label={`Actions for ${d.hostname}`} items={[{ label: "Edit", icon: "link", onSelect: onEdit }, ...(onDns && (pending || invalid) ? [{ label: "DNS Record…", icon: "globe", onSelect: onDns }] : []), { label: "Remove", icon: "trash-2", onSelect: onRemove, danger: true }]} />
         </div>
       </div>
       <div className="card-body stack-4">
@@ -357,7 +362,12 @@ function DomainCard({ d, onVerify, onEdit, onRemove, onDns, check: fresh, verify
         {d.redirect && <div className="fg-2">Redirects to <span className="mono">{d.redirect.to}</span> with a {d.redirect.status}, to the same path and query. The app is not reached.</div>}
         {pending ? (
           <>
-            <div className="fg-2">Create this record at your DNS provider. The server checks on its own and verifies the domain when it finds it; Verify checks now.{isWildcard(d.hostname) && ` ${wildcardNote(d.hostname)}`}</div>
+            <div className="fg-2">
+              {dnsAction === "apply" ? <>Basecamp manages <span className="mono">{where}</span>: Apply Changes makes this record there, and asks first if other records are at the name.</>
+                : dnsAction === "waiting" ? <>Basecamp made this record in <span className="mono">{where}</span>. DNS can take a few minutes to answer with it.</>
+                : "Create this record at your DNS provider."}
+              {" "}The server checks on its own and verifies the domain when it finds it; Verify checks now.{isWildcard(d.hostname) && ` ${wildcardNote(d.hostname)}`}
+            </div>
             <Dns record={d.record} alternative={d.alternative} />
             {check && (
               <div className="check-result" role="status">
@@ -380,7 +390,7 @@ function DomainCard({ d, onVerify, onEdit, onRemove, onDns, check: fresh, verify
                 <div className="note-bad-title">Invalid configuration</div>
                 <div>It no longer points at this server, but it keeps serving the app until you change it. {d.check?.message}</div>
                 <div className="fg-2">DNS answered: <span className="mono">{d.check?.found.length ? d.check.found.join(", ") : "nothing"}</span></div>
-                <div className="fg-2">Change the record to:</div>
+                <div className="fg-2">{dnsAction === "apply" ? <>Apply Changes sets it right in <span className="mono">{where}</span>, or change the record to:</> : "Change the record to:"}</div>
                 <Dns record={d.record} alternative={d.alternative} />
               </div>
             </div>

@@ -380,7 +380,10 @@ describe("build job", () => {
 
   it("a waiting build can be cancelled before it starts", async () => {
     const s = await seedApp();
-    const first = await seedDeployment(s, fixture("dockerfile-app"));
+    // The first build must still be running when the second is checked: a cached fixture finished within the 600 ms below.
+    const slow = await newDataDir();
+    await writeFile(join(slow, "Dockerfile"), `FROM busybox:1.36\nRUN echo ${randomBytes(6).toString("hex")} && sleep 8 && mkdir /www\nCMD ["sh", "-c", "exec httpd -f -p 8080 -h /www"]\n`);
+    const first = await seedDeployment(s, slow);
     const second = await seedDeployment(s, fixture("dockerfile-app"));
     images.push(imageTag(s.appId, first));
     const ctl = new AbortController();

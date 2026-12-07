@@ -371,12 +371,18 @@ const matchBuildOutOfMemory: Matcher = {
 const matchOutOfMemory: Matcher = {
   kind: "out_of_memory",
   match: (c) => {
-    if (c.facts.container?.oomKilled !== true) return null;
+    const ct = c.facts.container;
+    // Docker can miss the kernel's out-of-memory report on cgroup v2 when a container dies fast, so a kill (137) counts too:
+    // Basecamp never kills a new version before its evidence is read.
+    const killed = ct?.exited === true && ct.exitCode === 137;
+    if (ct?.oomKilled !== true && !killed) return null;
     const mb = c.facts.memoryLimitMb;
     const next = raisedMemory(mb);
     const command = `${c.cmd("apps", "set", c.facts.appSlug, "--memory", String(next))} && ${c.redeploy}`;
     return {
-      reason: `The memory limit is ${mb} MB and the app ran out of memory and was stopped.`,
+      reason: ct.oomKilled
+        ? `The memory limit is ${mb} MB and the app ran out of memory and was stopped.`
+        : `The memory limit is ${mb} MB and the app was killed (exit code 137), which almost always means it used more memory than that.`,
       nextAction: `Raise the limit to ${next} MB and deploy again: \`${command}\`. If it still runs out, the app needs more than that, or is using more than it should.`,
       command,
     };
