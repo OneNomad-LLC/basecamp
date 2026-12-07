@@ -73,8 +73,11 @@ export async function fakeDigitalOcean(token: string, zones: Record<string, Part
 interface PbRecord { id: string; name: string; type: string; content: string; ttl: string; prio: string | null; notes: string }
 export interface PorkbunZone { apiAccess: boolean; records: Partial<PbRecord>[] }
 
-/** `accountApiAccess`: Porkbun's account-wide switch, which opens every domain to the API while listAll's apiAccess filter still names only those switched on one by one. */
-export async function fakePorkbun(keys: { apiKey: string; secretKey: string }, zones: Record<string, PorkbunZone>, o: { accountApiAccess?: boolean } = {}): Promise<FakeProvider & { zones: Map<string, PbRecord[]> }> {
+/**
+ * `accountApiAccess`: Porkbun's account-wide switch, which opens every domain to the API while listAll's apiAccess filter still names only those switched on one by one.
+ * `rateLimited`: how many /dns calls on a zone are answered "too many requests" before it answers.
+ */
+export async function fakePorkbun(keys: { apiKey: string; secretKey: string }, zones: Record<string, PorkbunZone>, o: { accountApiAccess?: boolean; rateLimited?: Record<string, number> } = {}): Promise<FakeProvider & { zones: Map<string, PbRecord[]> }> {
   let next = 500;
   const store = new Map<string, PbRecord[]>(Object.entries(zones).map(([z, v]) => [z, v.records.map((r) => ({ id: String(next++), name: z, type: "A", content: "", ttl: "600", prio: "0", notes: "", ...r }))]));
   const p = await serve((req, url, reply) => {
@@ -90,6 +93,7 @@ export async function fakePorkbun(keys: { apiKey: string; secretKey: string }, z
     const idArg = seg[7];
     const records = store.get(zone);
     if (!records) return reply(400, { status: "ERROR", code: "INVALID_DOMAIN", message: "Invalid domain." });
+    if ((o.rateLimited?.[zone] ?? 0) > 0) { o.rateLimited![zone]!--; return reply(429, { status: "ERROR", code: "RATE_LIMIT_EXCEEDED", message: "Rate limit exceeded." }); }
     if (!zones[zone]!.apiAccess && !o.accountApiAccess) return reply(400, { status: "ERROR", code: "API_ACCESS_DISABLED", message: "Domain is not opted in to API access." });
     if (operation === "retrieve") return reply(200, { status: "SUCCESS", cloudflare: "disabled", records: idArg ? records.filter((r) => r.id === idArg) : records });
     if (operation === "create" || operation === "edit") {

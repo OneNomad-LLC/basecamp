@@ -1,20 +1,20 @@
 import { dnsMinTtl } from "@onenomad/schema/entities/dns";
-import { mapLimit } from "../usage/maths.ts";
+import { setTimeout as sleep } from "node:timers/promises";
 import { arr, callProvider, DnsProviderError, hostnameTypes, noDot, num, obj, refusal, relative, srvParts, str, type DnsAdapter, type DnsAdapterOptions, type DnsRecord, type DnsRecordInput, type DnsZoneInfo } from "./adapter.ts";
 
 // Porkbun API v3 (https://porkbun.com/api/json/v3/documentation). Every call is a POST whose JSON body carries `apikey` and `secretapikey`. A record's name comes
 // back fully qualified, a TTL and a priority come back as text, and the lowest TTL is 600 seconds. A domain can be used through the API only when API access is
 // switched on for it at Porkbun, one domain at a time or for the whole account. `listAll`'s `apiAccess` filter names only the domains switched on one by one,
-// so a domain it leaves out is asked directly: Porkbun refuses every /dns call on a domain that is not open.
+// so a domain it leaves out is asked directly: Porkbun refuses every /dns call on a domain that is not open. Porkbun limits how fast an account may call, so
+// those domains are asked one at a time, and a "too many requests" is tried once more after a pause.
 
 const NAME = "Porkbun";
 const CHUNK = 1000;
 /** The most domains read from one account: a guard against a provider that never says it is done. */
 const MAX_DOMAINS = 100_000;
 const ACCESS_OFF = "API access is off for this domain at Porkbun. Open the domain's Details there and switch on API Access (or switch it on for every domain in Porkbun's account settings), then check the connection again.";
-const NO_ANSWER = "Porkbun did not say whether the API can change this domain. Check the connection again.";
-/** Domains asked about at once when listing zones. */
-const PROBES_AT_ONCE = 4;
+/** The pause before asking again about a domain after Porkbun said "too many requests". */
+const RATE_LIMIT_WAIT_MS = 2000;
 
 export class PorkbunAdapter implements DnsAdapter {
   private readonly base: string;
@@ -40,6 +40,7 @@ export class PorkbunAdapter implements DnsAdapter {
   private fail(status: number, j: Record<string, unknown>): DnsProviderError {
     const message = str(j.message) ?? "";
     const code = str(j.code) ?? "";
+    if (code === "RATE_LIMIT_EXCEEDED") return refusal(NAME, 429, message, this.secrets);
     if (code === "API_ACCESS_DISABLED" || (/opted in|api access/i.test(message) && !/key/i.test(message))) return new DnsProviderError("api_access_off", ACCESS_OFF);
     if (["INVALID_API_KEYS_001", "INVALID_TOKEN", "API_KEY_REQUIRED", "INVALID_USER"].includes(code)) return refusal(NAME, 401, message, this.secrets);
     if (["IP_NOT_ALLOWED", "DOMAIN_NOT_ALLOWED"].includes(code)) return refusal(NAME, 403, message, this.secrets);
@@ -58,19 +59,23 @@ export class PorkbunAdapter implements DnsAdapter {
 
   async listZones(): Promise<DnsZoneInfo[]> {
     const open = new Set(await this.domains({ apiAccess: "yes" }));
-    const all = await this.domains({});
-    const usable = await mapLimit(all, PROBES_AT_ONCE, async (name) => open.has(name) || (await this.opensTo(name)));
-    return all.map((name, i) => (usable[i] ? { name, writable: true, note: null } : { name, writable: false, note: usable[i] === false ? ACCESS_OFF : NO_ANSWER }));
+    const zones: DnsZoneInfo[] = [];
+    for (const name of await this.domains({})) zones.push(open.has(name) ? { name, writable: true, note: null } : await this.probe(name));
+    return zones;
   }
 
-  /** Whether the API may use this domain (the account-wide switch opens it without listAll saying so). Any other refusal is thrown. */
-  private async opensTo(zone: string): Promise<boolean> {
-    try {
-      await this.call(`/dns/retrieve/${encodeURIComponent(zone)}`);
-      return true;
-    } catch (e) {
-      if (e instanceof DnsProviderError && e.reason === "api_access_off") return false;
-      throw e;
+  /** Whether the API may use a domain listAll's filter left out: the account-wide switch opens it without listAll saying so. */
+  private async probe(name: string): Promise<DnsZoneInfo> {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await this.call(`/dns/retrieve/${encodeURIComponent(name)}`);
+        return { name, writable: true, note: null };
+      } catch (e) {
+        if (!(e instanceof DnsProviderError) || e.reason === "bad_credentials") throw e;
+        if (e.reason === "api_access_off") return { name, writable: false, note: ACCESS_OFF };
+        if (e.reason === "rate_limited" && attempt === 0) { await sleep(this.o.rateLimitWaitMs ?? RATE_LIMIT_WAIT_MS); continue; }
+        return { name, writable: false, note: `Porkbun did not say whether the API can change this domain (${e.message}). Check the connection again.` };
+      }
     }
   }
 

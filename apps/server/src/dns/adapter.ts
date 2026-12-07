@@ -69,6 +69,8 @@ export interface DnsAdapterOptions {
   baseUrl?: string | undefined;
   fetch?: typeof fetch;
   timeoutMs?: number;
+  /** How long to wait before the one retry after a provider says "too many requests". Tests make it short. */
+  rateLimitWaitMs?: number;
 }
 
 export interface Call { method: string; path: string; headers: Record<string, string>; body?: unknown }

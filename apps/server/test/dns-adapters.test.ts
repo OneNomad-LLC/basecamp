@@ -125,6 +125,18 @@ describe("Porkbun", () => {
     await roundTrip(a, "closed.org");
   });
 
+  it("tries a domain once more after a \"too many requests\", and says why when Porkbun still gives no answer", async () => {
+    const many = { ...zones, "busy.net": { apiAccess: false, records: [] }, "swamped.io": { apiAccess: false, records: [] } };
+    const p = up(await fakePorkbun(KEYS, many, { accountApiAccess: true, rateLimited: { "busy.net": 1, "swamped.io": 2 } }));
+    const a = new PorkbunAdapter(KEYS.apiKey, KEYS.secretKey, { baseUrl: p.url, rateLimitWaitMs: 1 });
+    expect(await a.listZones()).toEqual([
+      { name: "example.com", writable: true, note: null },
+      { name: "closed.org", writable: true, note: null },
+      { name: "busy.net", writable: true, note: null },
+      { name: "swamped.io", writable: false, note: expect.stringMatching(/^Porkbun did not say whether the API can change this domain \(Porkbun says there have been too many requests: Rate limit exceeded\.\)/) },
+    ]);
+  });
+
   it("creates, updates and deletes a record, with the keys in the body of every call and nowhere else", async () => {
     const p = up(await fakePorkbun(KEYS, zones));
     const a = new PorkbunAdapter(KEYS.apiKey, KEYS.secretKey, { baseUrl: p.url });
