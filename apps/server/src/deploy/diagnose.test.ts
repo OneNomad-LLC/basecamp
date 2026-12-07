@@ -319,6 +319,14 @@ describe("deploy failures", () => {
     expect(d.command).toBe(`${nd} apps set web --memory 512 && ${nd} deploy --prod`);
   });
 
+  it("out_of_memory when killed with 137 though Docker's out-of-memory flag was missed (cgroup v2)", () => {
+    const d = diagnose(deploy({ container: exited(137), lastLines: ["allocating"], memoryLimitMb: 256 }));
+    expect(d.kind).toBe("out_of_memory");
+    expect(d.reason).toContain("256 MB");
+    expect(d.reason).toContain("exit code 137");
+    expect(diagnose(deploy({ container: exited(1), lastLines: ["allocating"] })).kind).toBe("exited_early");
+  });
+
   it("health_path_not_found: 404", () => {
     const d = diagnose(deploy({ container: running, check: { port: 3000, path: "/healthz", saw: { status: 404 } }, lastLines: ["GET /healthz 404"] }));
     expect(d.kind).toBe("health_path_not_found");
