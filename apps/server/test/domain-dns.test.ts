@@ -335,6 +335,8 @@ describe("making an added domain's record", () => {
     expect(body.domain.dns).toMatchObject({ zone: "example.com", records: 1 });
     expect(body.domain.check).toMatchObject({ passed: false });
     expect(doRecords(digitalocean).find((r) => r.name === "shop")).toMatchObject({ type: "A", data: IP });
+    const [asked] = await t.db.select().from(auditEvent).where(eq(auditEvent.action, "domain.dns_record"));
+    expect(asked).toMatchObject({ targetId: body.domain.id, detail: { hostname: "shop.example.com", replace: false, created: 1, replaced: 0 } });
   });
 
   it("leaves what the name has unless asked to replace it, then replaces it", async () => {

@@ -6,6 +6,12 @@
 .git
 .*
 docs
+# The dashboard bundles these docs at build time (its Docs section); the rest of docs/ stays out.
+!docs/guides
+!docs/agents
+!docs/cli
+!docs/mcp
+!docs/api
 e2e
 install
 packages/cli
