@@ -955,6 +955,20 @@ export const smtpSetting = pgTable("smtp_setting", {
   updatedAt: timestamp("updated_at", { withTimezone: true, precision: 3 }).notNull().defaultNow(),
 });
 
+// The server's own updates: the owner's two switches and what the last check of GitHub's releases found, one row per organisation.
+// `releases` are those of the last check that worked (a failed one only writes `check_error`), newer than the version that ran then: readers
+// filter by the version running now. `notified_version` is the breaking release the owner was last told is waiting, so it is said once.
+export const serverUpdate = pgTable("server_update", {
+  organisationId: text("organisation_id").primaryKey().references(() => organisation.id),
+  checkAutomatically: boolean("check_automatically").notNull().default(true),
+  updateAutomatically: boolean("update_automatically").notNull().default(false),
+  checkedAt: timestamp("checked_at", { withTimezone: true, precision: 3 }),
+  checkError: text("check_error"),
+  releases: jsonb("releases").$type<{ version: string; publishedAt: string | null; notes: string; url: string; prerelease: boolean }[]>().notNull().default([]),
+  notifiedVersion: text("notified_version"),
+  updatedAt: timestamp("updated_at", { withTimezone: true, precision: 3 }).notNull().defaultNow(),
+});
+
 // The app-down monitor's memory (task 7.3): consecutive failed probes of the live production version, and since when an announced outage has lasted
 // (null: no open outage). It is in the database so a restart neither forgets an outage nor announces it twice.
 export const appHealth = pgTable("app_health", {

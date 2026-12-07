@@ -9,7 +9,7 @@ import { PlanDialog } from "./parts.tsx";
 // channels (project settings, a project admin's) or, with no project, the server's own (Settings, the owner's); `SmtpCard` is what email channels send through.
 // A webhook's address carries a token, so the API only ever shows it masked: it is typed here once and never read back.
 
-const eventLabel: Record<string, string> = { "deploy.failed": "Deploy failed", "app.down": "App down and recovered", "cron.failed": "Cron failed", "backup.failed": "Backup failed", "domain.misconfigured": "Domain misconfigured and recovered" };
+const eventLabel: Record<string, string> = { "deploy.failed": "Deploy failed", "app.down": "App down and recovered", "cron.failed": "Cron failed", "backup.failed": "Backup failed", "domain.misconfigured": "Domain misconfigured and recovered", "update.waiting": "Server update waiting (breaking changes)" };
 type EventName = (typeof notificationEvents)[number];
 
 /** `null`: the server's own channels. */

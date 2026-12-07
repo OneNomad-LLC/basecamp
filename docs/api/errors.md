@@ -19,7 +19,7 @@ Every error of the API, SDK and CLI (21 codes). An error is a JSON object with `
 | [`forbidden`](#forbidden) | 403 | 8 |
 | [`not_found`](#not_found) | 404 | 9 |
 | [`validation_failed`](#validation_failed) | 400 | 6 |
-| [`conflict`](#conflict) | 409 | 74 |
+| [`conflict`](#conflict) | 409 | 78 |
 | [`rate_limited`](#rate_limited) | 429 | none |
 | [`upload_too_large`](#upload_too_large) | 413 | none |
 | [`upload_unsafe`](#upload_unsafe) | 422 | 15 |
@@ -223,7 +223,7 @@ Hint: Fetch the item again to see its current state, then retry. Pick a differen
 
 Detail:
 
-- `reason` (string, required): One of the known values (slug_taken, setup_finished, setup_not_complete, no_server, no_environment, no_running_version, deployment_ended, already_live, same_image, rollback_running, rollback_not_switched, domain_taken, domain_exists, domain_redirect_target, source_removed, github_connected, not_github_source, github_access_lost, github_access_removed, too_many_previews, too_many_cron_jobs, not_a_preview, too_many_services, service_attached, variable_taken, service_busy, too_many_buckets, bucket_exists, bucket_attached, bucket_already_attached, bucket_prefix_taken, bucket_busy, never_public, backup_running, backup_unusable, no_backup_target, channel_limit, channel_name_taken, drain_limit, drain_name_taken, dns_name_taken, dns_connection_limit, dns_zone_in_two_connections, dns_zone_read_only, dns_record_read_only, dns_record_clash, dns_zone_create_unsupported, dns_zone_exists, dns_zone_not_at_target, dns_dnssec_on, dns_no_registrar, dns_answering_unknown, dns_records_missing, dns_zone_not_live, domain_dns_unmanaged, firewall_limit, firewall_duplicate, gate_unavailable, rollout_over, rollout_held, rollout_not_held, smtp_not_configured, no_storage_address, owner_not_removable, two_factor_on, two_factor_off, two_factor_not_started, own_account, too_many_flags, flag_archived, protection_unavailable, protection_needs_password, insights_unavailable, analytics_unavailable). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
+- `reason` (string, required): One of the known values (slug_taken, setup_finished, setup_not_complete, no_server, no_environment, no_running_version, deployment_ended, already_live, same_image, rollback_running, rollback_not_switched, domain_taken, domain_exists, domain_redirect_target, source_removed, github_connected, not_github_source, github_access_lost, github_access_removed, too_many_previews, too_many_cron_jobs, not_a_preview, too_many_services, service_attached, variable_taken, service_busy, too_many_buckets, bucket_exists, bucket_attached, bucket_already_attached, bucket_prefix_taken, bucket_busy, never_public, backup_running, backup_unusable, no_backup_target, channel_limit, channel_name_taken, drain_limit, drain_name_taken, dns_name_taken, dns_connection_limit, dns_zone_in_two_connections, dns_zone_read_only, dns_record_read_only, dns_record_clash, dns_zone_create_unsupported, dns_zone_exists, dns_zone_not_at_target, dns_dnssec_on, dns_no_registrar, dns_answering_unknown, dns_records_missing, dns_zone_not_live, domain_dns_unmanaged, firewall_limit, firewall_duplicate, gate_unavailable, rollout_over, rollout_held, rollout_not_held, smtp_not_configured, no_storage_address, owner_not_removable, two_factor_on, two_factor_off, two_factor_not_started, own_account, too_many_flags, flag_archived, protection_unavailable, protection_needs_password, insights_unavailable, analytics_unavailable, update_in_progress, update_not_offered, update_breaking, update_no_updater). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
 - `slug` (string)
 - `status` (string): The deployment's status now.
 - `environment` (string)
@@ -235,6 +235,7 @@ Detail:
 - `prefix` (string): For `bucket_prefix_taken`: the prefix.
 - `apps` (array of string): For `bucket_attached`: the slugs of the apps it is attached to.
 - `redirectedFrom` (array of string): For `domain_redirect_target`: the domains that redirect to the one being removed.
+- `versions` (array of string): For `update_breaking`: the releases with breaking changes.
 
 Reasons (`detail.reason`):
 
@@ -312,6 +313,10 @@ Reasons (`detail.reason`):
 - `protection_needs_password`: The password method is chosen and no shared password is saved.
 - `insights_unavailable`: Speed Insights cannot be routed: the server was installed before it and does not know its own address for the proxy (run the upgrade).
 - `analytics_unavailable`: Web Analytics cannot be routed, for the same reason as Speed Insights (run the upgrade).
+- `update_in_progress`: A server update is already requested or running: wait for it.
+- `update_not_offered`: The version is not one of the newer releases the last check found, or there is none newer.
+- `update_breaking`: The update crosses releases with breaking changes (`versions`): read their notes, then send `acceptBreaking`.
+- `update_no_updater`: The host has no updater, so the update is run on the server (the hint has the command).
 
 ## rate_limited
 

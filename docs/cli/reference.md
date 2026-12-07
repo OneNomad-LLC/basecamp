@@ -3544,7 +3544,7 @@ Examples:
   printf '%s' "$URL" | camp notify channels add chat --webhook-stdin --format discord --events deploy.failed,app.down
   camp notify channels add team --email dev@example.com,ops@example.com
 
-Events: deploy.failed, app.down, cron.failed, backup.failed, domain.misconfigured. `app.down` also sends the recovery message. Each channel hears about every event unless --events says otherwise.
+Events: deploy.failed, app.down, cron.failed, backup.failed, domain.misconfigured, update.waiting. `app.down` also sends the recovery message. Each channel hears about every event unless --events says otherwise.
 At most 20 channels per project. Email is refused (exit 11) until the owner has saved SMTP settings.
 The project comes from --project, then CAMP_PROJECT; with --platform it is the server's own channels (owner only). Needs a project admin (or the owner) and, for a token, the `deploy` scope.
 
@@ -3583,7 +3583,7 @@ Examples:
   camp notify channels update ops --events ""
   camp notify channels update ops --rename pager
 
-Events: deploy.failed, app.down, cron.failed, backup.failed, domain.misconfigured. `app.down` also sends the recovery message. Each channel hears about every event unless --events says otherwise.
+Events: deploy.failed, app.down, cron.failed, backup.failed, domain.misconfigured, update.waiting. `app.down` also sends the recovery message. Each channel hears about every event unless --events says otherwise.
 The project comes from --project, then CAMP_PROJECT; with --platform it is the server's own channels (owner only). Needs a project admin (or the owner) and, for a token, the `deploy` scope.
 
 Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
@@ -4668,7 +4668,7 @@ Add --json for one JSON document on stdout; errors are `{"error":{code,message,h
 
 ### `camp server`
 
-The server itself: check its health (owner only)
+The server itself: check its health and update it (owner only)
 
 Usage: `camp server [options] [command]`
 
@@ -4688,5 +4688,81 @@ Each check is ok, warn or fail, with what was found and what to do. Exits 7 when
 Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
   4  refused: the token lacks a scope or your role does not allow it
   7  the operation failed: a build, deploy or rollback did not succeed. A deploy that failed, was cancelled or was replaced all exit 7; the final event or `failure` tells which
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+#### `camp server update`
+
+The server's own updates: show the version, the newer releases and how the last update went, or change the two switches
+
+Usage: `camp server update [options] [command]`
+
+Options:
+
+- `--auto <on|off>`: install a newer release by itself when a check finds one (default off; a release with breaking changes is never installed automatically)
+- `--check-automatically <on|off>`: ask GitHub for new releases every 6 hours (default on)
+
+````text
+Examples:
+  camp server update
+  camp server update --json
+  camp server update --auto on
+  camp server update --check-automatically off
+
+With no flags it shows the state: `releases` are the ones newer than the server, newest first, and `update.state` is none, requested, running, succeeded or failed. The notes of releases with breaking changes are printed in full.
+The check is one anonymous request to GitHub's public API; it says nothing about the server. With --auto on, a release with breaking changes still waits for a person.
+Owner only; for a token, the `deploy` scope.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  2  usage error: unknown command, missing argument or bad flag
+  4  refused: the token lacks a scope or your role does not allow it
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+##### `camp server update check`
+
+Ask GitHub for new releases now, instead of waiting for the 6-hourly check
+
+Usage: `camp server update check [options]`
+
+````text
+Examples:
+  camp server update check
+  camp server update check --json
+
+Exits 7 when GitHub could not be asked. With --auto on, a newer release without breaking changes is started by this check. Owner only; for a token, the `deploy` scope.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  4  refused: the token lacks a scope or your role does not allow it
+  7  the operation failed: a build, deploy or rollback did not succeed. A deploy that failed, was cancelled or was replaced all exit 7; the final event or `failure` tells which
+Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
+````
+
+##### `camp server update apply`
+
+Update the server to the newest release, or to one of the releases on offer
+
+Usage: `camp server update apply [options]`
+
+Options:
+
+- `--to <version>`: one of the versions `server update` lists (default: the newest)
+- `--accept-breaking`: go ahead although a release on the way has breaking changes (read its notes first)
+
+````text
+Examples:
+  camp server update apply
+  camp server update apply --dry-run
+  camp server update apply --to 0.2.1
+  camp server update apply --accept-breaking
+
+The updater on the server does the work; this only asks for it and returns at once. Poll `server update --json` until `update.state` is `succeeded` or `failed` (a failed update puts the old version back and shows the end of its log).
+Exits 11 when an update is already requested or running, when the version is not on offer, when a release on the way has breaking changes and --accept-breaking is not given, and when the server has no updater: then the hint has the command to run on the server (`sudo camp-admin upgrade --version <version>`).
+Owner only; for a token, the `deploy` scope.
+
+Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
+  4  refused: the token lacks a scope or your role does not allow it
+  6  validation: the request is not valid; fix the input and run it again
+  11  conflict: the request clashes with the current state (already live, a newer deployment won, nothing running). Read the state, then decide; repeating it unchanged will not help
 Add --json for one JSON document on stdout; errors are `{"error":{code,message,hint,...}}` there too.
 ````

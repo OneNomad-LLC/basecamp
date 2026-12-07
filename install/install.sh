@@ -219,7 +219,8 @@ Exit codes:
 What it does, in order: checks the machine; installs Docker from Docker's official apt repository if it is
 missing; creates the private networks and volumes; writes /opt/nomad/.env (readable by root only) and
 compose.yml; starts Postgres, the server and Caddy; waits for the server's health route; prepares the
-automatic builder image; installs camp-admin into /usr/local/bin; prints the setup link. The only network
+automatic builder image; installs camp-admin into /usr/local/bin; installs the updater (below); prints the setup
+link. The only network
 traffic is Docker's apt repository, image pulls, and the builder image. Nothing is reported anywhere. (In IP mode
 app addresses resolve through the public sslip.io DNS service: a lookup of a name, nothing about this server is sent.
 In domain mode this server asks DNS about the domain, and Caddy asks Let's Encrypt for one certificate per name. In IP mode with
@@ -233,6 +234,14 @@ what changed, and prints a new setup link only if setup is not complete.
 
 The encryption key is created on first start at <data dir>/secrets/secret.key. Back it up. Without it
 every stored secret (environment variable values, tokens' secrets, integration credentials) is lost.
+
+Updates from the dashboard: on a server with systemd, every install and every upgrade writes /opt/nomad/updater.sh
+and the units <name>-updater.path and <name>-updater.service (<name> is nomad). When the dashboard asks for an
+update, the server writes <data dir>/data/update/request; the path unit sees the file and the service runs this
+installer's upgrade to that published version (--version <v> and nothing else: no --build-from, --image or --force).
+How it went is in <data dir>/data/update/status, and the installer's output in <data dir>/data/update/log. With no
+systemd it is left out with a warning, and camp-admin upgrade is the way. To turn it off:
+systemctl disable --now <name>-updater.path (later installs and upgrades leave it off).
 EOF
 }
 
@@ -1047,6 +1056,168 @@ EOF
   ok "builder firewall rules in place for ${BUILD_BR}, and apps on ${APPS_NET} cannot reach the cloud metadata address"
 }
 
+# ---- Updates asked for from the dashboard ----
+# The server runs in a container and cannot replace itself, so a runner on this host does it. The server writes the file
+# <data dir>/data/update/request (it sees the folder as /var/lib/nomad/update); ${NAME}-updater.path sees the file and starts
+# ${NAME}-updater.service, which runs $INSTALL_DIR/updater.sh: this installer's upgrade to that published version (--version <v>, what
+# camp-admin upgrade runs, and nothing else). The files in that folder are key=value lines, one per line, a value running to the end of its line:
+#   updater  written here once the units are on: format=1. It tells the server that this host acts on a request.
+#   request  the server's: id (letters, digits, _ and -, 64 at most), version, requested_at.
+#   status   the runner's: id, version, state (running, succeeded or failed), started_at; when finished also finished_at, exit_code (the
+#            installer's), code (the installer's JSON error code, when failed) and message (one line for a person).
+#   log      the installer's output of the last run.
+# (request.taken and result are the runner's own, there only while a run lasts.) A run that never finished, because the runner was killed
+# outright or the server lost power, is marked failed with code=interrupted when the runner next starts, which the path unit sees to.
+# The folder is root's alone, like the data folder it is in: the server runs as root in its container, so it reads and writes there.
+# Every install and upgrade writes all of it again, which is how a server installed before this gets it: from the first upgrade run by an
+# installer that has it. Nothing here stops a run: each problem is a warning, and camp-admin upgrade works without any of it.
+write_updater_script() { # file
+  {
+    printf '#!/bin/sh\n# Written by install.sh, run by %s-updater.service when the dashboard asks for an update. See install_updater in install.sh.\n' "$NAME"
+    printf "INSTALLER='%s'\nDIR='%s'\n" "$INSTALL_DIR/install.sh" "$DATA_DIR/data/update"
+    cat <<'EOF'
+set -eu
+taken="$DIR/request.taken"
+now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+version_ok() { # the installer's own rule: version_ok in install.sh
+  case "$1" in ''|*[!0-9A-Za-z.-]*) return 1 ;; esac
+  v_core="${1%%-*}"
+  case "$v_core" in *[!0-9.]*|.*|*.|*..*) return 1 ;; esac
+  [ "$(printf '%s' "$v_core" | tr -cd . | wc -c | tr -d ' ')" = 2 ]
+}
+status() { # state [exit-code error-code message]
+  ( umask 077
+    { printf 'id=%s\nversion=%s\nstate=%s\nstarted_at=%s\n' "$id" "$version" "$1" "$started"
+      [ "$1" = running ] || printf 'finished_at=%s\nexit_code=%s\n' "$(now)" "$2"
+      [ -z "${3:-}" ] || printf 'code=%s\n' "$3"
+      [ -z "${4:-}" ] || printf 'message=%s\n' "$4"
+    } > "$DIR/status.new" ) && mv -f "$DIR/status.new" "$DIR/status"
+}
+
+# A status that still says "running" when this starts is from a run that never finished (killed outright, or the server lost power). Nothing
+# else would ever correct it, and the dashboard would wait for good. $taken is kept for as long as a run lasts, and the path unit watches
+# for it too: so this is started again after such a run, and at the next boot. What that run left goes first, so this cannot repeat.
+rm -rf "$taken" "$DIR/result"
+if grep -q '^state=running$' "$DIR/status" 2>/dev/null; then
+  was() { sed -n "s/^$1=//p" "$DIR/status" | head -n 1; }
+  id="$(was id)"; version="$(was version)"; started="$(was started_at)"
+  status failed 1 interrupted "The update to version $version was interrupted before it finished: the updater was killed, or the server restarted. Check the server with camp-admin doctor, then run the update again."
+  echo "update $id: marked as failed: it was interrupted before it finished" >&2
+fi
+
+# The request is taken (renamed) before anything else, so the path unit does not start this again for it and a bad request is never tried twice.
+# Its values are data: each is checked against a fixed set of characters, and then only printed or passed on as one quoted argument.
+[ -e "$DIR/request" ] || exit 0
+mv -f "$DIR/request" "$taken"
+trap 'rm -rf "$taken" "$DIR/result"' EXIT
+
+# Exactly three lines, one each of id, version and requested_at, and nothing else.
+id=""; version=""; at=""; lines=0; good=1; started="$(now)"
+if [ -f "$taken" ] && [ ! -L "$taken" ] && [ "$(wc -c < "$taken")" -le 512 ]; then
+  while IFS= read -r line || [ -n "$line" ]; do
+    lines=$((lines + 1))
+    case "$line" in
+      id=*) id="${line#id=}" ;;
+      version=*) version="${line#version=}" ;;
+      requested_at=*) at="${line#requested_at=}" ;;
+      *) good=0 ;;
+    esac
+  done < "$taken"
+fi
+[ "$lines" = 3 ] || good=0
+case "$id" in ''|*[!A-Za-z0-9_-]*) id="" ;; esac
+[ "${#id}" -le 64 ] || id=""
+version_ok "$version" && [ "${#version}" -le 64 ] || { version=""; good=0; }
+case "$at" in *[!0-9TZ:.+-]*) good=0 ;; [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]*) ;; *) good=0 ;; esac
+[ "${#at}" -le 40 ] || good=0
+if [ -z "$id" ] || [ "$good" = 0 ]; then
+  # Without a usable id there is nothing to tie a status to, so the last one is left as it is.
+  [ -z "$id" ] || status failed 2 bad_request "The update request was not valid, so nothing was run. It must be three lines: id, version and requested_at."
+  echo "refused an update request that was not valid (three lines: id, version, requested_at); nothing was run" >&2
+  exit 2
+fi
+[ -f "$INSTALLER" ] || {
+  status failed 20 files_missing "The installer $INSTALLER is not on this server, so the update could not run. Upgrade once by hand: docs/agents/INSTALL.md, section 13."
+  echo "update $id: $INSTALLER is missing; nothing was run" >&2
+  exit 20
+}
+
+status running
+( umask 077; : > "$DIR/log"; : > "$DIR/result" )
+echo "update $id: upgrading to version $version; the output is in $DIR/log" >&2
+# A stop (systemctl stop, a shutdown) reaches the installer too, and it puts the old version back before it exits. This script must outlive
+# it to write how it ended. A handler, not '': an ignored signal would be passed on, and the installer could not catch it.
+trap : INT TERM HUP
+rc=0
+sh "$INSTALLER" --json --version "$version" </dev/null >>"$DIR/result" 2>>"$DIR/log" || rc=$?
+result="$(tail -n 1 "$DIR/result")"
+cat "$DIR/result" >> "$DIR/log"
+if [ "$rc" = 0 ]; then
+  status succeeded 0 "" "The server is now version $version."
+else
+  # The installer's one JSON line: {"ok":false,"error":{"code":"...","message":"...","hint":"..."},...}, with \" and \\ in the message.
+  code="$(printf '%s\n' "$result" | sed -n 's/^{"ok":false,"error":{"code":"\([a-z_]*\)".*/\1/p')"
+  message="$(printf '%s\n' "$result" | sed -n 's/^{"ok":false,"error":{"code":"[a-z_]*","message":"\([^"\\]*\(\\.[^"\\]*\)*\)".*/\1/p' | sed 's/\\\(.\)/\1/g')"
+  if [ -z "$message" ] && [ "$rc" = 34 ]; then message="The update to version $version failed, and the old version is running again."; fi
+  [ -n "$message" ] || message="The update to version $version stopped without saying why (exit code $rc). The log has what it did."
+  status failed "$rc" "$code" "$message"
+fi
+echo "update $id: finished with exit code $rc" >&2
+exit "$rc"
+EOF
+  } > "$1"
+}
+write_updater_units() {
+  cat > "/etc/systemd/system/${NAME}-updater.path" <<EOF &&
+[Unit]
+Description=Watches for an update of the ${NAME} server asked for from its dashboard
+
+[Path]
+PathExists=$DATA_DIR/data/update/request
+PathExists=$DATA_DIR/data/update/request.taken
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  cat > "/etc/systemd/system/${NAME}-updater.service" <<EOF
+[Unit]
+Description=Updates the ${NAME} server to the version its dashboard asked for
+After=docker.service
+Wants=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=$INSTALL_DIR/updater.sh
+# Stopped half way, the upgrade puts the old version back before it exits (the database, then the old server): it gets the time.
+TimeoutStopSec=600
+EOF
+}
+install_updater() {
+  if ! { have systemctl && [ -d /run/systemd/system ]; }; then
+    warn "no systemd here: the dashboard cannot update this server (nothing would act on its request). Upgrade it with camp-admin upgrade."
+    return 0
+  fi
+  up="$INSTALL_DIR/updater.sh"; up_dir="$DATA_DIR/data/update"
+  if [ "$DRY_RUN" = 1 ]; then
+    plan "install the updater, which runs this installer's upgrade when the dashboard asks for one: $up and the systemd units ${NAME}-updater.path (it watches for $up_dir/request) and ${NAME}-updater.service; a ${NAME}-updater.path that was turned off stays off"
+    return 0
+  fi
+  # Turned off by a person (systemctl disable --now ${NAME}-updater.path) stays off: the files are kept current, nothing is enabled.
+  up_off=0
+  if [ -f "/etc/systemd/system/${NAME}-updater.path" ] && ! systemctl is-enabled --quiet "${NAME}-updater.path" </dev/null >/dev/null 2>&1; then up_off=1; fi
+  # The script is moved into place, never written over: it may be the one running this upgrade.
+  mkdir -p "$up_dir" && chmod 700 "$up_dir" && write_updater_script "$up.new" && chmod 755 "$up.new" && mv "$up.new" "$up" && write_updater_units && run systemctl daemon-reload ||
+    { rm -f "$up_dir/updater"; warn "could not install the updater ($up and the units ${NAME}-updater.path and ${NAME}-updater.service): the dashboard cannot update this server. camp-admin upgrade still works."; return 0; }
+  if [ "$up_off" = 1 ]; then
+    rm -f "$up_dir/updater"
+    ok "updates from the dashboard are turned off on this server (${NAME}-updater.path is disabled) and stay off. To turn them on again: systemctl enable --now ${NAME}-updater.path, and put the line format=1 in $up_dir/updater (the next upgrade writes it too)"
+    return 0
+  fi
+  run systemctl enable --now "${NAME}-updater.path" && printf 'format=1\n' > "$up_dir/updater" ||
+    { rm -f "$up_dir/updater"; warn "could not enable ${NAME}-updater.path: the dashboard cannot update this server. camp-admin upgrade still works."; return 0; }
+  ok "updates from the dashboard are on: ${NAME}-updater.path watches for $up_dir/request"
+}
+
 write_files() {
   step "Writing the install files in $INSTALL_DIR"
   mkdir -p "$INSTALL_DIR" "$DATA_DIR/data"
@@ -1611,6 +1782,7 @@ upgrade_main() {
     plan "every app container is left running"
     plan "wait up to ${READY_WAIT_SECONDS}s for the server's health route (the new server applies its database migrations at start)"
     plan "if the new server, or what was recreated, does not come up healthy: put the old compose.yml back, recreate what was changed from it, put the database back from the backup, start the old server image again, check it, and exit $EX_ROLLED_BACK with the failing container's last log lines"
+    install_updater
     if [ -n "$FAILS" ]; then dry_run_report; fi
     say "Dry run: every check passed. Nothing was changed. This is what the upgrade would do:"
     old_ifs="$IFS"; IFS='
@@ -1714,6 +1886,7 @@ upgrade_main() {
     mkdir -p "$BIN_DIR"; { cp "$SRC_ADMIN" "$BIN_DIR/camp-admin" && chmod 755 "$BIN_DIR/camp-admin"; } || warn "could not update camp-admin in $BIN_DIR."
   fi
   keep_installer
+  install_updater   # after keep_installer: the updater runs the kept copy
   if [ "$JSON" = 1 ]; then
     printf '{"ok":true,"upgraded":true,"fromVersion":%s,"version":%s,"image":"%s","previousImage":"%s","backup":"%s","changed":[%s],"rolledBack":false}\n' \
       "$(json_or_null "$UP_FROM")" "$(json_or_null "$got")" "$(json_str "$UP_IMAGE")" "$LOCAL_IMAGE:previous" "$(json_str "$BACKUP_FILE")" "$(changed_json "$UP_APPLIED")"
@@ -1784,6 +1957,7 @@ main() {
     fi
     plan "prepare the automatic builder image (downloads BuildKit and Railpack, once)"
     plan "install camp-admin to $BIN_DIR/camp-admin"
+    install_updater
     plan "print the setup link (or say setup is complete)"
     dry_run_report
   fi
@@ -1864,6 +2038,7 @@ main() {
 
   VERSION="$(server_version)"
   keep_installer
+  install_updater
 
   changed=""
   [ "$before_pg" = "$(container_state "$POSTGRES")" ] || changed="${changed}${changed:+,}\"postgres\""

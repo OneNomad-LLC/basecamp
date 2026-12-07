@@ -60,7 +60,7 @@ describe("tool list", () => {
     expect(by.rollback!.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: true, idempotentHint: false });
     expect(by.set_env_vars!.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: false, idempotentHint: true });
     expect(by.redeploy!.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: false, idempotentHint: false });
-    for (const name of ["rollback", "cancel_deployment", "remove_domain", "remove_preview", "delete_env_var", "delete_cron_job", "delete_database", "restore_database", "delete_bucket", "archive_flag", "remove_notification_channel", "remove_member", "revoke_invite", "remove_user", "delete_backup", "remove_server_notification_channel", "remove_smtp_settings"]) {
+    for (const name of ["rollback", "cancel_deployment", "remove_domain", "remove_preview", "delete_env_var", "delete_cron_job", "delete_database", "restore_database", "delete_bucket", "archive_flag", "remove_notification_channel", "remove_member", "revoke_invite", "remove_user", "delete_backup", "remove_server_notification_channel", "remove_smtp_settings", "start_server_update"]) {
       expect(by[name]!.annotations?.destructiveHint, name).toBe(true);
       expect(by[name]!.description, name).toContain("dry_run: true");
     }
@@ -571,6 +571,11 @@ describe("project settings, people, the server and GitHub", () => {
     ["list_users", {}, "GET", "/v1/users", {}, undefined],
     ["remove_user", { user: usr, dry_run: true }, "DELETE", `/v1/users/${usr}`, { dryRun: "true" }, undefined],
     ["server_doctor", {}, "GET", "/v1/server/doctor", {}, undefined],
+    ["get_server_update", {}, "GET", "/v1/server/update", {}, undefined],
+    ["check_server_update", { dry_run: true }, "POST", "/v1/server/update/check", { dryRun: "true" }, undefined],
+    ["set_server_update_settings", { update_automatically: true }, "PATCH", "/v1/server/update", {}, { updateAutomatically: true }],
+    ["start_server_update", { version: "0.2.1", accept_breaking: true, dry_run: true }, "POST", "/v1/server/update/start", { dryRun: "true" }, { version: "0.2.1", acceptBreaking: true }],
+    ["start_server_update", {}, "POST", "/v1/server/update/start", {}, {}],
     ["get_host_usage", { range: "24h" }, "GET", "/v1/usage/host", { range: "24h" }, undefined],
     ["get_backup", { backup_id: backup }, "GET", `/v1/backups/${backup}`, {}, undefined],
     ["get_backup_settings", {}, "GET", "/v1/backups/settings", {}, undefined],
@@ -667,6 +672,29 @@ describe("project settings, people, the server and GitHub", () => {
     expect(text(await mcp.callTool({ name: "server_doctor", arguments: {} }))).toContain("FAIL  disk: 2% free");
     expect(text(await mcp.callTool({ name: "get_host_usage", arguments: {} }))).toContain("CPU 5%, memory 10 of 20 bytes, disk 30 of 40 bytes free");
     expect(text(await mcp.callTool({ name: "list_members", arguments: { project: "p" } }))).toContain(`a@example.com (${usr}): admin`);
+  });
+
+  it("says what update is on offer, warns about breaking changes with their notes, and passes on why a start was refused", async () => {
+    const release = (version: string, notes: string, breaking: boolean) => ({ version, publishedAt: T, notes, url: `https://github.com/OneNomad-LLC/basecamp/releases/tag/v${version}`, prerelease: false, breaking });
+    const idle = { state: "none", version: null, requestedAt: null, startedAt: null, finishedAt: null, exitCode: null, code: null, message: null, notPickedUp: false, log: [] };
+    const state = {
+      version: "0.2.0", checkAutomatically: true, updateAutomatically: false, checkedAt: T, checkError: null, breaking: true, canUpdate: false, command: "sudo camp-admin upgrade --version 0.3.1",
+      releases: [release("0.3.1", "Fixes.", false), release("0.3.0", "## Breaking changes\n- The config file moved.", true)], update: idle,
+    };
+    const refusal = { code: "conflict", message: "This server has no updater, so an update cannot be started from here.", hint: "Run it on the server: `sudo camp-admin upgrade --version 0.3.1`.", docsUrl: "https://example.test/errors#conflict", requestId: "req_1", detail: { reason: "update_no_updater" } };
+    const { client } = stub((s) => (s.path.endsWith("/start") ? [409, refusal] : s.method === "PATCH" ? [200, { ...state, updateAutomatically: true }] : [200, state]));
+    const mcp = await connect(client);
+    const got = await mcp.callTool({ name: "get_server_update", arguments: {} });
+    expect(got.structuredContent).toEqual(state);
+    expect(text(got)).toContain("Version 0.3.1 is available");
+    expect(text(got)).toContain("BREAKING CHANGES in 0.3.0.");
+    expect(text(got)).toContain("- The config file moved.");
+    expect(text(got)).toContain("`sudo camp-admin upgrade --version 0.3.1`");
+    expect(text(await mcp.callTool({ name: "check_server_update", arguments: {} }))).toContain("Version 0.3.1 is available");
+    expect(text(await mcp.callTool({ name: "set_server_update_settings", arguments: { update_automatically: true } }))).toBe("Check automatically: on. Update automatically: on.");
+    const refused = await mcp.callTool({ name: "start_server_update", arguments: {} });
+    expect(refused.isError).toBe(true);
+    expect(text(refused)).toContain("sudo camp-admin upgrade --version 0.3.1");
   });
 
   it("a dry-run delete_backup plans and changes nothing", async () => {

@@ -82,6 +82,30 @@ sudo docker logs nomad-postgres --tail 50
 
 Read before restarting anything. A restart of `nomad-server` is safe for the apps (their containers are separate) but stops the dashboard and API for a moment, and ends deployments that were in progress (they fail as `server_restarted` and can be run again).
 
+## Updating from the dashboard
+
+The server looks for newer releases itself, and the owner can install one without a terminal. It is the owner's only: no other role sees it.
+
+| Where | |
+|---|---|
+| Dashboard | **Settings**, the **Updates** card |
+| CLI | `camp server update` (what is on offer and how the last update went), `camp server update check`, `camp server update apply` |
+| MCP | `get_server_update`, `check_server_update`, `set_server_update_settings`, `start_server_update` |
+
+**The check, and what it sends.** Every 6 hours, and when you press **Check Now**, the server asks GitHub's public API for the releases of `OneNomad-LLC/basecamp`. The request is anonymous: no token and no account, and it says nothing about this server except the product's name and the running version in the `User-Agent` header (`Nomad-Basecamp/0.2.0`). GitHub sees the address the request comes from, as any site does. A server that runs a pre-release is offered pre-releases and full releases; a server on a full release is offered full releases only. A check that fails says why and keeps the list of the last one that worked.
+
+**To turn the check off:** the **Check Automatically** switch on the card, or `camp server update --check-automatically off`. The server then asks GitHub only when you press Check Now (`camp server update check`).
+
+**Breaking changes.** A release is breaking when its notes have a heading `Breaking changes`, or when its major version is above the running one. An update is breaking when any release between the running version and the one you update to is breaking, not only the newest. The card then shows a warning with those releases' notes and asks you to type the version to confirm. The CLI wants `--accept-breaking` and the API `acceptBreaking: true`; without it the update is refused, and the error names the breaking releases. Read their notes and do what they ask first.
+
+**Update Automatically.** Off until you tick it (`camp server update --auto on`). When it is on, a check that finds a newer release starts the update itself, and the server restarts for it. **A release with breaking changes is never installed automatically**: it waits for you, and the server's notification channels get one `update.waiting` message per release (see [Notifications](notifications.md)). A version whose update failed is not tried again automatically.
+
+**What an update does.** The server only asks for it: it writes the version into the `update` folder of its data folder, and the updater on the host does the upgrade (the next section says what an upgrade does and what is put back when it fails) and writes back how it went. The server only ever asks for a release from its own check that is newer than the running version. While it runs, the dashboard and the API are down for a moment; the card keeps asking and shows the new version when the server is back. A failed update shows why, with the last lines of the update's log; so does `camp server update`.
+
+- **No updater on the host.** The card, the CLI and the MCP tools show the command to run on the server instead: `sudo camp-admin upgrade --version <version>`.
+- **An update that stays `requested` for 10 minutes** was not picked up: check that the updater is running on the server. You can start it again.
+- Only one update runs at a time: a second start is refused while one is `requested` or `running`.
+
 ## Upgrading
 
 An upgrade replaces the server container: the dashboard and the API are down for a few seconds to a minute. **The apps are not touched**, except that when a release changes the proxy's definition, the proxy restarts and the apps' ports answer nothing for a moment (0.2 seconds in the one measured run, which is not a promise). Ask the people who use the server first.
@@ -103,12 +127,45 @@ It refuses a version older than the running one (exit 33), because database chan
 
 **Keep the backup file the upgrade names** until the person says it can go.
 
+### The updater on the host
+
+The dashboard can run the same upgrade, to a published version. The server cannot replace its own container, so a small part on the host does it: the updater. The installer sets it up at every install and every upgrade, on a server with systemd. The details are in the install guide's [section 13.4](../agents/INSTALL.md#134-updates-from-the-dashboard). In short:
+
+- The server writes a request file in `/var/lib/nomad/data/update/`. The unit `nomad-updater.path` sees it and starts `nomad-updater.service`, which runs `/opt/nomad/updater.sh` as root.
+- The runner takes only the version from the request, and runs what `camp-admin upgrade --version <version>` runs: the backup first, the rollback if the new server does not start. It never builds from a checkout, uses another image or forces an older version.
+- How it went is in `/var/lib/nomad/data/update/status` (`state` is `running`, `succeeded` or `failed`, with the installer's exit code and a message). The installer's output is in the `log` file beside it. A run that never finished, because the runner was killed or the server lost power, is marked `failed` with `code=interrupted` when the runner next starts (the unit starts it for that, also at the next boot).
+
+```sh
+sudo systemctl is-enabled nomad-updater.path
+sudo cat /var/lib/nomad/data/update/status
+sudo tail -n 40 /var/lib/nomad/data/update/log
+```
+
+**A server installed before the updater existed** (from a checkout: every published release has it) gets it at its next upgrade with `--build-from`. Check with the first command above: it prints `enabled`.
+
+**To turn it off:**
+
+```sh
+sudo systemctl disable --now nomad-updater.path
+sudo rm -f /var/lib/nomad/data/update/updater
+```
+
+The first line stops the host from acting on a request. The second tells the server, so the dashboard stops offering the update. Later upgrades leave it off. To turn it on again, enable the unit and put the file back:
+
+```sh
+sudo systemctl enable --now nomad-updater.path
+printf 'format=1\n' | sudo tee /var/lib/nomad/data/update/updater >/dev/null
+```
+
+A server without systemd has no updater: the installer says so in a warning, and `camp-admin upgrade` is the way.
+
 ## The install's files and secrets
 
 | What | Where | Why it matters |
 |---|---|---|
-| The install folder | `/opt/nomad` | `compose.yml` (the platform's three containers), `.env` (settings, **including the database password**), a copy of the installer, the builder's firewall script |
-| The data folder | `/var/lib/nomad/data` | uploads, logs, and the backups folder (`backups/`) |
+| The install folder | `/opt/nomad` | `compose.yml` (the platform's three containers), `.env` (settings, **including the database password**), a copy of the installer, the builder's firewall script, the updater's script |
+| The data folder | `/var/lib/nomad/data` | uploads, logs, the backups folder (`backups/`), and the updater's folder (`update/`: the dashboard's request, and how the last update went) |
+| The updater's units | `/etc/systemd/system/nomad-updater.path` and `nomad-updater.service` | they run an upgrade as root when the dashboard asks: [the updater on the host](#the-updater-on-the-host) |
 | **The key file** | `/var/lib/nomad/secrets/secret.key` | opens every secret the server stores. **No backup holds it.** Lose it and every stored secret is lost for good |
 | The database | the Docker volume `nomad_pgdata` | the platform's own data |
 | Certificates | the Docker volume `nomad_caddy_data` | the certificates and the account with Let's Encrypt |
@@ -159,4 +216,4 @@ To change the **address** of the same server (an IP to a domain), see [section 3
 - Never print the key file, `.env`, a setup link or a token. Put them in variables and say that you did.
 - If `camp` cannot reach the server, use `sudo camp-admin doctor` and `sudo docker ps --filter name=nomad` before anything else.
 
-UNVERIFIED: the commands were checked against the CLI's parser and the `camp-admin` help, and the doctor's thresholds and the upgrade's order were read from the install guide and the code. This guide's author did not run an upgrade, a restore or `camp-admin` on a real server. The install guide records what was and was not run (its last section): the upgrade and the restore were exercised only in automated tests on one machine with Docker Desktop, never between two real servers, and nothing is published at `ghcr.io` yet, so an upgrade today is built from a checkout (`--build-from`).
+UNVERIFIED: the commands were checked against the CLI's parser and the `camp-admin` help, and the doctor's thresholds and the upgrade's order were read from the install guide and the code. This guide's author did not run an upgrade, a restore or `camp-admin` on a real server. The install guide records what was and was not run (its last section): the upgrade and the restore were exercised only in automated tests on one machine with Docker Desktop, never between two real servers, and nothing is published at `ghcr.io` yet, so an upgrade today is built from a checkout (`--build-from`). Updating from the dashboard was exercised in automated tests with a stand-in for GitHub and for the host's updater, never with a real release on a real server.

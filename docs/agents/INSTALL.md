@@ -238,6 +238,8 @@ Dry run: every check passed. Nothing was changed. This is what a real run would 
 The encryption key would be created at /var/lib/nomad/secrets/secret.key on first start. Back it up: losing it loses every stored secret.
 ```
 
+On a real server the plan has one more step, after `install camp-admin`: `would: install the updater, which runs this installer's upgrade when the dashboard asks for one: /opt/nomad/updater.sh and the systemd units nomad-updater.path (it watches for /var/lib/nomad/data/update/request) and nomad-updater.service; a nomad-updater.path that was turned off stays off` (section 13.4). The capture above was made in a container, which has no systemd, so a run there prints a warning in its place: `warning: no systemd here: the dashboard cannot update this server (nothing would act on its request). Upgrade it with camp-admin upgrade.`
+
 How to read the JSON:
 
 | Field | Meaning |
@@ -1468,7 +1470,7 @@ On a server installed as in this guide the objects are:
 - Networks: `nomad-apps`, `nomad-build` (the builder's, bridge interface `bb-nomad-build`), `nomad_db`, `nomad_admin`.
 - Volumes: `nomad_pgdata` (the database), `nomad_caddy_data`, `nomad_caddy_config`, and one `nomad-buildcache-<app id>` per app.
 - Images: `nomad-server:local`, `nomad-builder:*`, `moby/buildkit:*`, `postgres:17.6-alpine`, `caddy:2.11.2-alpine`, and `nomad/<app id>:<deployment id>` for each kept app version.
-- Files: `/opt/nomad` (compose file, `.env`, which holds the database password, and `builder-firewall.sh`), `/etc/systemd/system/nomad-builder-firewall.service`, `/etc/apparmor.d/nomad-builder` (where AppArmor is active), `/var/lib/nomad` (uploads, logs and the key), `/usr/local/bin/camp-admin`.
+- Files: `/opt/nomad` (compose file, `.env`, which holds the database password, `builder-firewall.sh`, a copy of the installer and `updater.sh`), `/etc/systemd/system/nomad-builder-firewall.service`, `/etc/systemd/system/nomad-updater.path` and `nomad-updater.service` (section 13.4), `/etc/apparmor.d/nomad-builder` (where AppArmor is active), `/var/lib/nomad` (uploads, logs and the key), `/usr/local/bin/camp-admin`.
 - If the installer installed Docker: the packages `docker-ce`, `docker-ce-cli`, `containerd.io`, `docker-buildx-plugin` and `docker-compose-plugin`, `/etc/apt/sources.list.d/docker.list` and `/etc/apt/keyrings/docker.asc`.
 - The source copy you made at `/usr/local/src/nomad-deploy`, and, under your home folder, the copy the command line runs from (`$HOME/nomad-deploy`), Node (`$HOME/.local/opt/node-v24.23.0-linux-*`), the `camp` wrapper (`$HOME/.local/bin/camp`), pnpm's download cache, and the saved login (`$HOME/.config/nd`, which holds the token's secret: remove it with `camp logout`, which also revokes the token on the server (it says plainly when it could not reach the server and the token was NOT revoked), or delete the folder).
 
@@ -1645,7 +1647,7 @@ Read the `fix` of each failed check and do only what it says. Free space and a s
 
 Ask the person first. An upgrade replaces the server container: the dashboard and the API are down for a few seconds to a minute while the new server starts. The app containers are never touched. When the new `compose.yml` changes Postgres's or Caddy's definition (a newer image of the same major, a new setting), the upgrade recreates that container too, and the dry run says so in `changed`. Recreating Postgres drops the server's database connection for the few seconds it takes (the server is replaced right after). Recreating Caddy is the one moment the apps' ports stop answering: Caddy resumes its saved routes and certificates from its volumes, and in a measured run on Docker Desktop (requests every 20 ms from a container on the apps network) the app's gap was 0.2 seconds, though that is not a promise for a real server's network and published ports. A failed upgrade puts the old version back by itself (13.3).
 
-What it does, in this order: refuses a version older than the running one (database changes only go forward); compares each of Postgres and Caddy with the new `compose.yml`, using Docker Compose's own hash of the service's configuration against the one stored on the running container (image, command, environment, ports, volumes, networks); refuses a change of Postgres's major version (exit 28) before it touches anything; writes `/opt/nomad/builder-firewall.sh` again and runs it, so the host's firewall rules are the new version's (rules already in place are left as they are); keeps the running image as `nomad-server:previous`; builds the new image from the checkout (or pulls it) before touching anything; pulls every image the new `compose.yml` names that is not on the server yet, before anything is replaced (exit 30 and nothing changed if a registry fails); saves the platform database with the server's own backup, waits for it, and takes its own `pg_dump` for a rollback, last of all the preparation, because the old server keeps serving while the image builds and a rollback goes back to this copy; puts the new version's `compose.yml` in place when it differs (downloaded from the release for a published version, taken from the checkout for a build; the old one is kept until the upgrade succeeds, and put back on a rollback), which is how a setting the server needs, such as the mount of Caddy's access log for request metrics, reaches an install that is already running; then recreates, in this order and only when changed, Postgres (waits until it is healthy), the server (waits up to 180 seconds for it to be healthy; the new server applies its database changes as it starts), and last Caddy (waits until it runs and serves as many routes as before, then re-sets the dashboard's route). If any of these fails, it puts the old `compose.yml` back, recreates what it changed from it, puts the database back from the backup, and starts the old server image again. The previous images of Postgres and Caddy stay on the server's disk (the upgrade removes none).
+What it does, in this order: refuses a version older than the running one (database changes only go forward); compares each of Postgres and Caddy with the new `compose.yml`, using Docker Compose's own hash of the service's configuration against the one stored on the running container (image, command, environment, ports, volumes, networks); refuses a change of Postgres's major version (exit 28) before it touches anything; writes `/opt/nomad/builder-firewall.sh` again and runs it, so the host's firewall rules are the new version's (rules already in place are left as they are); keeps the running image as `nomad-server:previous`; builds the new image from the checkout (or pulls it) before touching anything; pulls every image the new `compose.yml` names that is not on the server yet, before anything is replaced (exit 30 and nothing changed if a registry fails); saves the platform database with the server's own backup, waits for it, and takes its own `pg_dump` for a rollback, last of all the preparation, because the old server keeps serving while the image builds and a rollback goes back to this copy; puts the new version's `compose.yml` in place when it differs (downloaded from the release for a published version, taken from the checkout for a build; the old one is kept until the upgrade succeeds, and put back on a rollback), which is how a setting the server needs, such as the mount of Caddy's access log for request metrics, reaches an install that is already running; then recreates, in this order and only when changed, Postgres (waits until it is healthy), the server (waits up to 180 seconds for it to be healthy; the new server applies its database changes as it starts), and last Caddy (waits until it runs and serves as many routes as before, then re-sets the dashboard's route). If any of these fails, it puts the old `compose.yml` back, recreates what it changed from it, puts the database back from the backup, and starts the old server image again. The previous images of Postgres and Caddy stay on the server's disk (the upgrade removes none). Last, once the new server is healthy, it updates `camp-admin`, keeps the new version's installer, and on a server with systemd writes the updater again (13.4).
 
 Get the source of the new version into the checkout (section 1.4), then:
 
@@ -1701,6 +1703,71 @@ An upgrade that is interrupted after it has begun replacing things (Ctrl-C, `kil
 The one case nothing can handle at the time is an upgrade killed outright (`kill -9`, the server losing power). It leaves the way back it had saved written down in `/opt/nomad/.upgrading`: the old image's name and the database copy taken just before the switch. Run the same upgrade again. If the server is not healthy, that run says so in a warning, leaves `nomad-server:previous` alone and keeps that database copy as the one a rollback puts back, so a second failure still goes back to the version before the first attempt (it saves the half-upgraded database beside it, and names it in `backup`). If the server is healthy, the earlier upgrade got through after all and the run is an ordinary upgrade. A note more than a day old is not used either (the run warns, and names the database copy the note pointed at): by then the server may have run on the new version and written data that copy lacks. Exit 35 leaves the same note in place, for the upgrade that is run after its by-hand steps.
 
 `UNVERIFIED:` the upgrade and its rollback were run on a containerised install under Docker Desktop with an app answering throughout, from an image built from the checkout and from an image pulled from a registry on the same machine. They were not run on a real server, from `ghcr.io` (nothing is published there), with a database of real size (the backup and the restore take longer, and the apps are not touched while they run). A new version that changes the compose file's Postgres (a newer minor) and Caddy (a newer patch) was run in `apps/server/test/upgrade.compose.e2e.test.ts` against Docker Desktop with the real installer in a container: the data survived, Caddy served a small app's route again, a new Caddy that could not start was rolled back (exit 34), and a Postgres major change was refused (exit 28). Not run: a Postgres or Caddy that fails after it started healthy, a real registry for the new images, a published port reached from outside the host, and an upgrade from an installer that predates this one.
+
+### 13.4 Updates from the dashboard
+
+The dashboard can update the server to a newer published version. The server runs in a container and cannot replace itself, so a small part on the host does it: the updater. It runs the upgrade of 13.2, as `camp-admin upgrade --version <version>` does, with the same backup first and the same rollback (13.3). It takes the version from the request and nothing else. It never builds from a checkout, never uses another image and never forces an older version.
+
+The installer sets it up at every install and every upgrade, on a server with systemd:
+
+| What | Where |
+|---|---|
+| The runner | `/opt/nomad/updater.sh` |
+| The unit that watches for a request | `/etc/systemd/system/nomad-updater.path` |
+| The unit that runs the runner, as root | `/etc/systemd/system/nomad-updater.service` |
+| The folder the server and the runner share | `/var/lib/nomad/data/update/`, readable by root only. The server sees it as `/var/lib/nomad/update/` |
+
+The files in that folder hold `key=value` lines, one per line:
+
+| File | Written by | What it holds |
+|---|---|---|
+| `updater` | the installer | `format=1`. It tells the server that this host acts on a request. Without it the dashboard cannot update the server |
+| `request` | the server | `id`, `version` and `requested_at`. The runner removes it before it starts |
+| `status` | the runner | `id`, `version`, `state` (`running`, `succeeded` or `failed`) and `started_at`. At the end also `finished_at`, `exit_code` (the installer's: section 9), `code` (the installer's `error.code`, when it failed) and `message`, one line for a person |
+| `log` | the runner | the installer's output of the last run |
+
+What happens: the server writes `request`. The path unit sees the file and starts the service. The runner takes the request away, checks it, writes `status` with `state=running`, runs the installer, and writes `status` again with how it ended. The server is replaced while the runner keeps running. While a run lasts the folder also holds `request.taken` and `result`, which are the runner's own.
+
+- A request must be exactly those three lines, with an id of letters, digits, `_` and `-`, a version such as `0.2.0` and a time. Anything else is refused: the runner removes it and runs nothing. When the id is usable, `status` says `state=failed` with `code=bad_request`.
+- A failed update leaves the old version running, as in 13.3: `state=failed`, `exit_code=34`, and a message that says the old version is running again.
+- A version older than the running one is refused by the installer: `exit_code=33`, nothing changed.
+- A request for the version that is already running is not refused. The installer replaces the server with the same version again, as `camp-admin upgrade` does.
+- Only one upgrade runs at a time. A request made while `camp-admin upgrade` is running ends `failed` with `exit_code=26`.
+- A run that never finished, because the runner was killed outright or the server lost power, is marked `state=failed` with `code=interrupted` the next time the runner starts. The path unit starts it for that, after the kill or at the next boot. Run `sudo camp-admin doctor` before asking for the update again: 13.3 says what such an upgrade leaves behind.
+
+Look at it on the server:
+
+```sh
+# on the server
+sudo systemctl is-enabled nomad-updater.path
+sudo cat /var/lib/nomad/data/update/status
+sudo tail -n 40 /var/lib/nomad/data/update/log
+sudo journalctl -u nomad-updater.service --no-pager -n 20
+```
+
+Do not write a `request` file yourself. To upgrade from the server, use `camp-admin upgrade` (13.2).
+
+**A server installed before the updater existed** (from a checkout: every published release has it) gets it at its next upgrade with `--build-from` (13.2), because the checkout's own installer runs. Check with `sudo systemctl is-enabled nomad-updater.path`: it prints `enabled`.
+
+**To turn it off**, so that nothing on the host acts on the dashboard:
+
+```sh
+# on the server
+sudo systemctl disable --now nomad-updater.path
+sudo rm -f /var/lib/nomad/data/update/updater
+```
+
+The first line stops the host from acting on a request. The second tells the server, so the dashboard stops offering the update. Later installs and upgrades leave it off, and remove the `updater` file if it is still there. `camp-admin upgrade` works as before. To turn it on again:
+
+```sh
+# on the server
+sudo systemctl enable --now nomad-updater.path
+printf 'format=1\n' | sudo tee /var/lib/nomad/data/update/updater >/dev/null
+```
+
+On a server without systemd the installer leaves the updater out and says so in a warning. `camp-admin upgrade` is the way there.
+
+`UNVERIFIED:` the updater was run in a container, which has no systemd. The installer was shown a stand-in `systemctl`, and the runner was called directly: a good request, a failed upgrade with its rollback, a stop half way (SIGTERM to the runner and everything it runs), a run killed outright and the start after it, and requests that are refused. Not run: the path unit starting the service on a real server, for a request or after a run that was killed; `systemctl stop` or a reboot during an update; the installer re-enabling the units from inside the service they start; and Docker's command line with no `HOME` set (systemd sets none for this service).
 
 ## Published install
 

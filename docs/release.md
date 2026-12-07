@@ -25,6 +25,9 @@ tag `next` instead of `latest`, and its GitHub release is marked as a pre-releas
 1. **Set the version and write its notes**, on a branch from `development`:
    `node scripts/version.ts <version>`, a `## <version>` section in `CHANGELOG.md` (it becomes the release notes), and
    `node scripts/third-party-licenses.ts` if the dependencies changed. Merge it into `development` by pull request.
+   When the release needs something from the person who installs it (a setting to change, a step to run), put it under a heading
+   `### Breaking changes` in that section: servers read the notes, warn the owner before the update, and never install such a release
+   automatically. A higher major version is treated the same way.
 2. **Promote.** Open a pull request from `development` into `main` and merge it when CI is green: `ci.yml` runs the whole test set for a
    pull request into `main`, and `e2e.yml` the core loop on a runner.
 3. **Rehearse (optional).** Actions, Release, Run workflow, branch `main`, `dry_run` ticked. It does everything except push and publish,

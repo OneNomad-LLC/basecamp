@@ -24,6 +24,7 @@ import { startInsightsScheduler } from "./insights/scheduler.ts";
 import { startUsageScheduler } from "./usage/scheduler.ts";
 import { startNotifyScheduler } from "./notify/scheduler.ts";
 import { startDomainChecker } from "./domains/checker.ts";
+import { startUpdateScheduler } from "./update/check.ts";
 import { runWorker } from "./jobs/queue.ts";
 import { logError, reasonOf, serverLoggerOptions, type Logger } from "./logger.ts";
 import { createProxyReadiness } from "./proxy/readiness.ts";
@@ -159,6 +160,8 @@ async function main() {
   const notify = startNotifyScheduler({ db, key, clock: deps.clock, baseUrl: s.publicBaseUrl, holder: `${hostname()}-${process.pid}`, log: app.log });
   // Custom domains (11.3): pending ones are checked every minute at first and verify themselves; verified ones hourly, flagged when their DNS moves (see domains/checker.ts).
   const domainChecker = startDomainChecker({ db, config: deps.config, clock: deps.clock, holder: `${hostname()}-${process.pid}`, log: app.log });
+  // The server's own updates: GitHub's public releases are asked for every 6 hours unless the owner turned that off (see update/check.ts).
+  const updates = startUpdateScheduler({ db, config: deps.config, clock: deps.clock, holder: `${hostname()}-${process.pid}`, log: app.log });
 
   let stopping = false;
   const shutdown = async (signal: string) => {
@@ -183,6 +186,7 @@ async function main() {
       await firewallCounts.stop();
       await notify.stop();
       await domainChecker.stop();
+      await updates.stop();
       await closeDb(db);
       process.exit(0);
     } catch (e) {

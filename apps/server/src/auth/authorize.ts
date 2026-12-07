@@ -188,6 +188,10 @@ export const routeRoles: Record<OperationId, NeededRole | null> = {
   backupsGet: "owner",
   backupsDelete: "owner",
   serverDoctor: "owner", // F26: it reports on the whole server
+  serverUpdateGet: "owner", // an update replaces the whole server
+  serverUpdateCheck: "owner",
+  serverUpdateSettings: "owner",
+  serverUpdateStart: "owner",
   notificationsList: "admin", // F24: a webhook address carries a token, so even reading the channels is for project admins
   notificationsCreate: "admin",
   notificationsUpdate: "admin",

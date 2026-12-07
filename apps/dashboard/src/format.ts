@@ -70,7 +70,7 @@ const auditPhrases: Record<string, string> = {
   "service.create": "Created a database", "service.update": "Changed a database's memory", "service.delete": "Deleted a database",
   "service.attach": "Attached a database to an app", "service.detach": "Detached a database from an app", "service.restart": "Restarted a database",
   "service.public_access": "Changed a database's public access", "service.restore": "Restored a database from a backup",
-  "server.restore": "Restored the whole server from a backup", "key.export": "Exported the server's encryption key",
+  "server.restore": "Restored the whole server from a backup", "key.export": "Exported the server's encryption key", "server.update_check": "Checked for a server update", "server.update_settings": "Changed the update settings", "server.update_start": "Started a server update",
   "backup.run": "Started a backup", "backup.delete": "Deleted a backup", "backup.settings": "Changed the backup settings",
   "bucket.create": "Created a bucket", "bucket.update": "Changed a bucket", "bucket.delete": "Deleted a bucket",
   "bucket.attach": "Attached a bucket to an app", "bucket.detach": "Detached a bucket from an app",

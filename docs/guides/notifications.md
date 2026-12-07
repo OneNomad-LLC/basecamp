@@ -18,12 +18,13 @@ Who may do what:
 | `cron.failed` | a cron job's run ends `failed` (any answer that is not a 2xx, or the app could not be reached) or `timed_out`. A run `skipped` because the last one was still going is not an alert | the project's channels |
 | `domain.misconfigured` | a verified domain's DNS no longer points at this server. **`domain.recovered` follows on the same switch** when it is right again. See [Custom domains](domains.md#the-automatic-checks) | the project's channels |
 | `backup.failed` | a backup's dump or its copy off the server failed. See [Backups](backups.md) | the **server's** channels only |
+| `update.waiting` | **Update Automatically** is on and a check found a newer release of Basecamp that has breaking changes, so it was not installed. One message per release. See [Updating from the dashboard](server-admin.md#updating-from-the-dashboard) | the **server's** channels only |
 
 Notes:
 
-- A channel hears all five unless you say otherwise (`--events`). Turning an event off for a channel turns off its recovery message too.
+- A channel hears all six unless you say otherwise (`--events`). Turning an event off for a channel turns off its recovery message too.
 - An app in the middle of a deploy is not checked, so a deploy does not raise `app.down`.
-- `backup.failed` belongs to no project (a database belongs to the account), so only a **server** channel hears it. A project channel that has `backup.failed` switched on never receives one.
+- `backup.failed` belongs to no project (a database belongs to the account), so only a **server** channel hears it. A project channel that has `backup.failed` switched on never receives one. The same goes for `update.waiting`.
 - A message names the project and the app, says what happened and when, and links to the dashboard page about it. Nothing secret is put in a message.
 
 ## Add a channel

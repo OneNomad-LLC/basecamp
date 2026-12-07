@@ -2,7 +2,7 @@
 
 <!-- Generated from the route registry by `pnpm --filter @onenomad/schema reference`. Do not edit by hand: a test fails when this file is out of date. -->
 
-Every route of the API (218 in all), grouped by area. The same facts, as an OpenAPI 3.1 document stamped with the server's version, are at `GET /v1/openapi.json` on every server, with no sign-in.
+Every route of the API (222 in all), grouped by area. The same facts, as an OpenAPI 3.1 document stamped with the server's version, are at `GET /v1/openapi.json` on every server, with no sign-in.
 
 ## Using the API
 
@@ -32,7 +32,7 @@ Every route of the API (218 in all), grouped by area. The same facts, as an Open
 - [Buckets (project level)](#buckets-project-level) (11)
 - [Databases and buckets (account level)](#databases-and-buckets-account-level) (20)
 - [Backups](#backups) (7)
-- [Server](#server) (1)
+- [Server](#server) (5)
 - [Notifications](#notifications) (18)
 - [Invites](#invites) (5)
 - [Members](#members) (3)
@@ -6927,6 +6927,226 @@ curl "$SERVER_URL/v1/server/doctor" \
 
 CLI: `camp server doctor`. MCP: `server_doctor`.
 
+#### `GET /v1/server/update`
+
+The server's version, the releases newer than it (with their notes, and which have breaking changes), the two update switches, whether an update can be started from here, and how the last update went. Owner only.
+
+Operation id: `serverUpdateGet`.
+
+Access: A session, or a token with the `deploy` scope. Role: owner only.
+
+Answer (status 200):
+
+- `version` (string, required): The version this server runs.
+- `checkAutomatically` (boolean, required): Ask GitHub for new releases every 6 hours. On by default.
+- `updateAutomatically` (boolean, required): Install a newer release found by a check without asking. Off by default. A release with breaking changes is never installed automatically.
+- `checkedAt` (string (date-time) or null, required): When the releases were last asked for, UTC with milliseconds; null before the first check.
+- `checkError` (string or null, required): Why the last check failed; null when it worked. `releases` are then those of the last check that worked.
+- `releases` (array of object, required): The releases newer than the running version, newest first. Empty: the server is up to date as far as the last check knows.
+  - `releases[].version` (string, required): The release's version, without the `v` of its tag.
+  - `releases[].publishedAt` (string (date-time) or null, required)
+  - `releases[].notes` (string, required): The release notes, as Markdown. Long notes are cut.
+  - `releases[].url` (string, required): The release's page.
+  - `releases[].prerelease` (boolean, required)
+  - `releases[].breaking` (boolean, required): The notes have a `Breaking changes` heading, or the major version is above the running one.
+- `breaking` (boolean, required): True when updating to the newest release crosses a release with breaking changes: starting it needs `acceptBreaking`.
+- `canUpdate` (boolean, required): The host has an updater, so an update can be started from here. False: run `command` on the server.
+- `command` (string or null, required): The command that installs the newest release when run on the server; null when there is none newer.
+- `update` (object, required)
+  - `update.state` (string, required): `none`: no update was started. `requested`: waiting for the updater on the server. `running`, then `succeeded` or `failed`.
+  - `update.version` (string or null, required): The version it updates to.
+  - `update.requestedAt` (string (date-time) or null, required)
+  - `update.startedAt` (string (date-time) or null, required)
+  - `update.finishedAt` (string (date-time) or null, required)
+  - `update.exitCode` (integer or null, required)
+  - `update.code` (string or null, required): The installer's error code, when it failed.
+  - `update.message` (string or null, required): What the updater said, or that the request was not picked up.
+  - `update.notPickedUp` (boolean, required): True when the request has waited 10 minutes without the updater starting: check the updater on the server.
+  - `update.log` (array of string, required): The last lines of the installer's output of the last run.
+
+Errors, each with the HTTP status it comes with:
+
+`auth_required` (401), `session_expired` (401), `token_invalid` (401), `missing_scope` (403), `forbidden` (403), `internal` (500)
+
+Example:
+
+````sh
+curl "$SERVER_URL/v1/server/update" \
+  -H "Authorization: Bearer $TOKEN"
+````
+
+CLI: `camp server update`. MCP: `get_server_update`.
+
+#### `POST /v1/server/update/check`
+
+Ask GitHub for the releases now, instead of waiting for the 6-hourly check. A check that fails is reported in `checkError` and keeps the releases of the last one that worked. With `updateAutomatically` on, a newer release without breaking changes is started by this check. Owner only.
+
+Operation id: `serverUpdateCheck`.
+
+Access: A session, or a token with the `deploy` scope. Role: owner only.
+
+Takes `?dryRun=true`: the answer is then status 200 with a plan of what would happen, and nothing changes.
+
+Answer (status 200):
+
+- `version` (string, required): The version this server runs.
+- `checkAutomatically` (boolean, required): Ask GitHub for new releases every 6 hours. On by default.
+- `updateAutomatically` (boolean, required): Install a newer release found by a check without asking. Off by default. A release with breaking changes is never installed automatically.
+- `checkedAt` (string (date-time) or null, required): When the releases were last asked for, UTC with milliseconds; null before the first check.
+- `checkError` (string or null, required): Why the last check failed; null when it worked. `releases` are then those of the last check that worked.
+- `releases` (array of object, required): The releases newer than the running version, newest first. Empty: the server is up to date as far as the last check knows.
+  - `releases[].version` (string, required): The release's version, without the `v` of its tag.
+  - `releases[].publishedAt` (string (date-time) or null, required)
+  - `releases[].notes` (string, required): The release notes, as Markdown. Long notes are cut.
+  - `releases[].url` (string, required): The release's page.
+  - `releases[].prerelease` (boolean, required)
+  - `releases[].breaking` (boolean, required): The notes have a `Breaking changes` heading, or the major version is above the running one.
+- `breaking` (boolean, required): True when updating to the newest release crosses a release with breaking changes: starting it needs `acceptBreaking`.
+- `canUpdate` (boolean, required): The host has an updater, so an update can be started from here. False: run `command` on the server.
+- `command` (string or null, required): The command that installs the newest release when run on the server; null when there is none newer.
+- `update` (object, required)
+  - `update.state` (string, required): `none`: no update was started. `requested`: waiting for the updater on the server. `running`, then `succeeded` or `failed`.
+  - `update.version` (string or null, required): The version it updates to.
+  - `update.requestedAt` (string (date-time) or null, required)
+  - `update.startedAt` (string (date-time) or null, required)
+  - `update.finishedAt` (string (date-time) or null, required)
+  - `update.exitCode` (integer or null, required)
+  - `update.code` (string or null, required): The installer's error code, when it failed.
+  - `update.message` (string or null, required): What the updater said, or that the request was not picked up.
+  - `update.notPickedUp` (boolean, required): True when the request has waited 10 minutes without the updater starting: check the updater on the server.
+  - `update.log` (array of string, required): The last lines of the installer's output of the last run.
+
+Errors, each with the HTTP status it comes with:
+
+`auth_required` (401), `session_expired` (401), `token_invalid` (401), `missing_scope` (403), `forbidden` (403), `internal` (500)
+
+Example:
+
+````sh
+curl -X POST "$SERVER_URL/v1/server/update/check" \
+  -H "Authorization: Bearer $TOKEN"
+````
+
+CLI: `camp server update check`. MCP: `check_server_update`.
+
+#### `PATCH /v1/server/update`
+
+Turn the 6-hourly check (`checkAutomatically`, default on) and automatic updates (`updateAutomatically`, default off) on or off. A release with breaking changes is never installed automatically. Owner only.
+
+Operation id: `serverUpdateSettings`.
+
+Access: A session, or a token with the `deploy` scope. Role: owner only.
+
+Takes `?dryRun=true`: the answer is then status 200 with a plan of what would happen, and nothing changes.
+
+Body (JSON):
+
+- `checkAutomatically` (boolean)
+- `updateAutomatically` (boolean)
+
+Answer (status 200):
+
+- `version` (string, required): The version this server runs.
+- `checkAutomatically` (boolean, required): Ask GitHub for new releases every 6 hours. On by default.
+- `updateAutomatically` (boolean, required): Install a newer release found by a check without asking. Off by default. A release with breaking changes is never installed automatically.
+- `checkedAt` (string (date-time) or null, required): When the releases were last asked for, UTC with milliseconds; null before the first check.
+- `checkError` (string or null, required): Why the last check failed; null when it worked. `releases` are then those of the last check that worked.
+- `releases` (array of object, required): The releases newer than the running version, newest first. Empty: the server is up to date as far as the last check knows.
+  - `releases[].version` (string, required): The release's version, without the `v` of its tag.
+  - `releases[].publishedAt` (string (date-time) or null, required)
+  - `releases[].notes` (string, required): The release notes, as Markdown. Long notes are cut.
+  - `releases[].url` (string, required): The release's page.
+  - `releases[].prerelease` (boolean, required)
+  - `releases[].breaking` (boolean, required): The notes have a `Breaking changes` heading, or the major version is above the running one.
+- `breaking` (boolean, required): True when updating to the newest release crosses a release with breaking changes: starting it needs `acceptBreaking`.
+- `canUpdate` (boolean, required): The host has an updater, so an update can be started from here. False: run `command` on the server.
+- `command` (string or null, required): The command that installs the newest release when run on the server; null when there is none newer.
+- `update` (object, required)
+  - `update.state` (string, required): `none`: no update was started. `requested`: waiting for the updater on the server. `running`, then `succeeded` or `failed`.
+  - `update.version` (string or null, required): The version it updates to.
+  - `update.requestedAt` (string (date-time) or null, required)
+  - `update.startedAt` (string (date-time) or null, required)
+  - `update.finishedAt` (string (date-time) or null, required)
+  - `update.exitCode` (integer or null, required)
+  - `update.code` (string or null, required): The installer's error code, when it failed.
+  - `update.message` (string or null, required): What the updater said, or that the request was not picked up.
+  - `update.notPickedUp` (boolean, required): True when the request has waited 10 minutes without the updater starting: check the updater on the server.
+  - `update.log` (array of string, required): The last lines of the installer's output of the last run.
+
+Errors, each with the HTTP status it comes with:
+
+`auth_required` (401), `session_expired` (401), `token_invalid` (401), `missing_scope` (403), `forbidden` (403), `validation_failed` (400), `internal` (500)
+
+Example:
+
+````sh
+curl -X PATCH "$SERVER_URL/v1/server/update" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{}'
+````
+
+CLI: `camp server update`. MCP: `set_server_update_settings`.
+
+#### `POST /v1/server/update/start`
+
+Start the update to the newest release, or to `version` from the releases on offer. The updater on the server does it and the server restarts: poll `serverUpdateGet` (requests fail for a moment) until `update.state` is `succeeded` or `failed`. Refused with `conflict` when an update is already requested or running, when the version is not on offer, when the update has breaking changes and `acceptBreaking` is not true (`detail.versions` names them), and when the host has no updater (the hint has the command to run on the server). Owner only.
+
+Operation id: `serverUpdateStart`.
+
+Access: A session, or a token with the `deploy` scope. Role: owner only.
+
+Takes `?dryRun=true`: the answer is then status 200 with a plan of what would happen, and nothing changes.
+
+Body (JSON):
+
+- `version` (string): One of the versions in `releases`. Default: the newest.
+- `acceptBreaking` (boolean): Needed when a release from the running version up to the chosen one has breaking changes.
+
+Answer (status 202):
+
+- `version` (string, required): The version this server runs.
+- `checkAutomatically` (boolean, required): Ask GitHub for new releases every 6 hours. On by default.
+- `updateAutomatically` (boolean, required): Install a newer release found by a check without asking. Off by default. A release with breaking changes is never installed automatically.
+- `checkedAt` (string (date-time) or null, required): When the releases were last asked for, UTC with milliseconds; null before the first check.
+- `checkError` (string or null, required): Why the last check failed; null when it worked. `releases` are then those of the last check that worked.
+- `releases` (array of object, required): The releases newer than the running version, newest first. Empty: the server is up to date as far as the last check knows.
+  - `releases[].version` (string, required): The release's version, without the `v` of its tag.
+  - `releases[].publishedAt` (string (date-time) or null, required)
+  - `releases[].notes` (string, required): The release notes, as Markdown. Long notes are cut.
+  - `releases[].url` (string, required): The release's page.
+  - `releases[].prerelease` (boolean, required)
+  - `releases[].breaking` (boolean, required): The notes have a `Breaking changes` heading, or the major version is above the running one.
+- `breaking` (boolean, required): True when updating to the newest release crosses a release with breaking changes: starting it needs `acceptBreaking`.
+- `canUpdate` (boolean, required): The host has an updater, so an update can be started from here. False: run `command` on the server.
+- `command` (string or null, required): The command that installs the newest release when run on the server; null when there is none newer.
+- `update` (object, required)
+  - `update.state` (string, required): `none`: no update was started. `requested`: waiting for the updater on the server. `running`, then `succeeded` or `failed`.
+  - `update.version` (string or null, required): The version it updates to.
+  - `update.requestedAt` (string (date-time) or null, required)
+  - `update.startedAt` (string (date-time) or null, required)
+  - `update.finishedAt` (string (date-time) or null, required)
+  - `update.exitCode` (integer or null, required)
+  - `update.code` (string or null, required): The installer's error code, when it failed.
+  - `update.message` (string or null, required): What the updater said, or that the request was not picked up.
+  - `update.notPickedUp` (boolean, required): True when the request has waited 10 minutes without the updater starting: check the updater on the server.
+  - `update.log` (array of string, required): The last lines of the installer's output of the last run.
+
+Errors, each with the HTTP status it comes with:
+
+`auth_required` (401), `session_expired` (401), `token_invalid` (401), `missing_scope` (403), `forbidden` (403), `validation_failed` (400), `conflict` (409), `internal` (500)
+
+Example:
+
+````sh
+curl -X POST "$SERVER_URL/v1/server/update/start" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{}'
+````
+
+CLI: `camp server update apply`. MCP: `start_server_update`.
+
 ## Notifications
 
 #### `GET /v1/projects/{project}/notifications/channels`
@@ -6989,7 +7209,7 @@ Body (JSON):
 - `url` (string (uri)): A webhook's address. Required for `webhook`.
 - `format` ("slack" | "discord" | "json"): A webhook's message format. Default `json`.
 - `to` (array of string (email)): An email channel's recipients. Required for `email`; needs the owner's SMTP settings.
-- `events` (array of "deploy.failed" | "app.down" | "cron.failed" | "backup.failed" | "domain.misconfigured"): The events it hears about. Default: every event.
+- `events` (array of "deploy.failed" | "app.down" | "cron.failed" | "backup.failed" | "domain.misconfigured" | "update.waiting"): The events it hears about. Default: every event.
 
 Answer (status 201):
 
@@ -7040,7 +7260,7 @@ Body (JSON):
 - `url` (string (uri)): Replaces a webhook's address.
 - `format` ("slack" | "discord" | "json")
 - `to` (array of string (email))
-- `events` (array of "deploy.failed" | "app.down" | "cron.failed" | "backup.failed" | "domain.misconfigured"): Replaces the list of events it hears about. An empty list silences it.
+- `events` (array of "deploy.failed" | "app.down" | "cron.failed" | "backup.failed" | "domain.misconfigured" | "update.waiting"): Replaces the list of events it hears about. An empty list silences it.
 
 Answer (status 200):
 
@@ -7155,7 +7375,7 @@ Answer (status 200):
   - `items[].channelId` (string, required)
   - `items[].channelName` (string, required)
   - `items[].eventId` (string, required)
-  - `items[].event` (string, required): One of the known values (deploy.failed, app.down, cron.failed, backup.failed, domain.misconfigured, app.recovered, domain.recovered). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
+  - `items[].event` (string, required): One of the known values (deploy.failed, app.down, cron.failed, backup.failed, domain.misconfigured, update.waiting, app.recovered, domain.recovered). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
   - `items[].status` (string, required): One of the known values (pending, sent, failed, skipped). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
   - `items[].attempts` (integer, required)
   - `items[].lastError` (string or null, required)
@@ -7227,7 +7447,7 @@ Body (JSON):
 - `url` (string (uri)): A webhook's address. Required for `webhook`.
 - `format` ("slack" | "discord" | "json"): A webhook's message format. Default `json`.
 - `to` (array of string (email)): An email channel's recipients. Required for `email`; needs the owner's SMTP settings.
-- `events` (array of "deploy.failed" | "app.down" | "cron.failed" | "backup.failed" | "domain.misconfigured"): The events it hears about. Default: every event.
+- `events` (array of "deploy.failed" | "app.down" | "cron.failed" | "backup.failed" | "domain.misconfigured" | "update.waiting"): The events it hears about. Default: every event.
 
 Answer (status 201):
 
@@ -7277,7 +7497,7 @@ Body (JSON):
 - `url` (string (uri)): Replaces a webhook's address.
 - `format` ("slack" | "discord" | "json")
 - `to` (array of string (email))
-- `events` (array of "deploy.failed" | "app.down" | "cron.failed" | "backup.failed" | "domain.misconfigured"): Replaces the list of events it hears about. An empty list silences it.
+- `events` (array of "deploy.failed" | "app.down" | "cron.failed" | "backup.failed" | "domain.misconfigured" | "update.waiting"): Replaces the list of events it hears about. An empty list silences it.
 
 Answer (status 200):
 
@@ -7386,7 +7606,7 @@ Answer (status 200):
   - `items[].channelId` (string, required)
   - `items[].channelName` (string, required)
   - `items[].eventId` (string, required)
-  - `items[].event` (string, required): One of the known values (deploy.failed, app.down, cron.failed, backup.failed, domain.misconfigured, app.recovered, domain.recovered). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
+  - `items[].event` (string, required): One of the known values (deploy.failed, app.down, cron.failed, backup.failed, domain.misconfigured, update.waiting, app.recovered, domain.recovered). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
   - `items[].status` (string, required): One of the known values (pending, sent, failed, skipped). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
   - `items[].attempts` (integer, required)
   - `items[].lastError` (string or null, required)
