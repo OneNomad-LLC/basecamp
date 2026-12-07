@@ -3,8 +3,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { entries } from "tar";
 import { ApiException } from "@onenomad/schema/errors";
 import { idPrefixes, newId } from "@onenomad/schema/ids";
+import { packContext } from "../src/build/railpack.ts";
 import { extractUpload, storeGitArchive } from "../src/build/upload.ts";
 import { app, sourceUpload } from "../src/db/schema.ts";
 import { seedOrganisation, seedProject, seedServer, withTestDb } from "./db.ts";
@@ -58,6 +60,18 @@ describe("storeGitArchive", () => {
     } finally { rmSync(dest, { recursive: true, force: true }); }
     expect(await t.db.select().from(sourceUpload)).toHaveLength(1);
     expect(leftovers()).toEqual([]);
+  });
+
+  it("packs a top-level folder whose name starts with @ under the same paths, for the stored upload and for the builder", async () => {
+    const up = await store(githubShaped({ "@scope/pkg/index.js": "1", ".git/HEAD": "ref", "a.txt": "a" }));
+    const dest = mkdtempSync(join(tmpdir(), "nd-gitarchive-out-"));
+    try {
+      await extractUpload({ dataDir, uploadId: up.id, destDir: dest });
+      expect(readFileSync(join(dest, "@scope", "pkg", "index.js"), "utf8")).toBe("1");
+      const packed: string[] = [];
+      for await (const e of entries(await packContext(dest))) packed.push(e.path);
+      expect(packed.sort()).toEqual(["src/@scope/", "src/@scope/pkg/", "src/@scope/pkg/index.js", "src/a.txt"]);
+    } finally { rmSync(dest, { recursive: true, force: true }); }
   });
 
   it("keeps a link that points down the tree, refuses one that points out of it", async () => {
