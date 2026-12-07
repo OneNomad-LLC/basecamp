@@ -22,7 +22,8 @@ import { mayReadSecrets, needOnConnected, openApp, openScope, reach, seenProject
 
 // Buckets belong to the account (task 8.3). As for databases (api/services.ts), each handler answers the project's route (`/v1/projects/{project}/buckets/...`)
 // and the account's (`/v1/storage/buckets/...`): the project's shows and reaches the buckets connected to that project, the account's every bucket the caller
-// may reach. Creating, changing and deleting a bucket are the owner's; connecting one to an app needs the developer role on the app's project.
+// may reach. Creating, changing and deleting a bucket are the owner's; connecting one to an app needs the developer role on the app's project, and a bucket
+// the caller already reaches.
 
 type BucketRoute = typeof routes[keyof typeof routes & (`buckets${string}` | `storageBuckets${string}`)];
 
@@ -40,11 +41,11 @@ const projectsOfBucket = async (ctx: Ctx<BucketRoute>, bucketId: string): Promis
   (await ctx.deps.db.selectDistinct({ id: app.projectId }).from(bucketAttachment).innerJoin(app, eq(app.id, bucketAttachment.appId)).where(eq(bucketAttachment.bucketId, bucketId))).map((r) => r.id);
 
 /** The bucket the route names, if this caller may reach it (see storage/access.ts): the projects it is reached through, null for the owner. */
-async function findBucket(ctx: Ctx<BucketRoute>, asker: Asker, anyStore = false): Promise<{ row: BucketRow; visible: string[] | null }> {
+async function findBucket(ctx: Ctx<BucketRoute>, asker: Asker): Promise<{ row: BucketRow; visible: string[] | null }> {
   const ref = (ctx.params as { bucket: string }).bucket;
   const [row] = await ctx.deps.db.select().from(bucket).where(and(eq(bucket.organisationId, asker.principal.organisationId), or(eq(bucket.id, ref), eq(bucket.name, ref))));
   if (!row) throw new ApiException(apiError("not_found"));
-  return { row, visible: anyStore ? null : await reach(ctx.deps.db, asker, await projectsOfBucket(ctx, row.id)) };
+  return { row, visible: await reach(ctx.deps.db, asker, await projectsOfBucket(ctx, row.id)) };
 }
 
 export default (handle: Registrar) => {
@@ -267,11 +268,12 @@ export default (handle: Registrar) => {
     return { key, deleted: true as const };
   });
 
+  // As for a database (api/services.ts): the developer role on the app's project, and a bucket the caller already reaches.
   both(routes.bucketsAttach, routes.storageBucketsAttach, async (ctx) => {
     const { db, clock, config } = ctx.deps;
     const body = (ctx as Ctx<typeof routes.storageBucketsAttach>).body;
     const { principal, proj, theApp } = await openApp(ctx, body.app, body.project);
-    const { row } = await findBucket(ctx, { principal, proj: null }, true);
+    const { row } = await findBucket(ctx, { principal, proj: null });
     const prefix = body.prefix ?? defaultBucketPrefix;
     if (row.status !== "running" || !row.garageId) throw notRunning(row);
     const mine = await db.select().from(bucketAttachment).where(eq(bucketAttachment.appId, theApp.id));
@@ -312,7 +314,7 @@ export default (handle: Registrar) => {
     const { db, config } = ctx.deps;
     const { app: appRef } = ctx.params as { app: string };
     const { principal, proj, theApp } = await openApp(ctx, appRef, (ctx.query as { project?: string }).project);
-    const { row } = await findBucket(ctx, { principal, proj: null }, true);
+    const { row } = await findBucket(ctx, { principal, proj: null });
     const [att] = await db.select().from(bucketAttachment).where(and(eq(bucketAttachment.bucketId, row.id), eq(bucketAttachment.appId, theApp.id)));
     if (!att) throw new ApiException(apiError("not_found"));
     const where = `${row.name} from ${proj.slug}/${theApp.slug}`;

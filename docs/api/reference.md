@@ -4678,7 +4678,7 @@ CLI: none. MCP: `delete_database`.
 
 #### `POST /v1/projects/{project}/services/{service}/attachments`
 
-Attach a service to an app in the same project: the connection string is injected as a secret variable (`DATABASE_URL` by default) into the app's production and preview deployments, from the next deploy. A preview shares the production database. Needs the developer role.
+Attach a service to an app in the same project: the connection string is injected as a secret variable (`DATABASE_URL` by default) into the app's production and preview deployments, from the next deploy. A preview shares the production database. Needs the developer role; anyone but the owner connects only one already connected to a project they belong to (a new one's first connection is the owner's).
 
 Operation id: `servicesAttach`.
 
@@ -5244,7 +5244,7 @@ CLI: none. MCP: `delete_bucket`.
 
 #### `POST /v1/projects/{project}/buckets/{bucket}/attachments`
 
-Attach a bucket to an app in the same project: an access key with read and write on that bucket is made for the app, and `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` (and `S3_PUBLIC_URL` for a public bucket) are injected from the app's next deploy, into production and previews. The bucket's CORS rule then allows the app's addresses. Needs the developer role.
+Attach a bucket to an app in the same project: an access key with read and write on that bucket is made for the app, and `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` (and `S3_PUBLIC_URL` for a public bucket) are injected from the app's next deploy, into production and previews. The bucket's CORS rule then allows the app's addresses. Needs the developer role; anyone but the owner connects only one already connected to a project they belong to (a new one's first connection is the owner's).
 
 Operation id: `bucketsAttach`.
 
@@ -5827,7 +5827,7 @@ CLI: `camp db rm`. MCP: `delete_database`.
 
 #### `POST /v1/storage/services/{service}/attachments`
 
-Connect a database to an app in any project: the connection string is injected as a secret variable (`DATABASE_URL`, or `REDIS_URL`, by default) from the app's next deploy, into production and previews. Needs the developer role on the app's project.
+Connect a database to an app in any project: the connection string is injected as a secret variable (`DATABASE_URL`, or `REDIS_URL`, by default) from the app's next deploy, into production and previews. Needs the developer role on the app's project; anyone but the owner connects only one already connected to a project they belong to (a new one's first connection is the owner's).
 
 Operation id: `storageServicesAttach`.
 
@@ -6330,7 +6330,7 @@ CLI: `camp buckets rm`. MCP: `delete_bucket`.
 
 #### `POST /v1/storage/buckets/{bucket}/attachments`
 
-Connect a bucket to an app in any project: an access key with read and write on that bucket is made for the app, and `S3_*` variables are injected from the app's next deploy, into production and previews. Needs the developer role on the app's project.
+Connect a bucket to an app in any project: an access key with read and write on that bucket is made for the app, and `S3_*` variables are injected from the app's next deploy, into production and previews. Needs the developer role on the app's project; anyone but the owner connects only one already connected to a project they belong to (a new one's first connection is the owner's).
 
 Operation id: `storageBucketsAttach`.
 

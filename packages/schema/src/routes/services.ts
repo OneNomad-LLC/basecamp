@@ -69,7 +69,7 @@ export const attach = defineRoute({
   operationId: "servicesAttach",
   method: "POST",
   path: `${base}/{service}/attachments`,
-  summary: "Attach a service to an app in the same project: the connection string is injected as a secret variable (`DATABASE_URL` by default) into the app's production and preview deployments, from the next deploy. A preview shares the production database. Needs the developer role.",
+  summary: "Attach a service to an app in the same project: the connection string is injected as a secret variable (`DATABASE_URL` by default) into the app's production and preview deployments, from the next deploy. A preview shares the production database. Needs the developer role; anyone but the owner connects only one already connected to a project they belong to (a new one's first connection is the owner's).",
   access: access.scope("deploy"),
   params: serviceParams,
   body: attachServiceInputSchema,

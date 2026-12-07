@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { bucketLimits, bucketObjectListSchema, bucketObjectUrlSchema, bucketAttachedSchema, bucketDetachedSchema, bucketDetailSchema, bucketListSchema, bucketSchema } from "@onenomad/schema/entities/bucket";
 import { storageListSchema } from "@onenomad/schema/entities/storage";
 import type { ProjectRole } from "@onenomad/schema/entities/project-role";
+import { idPrefixes, newId } from "@onenomad/schema/ids";
 import { dryRunPlanSchema } from "@onenomad/schema/routes/define";
 import { routes } from "@onenomad/schema/routes/registry";
 import { GarageError, type GarageOps } from "../src/buckets/garage-ops.ts";
@@ -151,19 +152,29 @@ describe("who may", () => {
     expect(await t.db.select().from(bucket).where(eq(bucket.id, b.id))).toHaveLength(0);
   });
 
-  it("lets a viewer list and read a bucket connected to the project, a developer connect and disconnect, and a viewer not", async () => {
-    const { owner, member } = await seed();
+  it("lets a viewer list and read a bucket connected to the project, a developer connect and disconnect one the project already has, and a viewer not", async () => {
+    const { owner, s, member } = await seed();
+    const blog = await seedDeployable(t.db, owner.organisationId, { projectSlug: "blog", appSlug: "site" });
+    await t.db.insert(app).values({ ...s.app, id: newId(idPrefixes.app), slug: "api" });
     await made(owner);
     const viewer = await member("viewer");
     const developer = await member("developer");
     expect((await get(viewer)).statusCode).toBe(404); // not connected to the viewer's project yet: they cannot see it
     expect((await t.call(routes.bucketsList, { as: viewer, params })).statusCode).toBe(200);
     expect((await attach(viewer)).statusCode).toBe(403);
-    expect((await attach(developer)).statusCode).toBe(201);
+    // Another project's bucket is not a developer's to connect: their app would get keys to it at the next deploy.
+    expect((await t.call(routes.storageBucketsAttach, { as: owner, params: { bucket: "uploads" }, body: { app: blog.app.id } })).statusCode).toBe(201);
+    expect((await attach(developer)).statusCode).toBe(404);
+    expect((await t.call(routes.storageBucketsAttach, { as: developer, params: { bucket: "uploads" }, body: { project: "shop", app: "web" } })).statusCode).toBe(404);
+    expect(garage.keys.size).toBe(1);
+    // Once it is connected to their project, they connect it to another app of the project.
+    expect((await attach(owner)).statusCode).toBe(201);
+    expect((await attach(developer, { app: "api", prefix: "API" })).statusCode).toBe(201);
     expect((await get(viewer)).statusCode).toBe(200);
     expect(bucketListSchema.parse((await t.call(routes.bucketsList, { as: viewer, params })).json()).items).toHaveLength(1);
     expect((await detach(viewer)).statusCode).toBe(403);
     expect((await detach(developer)).statusCode).toBe(200);
+    expect((await detach(developer, "api")).statusCode).toBe(200);
     expect((await get(viewer)).statusCode).toBe(404);
   });
 
