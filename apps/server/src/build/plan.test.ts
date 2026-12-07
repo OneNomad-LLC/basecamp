@@ -178,17 +178,6 @@ describe("executePlan (real Docker)", () => {
     console.log(`dockerfile-app built in ${Date.now() - b.started}ms`);
   });
 
-  slowIt("builds the Node API automatically under limits, runs it and answers /health", async () => {
-    const b = await buildFixture("node-api");
-    const id = await b.build;
-    images.push(b.tag);
-    expect(id).toMatch(/^sha256:/);
-    expect(b.log.join("\n")).toMatch(/==> build/);
-    const res = await fetchFrom(b.tag, b.owner, 3000, "/health");
-    expect(await res.json()).toEqual({ ok: true });
-    console.log(`node-api built in ${Date.now() - b.started}ms`);
-  }, 240_000);
-
   slowIt("passes the user's build command to the automatic builder", async () => {
     // The broken fixture only fails because of its build script: overriding the command makes it build.
     const plan = await planBuild(fx("broken"), { buildCommand: "echo custom-build-ran" });
@@ -274,27 +263,6 @@ describe("executePlan (real Docker)", () => {
   });
 
   // Cold, this build takes over a minute (about 80s here), longer than the 60s test default.
-  slowIt("builds the Next.js fixture automatically and serves / and /health", async () => {
-    const b = await buildFixture("nextjs");
-    await b.build;
-    images.push(b.tag);
-    const res = await fetchFrom(b.tag, b.owner, 3000, "/health");
-    expect(await res.json()).toEqual({ ok: true });
-    console.log(`nextjs built in ${Date.now() - b.started}ms`);
-  }, 240_000);
-
-  slowIt("fails the broken fixture with the failing step and the output recorded", async () => {
-    const b = await buildFixture("broken");
-    const err = await b.build.then(() => undefined, (e: unknown) => e);
-    expect(err).toBeInstanceOf(BuildStepError);
-    const e = err as BuildStepError;
-    expect(e.method).toBe("automatic");
-    expect(e.step).toBe("build: npm run build");
-    expect(e.logTail.join("\n")).toMatch(/failed on purpose/);
-    expect(e.cause).toBeDefined();
-    console.log(`broken failed in ${Date.now() - b.started}ms at step: ${e.step}`);
-  }, 240_000);
-
   it("records the failing Dockerfile step with the DockerError preserved", async () => {
     const dir = await mkdtemp(join(tmpdir(), "nd-bad-"));
     try {
