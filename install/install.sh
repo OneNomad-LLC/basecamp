@@ -18,10 +18,10 @@ set -eu
 # for example ghcr.io/example/nomad-server:0.1.0.
 DEFAULT_IMAGE=""
 # Where `--version <v>` pulls version <v> from when neither --image nor --build-from is given. The release workflow pushes it on a tag
-# (docs/release.md); until the first release is out the pull fails with exit 21, and --build-from <checkout> is the way.
+# (docs/release.md); for a version that was never released the pull fails with exit 21, and --build-from <checkout> is the way.
 PUBLISHED_IMAGE="ghcr.io/onenomad-llc/basecamp-server"
 # Where a piped install (curl ... | sudo sh -s -- --version <v>) gets compose.yml, camp-admin and a copy of this script from: the same
-# repository as the one-line command, at the tag v<v>. ASSUMPTION to confirm: the repository is OneNomad-LLC/basecamp (docs/release.md).
+# repository as the one-line command, at the tag v<v>.
 RAW_BASE="https://raw.githubusercontent.com/OneNomad-LLC/basecamp"
 # Where the release's SHA256SUMS (the checksums of the three install files, attached by the release workflow: docs/release.md) is downloaded from.
 RELEASE_BASE="https://github.com/OneNomad-LLC/basecamp/releases/download"
@@ -1642,7 +1642,7 @@ upgrade_main() {
   else
     step "Pulling $UP_IMAGE"
     run docker pull "$UP_IMAGE" ||
-      fail_now image_pull $EX_IMAGE "Pulling $UP_IMAGE failed. Nothing was changed: the old server is still running." "Check the image name and that this server can reach its registry (before the first release is published there is nothing at $PUBLISHED_IMAGE: use --build-from <checkout>), then run this again."
+      fail_now image_pull $EX_IMAGE "Pulling $UP_IMAGE failed. Nothing was changed: the old server is still running." "Check the image name and that this server can reach its registry (a version that was never released has no image at $PUBLISHED_IMAGE: use --build-from <checkout>), then run this again."
   fi
   label="$(docker image inspect -f '{{index .Config.Labels "com.nomad-deploy.version"}}' "$UP_IMAGE" </dev/null 2>/dev/null || true)"
   if [ -n "$label" ] && [ "$label" != "$VERSION_FLAG" ]; then

@@ -44,15 +44,15 @@ If your shell forgets variables between commands, set the variables again at the
 
 ## Placeholders
 
-Nothing is published until the first release (0.1.0) is out, so some values do not exist yet. Where one is needed, this file uses a placeholder, and the table gives its value. When the release is published, replace the one section named "Published install" as it says. Every placeholder in this file is in this table, and a test checks it.
+Some values differ from release to release. Where one is needed, this file uses a placeholder, and the table gives its value. When the release is published, replace the one section named "Published install" as it says. Every placeholder in this file is in this table, and a test checks it.
 
 | Placeholder | What goes there |
 |---|---|
 | `<REPO-URL>` | the address the source repository is cloned from. Today: the address you were given for this repository, which is where you got this file |
-| `<VERSION>` | the release to install: `0.1.0` for the first one |
-| `<INSTALL-URL>` | the install script of that release, which fetches `compose.yml` and `camp-admin` of the same release itself: `https://raw.githubusercontent.com/OneNomad-LLC/basecamp/v<VERSION>/install/install.sh`, with `<VERSION>` filled in. The repository name `OneNomad-LLC/basecamp` is to be confirmed |
+| `<VERSION>` | the release to install: `0.1.0-beta.1` for the first one (the newest is on the repository's releases page) |
+| `<INSTALL-URL>` | the install script of that release, which fetches `compose.yml` and `camp-admin` of the same release itself: `https://raw.githubusercontent.com/OneNomad-LLC/basecamp/v<VERSION>/install/install.sh`, with `<VERSION>` filled in |
 | `<IMAGE-REF>` | the release's server image, which `--version` pulls itself: `ghcr.io/onenomad-llc/basecamp-server:<VERSION>` |
-| `<NPM-PACKAGE>` | the published command-line package, for `npm install -g`: `@onenomad/cli` |
+| `<NPM-PACKAGE>` | the published command-line package, for `npm install -g`: `@onenomad/cli@next` while the newest release is a beta, `@onenomad/cli` otherwise |
 
 These names are stand-ins today and will change with the final name (Q-1). Use them exactly as written now.
 
@@ -67,12 +67,12 @@ These names are stand-ins today and will change with the final name (Q-1). Use t
 
 ## The state of things today
 
-Nothing is published. There is no server image to pull and no package on npm. So this file uses the path that works today:
+This file uses the path that works for any copy of the code, released or not:
 
 - You put a copy of the repository on the server and the installer builds the server image there (`--build-from`).
 - You run the command line from a copy of the repository too. Section 6.1 installs Node 24 and pnpm for it under your home folder, from a pinned download.
 
-The path that works once the first release is published is in the section "Published install (after the first release is published)". It is one `curl | sh` line and one `npm install -g`.
+The shorter path, for a published release, is in the section "Published install" at the end. It is one `curl | sh` line and one `npm install -g`.
 
 What the platform does today, beyond the sample app: variables and secrets (7.1), previews of a folder (7.2), custom domains (7.3), and apps made from a GitHub repository, with previews for pull requests (7.4), what a Next.js app keeps across a deploy (7.5), and cron jobs (7.6). Two of those need something a person does: the owner connects GitHub in a browser (it needs an HTTPS address), and the person creates the DNS record of a custom domain. Everything else you can do from the command line. Of 7.1 to 7.4, what ran is in the last section: GitHub was not run against GitHub, and a domain that verifies was not run.
 
@@ -1702,9 +1702,9 @@ The one case nothing can handle at the time is an upgrade killed outright (`kill
 
 `UNVERIFIED:` the upgrade and its rollback were run on a containerised install under Docker Desktop with an app answering throughout, from an image built from the checkout and from an image pulled from a registry on the same machine. They were not run on a real server, from `ghcr.io` (nothing is published there), with a database of real size (the backup and the restore take longer, and the apps are not touched while they run). A new version that changes the compose file's Postgres (a newer minor) and Caddy (a newer patch) was run in `apps/server/test/upgrade.compose.e2e.test.ts` against Docker Desktop with the real installer in a container: the data survived, Caddy served a small app's route again, a new Caddy that could not start was rolled back (exit 34), and a Postgres major change was refused (exit 28). Not run: a Postgres or Caddy that fails after it started healthy, a real registry for the new images, a published port reached from outside the host, and an upgrade from an installer that predates this one.
 
-## Published install (after the first release is published)
+## Published install
 
-Nothing in this section works until the first release (0.1.0) is published: before that there is no image under that name and no package on npm, so do not run it. The commands are final; the placeholders in them are in the table at the top (`<VERSION>` is `0.1.0`). The repository name `OneNomad-LLC/basecamp` is an assumption that is confirmed when the repository is created (`docs/release.md`).
+This section works for a version that has been published (the repository's releases page lists them; the first is `0.1.0-beta.1`): for any other there is no image under that name and no package on npm. The placeholders in the commands are in the table at the top.
 
 The server, on a fresh server, in one line. The script comes from the release's tag, and with `--version` it downloads that tag's `compose.yml`, `camp-admin` and a copy of itself, pulls `<IMAGE-REF>` (the image the release published) and installs it. It needs `curl`:
 
@@ -1720,7 +1720,7 @@ The command line, on the CLI machine, in place of section 6.1 (Node 24 or newer)
 npm install -g <NPM-PACKAGE>
 ```
 
-When these exist: delete section 1.4 (getting the source onto the server), replace the `--build-from "$CHECKOUT"` flag in sections 1.5 and 2 with `--version <VERSION>`, replace section 6.1 with the line above, and take the sample app from the published release instead of `$CHECKOUT`.
+With these, section 1.4 (getting the source onto the server) is not needed, `--version <VERSION>` takes the place of the `--build-from "$CHECKOUT"` flag in sections 1.5 and 2, and the line above takes the place of section 6.1.
 
 ## What was run, and what was not
 

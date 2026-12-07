@@ -4,7 +4,7 @@ name: Release
 # private: see PRIVATE below), then creates the GitHub
 # release with the CHANGELOG section and the install files attached. Run by hand (workflow_dispatch) it does everything except push
 # and publish, whatever the branch: dry_run is on by default, and a run that is not on a tag never publishes even with it off.
-# The maintainer's steps before and after are in docs/release.md. UNVERIFIED: this repository has no remote yet, so the workflow has never run.
+# The maintainer's steps before and after are in docs/release.md.
 
 on:
   push:
@@ -243,7 +243,7 @@ jobs:
             {
               echo
               echo "Install: \`curl -fsSL https://raw.githubusercontent.com/OneNomad-LLC/basecamp/v$version/install/install.sh | sudo sh -s -- --version $version --public-url https://<server-ip>\`"
-              echo "Command line: \`npm install -g @onenomad/cli\`"
+              case "$version" in *-*) echo "Command line: \`npm install -g @onenomad/cli@next\`" ;; *) echo "Command line: \`npm install -g @onenomad/cli\`" ;; esac
             } >> "$RUNNER_TEMP/notes.md"
           fi
           cat "$RUNNER_TEMP/notes.md"

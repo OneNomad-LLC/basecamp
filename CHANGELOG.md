@@ -1,26 +1,18 @@
 # Changelog
 
 All notable changes to Nomad Basecamp. The server image and the npm packages (`@onenomad/schema`, `@onenomad/sdk`,
-`@onenomad/mcp`, `@onenomad/cli`) share one version number. Releases are named `v<version>`.
+`@onenomad/flags`, `@onenomad/insights`, `@onenomad/mcp`, `@onenomad/cli`) share one version number. Releases are named `v<version>`.
 
-## 0.1.1
+## 0.1.0-beta.1
 
-- A pending domain whose DNS record Basecamp made says it is waiting for DNS, not that no record was found.
-- The third-party licence list no longer depends on the machine it was generated on.
-
-## 0.1.0
-
-The first release. Everything below is new.
-
-This release is private: no server image is published and nothing is on npm. Install or upgrade from a copy of the code at the tag
-(`install.sh --build-from`, `camp-admin upgrade --build-from`); the one-line install below works once releases are public.
+The first public release, and a beta. Everything below is new.
 
 ### Install
 
 - One script turns a fresh Ubuntu 22.04, Ubuntu 24.04 or Debian 12 server (4 GB of memory or more) into a working platform: Docker if it is
   missing, then the server, Postgres and Caddy as containers, then a one-time setup link for the owner. `--dry-run` checks the machine and
   changes nothing; `--json` prints one result object; every failure has its own exit code and a hint. Safe to run again.
-- Installs from a published image with one line (`curl ... | sudo sh -s -- --version 0.1.0 --public-url ...`), or builds the image from a copy of
+- Installs from a published image with one line (`curl ... | sudo sh -s -- --version 0.1.0-beta.1 --public-url ...`), or builds the image from a copy of
   the repository (`--build-from`).
 - HTTPS by default: a Let's Encrypt certificate for the server's own address, or for a domain; the dashboard and every app get HTTPS.
 - `camp-admin` on the server: `status`, `setup-link`, `token create`, `backup`, `restore`, `key export`, `upgrade`, `doctor`, `user reset-two-factor`.
@@ -81,6 +73,8 @@ This release is private: no server image is published and nothing is on npm. Ins
 
 - Deployment protection: previews (or everything) behind sign-in to the server or a shared password.
 - A firewall per app: deny and allow rules, rate limits, IP blocks, and an attack challenge mode that a real browser passes.
+- Apps cannot reach the cloud's metadata address (169.254.169.254): the installer adds the firewall rule, and an upgrade applies it to a
+  server that is already installed.
 - Rolling releases: a new version takes a growing share of visitors, each visitor stays on one version, and a version that answers with
   errors is rolled back by itself.
 
@@ -136,9 +130,10 @@ This release is private: no server image is published and nothing is on npm. Ins
 
 ### Upgrades
 
-- `camp-admin upgrade --version <v>`: saves the database first, pulls or builds the new image, replaces only the server container (apps keep
-  answering), and puts the old version back by itself if the new one does not become healthy. A downgrade is refused. `camp server doctor`
-  checks the server's health.
+- `camp-admin upgrade --version <v>`: pulls or builds the new image, saves the database just before the switch, replaces only the server
+  container (apps keep answering), and puts the old version back by itself if the new one does not become healthy or the upgrade is
+  interrupted (Ctrl-C, a dropped SSH session). A run after an upgrade that was killed outright keeps the way back that one saved. A
+  downgrade is refused. `camp server doctor` checks the server's health.
 
 ### Known limits
 
@@ -160,5 +155,5 @@ This release is private: no server image is published and nothing is on npm. Ins
   container does not match the file. A change of Postgres's major version is still refused.
 - **Account recovery.** There is no recovery for a lost owner password except `camp-admin setup-link` on the server; there is no automatic
   update check (by choice).
-- **Wording.** The names (`camp`, `Nomad Basecamp`, `@onenomad`) are final for this release. The repository is `OneNomad-LLC/basecamp` and
-  private; the install one-liner and the image name still say `OneNomad-LLC/basecamp`, to be set right before a public release.
+- **Apps share one network.** An app can reach another app's port on the server's internal network; only the builder and the cloud metadata
+  address are fenced off.

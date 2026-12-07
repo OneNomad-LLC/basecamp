@@ -1,6 +1,6 @@
 {
   "name": "@onenomad/flags",
-  "version": "0.1.1",
+  "version": "0.1.0-beta.1",
   "description": "Feature flags for apps deployed with Basecamp: reads CAMP_FLAGS_URL and CAMP_FLAGS_TOKEN, evaluates locally, keeps working when the server is away.",
   "license": "MIT",
   "repository": { "type": "git", "url": "git+https://github.com/OneNomad-LLC/basecamp.git", "directory": "packages/flags" },

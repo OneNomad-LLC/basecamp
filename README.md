@@ -2,7 +2,7 @@
 
 Nomad Basecamp is an open source deploy platform that installs on one Linux server with one command. It builds and runs any app in a container, gives each branch a preview URL, rolls back in seconds, and bundles blob storage, Postgres and Redis. A CLI (`camp`), an MCP server and a web dashboard are three clients of one API, so an AI agent can do everything a person can. It is for solo developers who build with AI agents, and for small teams and agencies who need access per project.
 
-Status: pre-release. Version 0.1.0 is prepared but not published yet: until it is, there is no server image to pull and no npm package, and the path that works is the install from a copy of the repository below. What is in the release is in [CHANGELOG.md](CHANGELOG.md).
+Status: beta. The current release is 0.1.0-beta.1. What is in it is in [CHANGELOG.md](CHANGELOG.md), and every release is listed on [the releases page](https://github.com/OneNomad-LLC/basecamp/releases).
 
 ## What it does
 
@@ -27,13 +27,13 @@ sudo sh install/install.sh --build-from . --public-url "https://<server-ip>"
 
 Run it with `--dry-run` first: it checks the server and changes nothing. The full steps, with every check, are in [the install guide](docs/agents/INSTALL.md), written so that a person or an AI agent can follow it.
 
-After the first release is published (not before), the server installs with one line, which pulls the release's image and needs nothing else on the server but `curl`:
+A published release installs with one line, which pulls the release's image and needs nothing else on the server but `curl`:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/OneNomad-LLC/basecamp/v0.1.0/install/install.sh | sudo sh -s -- --version 0.1.0 --public-url "https://<server-ip>"
+curl -fsSL https://raw.githubusercontent.com/OneNomad-LLC/basecamp/v0.1.0-beta.1/install/install.sh | sudo sh -s -- --version 0.1.0-beta.1 --public-url "https://<server-ip>"
 ```
 
-The command line needs Node 24 or newer. After the first release is published it installs with `npm install -g @onenomad/cli`. Until then, run it from a copy of the repository (`pnpm install`, then `packages/cli/bin/camp.js`); the install guide shows how to make it a `camp` program.
+The command line needs Node 24 or newer. It installs with `npm install -g @onenomad/cli@next` (`next` is the newest beta; without it npm gives the newest full release, once there is one). It also runs from a copy of the repository (`pnpm install`, then `packages/cli/bin/camp.js`); the install guide shows how to make that a `camp` program.
 
 ## Quickstart
 
