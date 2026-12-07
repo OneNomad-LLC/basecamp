@@ -1550,10 +1550,13 @@ upgrade_main() {
   # An upgrade that was killed outright after it began replacing things (no handler ran), or whose rollback failed, left the way back it had
   # saved written down in $UP_MARK. While the server is not healthy that is still the only good way back, so this run uses it and makes no new
   # one: by now the container may hold the broken image and the database may be half migrated. A healthy server means that upgrade got through
-  # after all (or was put right by hand): the note is stale, and this is an ordinary upgrade.
+  # after all (or was put right by hand): the note is stale, and this is an ordinary upgrade. So is a note more than a day old: the server
+  # may have run for weeks since and only now be unhealthy for another reason, and its database must not go back to a copy that old.
   UP_MARK="$INSTALL_DIR/.upgrading"; UP_RESUME=0
   up_ref="$(sed -n 's/^image=//p' "$UP_MARK" 2>/dev/null || true)"; up_kept="$(sed -n 's/^dump=//p' "$UP_MARK" 2>/dev/null || true)"
-  if [ -n "$up_ref" ] && [ -s "${up_kept:-/nonexistent}" ] && [ "$(docker inspect -f '{{.State.Health.Status}}' "$SERVER" 2>/dev/null || true)" != healthy ]; then
+  if [ -n "$up_ref" ] && [ -z "$(find "$UP_MARK" -mmin -1440 2>/dev/null)" ]; then
+    warn "an upgrade that did not finish left a note more than a day old ($UP_MARK). It is not used: this is an ordinary upgrade. The database copy that upgrade saved is still ${up_kept:-unknown}."
+  elif [ -n "$up_ref" ] && [ -s "${up_kept:-/nonexistent}" ] && [ "$(docker inspect -f '{{.State.Health.Status}}' "$SERVER" 2>/dev/null || true)" != healthy ]; then
     UP_RESUME=1; UP_OLD_REF="$up_ref"; UP_FROM="$(sed -n 's/^from=//p' "$UP_MARK")"
     warn "an earlier upgrade from version ${UP_FROM:-unknown} did not finish, and the server is not healthy. This run keeps the way back that one saved (the image $LOCAL_IMAGE:previous and the database copy $up_kept) and makes no new one from the half-upgraded state."
   fi

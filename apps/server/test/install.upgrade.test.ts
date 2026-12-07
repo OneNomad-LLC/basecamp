@@ -315,6 +315,18 @@ ${installer}; code=$?; cat /tmp/note >> /tmp/err`);
     expect((r.json.upgrade as { backup: string }).backup).toBe(`/var/lib/nomad/backups/${r.dumps[1]}`);
   });
 
+  it("and a note more than a day old is not used: the server may have run since, and its database must not go back that far", () => {
+    const r = realRun(`echo "starting running 0" > /tmp/new-server
+${untilSwitched}
+kill -9 $pid; wait $pid
+echo "unhealthy exited 0" > /tmp/new-server; touch -d '2 days ago' /opt/nomad/.upgrading
+sh /install/install.sh --version 0.3.0 --build-from /src --dry-run 2>/tmp/err; code=$?`);
+    expect(r.code, r.err).toBe(0);
+    expect(r.err).toContain("left a note more than a day old");
+    expect(r.err).toContain("would: keep the image now running as nomad-server:previous");
+    expect(r.err).not.toContain("would: leave nomad-server:previous as it is");
+  });
+
   it("but when the server came up healthy after all, the note is stale and the re-run is an ordinary upgrade", () => {
     const r = realRun(`echo "starting running 0" > /tmp/new-server
 ${untilSwitched}
