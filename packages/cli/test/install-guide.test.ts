@@ -305,8 +305,8 @@ describe("the install guide: upgrade and the doctor (task 7.5)", () => {
     expect(s).toContain("`changed`");
     for (const svc of ["postgres", "server", "caddy"]) expect(installSh).toContain(`compose up -d --no-deps ${svc}`);
     expect(installSh).toContain('"$LOCAL_IMAGE:previous"');
-    expect(installSh).toContain('PUBLISHED_IMAGE="ghcr.io/onenomad/basecamp-server"');
-    expect(s).toContain("ghcr.io/onenomad/basecamp-server");
+    expect(installSh).toContain('PUBLISHED_IMAGE="ghcr.io/onenomad-llc/basecamp-server"');
+    expect(s).toContain("ghcr.io/onenomad-llc/basecamp-server");
     for (const flag of ["--version", "--force"]) expect(firstCells(section("#### Installer flags")).map((c) => c.replaceAll("`", ""))).toContain(flag);
   });
 });
@@ -408,9 +408,10 @@ describe("the install guide: back up and restore (section 12)", () => {
 });
 
 describe("the install guide: security notes", () => {
-  it("states the accepted risk of apps reaching the metadata address and the host's ports", () => {
+  it("states that apps are kept from the metadata address, and the accepted risk of apps reaching the host's ports", () => {
     const notes = section("### Security notes");
     expect(notes).toContain("169.254.169.254");
+    expect(notes).toContain("An app cannot reach the cloud provider's metadata address");
     expect(notes).toContain("accepted risk");
     expect(notes).toMatch(/everyone who can deploy is trusted/);
   });

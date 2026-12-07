@@ -164,5 +164,3 @@ export const caaParts = (value: string): { flags: number; tag: string; value: st
   return m ? { flags: Number(m[1]), tag: m[2]!, value: m[3]! } : null;
 };
 export const caaValue = (flags: number, tag: string, value: string): string => `${flags} ${tag} "${value}"`;
-
-export const stripQuotes = (v: string): string => (v.length >= 2 && v.startsWith('"') && v.endsWith('"') ? v.slice(1, -1) : v);

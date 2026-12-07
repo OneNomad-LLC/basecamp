@@ -121,7 +121,7 @@ export function detect(files: RepoFiles, dir: string): Detection {
   };
 
   if (out.hasDockerfile) {
-    const expose = /^\s*EXPOSE\s+(\d{1,5})/im.exec(text("Dockerfile") ?? "")?.[1];
+    const expose = /^[ \t]*EXPOSE\s+(\d{1,5})/im.exec(text("Dockerfile") ?? "")?.[1];
     return {
       ...out, framework: "docker", frameworkName: "Dockerfile", port: expose ? Number(expose) : null,
       notes: ["The build uses the Dockerfile as written; install, build and start commands are ignored.", ...(expose ? [] : ["The Dockerfile does not EXPOSE a port: set the port the app listens on."])],

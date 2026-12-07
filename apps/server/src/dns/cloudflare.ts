@@ -1,8 +1,8 @@
 import { dnsMinTtl } from "@onenomad/schema/entities/dns";
-import { absolute, arr, callProvider, MAX_RECORD_PAGES, caaParts, caaValue, DnsProviderError, hostnameTypes, noDot, num, obj, refusal, relative, srvParts, str, stripQuotes, type DnsAdapter, type DnsAdapterOptions, type DnsRecord, type DnsRecordInput, type DnsZoneInfo } from "./adapter.ts";
+import { absolute, arr, callProvider, MAX_RECORD_PAGES, caaParts, caaValue, DnsProviderError, hostnameTypes, noDot, num, obj, refusal, relative, srvParts, str, type DnsAdapter, type DnsAdapterOptions, type DnsRecord, type DnsRecordInput, type DnsZoneInfo } from "./adapter.ts";
 
 // Cloudflare API v4 (https://developers.cloudflare.com/api/): zones and their dns_records. Bearer token. A record's name comes back fully qualified, a TTL of 1
-// means "automatic", a TXT value comes back in quotes, and SRV and CAA records are written as a `data` object. Records Basecamp creates are not proxied (an
+// means "automatic", a TXT value comes back as quoted strings of up to 255 bytes (a long one as several) and is sent as one, and SRV and CAA records are written as a `data` object. Records Basecamp creates are not proxied (an
 // orange-cloud record would answer with Cloudflare's addresses, not the ones given); whether an existing record is proxied is shown and never changed here.
 
 const NAME = "Cloudflare";
@@ -77,6 +77,13 @@ export class CloudflareAdapter implements DnsAdapter {
   }
 }
 
+/**
+ * A TXT value as Cloudflare gives it: one or more quoted strings of up to 255 bytes each (`"first part" "second part"` for a long one, a DKIM key say), which are one
+ * text: joined, with `\"` and `\\` read as the character they stand for. Content that is not written that way (an old record without quotes) is taken as it is.
+ */
+const QUOTED = /^\s*(?:"(?:[^"\\]|\\.)*"\s*)+$/;
+const txtFrom = (content: string): string => (QUOTED.test(content) ? [...content.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((m) => m[1]!.replace(/\\(.)/g, "$1")).join("") : content);
+
 export function fromCloudflare(r: Record<string, unknown>, zone: string): DnsRecord {
   const type = (str(r.type) ?? "").toUpperCase();
   const data = obj(r.data);
@@ -84,7 +91,7 @@ export function fromCloudflare(r: Record<string, unknown>, zone: string): DnsRec
   let priority = num(r.priority);
   if (type === "SRV" && Object.keys(data).length > 0) { value = `${num(data.weight) ?? 0} ${num(data.port) ?? 0} ${noDot(str(data.target) ?? "")}`; priority = num(data.priority) ?? priority; }
   else if (type === "CAA" && Object.keys(data).length > 0) value = caaValue(num(data.flags) ?? 0, str(data.tag) ?? "issue", str(data.value) ?? "");
-  else if (type === "TXT") value = stripQuotes(value);
+  else if (type === "TXT") value = txtFrom(value);
   else if (hostnameTypes.includes(type)) value = noDot(value);
   const ttl = num(r.ttl);
   return { id: String(r.id), name: relative(str(r.name) ?? zone, zone), type, value, ttl: ttl === 1 ? null : ttl, priority: type === "MX" || type === "SRV" ? (priority ?? 0) : null, proxied: typeof r.proxied === "boolean" ? r.proxied : null };
@@ -105,5 +112,8 @@ export function toCloudflare(input: DnsRecordInput, zone: string): Record<string
     return { ...body, data: { flags: c.flags, tag: c.tag, value: c.value } };
   }
   if (type === "MX") return { ...body, content: noDot(input.value), priority: input.priority ?? 10 };
+  // Cloudflare's reference: TXT content "must consist of quoted character strings", and one longer than 255 bytes is split there. So the text goes as one quoted string,
+  // its own quotes and backslashes escaped; a value somebody already wrote as quoted strings goes as it is, as it always did.
+  if (type === "TXT") return { ...body, content: QUOTED.test(input.value) ? input.value : `"${input.value.replace(/[\\"]/g, "\\$&")}"` };
   return { ...body, content: hostnameTypes.includes(type) ? noDot(input.value) : input.value };
 }

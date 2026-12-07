@@ -19,6 +19,15 @@ describe("the rule matcher: one condition", () => {
     expect(holds({ field: "ip", op: "is_not", values: ["198.51.100.0/24"] })).toBe(true);
   });
 
+  it("takes an entry written in the v4-mapped form as the IPv4 address or range it is, and one it cannot use as matching nothing", () => {
+    expect(holds({ field: "ip", op: "is", values: ["::ffff:203.0.113.7"] })).toBe(true);
+    expect(holds({ field: "ip", op: "is", values: ["::ffff:203.0.113.8"] })).toBe(false);
+    expect(holds({ field: "ip", op: "is", values: ["::ffff:203.0.113.0/120"] })).toBe(true);
+    expect(holds({ field: "ip", op: "is", values: ["::ffff:203.0.113.0/120"] }, { clientIp: "203.0.114.1" })).toBe(false);
+    expect(holds({ field: "ip", op: "is", values: ["::ffff:203.0.113.0/64", "203.0.113.7"] })).toBe(true); // a mapped range wider than IPv4 matches nothing, and the entry after it still counts
+    expect(compileBlocks(["::ffff:203.0.113.7"])("203.0.113.7")).toBe(true);
+  });
+
   it("does not match a client address that is not an address", () => {
     expect(holds({ field: "ip", op: "is", values: ["0.0.0.0/0"] }, { clientIp: "not-an-ip" })).toBe(false);
   });

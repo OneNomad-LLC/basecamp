@@ -168,6 +168,19 @@ describe("the intake", () => {
     expect(new Set(rows.map((r) => r.utmCampaign)).size).toBe(analyticsLimits.maxUtmPerDay + 1);
   }, 60_000);
 
+  it("keeps the distinct mixes of path, referrer and UTM values of a day to a limit: past it a view keeps its path and loses where it came from", async () => {
+    // 50 paths and 41 referrers, every one allowed by its own cap: only the mix is new each time.
+    const max = analyticsLimits.maxCombinationsPerDay;
+    for (let i = 0; i < max + 50; i++) await ok({ path: `/p${i % 50}`, referrer: `https://r${Math.floor(i / 50)}.example/`, ip: `198.51.100.${(i % 200) + 10}` });
+    await ok({ path: "/p0", referrer: "https://r0.example/", ip: "198.51.100.10" }); // a mix already seen is still kept whole
+    const rows = await t.db.select().from(analyticsView);
+    expect(new Set(rows.filter((r) => r.referrer !== "").map((r) => `${r.path} ${r.referrer}`)).size).toBe(max);
+    expect(rows.filter((r) => r.referrer === "").map((r) => r.path).sort()).toEqual(Array.from({ length: 50 }, (_, i) => `/p${i}`).sort());
+    expect(rows.at(-1)).toMatchObject({ path: "/p0", referrer: "r0.example" });
+    await rollUp(t.db, new Date(DAY));
+    expect(await t.db.select().from(analyticsDaily)).toHaveLength(max + 50);
+  }, 60_000);
+
   it("takes a link inside the app as no referrer, and a path without a leading slash or with a trailing one as the plain path", async () => {
     await ok({ path: "/docs/", referrer: "https://web.test/" });
     await ok({ path: "docs", referrer: "https://www.web.test/home", ip: "203.0.113.10" });

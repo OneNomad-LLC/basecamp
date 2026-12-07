@@ -1138,7 +1138,7 @@ Calls: `GET /v1/storage/services/{service}`.
 
 ### attach_database
 
-Connect a database to an app in any project: the connection string is injected as a secret variable (unless `sensitive` is false), from the app's next deploy, into the environments named (both by default; a preview shares the production database in this version). Redeploy the app afterwards. Needs the developer role on the app's project and the `deploy` scope.
+Connect a database to an app in any project: the connection string is injected as a secret variable (unless `sensitive` is false), from the app's next deploy, into the environments named (both by default; a preview shares the production database in this version). Redeploy the app afterwards. Needs the developer role on the app's project and the `deploy` scope; anyone but the owner connects only one already connected to a project they belong to.
 
 Kind: changes state.
 
@@ -1267,7 +1267,7 @@ Calls: `POST /v1/storage/buckets`.
 
 ### attach_bucket
 
-Connect a bucket to an app in any project: give the app its own access key for the bucket and the variables `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` (and `S3_FORCE_PATH_STYLE`, `S3_PUBLIC_URL`) from the app's next deploy, and allow the app's addresses in the bucket's CORS rule. Redeploy the app afterwards. Needs the developer role on the app's project and the `deploy` scope.
+Connect a bucket to an app in any project: give the app its own access key for the bucket and the variables `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` (and `S3_FORCE_PATH_STYLE`, `S3_PUBLIC_URL`) from the app's next deploy, and allow the app's addresses in the bucket's CORS rule. Redeploy the app afterwards. Needs the developer role on the app's project and the `deploy` scope; anyone but the owner connects only one already connected to a project they belong to.
 
 Kind: changes state.
 
@@ -1382,7 +1382,7 @@ Calls: `PATCH /v1/projects/{project}/members/{user}`.
 
 ### remove_member
 
-Take a person out of a project: from their next request they cannot see it, and a token of theirs limited to it grants nothing. Their login and their other projects are untouched. Removing an admin is the owner's. Needs the elevated `members:manage` scope. Call with `dry_run: true` first.
+Take a person out of a project: from their next request they cannot see it, a token of theirs limited to it grants nothing, and the invites they made for it that are still waiting stop working. Their login and their other projects are untouched. Removing an admin is the owner's. Needs the elevated `members:manage` scope. Call with `dry_run: true` first.
 
 Kind: changes state, destructive (dry-run it first).
 
@@ -1449,7 +1449,7 @@ Calls: `GET /v1/users`.
 
 ### remove_user
 
-Remove a person's login: their sessions and tokens stop working at once and their memberships go; the audit history stays. The owner cannot be removed. Owner only, and the token needs the elevated `members:manage` scope and no project list. Call with `dry_run: true` first.
+Remove a person's login: their sessions and tokens stop working at once, their memberships go and the invites they made that are still waiting stop working; the audit history stays. The owner cannot be removed. Owner only, and the token needs the elevated `members:manage` scope and no project list. Call with `dry_run: true` first.
 
 Kind: changes state, destructive (dry-run it first).
 

@@ -18,13 +18,13 @@ set -eu
 # for example ghcr.io/example/nomad-server:0.1.0.
 DEFAULT_IMAGE=""
 # Where `--version <v>` pulls version <v> from when neither --image nor --build-from is given. The release workflow pushes it on a tag
-# (docs/release.md); until the first release is out the pull fails with exit 21, and --build-from <checkout> is the way.
-PUBLISHED_IMAGE="ghcr.io/onenomad/basecamp-server"
+# (docs/release.md); for a version that was never released the pull fails with exit 21, and --build-from <checkout> is the way.
+PUBLISHED_IMAGE="ghcr.io/onenomad-llc/basecamp-server"
 # Where a piped install (curl ... | sudo sh -s -- --version <v>) gets compose.yml, camp-admin and a copy of this script from: the same
-# repository as the one-line command, at the tag v<v>. ASSUMPTION to confirm: the repository is onenomad/basecamp (docs/release.md).
-RAW_BASE="https://raw.githubusercontent.com/onenomad/basecamp"
+# repository as the one-line command, at the tag v<v>.
+RAW_BASE="https://raw.githubusercontent.com/OneNomad-LLC/basecamp"
 # Where the release's SHA256SUMS (the checksums of the three install files, attached by the release workflow: docs/release.md) is downloaded from.
-RELEASE_BASE="https://github.com/onenomad/basecamp/releases/download"
+RELEASE_BASE="https://github.com/OneNomad-LLC/basecamp/releases/download"
 LOCAL_IMAGE="nomad-server"   # the name a built image gets: nomad-server:<version>, and nomad-server:previous for the one before an upgrade
 MIN_MEM_MB=3500        # "4 GB" servers report 3.7 to 3.9 GB of usable memory (about 3,800 MB); "2 GB" ones about 1,950 and "3 GB" ones about 2,900: both refused
 MIN_DISK_MB=10240      # free space where Docker keeps its images
@@ -136,12 +136,13 @@ Options:
                        One of --image or --build-from is required the first time; later runs reuse the last.
   --data-dir <path>    Where uploads, logs and the encryption key live on this host. Default /var/lib/nomad.
   --version <v>        On a server with nothing installed: install version <v> (for example 0.1.0), pulling
-                       ghcr.io/onenomad/basecamp-server:<v> (or --image), and, when this script was piped from curl, fetching
+                       ghcr.io/onenomad-llc/basecamp-server:<v> (or --image), and, when this script was piped from curl, fetching
                        compose.yml, camp-admin and a copy of this script for that version from
-                       https://raw.githubusercontent.com/onenomad/basecamp/v<v>/install/. That is the one-line install.
+                       https://raw.githubusercontent.com/OneNomad-LLC/basecamp/v<v>/install/. That is the one-line install.
                        On a server that is installed: UPGRADE it to version <v> instead (camp-admin upgrade runs this; needs one
-                       of --image or --build-from, and given alone <v> is pulled from the same image). It saves the database first, builds or pulls the image, keeps the
-                       old image as nomad-server:previous, replaces only the server container, and waits for it to be healthy.
+                       of --image or --build-from, and given alone <v> is pulled from the same image). It keeps the old image as
+                       nomad-server:previous, builds or pulls the new one, saves the database just before the switch, replaces
+                       only the server container, and waits for it to be healthy.
                        Postgres, Caddy and every app keep running, so apps keep answering. If the new server does not start, the
                        database is put back from the backup, the old server is started again, and it exits 34 with the new
                        server's last log lines. A version lower than the running one is refused (a migration cannot be undone)
@@ -208,10 +209,12 @@ Exit codes:
       DNS or the authority's rate limit; the message says what to check; running again is safe)
   33  upgrade: that version is older than the one running (migrations cannot be undone); nothing was changed.
       Pass --force only if you mean it, and read the backup note in the guide first
-  34  upgrade: the new server did not become healthy. The database was put back from the backup taken first and
-      the old server is running again (the JSON error carries the new server's last log lines). Nothing is lost
-  35  upgrade: the new server did not become healthy AND putting the old one back failed. The message names the
-      backup file and the commands to finish by hand; the apps themselves were never stopped
+  34  upgrade: the new server did not become healthy, or the upgrade was interrupted after it had begun replacing
+      things (a signal, a dropped SSH session). The database was put back from the backup taken just before the
+      switch and the old server is running again (the JSON error carries the new server's last log lines)
+  35  upgrade: the new server did not become healthy (or the upgrade was interrupted) AND putting the old one back
+      failed. The message names the backup file and the commands to finish by hand; the apps themselves were never
+      stopped. Running the upgrade again keeps the way back this one saved
 
 What it does, in order: checks the machine; installs Docker from Docker's official apt repository if it is
 missing; creates the private networks and volumes; writes /opt/nomad/.env (readable by root only) and
@@ -294,6 +297,16 @@ note_running_install() { # dry run: say so when a real run is going
 on_exit() {
   rc=$?
   trap - EXIT
+  if [ "$UP_SWITCHING" = 1 ] && [ "$rc" -ne 0 ]; then
+    # An upgrade that had begun replacing things stopped without rolling back: a signal (Ctrl-C, a dropped SSH session) or a command no check
+    # expected to fail. Left like that the new server stays, half started, and the next run would take it for the old one. So the old version
+    # is put back here, as after a failed health check, while the lock is still held. In a subshell, because roll_back ends by exiting.
+    trap '' INT TERM HUP PIPE
+    # The terminal may be gone (that is what HUP and a broken pipe mean): then what is said from here on goes to a file.
+    say "The upgrade stopped half way (status $rc)." || exec 2>>"$INSTALL_DIR/upgrade-interrupted.log"
+    ( roll_back "it was interrupted or stopped unexpectedly, status $rc" ) || rc=$?
+    REPORTED=1
+  fi
   if [ "$LOCK_HELD" = 1 ]; then rm -rf "$LOCK_DIR"; LOCK_HELD=0; fi
   if [ -n "$FETCH_DIR" ]; then rm -rf "$FETCH_DIR"; fi
   if [ "$rc" -ne 0 ] && [ "$REPORTED" = 0 ]; then
@@ -306,10 +319,15 @@ on_exit() {
     exit 1
   fi
   if [ "$rc" -ne 0 ] && [ "$UPGRADING" = 1 ] && [ "$DRY_RUN" = 0 ]; then
-    say "The upgrade stopped before it finished. Check 'docker ps' and the server's health, and the backup it took (named above if it got that far). Running the same upgrade again is safe."
+    case "$rc" in
+      "$EX_ROLLED_BACK"|"$EX_ROLLBACK_FAILED") ;;   # the rollback said what state the server is in, and what to do
+      *) if [ "$UP_SWITCHING" = 0 ]; then say "The upgrade stopped before it replaced anything: the old server is still running. Running the same upgrade again is safe."
+         else say "error: the upgrade stopped half way, and putting the old version back stopped too (status $rc). Check 'docker ps' and 'docker logs ${SERVER}'. Running the same upgrade again keeps the way back this one saved (${UP_MARK} names it)."; fi ;;
+    esac
   elif [ "$rc" -ne 0 ] && [ "$DRY_RUN" = 0 ] && [ -f "${ENV_FILE:-/nonexistent}" ]; then
     say "The install stopped part way. Run it again with the same flags: it keeps what was made and does the rest."
   fi
+  exit "$rc"
 }
 
 # ----------------------------------------------------------------------------------------------------------
@@ -387,6 +405,7 @@ VERSION_FLAG=""   # --version: an upgrade of an installed server, or the version
 FETCH_DIR=""      # a piped run: where compose.yml, camp-admin and install.sh were downloaded to (removed on exit)
 FORCE=0
 UPGRADING=0
+UP_SWITCHING=0    # an upgrade has begun replacing things and has neither finished nor been rolled back: on_exit puts the old version back
 
 parse_args() {
   while [ $# -gt 0 ]; do
@@ -966,9 +985,12 @@ create_builder_network() {
 # only (other containers are not touched): drop traffic to the link-local range and to the private ranges 10/8, 172.16/12 and
 # 192.168/16 except the build network's own subnet (DOCKER-USER, which Docker never flushes; task 1.54),
 # and drop everything the builder sends to the host itself (INPUT). Replies to the builder's own connections are not INPUT.
+# One thing for the apps too: what the apps network sends to the link-local range is dropped, so an app cannot read the cloud's metadata
+# (user-data, and on some clouds credentials). Nothing else of theirs is touched: the internet, Caddy, their databases and the server's API.
+# An upgrade runs this again (upgrade_main), which is how a rule added here reaches a server that is already installed.
 # CAMP_INSTALL_BUILDER_HOST_RULES=skip leaves them and the AppArmor profile out (the install tests, which run this script inside a container).
 install_builder_firewall() {
-  if [ "${CAMP_INSTALL_BUILDER_HOST_RULES:-}" = skip ]; then warn "CAMP_INSTALL_BUILDER_HOST_RULES=skip: builds on this server can reach the cloud metadata address and the server's own ports"; return 0; fi
+  if [ "${CAMP_INSTALL_BUILDER_HOST_RULES:-}" = skip ]; then warn "CAMP_INSTALL_BUILDER_HOST_RULES=skip: builds and apps on this server can reach the cloud metadata address, and builds the server's own ports"; return 0; fi
   have iptables || fail_now builder_firewall $EX_START "iptables is not installed, so the builder cannot be walled off from the cloud metadata address." \
     "Install it (apt-get install iptables), then run this again."
   fw="$INSTALL_DIR/builder-firewall.sh"
@@ -991,6 +1013,13 @@ rule DOCKER-USER -i "\$BR" -d 10.0.0.0/8 -j DROP
 rule DOCKER-USER -i "\$BR" -p tcp -m conntrack --ctstate DNAT -m multiport --dports 80,443 -j RETURN
 rule DOCKER-USER -i "\$BR" -d "\$NET" -j RETURN
 rule INPUT -i "\$BR" -j DROP
+# Apps: no cloud metadata address (169.254.169.254) or anything else link-local. Their bridge has no fixed name, so the rules name the
+# subnet of ${APPS_NET}, which is every app's way out: Docker gives a container the default route of its first network by name, and this
+# one sorts before the data services' (nomad-svcnet-*). DNS (port 53) stays open: on some clouds the resolver is at that address.
+APPS=\$(docker network inspect ${APPS_NET} -f '{{range .IPAM.Config}}{{println .Subnet}}{{end}}' | grep -m1 '\.') || APPS=
+[ -n "\$APPS" ] || { echo "cannot read the subnet of ${APPS_NET}" >&2; exit 1; }
+rule DOCKER-USER -s "\$APPS" -d 169.254.0.0/16 -p tcp ! --dport 53 -j DROP
+rule DOCKER-USER -s "\$APPS" -d 169.254.0.0/16 -p udp ! --dport 53 -j DROP
 EOF
   chmod 755 "$fw.new"; mv "$fw.new" "$fw"
   run sh "$fw" || fail_now builder_firewall $EX_START "The builder's firewall rules could not be added." \
@@ -1015,7 +1044,7 @@ EOF
   else
     warn "no systemd here: the builder's firewall rules are in place now; run $fw again after every reboot"
   fi
-  ok "builder firewall rules in place for ${BUILD_BR}"
+  ok "builder firewall rules in place for ${BUILD_BR}, and apps on ${APPS_NET} cannot reach the cloud metadata address"
 }
 
 write_files() {
@@ -1296,14 +1325,16 @@ dry_run_report() {
 # running inside it, and the installer already owns the lock, the exit codes, the image build and pull, and the compose helpers.
 # camp-admin upgrade is a thin wrapper that runs the copy of this script kept in the install directory.
 #
-# The order, and why: (1) refuse a downgrade, because migrations only run forward; (2) save the database, and wait for it, because a
-# failed start may have run migrations; (3) get the new image BEFORE touching anything, so a failed build or pull changes nothing;
-# (4) keep the image now running as nomad-server:previous, and pull every image the new compose.yml names; (5) recreate Postgres when its
+# The order, and why: (1) refuse a downgrade, because migrations only run forward; (2) keep the image now running as nomad-server:previous,
+# then get the new image and every image the new compose.yml names BEFORE touching anything, so a failed build or pull changes nothing;
+# (3) save the database, and wait for it, because a failed start may have run migrations: last of the preparation, immediately before the
+# first thing that is replaced, because the old server keeps serving while the image builds (minutes) and a rollback puts the database back
+# to this copy, so whatever is written after it is lost; (4) put the new compose.yml in place; (5) recreate Postgres when its
 # definition changed (same major only: check_postgres_major refuses the rest before anything is touched), then the server (--no-deps; the app
 # containers are not Compose's, so apps keep serving, Caddy sends them requests directly); (6) wait for health, which means the new server
 # applied its migrations; (7) recreate Caddy when its definition changed, last, so the apps' only gap is Caddy's own restart (its routes come
 # back from the config it saved in the caddy_config volume, checked by counting them); (8) on any failure, put the old compose.yml back,
-# recreate what was changed, put the database back from (2), start the old server image, check it.
+# recreate what was changed, put the database back from (3), start the old server image, check it.
 # "Changed" is Compose's own answer: the hash of the service's rendered config (image, command, environment, ports, volumes, networks) against
 # the one it stored on the running container, so a release that an older installer only half applied is found too.
 
@@ -1357,11 +1388,13 @@ env_set() { # key value: change one line of the saved env file (mode 600 kept)
   mv "$new" "$ENV_FILE"; chmod 600 "$ENV_FILE"
 }
 keep_installer() { # a copy of this script in the install directory, for camp-admin upgrade (a piped run keeps the downloaded copy)
-  if [ ! -f "$0" ]; then
-    [ -n "$FETCH_DIR" ] && [ -f "$FETCH_DIR/install.sh" ] || return 0
-    cmp -s "$FETCH_DIR/install.sh" "$INSTALL_DIR/install.sh" 2>/dev/null || { cp "$FETCH_DIR/install.sh" "$INSTALL_DIR/install.sh" && chmod 755 "$INSTALL_DIR/install.sh"; } || true
+  # The copy downloaded for a published version comes first, whatever is running: camp-admin upgrade runs the kept copy itself, and without
+  # this that copy would stay the first install's for good. Moved into place, never written over: the kept copy may be the script running now.
+  if [ -n "$FETCH_DIR" ] && [ -f "$FETCH_DIR/install.sh" ]; then
+    cmp -s "$FETCH_DIR/install.sh" "$INSTALL_DIR/install.sh" 2>/dev/null || { cp "$FETCH_DIR/install.sh" "$INSTALL_DIR/install.sh.new" && chmod 755 "$INSTALL_DIR/install.sh.new" && mv "$INSTALL_DIR/install.sh.new" "$INSTALL_DIR/install.sh"; } || true
     return 0
   fi
+  [ -f "$0" ] || return 0
   [ "$(cd "$(dirname "$0")" && pwd)/$(basename "$0")" != "$INSTALL_DIR/install.sh" ] || return 0
   cmp -s "$0" "$INSTALL_DIR/install.sh" 2>/dev/null || { cp "$0" "$INSTALL_DIR/install.sh" && chmod 755 "$INSTALL_DIR/install.sh"; } || true
 }
@@ -1461,14 +1494,19 @@ wait_caddy() { # routes_before
 # Put the old version back: the old compose file, what was recreated from the new one (Postgres, then Caddy: the old server needs both), the database
 # from the backup, the old image under its old name, then the old server.
 roll_back() { # why
+  # Once begun it runs to its end, once: a signal is ignored, and so is a message that cannot be written because the terminal went away (under
+  # set -e that would stop it half way, with the server removed). It always ends in an exit, so nothing else runs with these changed.
+  UP_SWITCHING=0; trap '' INT TERM HUP PIPE; set +e
   step "The upgrade failed: putting the old version back"
   # The new server container goes first, for good: no restart policy may start it again against a database that is being replaced
   # (its start-up would reconcile routes with what it sees there).
   docker update --restart=no "$SERVER" </dev/null >/dev/null 2>&1 || true
   docker rm -f "$SERVER" </dev/null >/dev/null 2>&1 || true
-  [ ! -f "$INSTALL_DIR/compose.yml.pre-upgrade" ] || cp "$INSTALL_DIR/compose.yml.pre-upgrade" "$INSTALL_DIR/compose.yml"
+  # Checked, now that a failure no longer stops the script: with the new image's name left in the env file, the "old" server started below would be the new one.
+  { [ ! -f "$INSTALL_DIR/compose.yml.pre-upgrade" ] || cp "$INSTALL_DIR/compose.yml.pre-upgrade" "$INSTALL_DIR/compose.yml"; } && env_set CAMP_IMAGE "$UP_OLD_REF" ||
+    upgrade_fail upgrade_rollback_failed $EX_ROLLBACK_FAILED "The upgrade failed ($1), and the old compose.yml and image name could not be written back in $INSTALL_DIR." \
+      "The server is stopped; the apps still run. Check the disk space there. Then, by hand: copy $INSTALL_DIR/compose.yml.pre-upgrade over compose.yml if it is there, set CAMP_IMAGE=$UP_OLD_REF in $ENV_FILE (the old image is also $LOCAL_IMAGE:previous), put the database back from $ROLLBACK_FILE (docs/agents/INSTALL.md, section on upgrades), and start the server: docker compose -p $NAME --env-file $ENV_FILE -f $INSTALL_DIR/compose.yml up -d --no-deps server." false
   docker tag "$LOCAL_IMAGE:previous" "$UP_OLD_REF" </dev/null >/dev/null 2>&1 || true
-  env_set CAMP_IMAGE "$UP_OLD_REF"
   by_hand="Run docker compose -p $NAME --env-file $ENV_FILE -f $INSTALL_DIR/compose.yml up -d --no-deps postgres caddy server after fixing the cause (the old compose.yml is back in place)."
   if in_list postgres "$UP_APPLIED"; then
     { compose up -d --no-deps postgres && wait_upgraded "$POSTGRES"; } || upgrade_fail upgrade_rollback_failed $EX_ROLLBACK_FAILED "The upgrade failed ($1), and the old Postgres did not come back." \
@@ -1486,9 +1524,10 @@ roll_back() { # why
   ok "database put back from $ROLLBACK_FILE"
   compose up -d --no-deps server || true
   if wait_healthy "$SERVER"; then
+    rm -f "$UP_MARK"   # the way back was taken: the next run is an ordinary upgrade
     ok "the old server (version ${UP_FROM:-unknown}) is running again"
-    upgrade_fail upgrade_rolled_back $EX_ROLLED_BACK "The upgrade to version $VERSION_FLAG failed ($1), so the old version ${UP_FROM:-} is running again with its database as it was." \
-      "Nothing is lost and the apps kept answering (Caddy's restart, when it was part of this upgrade, took a few seconds). The failing container's last log lines are above (and in the JSON). Fix the cause, or ask for a fixed release, then run the upgrade again. The backup is kept: $BACKUP_FILE." true
+    upgrade_fail upgrade_rolled_back $EX_ROLLED_BACK "The upgrade to version $VERSION_FLAG failed ($1), so the old version ${UP_FROM:-} is running again with its database as it was just before the switch." \
+      "The apps kept answering (Caddy's restart, when it was part of this upgrade, took a few seconds). The failing container's last log lines are above (and in the JSON). Fix the cause, or ask for a fixed release, then run the upgrade again. The backup is kept: $BACKUP_FILE." true
   fi
   upgrade_fail upgrade_rollback_failed $EX_ROLLBACK_FAILED "The upgrade failed ($1), the database was put back, but the old server did not come up either." \
     "The apps still run. Read 'docker logs ${SERVER}'. The old image is $LOCAL_IMAGE:previous; the database is back to $ROLLBACK_FILE's state. $by_hand" false
@@ -1508,6 +1547,19 @@ upgrade_main() {
     "Start it first (docker compose -p ${NAME} --env-file ${ENV_FILE} -f ${INSTALL_DIR}/compose.yml up -d), look at 'docker logs ${SERVER}', then run this again."
   UP_FROM="$(server_version)"
   [ -n "$UP_FROM" ] || UP_FROM="$(docker inspect -f '{{index .Config.Labels "com.nomad-deploy.version"}}' "$SERVER" 2>/dev/null || true)"
+  # An upgrade that was killed outright after it began replacing things (no handler ran), or whose rollback failed, left the way back it had
+  # saved written down in $UP_MARK. While the server is not healthy that is still the only good way back, so this run uses it and makes no new
+  # one: by now the container may hold the broken image and the database may be half migrated. A healthy server means that upgrade got through
+  # after all (or was put right by hand): the note is stale, and this is an ordinary upgrade. So is a note more than a day old: the server
+  # may have run for weeks since and only now be unhealthy for another reason, and its database must not go back to a copy that old.
+  UP_MARK="$INSTALL_DIR/.upgrading"; UP_RESUME=0
+  up_ref="$(sed -n 's/^image=//p' "$UP_MARK" 2>/dev/null || true)"; up_kept="$(sed -n 's/^dump=//p' "$UP_MARK" 2>/dev/null || true)"
+  if [ -n "$up_ref" ] && [ -z "$(find "$UP_MARK" -mmin -1440 2>/dev/null)" ]; then
+    warn "an upgrade that did not finish left a note more than a day old ($UP_MARK). It is not used: this is an ordinary upgrade. The database copy that upgrade saved is still ${up_kept:-unknown}."
+  elif [ -n "$up_ref" ] && [ -s "${up_kept:-/nonexistent}" ] && [ "$(docker inspect -f '{{.State.Health.Status}}' "$SERVER" 2>/dev/null || true)" != healthy ]; then
+    UP_RESUME=1; UP_OLD_REF="$up_ref"; UP_FROM="$(sed -n 's/^from=//p' "$UP_MARK")"
+    warn "an earlier upgrade from version ${UP_FROM:-unknown} did not finish, and the server is not healthy. This run keeps the way back that one saved (the image $LOCAL_IMAGE:previous and the database copy $up_kept) and makes no new one from the half-upgraded state."
+  fi
   if [ -n "$UP_FROM" ]; then
     c="$(version_cmp "$VERSION_FLAG" "$UP_FROM")"
     if [ "$c" = -1 ] && [ "$FORCE" = 0 ]; then
@@ -1544,11 +1596,13 @@ upgrade_main() {
   done
 
   if [ "$DRY_RUN" = 1 ]; then
-    plan "save the platform database first (camp-admin backup: the server's own backup job, waited for; pg_dump into $DATA_DIR/backups if the server cannot)"
+    [ "${CAMP_INSTALL_BUILDER_HOST_RULES:-}" = skip ] || plan "write ${INSTALL_DIR}/builder-firewall.sh again and run it: the iptables rules for the builder's network, and the ones that keep apps on ${APPS_NET} from the cloud metadata range 169.254.0.0/16 (rules already there are left as they are)"
+    if [ "$UP_RESUME" = 1 ]; then plan "leave $LOCAL_IMAGE:previous as it is: the image from before the upgrade that did not finish"; else plan "keep the image now running as $LOCAL_IMAGE:previous"; fi
     if [ "$UP_MODE" = build ]; then plan "build the server image $UP_IMAGE from $BUILD_FROM/apps/server/Dockerfile (version $VERSION_FLAG)"; else plan "pull the server image $UP_IMAGE"; fi
-    plan "keep the image now running as $LOCAL_IMAGE:previous"
-    plan "put the new version's compose.yml in place when it differs (downloaded for a published version, taken from the checkout for a build; the old one is kept for a rollback)"
     plan "pull every image the new compose.yml names that is not on this server yet, before anything is changed (exit $EX_PULL, nothing changed, when one cannot be pulled)"
+    plan "save the platform database, last before anything is replaced (camp-admin backup: the server's own backup job, waited for; then pg_dump into $DATA_DIR/backups, the copy a rollback puts back)"
+    [ "$UP_RESUME" = 0 ] || plan "a rollback puts back $up_kept all the same, the copy the upgrade that did not finish saved: the one made now is of the half-upgraded state"
+    plan "put the new version's compose.yml in place when it differs (downloaded for a published version, taken from the checkout for a build; the old one is kept for a rollback)"
     in_list postgres "$UP_DRIFT" && plan "recreate Postgres (${POSTGRES}) first, same major, and wait until it is healthy: its definition changed. The database volume is kept; the server and every app that uses it lose their connection for those seconds"
     plan "recreate the server container (${SERVER}) with the new image"
     in_list caddy "$UP_DRIFT" && plan "recreate Caddy (${CADDY}) last, after the new server is healthy: its definition changed. Its saved config and certificates are kept (volumes); the apps' ports stop answering for the seconds it takes to restart, and it must come back with the same routes"
@@ -1570,13 +1624,16 @@ upgrade_main() {
   fi
 
   # ---- for real from here
-  step "Saving the database"
-  take_backup
+  # The host's firewall rules are this script's, so an upgrade is how a rule added since the install (apps and the metadata address) reaches a
+  # server that is already installed. They only add drops, they are the same for the old version and the new, and nothing is replaced yet.
+  create_builder_network
+  install_builder_firewall
 
   UP_OLD_ID="$(docker inspect -f '{{.Image}}' "$SERVER" </dev/null 2>/dev/null || true)"
   [ -n "$UP_OLD_ID" ] || fail_now not_ready $EX_NOT_READY "Cannot tell which image the server runs." "Look at 'docker inspect ${SERVER}', then run this again."
-  # Before the build: building the same name again moves the tag, and the old image must stay reachable.
-  run docker tag "$UP_OLD_ID" "$LOCAL_IMAGE:previous" || fail_now image_build $EX_IMAGE "Could not tag the running image as $LOCAL_IMAGE:previous." "Check 'docker image ls' and the disk space, then run this again."
+  # Before the build: building the same name again moves the tag, and the old image must stay reachable. Not after an upgrade that did not
+  # finish: the tag still names the image from before it, and the container may hold the broken one.
+  [ "$UP_RESUME" = 1 ] || run docker tag "$UP_OLD_ID" "$LOCAL_IMAGE:previous" || fail_now image_build $EX_IMAGE "Could not tag the running image as $LOCAL_IMAGE:previous." "Check 'docker image ls' and the disk space, then run this again."
 
   if [ "$UP_MODE" = build ]; then
     step "Building the server image $UP_IMAGE from $BUILD_FROM"
@@ -1585,7 +1642,7 @@ upgrade_main() {
   else
     step "Pulling $UP_IMAGE"
     run docker pull "$UP_IMAGE" ||
-      fail_now image_pull $EX_IMAGE "Pulling $UP_IMAGE failed. Nothing was changed: the old server is still running." "Check the image name and that this server can reach its registry (before the first release is published there is nothing at $PUBLISHED_IMAGE: use --build-from <checkout>), then run this again."
+      fail_now image_pull $EX_IMAGE "Pulling $UP_IMAGE failed. Nothing was changed: the old server is still running." "Check the image name and that this server can reach its registry (a version that was never released has no image at $PUBLISHED_IMAGE: use --build-from <checkout>), then run this again."
   fi
   label="$(docker image inspect -f '{{index .Config.Labels "com.nomad-deploy.version"}}' "$UP_IMAGE" </dev/null 2>/dev/null || true)"
   if [ -n "$label" ] && [ "$label" != "$VERSION_FLAG" ]; then
@@ -1601,12 +1658,24 @@ upgrade_main() {
     fail_now not_ready $EX_NOT_READY "Caddy did not say how many routes it serves, so it cannot be replaced safely. Nothing was changed." "Check 'docker logs ${CADDY}', make sure it answers, then run the upgrade again."
   fi
 
-  # The files that go with the new version, when there is a checkout to take them from; both are put back on a rollback.
+  # The backup is the last of the preparation, immediately before the first thing that is replaced: the old server has been serving all the
+  # while the image was built or pulled, and a rollback puts the database back to this copy.
+  step "Saving the database"
+  take_backup
+  if [ "$UP_RESUME" = 1 ]; then ROLLBACK_FILE="$up_kept"; ok "a rollback would put back $ROLLBACK_FILE, the copy the upgrade that did not finish saved"; fi
+
+  # From here things are replaced, and a run that stops for any reason puts the old version back (on_exit). The way back is written down
+  # first, for the one case no handler sees: a run that is killed outright. The next run reads it (above).
+  ( umask 077; printf 'from=%s\nimage=%s\ndump=%s\n' "$UP_FROM" "$UP_OLD_REF" "$ROLLBACK_FILE" > "$UP_MARK" )
+  UP_APPLIED=""; UP_SWITCHING=1
+  # The files that go with the new version, when there is a checkout to take them from; both are put back on a rollback. The old compose.yml
+  # an unfinished upgrade kept is the one to go back to; any other copy still lying here is stale (that upgrade's server came up all the same).
+  [ "$UP_RESUME" = 1 ] || rm -f "$INSTALL_DIR/compose.yml.pre-upgrade"
   if [ -f "${SRC_COMPOSE:-}" ] && ! cmp -s "$SRC_COMPOSE" "$INSTALL_DIR/compose.yml"; then
-    cp "$INSTALL_DIR/compose.yml" "$INSTALL_DIR/compose.yml.pre-upgrade"; cp "$SRC_COMPOSE" "$INSTALL_DIR/compose.yml"; ok "compose.yml updated"
+    [ -f "$INSTALL_DIR/compose.yml.pre-upgrade" ] || cp "$INSTALL_DIR/compose.yml" "$INSTALL_DIR/compose.yml.pre-upgrade"
+    cp "$SRC_COMPOSE" "$INSTALL_DIR/compose.yml"; ok "compose.yml updated"
   fi
 
-  UP_APPLIED=""
   if in_list postgres "$UP_DRIFT"; then
     step "Replacing Postgres (same major version; the database volume is kept)"
     UP_APPLIED="postgres"
@@ -1638,12 +1707,13 @@ upgrade_main() {
     if ! set_control_route; then LOG_TAIL=""; roll_back "the new Caddy did not accept the route to the server"; fi
     ok "Caddy healthy on its new definition, serving ${UP_ROUTES:-its} routes again after about $(( $(date +%s) - UP_CADDY_FROM )) seconds"
   fi
+  # The new version is up: nothing from here on is a reason to go back, so the way back is put away.
+  UP_SWITCHING=0; rm -f "$UP_MARK" "$INSTALL_DIR/compose.yml.pre-upgrade"
 
   if [ -f "${SRC_ADMIN:-}" ] && ! cmp -s "$SRC_ADMIN" "$BIN_DIR/camp-admin" 2>/dev/null; then
     mkdir -p "$BIN_DIR"; { cp "$SRC_ADMIN" "$BIN_DIR/camp-admin" && chmod 755 "$BIN_DIR/camp-admin"; } || warn "could not update camp-admin in $BIN_DIR."
   fi
   keep_installer
-  rm -f "$INSTALL_DIR/compose.yml.pre-upgrade"
   if [ "$JSON" = 1 ]; then
     printf '{"ok":true,"upgraded":true,"fromVersion":%s,"version":%s,"image":"%s","previousImage":"%s","backup":"%s","changed":[%s],"rolledBack":false}\n' \
       "$(json_or_null "$UP_FROM")" "$(json_or_null "$got")" "$(json_str "$UP_IMAGE")" "$LOCAL_IMAGE:previous" "$(json_str "$BACKUP_FILE")" "$(changed_json "$UP_APPLIED")"
@@ -1659,6 +1729,7 @@ main() {
   trap 'exit 130' INT
   trap 'exit 143' TERM
   trap 'exit 129' HUP
+  trap 'exit 141' PIPE   # the reader of the output went away (an SSH session without a terminal): untrapped, it would kill the script with no on_exit
   parse_args "$@"
   ENV_FILE="$INSTALL_DIR/.env"
   settle_saved_settings
@@ -1694,7 +1765,7 @@ main() {
       plan "write $ENV_FILE (mode 600, with a new random database password that is never printed) and $INSTALL_DIR/compose.yml"
     fi
     plan "create the Docker network ${APPS_NET} (Caddy, the server and the app containers join it; private networks and volumes are created by compose)"
-    plan "confine the automatic builder: create the Docker network ${BUILD_NET} (interface ${BUILD_BR}) for it alone; add iptables rules for that interface only (drop its traffic to the cloud metadata range 169.254.0.0/16, to private addresses 10.0.0.0/8, 172.16.0.0/12 and 192.168.0.0/16 other than its own subnet, and to this server's own ports) from ${INSTALL_DIR}/builder-firewall.sh, run again at boot by the systemd unit ${NAME}-builder-firewall.service; where AppArmor is active, load the profile ${NAME}-builder (Docker's default with mount and pivot_root allowed) in /etc/apparmor.d"
+    plan "confine the automatic builder: create the Docker network ${BUILD_NET} (interface ${BUILD_BR}) for it alone; add iptables rules for that interface only (drop its traffic to the cloud metadata range 169.254.0.0/16, to private addresses 10.0.0.0/8, 172.16.0.0/12 and 192.168.0.0/16 other than its own subnet, and to this server's own ports), and two for the apps on ${APPS_NET} (drop their traffic to 169.254.0.0/16, DNS excepted), from ${INSTALL_DIR}/builder-firewall.sh, run again at boot by the systemd unit ${NAME}-builder-firewall.service; where AppArmor is active, load the profile ${NAME}-builder (Docker's default with mount and pivot_root allowed) in /etc/apparmor.d"
     case "$IMAGE_MODE" in
       build) plan "build the server image $IMAGE from $BUILD_FROM/apps/server/Dockerfile" ;;
       pull) plan "pull the server image $IMAGE" ;;

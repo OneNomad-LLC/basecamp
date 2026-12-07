@@ -1,0 +1,1 @@
+ALTER TABLE "token" ADD COLUMN "created_by_token_id" text;

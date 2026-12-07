@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { storageListSchema } from "@onenomad/schema/entities/storage";
 import { serviceAttachedSchema, serviceDetailSchema, serviceDetachedSchema, serviceLimits, serviceListSchema, servicePublicAccessSchema, serviceSchema } from "@onenomad/schema/entities/service";
 import type { ProjectRole } from "@onenomad/schema/entities/project-role";
+import { idPrefixes, newId } from "@onenomad/schema/ids";
 import { dryRunPlanSchema } from "@onenomad/schema/routes/define";
 import { routes } from "@onenomad/schema/routes/registry";
 import { decrypt } from "../src/crypto.ts";
@@ -148,19 +149,23 @@ describe("who may", () => {
     expect(await t.db.select().from(service).where(eq(service.id, svc.id))).toHaveLength(0);
   });
 
-  it("lets a viewer list and read a database connected to the project, a developer connect and disconnect, and a viewer not", async () => {
-    const { owner, member } = await seed();
+  it("lets a viewer list and read a database connected to the project, a developer connect and disconnect one the project already has, and a viewer not", async () => {
+    const { owner, s, member } = await seed();
+    await t.db.insert(app).values({ ...s.app, id: newId(idPrefixes.app), slug: "api" });
     await made(owner);
     const viewer = await member("viewer");
     const developer = await member("developer");
     expect((await get(viewer)).statusCode).toBe(404); // not connected to the viewer's project yet: they cannot see it
     expect((await t.call(routes.servicesList, { as: viewer, params })).statusCode).toBe(200);
     expect((await attach(viewer)).statusCode).toBe(403);
-    expect((await attach(developer)).statusCode).toBe(201);
+    expect((await attach(developer)).statusCode).toBe(404); // nor may a developer connect it: the first connection of a database is the owner's
+    expect((await attach(owner)).statusCode).toBe(201);
+    expect((await attach(developer, { app: "api" })).statusCode).toBe(201);
     expect((await get(viewer)).statusCode).toBe(200);
     expect(serviceListSchema.parse((await t.call(routes.servicesList, { as: viewer, params })).json()).items).toHaveLength(1);
     expect((await detach(viewer)).statusCode).toBe(403);
     expect((await detach(developer)).statusCode).toBe(200);
+    expect((await detach(developer, "api")).statusCode).toBe(200);
     expect((await get(viewer)).statusCode).toBe(404);
   });
 
@@ -497,14 +502,22 @@ describe("account storage (8.3)", () => {
     for (const project of ["shop", "blog"]) expect(serviceListSchema.parse((await t.call(routes.servicesList, { as: owner, params: { project } })).json()).items.map((x) => x.slug)).toEqual(["shared"]);
   });
 
-  it("asks for the project when the app is named by slug, and needs the developer role on the app's project", async () => {
-    const { owner, member } = await seed();
+  it("asks for the project when the app is named by slug, needs the developer role on the app's project, and connects only a database the caller already reaches", async () => {
+    const { owner, s, member } = await seed();
     const b = await blog(owner);
     await made(owner);
     expect((await attachAt(owner, { app: "web" })).statusCode).toBe(400);
     const developer = await member("developer");
-    expect((await attachAt(developer, { project: "shop", app: "web" })).statusCode).toBe(201);
     expect((await attachAt(developer, { app: b.app.id })).statusCode).toBe(404);
+    // Another project's database is not a developer's to connect: their app would get its connection string at the next deploy.
+    expect((await attachAt(owner, { app: b.app.id })).statusCode).toBe(201);
+    expect((await attachAt(developer, { project: "shop", app: "web" })).statusCode).toBe(404);
+    expect((await attach(developer)).statusCode).toBe(404);
+    expect((await envVarsFor(t.db, t.deps.key, s.app.id, "production")).vars).toEqual([]);
+    // Once it is connected to their project, they connect it to another app of the project.
+    await t.db.insert(app).values({ ...s.app, id: newId(idPrefixes.app), slug: "api" });
+    expect((await attachAt(owner, { project: "shop", app: "web" })).statusCode).toBe(201);
+    expect((await attachAt(developer, { project: "shop", app: "api" })).statusCode).toBe(201);
     const viewer = await member("viewer");
     expect((await attachAt(viewer, { project: "shop", app: "web" })).statusCode).toBe(403);
   });
@@ -519,6 +532,20 @@ describe("account storage (8.3)", () => {
     const seen = storageListSchema.parse((await t.call(routes.storageList, { as: viewer })).json());
     expect(seen.services).toHaveLength(1);
     expect(seen.services[0]!.projects.map((p) => p.slug)).toEqual(["shop"]);
+  });
+
+  it("keeps an owner's token limited to one project to the databases connected to it: another project's is not found", async () => {
+    const { owner, s } = await seed();
+    const b = await blog(owner);
+    await made(owner);
+    await attachAt(owner, { app: b.app.id }); // connected to blog only
+    const limited = await t.tokenFor(owner, { scopes: ["deploy", "delete", "secrets:read"], projectIds: [s.project.id] });
+    expect((await get(limited)).statusCode).toBe(404);
+    expect((await t.call(routes.storageServicesGet, { as: limited, params: { service: "main" } })).statusCode).toBe(404);
+    expect((await remove(limited)).statusCode).toBe(404);
+    expect(await t.db.select().from(service)).toHaveLength(1);
+    await attachAt(owner, { project: "shop", app: "web" });
+    expect(serviceDetailSchema.parse((await get(limited)).json()).projects.map((p) => p.slug)).toEqual(["shop"]);
   });
 
   it("injects only into the environments chosen, and marks the value a secret or not as asked", async () => {

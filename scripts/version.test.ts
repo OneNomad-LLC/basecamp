@@ -44,7 +44,7 @@ describe("what is published and under which licence", () => {
         expect(m.license, m.name).toBe("MIT");
         const full = read(m.path);
         expect(full["publishConfig"], m.name).toMatchObject({ access: "public" });
-        expect(full["repository"], m.name).toMatchObject({ type: "git", url: expect.stringContaining("github.com/onenomad/basecamp") });
+        expect(full["repository"], m.name).toMatchObject({ type: "git", url: expect.stringContaining("github.com/OneNomad-LLC/basecamp") });
         // The flags SDK and the insights package go into people's apps, which often run Node 20 or 22; the CLI and its libraries need 24.
         expect(full["engines"], m.name).toEqual({ node: inApps.includes(m.name) ? ">=20" : ">=24" });
       } else {

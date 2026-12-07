@@ -96,10 +96,10 @@ What happens, in order, and what to run: the install guide's [section 13.2](../a
    ```
 
    `plan` says what would be done, and `changed` which containers would be recreated (`["server"]`, or also `postgres` and `caddy`).
-3. Run it without `--dry-run`. It saves the platform's database first and waits for it, builds the new image before touching anything, replaces what changed, and waits until the new server is healthy.
+3. Run it without `--dry-run`. It builds the new image before touching anything, then saves the platform's database and waits for it, replaces what changed, and waits until the new server is healthy.
 4. Check: `camp version` shows the new version, and `camp server doctor` has no failed check.
 
-It refuses a version older than the running one (exit 33), because database changes only go forward. If the new server does not become healthy, the old version, its compose file and the database as it was are put back (exit 34), and the JSON carries the new server's last log lines: tell the person, and do not run the same upgrade again until the cause is fixed. Exit 35 means the rollback itself failed: stop, and follow [section 13.3](../agents/INSTALL.md#133-when-an-upgrade-fails). The other exit codes are the installer's: [section 9](../agents/INSTALL.md#9-known-failures-and-their-fixes).
+It refuses a version older than the running one (exit 33), because database changes only go forward. If the new server does not become healthy, the old version, its compose file and the database as it was are put back (exit 34), and the JSON carries the new server's last log lines: tell the person, and do not run the same upgrade again until the cause is fixed. An upgrade that is interrupted after it has begun replacing things (a signal, a dropped SSH session) is put back the same way; if the terminal is gone, what it did is in `/opt/nomad/upgrade-interrupted.log`. Exit 35 means the rollback itself failed: stop, and follow [section 13.3](../agents/INSTALL.md#133-when-an-upgrade-fails). The other exit codes are the installer's: [section 9](../agents/INSTALL.md#9-known-failures-and-their-fixes).
 
 **Keep the backup file the upgrade names** until the person says it can go.
 

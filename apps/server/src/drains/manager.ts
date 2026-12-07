@@ -109,13 +109,17 @@ export class DrainManager {
         if (this.o.log) logError(this.o.log, e, "A log drain's settings could not be read, so it is skipped; the install key may have been replaced.", { drainId: r.id });
         continue;
       }
-      const before = this.live.get(r.id);
-      const status: Status = before?.status ?? { lastSuccessAt: r.lastSuccessAt, lastAttemptAt: r.lastAttemptAt, lastError: r.lastError, sentLines: r.sentLines, droppedLines: r.droppedLines };
-      next.set(r.id, {
-        id: r.id, organisationId: r.organisationId, enabled: r.enabled, dest, secret,
+      const settings = {
+        enabled: r.enabled, dest, secret,
         projectIds: r.projectIds.length === 0 ? null : new Set(r.projectIds), sources: new Set(r.sources), environments: new Set(r.environments),
-        buffer: before?.buffer ?? new Batcher(this.o.bufferCap), status, sending: before?.sending ?? false,
-        lastFlush: before?.lastFlush ?? 0, retryAt: 0, failures: 0, dirty: before?.dirty ?? false, // a reload is a deliberate change: no waiting out an old backoff
+        retryAt: 0, failures: 0, // a reload is a deliberate change: no waiting out an old backoff
+      };
+      const before = this.live.get(r.id);
+      // A drain that is still there stays the same object: a send on its way clears `sending` on the object it started with, so a copy would be skipped as "sending" until a restart.
+      next.set(r.id, before ? Object.assign(before, settings) : {
+        id: r.id, organisationId: r.organisationId, ...settings, buffer: new Batcher(this.o.bufferCap),
+        status: { lastSuccessAt: r.lastSuccessAt, lastAttemptAt: r.lastAttemptAt, lastError: r.lastError, sentLines: r.sentLines, droppedLines: r.droppedLines },
+        sending: false, lastFlush: 0, dirty: false,
       });
     }
     this.live = next;

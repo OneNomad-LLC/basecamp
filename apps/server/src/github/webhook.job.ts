@@ -11,7 +11,7 @@ import { registerHandler, type JobInfo } from "../jobs/queue.ts";
 import { reasonOf } from "../logger.ts";
 import type { AppRow } from "../projects/lookup.ts";
 import { ensurePreviewEnvironment, removePreview } from "../projects/previews.ts";
-import { githubClient } from "./client.ts";
+import { GithubError, githubClient } from "./client.ts";
 import { markerOf, upsertPullRequestComment } from "./pr-comment.ts";
 import { tryTwice } from "./report.job.ts";
 import { deployFromGit } from "./source.ts";
@@ -55,7 +55,13 @@ export default function registerWebhookJob(deps: Deps): void {
 export const previewBranchOf = (pr: Pick<PullRequestPayload, "head">): string =>
   pr.head.fork ? `${pr.head.repository?.split("/")[0] ?? "unknown"}:${pr.head.ref}` : pr.head.ref;
 
-/** Never throws: a delivery that cannot be acted on is logged, and GitHub has long since been answered. */
+/** GitHub could not be reached, or answered 429 or 5xx: worth another try, where a refusal (a branch that is gone, access lost) is not. */
+const worthAnotherTry = (e: unknown): boolean => e instanceof GithubError && (e.githubStatus === 0 || e.githubStatus === 429 || e.githubStatus >= 500);
+
+/**
+ * A delivery that cannot be acted on is logged, and GitHub has long since been answered. It throws only when GitHub itself failed for a moment, so the job is tried again
+ * (webhooks.ts gives it three attempts): GitHub's own "Redeliver" is answered `duplicate`, so nothing else would bring the push back. A second try is safe: `alreadyOnItsWay`.
+ */
 export async function runWebhook(deps: Deps, job: Pick<JobInfo, "payload">): Promise<void> {
   const parsed = webhookJobPayloadSchema.safeParse(job.payload);
   if (!parsed.success) return void deps.log?.warn({ problem: "payload" }, "A queued webhook delivery was not understood and is dropped");
@@ -69,6 +75,7 @@ export async function runWebhook(deps: Deps, job: Pick<JobInfo, "payload">): Pro
     else if (p.action === "closed") await onClosed(deps, by, p);
     else await onOpenedOrUpdated(deps, by, p);
   } catch (e) {
+    if (worthAnotherTry(e)) throw e;
     deps.log?.warn({ delivery: p.delivery, event: p.event, reason: reasonOf(e) }, "A GitHub webhook delivery could not be acted on");
   }
 }
@@ -126,7 +133,7 @@ async function pushToProduction(deps: Deps, by: ServerOrigin, p: Extract<Payload
   try {
     await deployFromGit(deps, { app: row, project: await projectOf(deps, row), environment: env, ref: p.after, by, unlessLive: true, auditDetail: { trigger: "push", sender: p.sender } });
   } catch (e) {
-    if (!(e instanceof ApiException)) throw e;
+    if (!(e instanceof ApiException) || worthAnotherTry(e)) throw e;
     deps.log?.warn({ delivery: p.delivery, app: row.slug, code: e.error.code, reason: e.error.detail?.reason }, "A push to the production branch was not deployed");
   }
 }
@@ -141,7 +148,7 @@ async function pushToPreview(deps: Deps, by: ServerOrigin, p: Extract<Payload, {
       auditDetail: { trigger: "push", sender: p.sender },
     });
   } catch (e) {
-    if (!(e instanceof ApiException)) throw e;
+    if (!(e instanceof ApiException) || worthAnotherTry(e)) throw e;
     deps.log?.warn({ delivery: p.delivery, app: row.slug, branch, code: e.error.code, reason: e.error.detail?.reason }, "A push to a branch was not deployed to a preview");
   }
 }
@@ -166,7 +173,7 @@ async function onOpenedOrUpdated(deps: Deps, by: ServerOrigin, p: PullRequestPay
         auditDetail: { trigger: "pull_request", pullRequest: p.number, sender: p.sender },
       });
     } catch (e) {
-      if (!(e instanceof ApiException)) throw e;
+      if (!(e instanceof ApiException) || worthAnotherTry(e)) throw e;
       if (e.error.code === "conflict" && e.error.detail?.reason === "already_live") continue;
       // Said where the people who asked for the preview will look.
       deps.log?.warn({ delivery: p.delivery, app: row.slug, code: e.error.code, reason: e.error.detail?.reason }, "A pull request's preview was not deployed");

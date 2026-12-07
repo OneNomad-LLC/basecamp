@@ -101,14 +101,21 @@ export function registerAnalyticsIntake(server: FastifyInstance, deps: Deps): vo
 
     const now = deps.clock();
     const utm = utmOf(v.search);
-    await addView(deps.db, {
-      appId: found.appId, environmentId: found.environmentId, at: now,
-      visitor: visitorHash(await saltFor(deps.db, dayOf(now.getTime())), found.appId, request.ip, userAgent),
-      path: cap("path", found.appId, pathOf(v.path), analyticsLimits.maxPathsPerDay, now),
+    const path = cap("path", found.appId, pathOf(v.path), analyticsLimits.maxPathsPerDay, now);
+    const from = {
       referrer: cap("referrer", found.appId, referrerHost(v.referrer, found.host), analyticsLimits.maxReferrersPerDay, now),
       utmSource: cap("utm_source", found.appId, utm.source, analyticsLimits.maxUtmPerDay, now),
       utmMedium: cap("utm_medium", found.appId, utm.medium, analyticsLimits.maxUtmPerDay, now),
       utmCampaign: cap("utm_campaign", found.appId, utm.campaign, analyticsLimits.maxUtmPerDay, now),
+    };
+    // The daily figures have a row per mix of these five, and each being capped does not cap their mixes: one address sending a new mix of allowed values every second would add a row each time.
+    // So the mixes of a day are capped too. Past the cap a view with a new mix keeps its path and loses where it came from (a path alone is not a mix: the path cap bounds those).
+    const mix = [path, ...Object.values(from)].join("\n"); // no value has a line break in it
+    const over = Object.values(from).some(Boolean) && cap("mix", found.appId, mix, analyticsLimits.maxCombinationsPerDay, now) !== mix;
+    await addView(deps.db, {
+      appId: found.appId, environmentId: found.environmentId, at: now,
+      visitor: visitorHash(await saltFor(deps.db, dayOf(now.getTime())), found.appId, request.ip, userAgent),
+      path, ...(over ? { referrer: "", utmSource: "", utmMedium: "", utmCampaign: "" } : from),
       country: deps.country?.(request.ip) ?? "",
       device: agent.device, browser: agent.browser, os: agent.os,
     });

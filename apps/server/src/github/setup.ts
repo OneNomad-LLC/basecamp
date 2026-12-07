@@ -23,9 +23,10 @@ export function setupFilesToRead(paths: readonly string[], dir: string): string[
 export function parseEnvExample(text: string): { key: string; value: string }[] {
   const out: { key: string; value: string }[] = [];
   for (const line of text.split(/\r?\n/)) {
-    const m = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$/.exec(line);
+    // The value is trimmed in code, not by the pattern: `(.*?)\s*$` and `\s+#` take seconds on a line with a long run of spaces.
+    const m = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$/.exec(line);
     if (!m) continue;
-    const raw = m[2]!.replace(/\s+#.*$/, "");
+    const raw = m[2]!.trim().replace(/\s#.*$/, "").trimEnd();
     out.push({ key: m[1]!, value: raw.replace(/^(['"])(.*)\1$/, "$2") });
   }
   return out;
@@ -41,8 +42,8 @@ const PLATFORM = new Set(["PORT", "NODE_ENV", "HOSTNAME"]);
 // Example values that are clearly placeholders: not worth offering as a value.
 const PLACEHOLDER = /^(?:|changeme|change-me|replace-?me|xxx+|todo|your[-_ ].*|<.*>|\.\.\.|sk_test_.*|sk_live_.*|pk_test_.*|pk_live_.*)$/i;
 
-/** Image names in a compose file, lower case. */
-const composeImages = (text: string) => [...text.matchAll(/^\s*image:\s*["']?([^\s"'#]+)/gim)].map((m) => m[1]!.toLowerCase());
+/** Image names in a compose file, lower case. The patterns here start a line with `[ \t]*`, not `\s*`: that one runs across blank lines, which takes seconds on a file of them. */
+const composeImages = (text: string) => [...text.matchAll(/^[ \t]*image:\s*["']?([^\s"'#]+)/gim)].map((m) => m[1]!.toLowerCase());
 
 /** Dependency names of the app's own runtime (dev dependencies left out: a database driver there is usually for tests). */
 function runtimeDependencies(text: (f: string) => string | undefined): Set<string> {
@@ -52,9 +53,9 @@ function runtimeDependencies(text: (f: string) => string | undefined): Set<strin
     for (const k of Object.keys(pkg.dependencies ?? {})) names.add(k);
   } catch { /* detect.ts already says package.json could not be read */ }
   for (const f of ["requirements.txt", "pyproject.toml", "Pipfile"]) {
-    for (const m of (text(f) ?? "").matchAll(/^\s*["']?([A-Za-z0-9_.-]+)/gm)) names.add(`py:${m[1]!.toLowerCase()}`);
+    for (const m of (text(f) ?? "").matchAll(/^[ \t]*["']?([A-Za-z0-9_.-]+)/gm)) names.add(`py:${m[1]!.toLowerCase()}`);
   }
-  for (const m of (text("Gemfile") ?? "").matchAll(/^\s*gem\s+["']([^"']+)["']/gm)) names.add(`rb:${m[1]!}`);
+  for (const m of (text("Gemfile") ?? "").matchAll(/^[ \t]*gem\s+["']([^"']+)["']/gm)) names.add(`rb:${m[1]!}`);
   return names;
 }
 

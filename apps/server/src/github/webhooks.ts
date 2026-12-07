@@ -120,7 +120,7 @@ export function registerGithubWebhook(app: FastifyInstance, deps: Deps): void {
         const [first] = await tx.insert(githubDelivery).values({ id: delivery, event }).onConflictDoNothing().returning({ id: githubDelivery.id });
         if (!first) return false;
         // One delivery at a time (main.ts): a push and its pull request's event, for the same commit, then build it once.
-        await enqueue(tx, { organisationId: signed.organisationId, type: WEBHOOK_JOB_TYPE, payload: { ...job, delivery, organisationId: signed.organisationId }, concurrencyGroup: WEBHOOK_JOB_TYPE });
+        await enqueue(tx, { organisationId: signed.organisationId, type: WEBHOOK_JOB_TYPE, payload: { ...job, delivery, organisationId: signed.organisationId }, concurrencyGroup: WEBHOOK_JOB_TYPE, maxAttempts: 3 }); // tried again when GitHub's API fails for a moment (runWebhook)
         return true;
       });
       return reply.code(200).send({ status: queued ? "queued" : "duplicate" });

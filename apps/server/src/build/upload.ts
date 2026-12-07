@@ -262,7 +262,8 @@ export async function storeGitArchive(db: Db, input: StoreGitArchiveInput): Prom
     const { fileCount } = await walk(partial, tree, limits, 1);
     const names = await readdir(tree);
     if (!names.length) throw unsafe("empty", "The repository has no files");
-    await pipeline(create({ gzip: true, cwd: tree, portable: true }, names), meter, createWriteStream(final, { flags: "wx" }));
+    // "./" in front: `tar` reads a name that starts with "@" (a top-level `@types` folder) as an archive to copy the entries of.
+    await pipeline(create({ gzip: true, cwd: tree, portable: true }, names.map((n) => `./${n}`)), meter, createWriteStream(final, { flags: "wx" }));
     const [row] = await db.insert(sourceUpload).values({
       id, organisationId: input.organisationId, appId: input.appId,
       uploadedByUserId: input.by.userId, uploadedByTokenId: input.by.tokenId,
