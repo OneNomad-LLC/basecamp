@@ -1160,9 +1160,9 @@ Calls: `POST /v1/storage/services/{service}/attachments`.
 
 ### detach_database
 
-Take the connection string away from an app, from its next deploy. The data stays in the database. Needs the developer role on the app's project and the `deploy` scope.
+Take the connection string away from an app, from its next deploy. The data stays in the database. Call with `dry_run: true` first. Needs the developer role on the app's project and the `deploy` scope.
 
-Kind: changes state.
+Kind: changes state, destructive (dry-run it first).
 
 Inputs:
 
@@ -1289,9 +1289,9 @@ Calls: `POST /v1/storage/buckets/{bucket}/attachments`.
 
 ### detach_bucket
 
-Delete the app's access key for the bucket (the running app loses access at once) and remove its variables from the next deploy. The objects stay. Needs the developer role on the app's project and the `deploy` scope.
+Delete the app's access key for the bucket (the running app loses access at once) and remove its variables from the next deploy. The objects stay. Call with `dry_run: true` first. Needs the developer role on the app's project and the `deploy` scope.
 
-Kind: changes state.
+Kind: changes state, destructive (dry-run it first).
 
 Inputs:
 
@@ -2604,7 +2604,7 @@ Inputs:
 
 - `project` (string, required): Project slug or id.
 - `app` (string, required): App slug or id, within the project.
-- `path` (string, required): The folder to deploy, absolute or relative to where this server runs.
+- `path` (string, required): The folder to deploy: the folder this server was started in, or one below it.
 - `preview_branch` (string): Deploy to this branch's preview environment instead of production.
 - `dry_run` (boolean): Say what would happen and change nothing. The answer has `dryRun: true` and a `plan`.
 

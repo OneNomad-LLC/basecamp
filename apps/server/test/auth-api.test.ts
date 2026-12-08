@@ -415,10 +415,12 @@ describe("CLI login", () => {
 
     it("tells a signed-in person the client name and expiry of a pending login, and changes nothing", async () => {
       const owner = await t.signedInOwner();
-      const s = await start(freshIp(), "my laptop");
+      const from = freshIp();
+      const s = await start(from, "my laptop");
       const res = await lookup(owner, s.userCode.toLowerCase());
       expect(res.statusCode).toBe(200);
-      expect(json(res)).toEqual({ clientName: "my laptop", expiresAt: expect.any(String) });
+      expect(json(res)).toEqual({ clientName: "my laptop", requestedFrom: from, requestedAt: expect.any(String), expiresAt: expect.any(String) });
+      expect(Math.abs(Date.now() - Date.parse(json(res).requestedAt))).toBeLessThan(5_000);
       expect(Date.parse(json(res).expiresAt) - Date.now()).toBeGreaterThan(CLI_LOGIN_LIFETIME_MS - 5_000);
       // still pending: it can still be approved
       expect((await call(routes.cliLoginApprove, { userCode: s.userCode }, { as: owner })).statusCode).toBe(200);

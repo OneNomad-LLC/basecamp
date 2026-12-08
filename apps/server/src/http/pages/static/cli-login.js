@@ -20,6 +20,8 @@ if (!code) {
     const pending = await api("GET", `/v1/auth/cli-login/pending?code=${encodeURIComponent(code)}`);
     if (pending.ok) {
       $("client").textContent = pending.data.clientName;
+      const minutes = Math.max(0, Math.round((Date.now() - Date.parse(pending.data.requestedAt)) / 60000));
+      $("requested").textContent = `${pending.data.requestedFrom}, ${minutes} minute${minutes === 1 ? "" : "s"} ago`;
       $("expires").textContent = new Date(pending.data.expiresAt).toLocaleTimeString();
     } else if (signedOut(pending.error)) goToSignIn();
     else if (pending.error.code === "not_found") showOnly(sections, "gone");

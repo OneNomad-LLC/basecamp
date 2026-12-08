@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -134,6 +134,21 @@ describe("camp mcp", () => {
     expect(out["plan"].warnings.join("\n")).toMatch(/may hold secrets: \.env/);
     expect(api.seen.filter((s) => s.method === "POST" && !s.dryRun)).toEqual([]);
     expect(api.seen.filter((s) => s.path.endsWith("/deployments"))).toEqual([]);
+  });
+
+  it("refuses a folder outside the folder it was started in, absolute, with .. or through a symlink", async () => {
+    const api = await fakeApi();
+    const ws = workspace();
+    const other = workspace();
+    const start = join(ws, "site");
+    try { symlinkSync(other, join(start, "link"), "junction"); } catch { /* no symlink right on this machine */ }
+    const mcp = await connect(api.url, start);
+    for (const path of [join(other, "site"), "..", "link/site"]) {
+      const r = await mcp.callTool({ name: "deploy_folder", arguments: { project: "site", app: "web", path, dry_run: true } });
+      expect(r.isError, path).toBe(true);
+      expect(JSON.stringify(r.content), path).toMatch(/outside the folder|not a folder/);
+    }
+    expect(api.seen.filter((s) => s.path.includes("/uploads"))).toEqual([]);
   });
 
   it("refuses a path that is not a folder, saying why", async () => {
