@@ -145,6 +145,16 @@ camp logs web --tail 50
 
 To send logs to another service, see [log drains](log-drains.md).
 
+## Networking between apps
+
+Every project has a private network of its own, and every app of the project (production and previews) runs on it and on nothing else, apart from the private networks of the databases it is connected to.
+
+- **Apps of the same project reach each other** by container name and port. The name is the deployment's container, `nd-<deployment id>`, and it changes with each deploy, so an app that must call another one should use that app's public address.
+- **Apps of different projects cannot reach each other**, by name or by address, and no app can reach the storage's admin and cluster ports. Deployment Protection and the firewall are enforced by the proxy, so the only way to an app is through them.
+- An app still reaches the internet, its own databases, its buckets (through their public address, as the `S3_ENDPOINT` variable says) and the server's API port.
+- Each project's network gets a /24 from the range `10.201.0.0/16` (256 projects at most). To use another range, set `CAMP_PROJECT_NETWORK_POOL` (an IPv4 range of /24 or larger) in the install's `.env` before you run the installer again; networks that exist keep their addresses. If the range overlaps something on your network, pick a free private range.
+- A server updated from an earlier version moves its running apps to their project networks when the server starts, without restarting them. An app that could not be moved stays as it was and the server's log says why.
+
 ## Gaps and notes
 
 - The MCP server has no tool to rename or delete a project, to delete an app, or to follow a log live (it returns the most recent lines). Use the dashboard or `camp` for those.
