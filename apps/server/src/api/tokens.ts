@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, sql, type SQL } from "drizzle-orm";
 import { ApiException, apiError } from "@onenomad/schema/errors";
 import { elevatedTokenScopes, type TokenListItem } from "@onenomad/schema/entities/token";
 import { routes } from "@onenomad/schema/routes/registry";
@@ -15,6 +15,10 @@ const elevated = new Set<string>(elevatedTokenScopes);
 
 const invalid = (field: string, message: string, hint: string) =>
   new ApiException(apiError("validation_failed", { reason: "invalid_request", issues: [{ path: field, message }] }, { message, hint }));
+
+/** The tokens a project-limited token may list: those limited to some of its own projects (never an unlimited one). Sessions and unlimited tokens: all. */
+const reachWithin = (p: { kind: string; projectIds?: readonly string[] | null }): SQL | undefined =>
+  p.kind === "token" && p.projectIds ? and(isNotNull(token.projectIds), sql`${token.projectIds} <@ ${sql.raw("ARRAY[")}${sql.join(p.projectIds.map((id) => sql`${id}`), sql`, `)}${sql.raw("]::text[]")}`) : undefined;
 
 export default (handle: Registrar) => {
   handle(routes.tokensCreate, async (ctx) => {
@@ -119,7 +123,7 @@ export default (handle: Registrar) => {
       }));
     }
     const rows = await db.select({ token, ownerEmail: user.email }).from(token).innerJoin(user, eq(user.id, token.userId))
-      .where(and(eq(token.organisationId, principal.organisationId), everyone ? undefined : eq(token.userId, principal.userId), afterCursor(token.createdAt, token.id, ctx.query.cursor)))
+      .where(and(eq(token.organisationId, principal.organisationId), everyone ? undefined : eq(token.userId, principal.userId), reachWithin(principal), afterCursor(token.createdAt, token.id, ctx.query.cursor)))
       .orderBy(desc(token.createdAt), desc(token.id)).limit(ctx.query.limit + 1);
     // pageOfRows pages on createdAt and id, which sit on the token.
     return pageOfRows(rows.map((r) => ({ ...r.token, ownerEmail: r.ownerEmail })), ctx.query.limit,
@@ -159,6 +163,8 @@ export default (handle: Registrar) => {
     // Someone else's token is invisible to everyone but the owner.
     // A token reaches only its own user's tokens, even for the owner's token.
     if (!row || (row.userId !== caller.userId && (!caller.isOwner || caller.kind === "token"))) throw new ApiException(apiError("not_found"));
+    // A project-limited token cannot touch a token that reaches more than it does.
+    if (caller.kind === "token" && caller.projectIds && (!row.projectIds || row.projectIds.some((id) => !caller.projectIds!.includes(id)))) throw new ApiException(apiError("not_found"));
     const principal = await ctx.authorize({ organisationId: row.organisationId, projectId: null });
 
     if (ctx.dryRun) {

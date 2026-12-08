@@ -165,12 +165,20 @@ describe("tokens:manage on tokensList and tokensRevoke", () => {
     expect((await t.call(routes.authMe, { as: bystander })).statusCode).toBe(200); // a token it did not make is untouched
   });
 
-  it("a project-limited token can list and revoke its user's tokens too", async () => {
+  it("a project-limited token lists and revokes only its user's tokens that reach no more than it does", async () => {
     const owner = await t.signedInOwner();
     const a = await seedProject(t.db, owner.organisationId);
+    const b = await seedProject(t.db, owner.organisationId);
     const manager = await tokenOf(owner, ["tokens:manage"], [a.id]);
-    const mine = await tokenOf(owner, ["deploy"], null, null, "mine");
-    expect((await list(manager)).statusCode).toBe(200);
-    expect((await revoke(manager, mine.tokenId)).statusCode).toBe(200);
+    const unlimited = await tokenOf(owner, ["deploy"], null, null, "unlimited");
+    const wider = await tokenOf(owner, ["deploy"], [a.id, b.id], null, "wider");
+    const within = await tokenOf(owner, ["deploy"], [a.id], null, "within");
+    const ids = page.parse((await list(manager)).json()).items.map((i) => i.id);
+    expect(ids).toContain(within.tokenId);
+    expect(ids).not.toContain(unlimited.tokenId);
+    expect(ids).not.toContain(wider.tokenId);
+    expect((await revoke(manager, unlimited.tokenId)).statusCode).toBe(404);
+    expect((await revoke(manager, wider.tokenId)).statusCode).toBe(404);
+    expect((await revoke(manager, within.tokenId)).statusCode).toBe(200);
   });
 });
