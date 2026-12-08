@@ -96,7 +96,7 @@ export const objectsList = defineRoute({
   method: "GET",
   path: `${base}/{bucket}/objects`,
   summary: "List what a bucket holds one folder at a time: the `folders` and the `items` directly under `prefix`, in key order, a page at a time (`cursor`). Needs the bucket running. A viewer may read.",
-  access: access.authenticated,
+  access: access.scope("deploy"),
   params: bucketParams,
   query: z.object({
     prefix: z.string().max(bucketObjectLimits.keyMax).default("").describe("The folder to list: empty for the top, else ending in `/`."),
@@ -112,7 +112,7 @@ export const objectsDownload = defineRoute({
   method: "GET",
   path: `${base}/{bucket}/objects/download`,
   summary: "A signed address that downloads one object, valid for 15 minutes. It reads the file straight from the storage, not through the server. A viewer may read.",
-  access: access.authenticated,
+  access: access.scope("deploy"),
   params: bucketParams,
   query: z.object(bucketObjectKeyQuery),
   response: bucketObjectUrlSchema,
