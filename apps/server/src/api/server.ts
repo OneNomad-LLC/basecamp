@@ -19,7 +19,7 @@ export default (handle: Registrar) => {
     const { db, config, clock } = ctx.deps;
     return runChecks(realProbes({
       db, organisationId: ctx.principal!.organisationId, dataDir: config.dataDir, publicBaseUrl: config.publicBaseUrl, caddyAdminUrl: config.caddyAdminUrl,
-      caddyHttpsUrl: config.caddyHttpsUrl ?? null, garageSuffix: config.garageSuffix, version: config.version, clock,
+      caddyHttpsUrl: config.caddyHttpsUrl ?? null, garageSuffix: config.garageSuffix, version: config.version, hostLevel: config.hostLevel, clock,
     }));
   });
 

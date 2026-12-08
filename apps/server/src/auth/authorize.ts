@@ -284,8 +284,8 @@ export const routeRoles: Record<OperationId, NeededRole | null> = {
 // through to deleting, domains or secret values.
 const scopeRoleFloor: Partial<Record<TokenScope, NeededRole>> = { delete: "admin", domains: "admin", "secrets:read": "admin", "audit:read": "admin", "members:manage": "admin" };
 
-// auditList, the invites routes and flagsEvaluate: the handler narrows to, or authorises each of, the projects the token may reach.
-const ownTokenRoutes = new Set<OperationId>(["tokensCreate", "tokensList", "tokensRevoke", "auditList", "invitesCreate", "invitesList", "invitesRevoke", "flagsEvaluate"]);
+// auditList, the invites routes, flagsEvaluate and the account-level object reads: the handler narrows to, or authorises each of, the projects the token may reach.
+const ownTokenRoutes = new Set<OperationId>(["tokensCreate", "tokensList", "tokensRevoke", "auditList", "invitesCreate", "invitesList", "invitesRevoke", "flagsEvaluate", "storageBucketsObjectsList", "storageBucketsObjectsDownload"]);
 
 /** A token that may change flags may also read them: the CLI and the dashboard read before they write. */
 const hasScope = (held: readonly TokenScope[], scope: TokenScope): boolean => held.includes(scope) || (scope === "flags:read" && held.includes("flags:write"));

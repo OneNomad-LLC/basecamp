@@ -12,9 +12,11 @@
 #          so the apps network cannot reach it; and Caddy sends visitors to the server at .3:3000, so every
 #          request that comes through Caddy reaches the server from the one known address .2, which is the only
 #          address the server believes forwarded headers from (CAMP_TRUST_PROXY).
-#   apps   ${CAMP_NAME}-apps, created by install.sh. Caddy, the server and the app containers the server starts.
-#          The server must be here: its deploy job health-checks a new container at its address on this network.
-#          Apps cannot reach Postgres (db) or Caddy's admin API (admin); they can reach the server's API port.
+#   apps   ${CAMP_NAME}-apps, created by install.sh. Caddy, the server and the object storage (Garage). App containers are NOT here:
+#          the server gives each project its own network (nomad-prj-<project id>, a /24 from CAMP_PROJECT_NETWORK_POOL) and joins Caddy
+#          and itself to it, so an app reaches the apps of its own project and nothing of any other. The server also needs this one as
+#          its way out to the internet (image pulls, builder downloads).
+#          Apps cannot reach Postgres (db), Caddy's admin API (admin) or Garage; they can reach the server's API port.
 name: ${CAMP_NAME:-nomad}
 
 # The same rotation the server gives the app containers it starts (apps/server/src/docker/containers.ts LOG_ROTATION):
@@ -74,9 +76,14 @@ services:
       # Where Caddy reaches this server (the address in the network comment above): an app's Speed Insights route sends /_basecamp/insights/* here (task 9.3).
       CAMP_SERVER_DIAL: ${CAMP_ADMIN_NET:?}.3:3000
       CAMP_APPS_NETWORK: ${CAMP_NAME:?}-apps
+      # Each project's own app network (see the networks comment above) and the proxy container that joins all of them.
+      CAMP_PROJECT_NETWORK_POOL: ${CAMP_PROJECT_NETWORK_POOL:-10.201.0.0/16}
+      CAMP_CADDY_CONTAINER: ${CAMP_NAME:?}-caddy
       # The automatic builder's own network and AppArmor profile, both made by install.sh (see docs/builder-confinement.md).
       CAMP_BUILDER_NETWORK: ${CAMP_NAME:?}-build
       CAMP_BUILDER_APPARMOR: ${CAMP_BUILDER_APPARMOR:-}
+      # How far the installer set up the host; the server holds back what needs the newer steps (project networks) until it is 2. An env file from an older installer has none.
+      CAMP_HOST_LEVEL: ${CAMP_HOST_LEVEL:-1}
       CAMP_PRUNE_IMAGE_LAYERS: ${CAMP_PRUNE_IMAGE_LAYERS:-true}
       CAMP_BUILD_CACHE_GB: ${CAMP_BUILD_CACHE_GB:-3}
       # Domain mode (an https CAMP_PUBLIC_BASE_URL at a name): the server's IPv4 address, where certificates come from (acme is
@@ -94,6 +101,9 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
       # Uploads and logs.
       - ${CAMP_DATA_DIR:?}/data:/var/lib/nomad
+      # The folder the host's updater shares with the server, mounted on its own: a mountpoint cannot be renamed or replaced from inside the
+      # container, so its root cannot swap the folder for a link between the updater's check and its write. install.sh creates it first.
+      - ${CAMP_DATA_DIR:?}/data/update:/var/lib/nomad/update
       # The encryption key, on its own so it is never inside the database volume.
       - ${CAMP_DATA_DIR:?}/secrets:/secrets
       # Caddy's config volume, read only: the access log is in it (Caddy rotates it: 50 MB, three old files). It holds no certificates or keys: those are in caddy_data.
@@ -102,11 +112,10 @@ services:
       db: {}
       admin:
         ipv4_address: ${CAMP_ADMIN_NET:?}.3
-      # What an app container can now reach that it could not before: this server's API port (3000), by the name
-      # "server" or its address. It is the same API the public address serves, and every route that matters still
-      # needs a session or a token, so reaching it is not a hole. What stays out of reach: Postgres (db network,
-      # no app is on it) and Caddy's admin API (admin network, same). This network is also the server's way out
-      # to the internet (image pulls, builder downloads).
+      # An app container reaches this server's API port (3000) over its project's network, which the server joins:
+      # the same API the public address serves, and every route that matters still needs a session or a token, so
+      # reaching it is not a hole. What stays out of reach: Postgres (db network, no app is on it) and Caddy's admin
+      # API (admin network, same). This network is the server's way out to the internet (image pulls, builder downloads).
       apps: {}
 
   caddy:

@@ -6,6 +6,8 @@ import { fileURLToPath } from "node:url";
 import { connect } from "node:tls";
 import { and, desc, eq, ne, sql } from "drizzle-orm";
 import { brand } from "@onenomad/schema/brand";
+import { upgradeCommand } from "@onenomad/schema/entities/update";
+import { hostReady, REQUIRED_HOST_LEVEL } from "../projects/host-level.ts";
 import type { DoctorCheck, DoctorReport } from "@onenomad/schema/entities/doctor";
 import { garageState } from "../docker/garage.ts";
 import { docker } from "../docker/client.ts";
@@ -33,7 +35,7 @@ export const BACKUP_WARN_HOURS = 26;
 const CERT_NAMES_MAX = 25;
 
 /** The checks, in the order the report has them. */
-export const doctorCheckNames = ["disk", "memory", "docker", "builder_image", "certificates", "backup", "off_server", "version", "migrations", "services", "storage", "compose"] as const;
+export const doctorCheckNames = ["disk", "memory", "docker", "builder_image", "certificates", "backup", "off_server", "version", "migrations", "services", "storage", "compose", "host"] as const;
 
 export interface CertFinding { name: string; own: boolean; expires: Date | null }
 export interface BackupFinding { status: string; startedAt: Date; finishedAt: Date | null; error: string | null }
@@ -56,6 +58,8 @@ export interface DoctorProbes {
   storage(): Promise<"none" | "running" | "stopped" | "missing">;
   /** The services (postgres, caddy) whose container is not what the install's compose.yml defines. null: not known from here; only the host can see that file (`camp-admin doctor` passes what it found). */
   composeDrift(): string[] | null;
+  /** CAMP_HOST_LEVEL: how far the installer set up the host. */
+  hostLevel: number;
 }
 
 const pct = (n: number): string => `${Math.round(n * 100)}%`;
@@ -115,8 +119,15 @@ export async function runChecks(p: DoctorProbes): Promise<DoctorReport> {
             "Restart the server: it starts the object storage and checks it. If that does not help, read `docker logs nd-garage`.");
     }),
     guarded("compose", "Run `camp-admin doctor` on the server.", () => composeCheck(p.composeDrift(), p.version)),
+    guarded("host", "Read the server's log.", () => hostCheck(p.hostLevel, p.version)),
   ]);
   return { ok: !checks.some((c) => c.status === "fail"), version: p.version, checkedAt: p.now.toISOString(), checks };
+}
+
+export function hostCheck(level: number, version: string): DoctorCheck {
+  if (hostReady(level)) return make("host", "ok", "The host was set up by an installer as new as this server needs.");
+  return make("host", "warn", `The host was set up by an older installer (level ${level}, this server needs ${REQUIRED_HOST_LEVEL}), so apps stay on the shared network and the newer host rules are missing.`,
+    `Run \`${upgradeCommand(version)}\` on the server. An update from the dashboard does this by itself when the server has an updater.`);
 }
 
 export function composeCheck(drift: string[] | null, version: string): DoctorCheck {
@@ -181,6 +192,7 @@ export interface DoctorEnv {
   caddyHttpsUrl: string | null;
   garageSuffix?: string | undefined;
   version: string;
+  hostLevel?: number | undefined;
   clock?: () => Date;
 }
 
@@ -235,6 +247,7 @@ export function realProbes(env: DoctorEnv): DoctorProbes {
       return { configured, last: r && configured && r.status === "succeeded" ? { status: r.remoteStatus, error: r.remoteError, at: r.finishedAt ?? r.startedAt } : null };
     },
     pendingMigrations: () => pendingMigrations(env.db),
+    hostLevel: env.hostLevel ?? 1,
     composeDrift: () => { const v = process.env[`${brand.envPrefix}COMPOSE_DRIFT`]; return v === undefined ? null : v.split(/\s+/).filter(Boolean); },
     services: async () => (await env.db.select({ name: service.name, status: service.status, reason: service.statusReason }).from(service).where(eq(service.organisationId, org))),
     storage: async () => {

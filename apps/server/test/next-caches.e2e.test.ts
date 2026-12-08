@@ -99,7 +99,7 @@ slowDescribe("Next.js caches across a redeploy (task 5.2, real builder)", () => 
     const reach = defaultReach();
     const key = randomBytes(32);
     const ctx: DeployContext = {
-      db: t.db, dataDir, encryptionKey: key, caddyAdminUrl: adminUrl, appsNetwork: net, graceMs: 500, stopTimeoutSeconds: 2, reach,
+      db: t.db, dataDir, encryptionKey: key, caddyAdminUrl: adminUrl, appsNetwork: net, caddyContainer: caddyName, graceMs: 500, stopTimeoutSeconds: 2, reach,
       health: { intervalMs: 500, requestTimeoutMs: 5000, startupMs: 120_000 }, retention: false,
     };
 

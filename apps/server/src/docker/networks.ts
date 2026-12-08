@@ -10,6 +10,8 @@ export interface EnsureNetworkOptions {
   internal?: boolean;
   /** The host-side interface name, so a firewall rule can name it (Docker's own, br-<id>, changes on every creation). At most 15 characters. */
   bridgeName?: string;
+  /** An explicit IPv4 subnet (CIDR) instead of one from Docker's default pools. */
+  subnet?: string;
 }
 
 async function findNetwork(name: string) {
@@ -28,6 +30,7 @@ export async function ensureNetwork(name: string, options: EnsureNetworkOptions 
       Name: name,
       Driver: "bridge",
       Internal: options.internal ?? false,
+      ...(options.subnet ? { IPAM: { Driver: "default", Config: [{ Subnet: options.subnet }] } } : {}),
       ...(options.bridgeName ? { Options: { "com.docker.network.bridge.name": options.bridgeName } } : {}),
       Labels: { ...testRunLabels(), [LABEL_MANAGED]: "true" },
     });

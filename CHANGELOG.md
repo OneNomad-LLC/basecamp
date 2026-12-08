@@ -3,6 +3,49 @@
 All notable changes to Nomad Basecamp. The server image and the npm packages (`@onenomad/schema`, `@onenomad/sdk`,
 `@onenomad/flags`, `@onenomad/insights`, `@onenomad/mcp`, `@onenomad/cli`) share one version number. Releases are named `v<version>`.
 
+## 0.1.0-beta.3
+
+Apps of different projects are kept apart on the network, dashboard updates finish themselves, and the installer installs a release's
+exact image.
+
+### Breaking changes
+
+- **Apps of different projects can no longer reach each other.** Every project now has a network of its own, and its apps (production
+  and previews) join only it. An app that called an app of another project by its container name must call its public address instead.
+  Apps of one project still reach each other by container name.
+- **Tokens need the `deploy` scope to read environment variables, bucket objects and GitHub repositories.** A token made with only
+  `logs:read`, say, could read them before. The default scopes include `deploy`, so most tokens are not affected.
+
+### Updates
+
+- An update from the dashboard now finishes itself. The installer that carries it out is the one already on the server, so the host
+  steps of a new release used to wait for a manual `sudo camp-admin upgrade --version <same version>`. The installer now records how far
+  it set the host up (`CAMP_HOST_LEVEL`), and a server that finds the host set up by an older installer asks the updater for one more run
+  of its own version, once. If that cannot be done (no updater, or the run failed), the Updates card, `camp server update` and
+  `camp server doctor` show the command to run.
+- The release attaches `image-digest`, covered by `SHA256SUMS`, and the installer installs and upgrades a published release by that
+  digest, so a tag pushed again cannot change what is installed. Releases from before this have no such file: the installer uses the tag
+  and says so.
+- Every download the installer makes is HTTPS only (`--proto '=https' --tlsv1.2`).
+- The check that refuses a downgrade reads the running version from the image's label first, not from the server's own answer.
+
+### Security
+
+- Apps no longer reach the object storage's cluster and admin ports, or other projects' apps, before they are let through the proxy's
+  Deployment Protection and firewall. Each project's network gets a /24 from `10.201.0.0/16` (`CAMP_PROJECT_NETWORK_POOL` changes the
+  range), and the cloud metadata firewall rules cover that range too. Project networks start once the host is ready: while the host is
+  behind, apps stay on the shared apps network, so they are never on a project network without those rules.
+- A server moves its running apps to their project networks when it starts, without restarting them. The "Apps share one network" known
+  limit of 0.1.0-beta.1 no longer applies.
+- The update folder is mounted into the server container on its own, so the server cannot swap it for a link while the updater uses it.
+- With private notification targets allowed, the internal admin network that stays refused is taken from the server's settings instead
+  of a fixed range.
+- An app's memory limit, and its build's, cannot be above the server's memory. A build's time limit is at most 240 minutes.
+
+### Fixes
+
+- The MCP tools `list_databases` and `list_buckets` answer again; they failed their own output check.
+
 ## 0.1.0-beta.2
 
 Security fixes from an audit, and limits that keep a server's disk from filling up. Update every server running 0.1.0-beta.1.

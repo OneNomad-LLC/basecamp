@@ -103,7 +103,7 @@ slowDescribe("Next.js skew protection (task 5.3, real builder)", () => {
     dirs.push(dataDir);
     const key = randomBytes(32);
     const ctx: DeployContext = {
-      db: t.db, dataDir, encryptionKey: key, caddyAdminUrl: adminUrl, appsNetwork: net, graceMs: 500, stopTimeoutSeconds: 2, reach: defaultReach(),
+      db: t.db, dataDir, encryptionKey: key, caddyAdminUrl: adminUrl, appsNetwork: net, caddyContainer: caddyName, graceMs: 500, stopTimeoutSeconds: 2, reach: defaultReach(),
       health: { intervalMs: 500, requestTimeoutMs: 5000, startupMs: 120_000 }, retention: false, skewWindowMs: WINDOW_MS,
     };
 

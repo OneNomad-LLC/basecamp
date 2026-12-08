@@ -114,7 +114,7 @@ beforeAll(async () => {
   }
 
   resetHandlers();
-  Object.assign(t.deps.config, { caddyAdminUrl: adminUrl, appsNetwork: net, caddyHttpUrl: `http://127.0.0.1:${httpPort}`, garageSuffix: suffix });
+  Object.assign(t.deps.config, { caddyAdminUrl: adminUrl, appsNetwork: net, caddyContainer: caddyName, caddyHttpUrl: `http://127.0.0.1:${httpPort}`, garageSuffix: suffix });
   registerProvisionBucketJob(t.deps);
   registerBuildJob(t.deps);
   await registerDeployJob(t.deps);

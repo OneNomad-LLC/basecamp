@@ -80,7 +80,7 @@ const command = z
 export const defaultBuildMemoryLimitMb = 2048; // a one-page Next.js app with pnpm peaks just over 1,024 MB (measured on the droplet, 2026-12-06)
 export const defaultBuildTimeoutMinutes = 30;
 export const buildMemoryLimitBounds = { min: 256, max: 65536 } as const; // MB
-export const buildTimeoutBounds = { min: 1, max: 360 } as const; // minutes
+export const buildTimeoutBounds = { min: 1, max: 240 } as const; // minutes
 const buildMemoryLimitMb = z.number().int().min(buildMemoryLimitBounds.min).max(buildMemoryLimitBounds.max).nullable();
 const buildTimeoutMinutes = z.number().int().min(buildTimeoutBounds.min).max(buildTimeoutBounds.max).nullable();
 

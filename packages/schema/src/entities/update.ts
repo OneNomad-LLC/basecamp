@@ -32,6 +32,12 @@ export const updateRunSchema = z.object({
   log: z.array(z.string()).describe("The last lines of the installer's output of the last run."),
 }).meta({ id: "ServerUpdateRun" });
 
+export const updateHostSchema = z.object({
+  behind: z.boolean().describe("The host was set up by an older installer than this server needs, so some of its features wait (apps on their own project networks)."),
+  finishing: z.boolean().describe("The server has asked the updater for one more run of its own version to bring the host up to date; nothing to do."),
+  command: z.string().nullable().describe("Set when the host is behind and the dashboard cannot finish it (no updater, or the finishing run failed): the command to run on the server."),
+}).meta({ id: "ServerUpdateHost" });
+
 export const serverUpdateSchema = z.object({
   version: z.string().describe("The version this server runs."),
   checkAutomatically: z.boolean().describe("Ask GitHub for new releases every 6 hours. On by default."),
@@ -43,6 +49,7 @@ export const serverUpdateSchema = z.object({
   canUpdate: z.boolean().describe("The host has an updater, so an update can be started from here. False: run `command` on the server."),
   command: z.string().nullable().describe("The command that installs the newest release when run on the server; null when there is none newer."),
   update: updateRunSchema,
+  host: updateHostSchema,
 }).meta({ id: "ServerUpdate" });
 export type ServerUpdate = z.infer<typeof serverUpdateSchema>;
 
@@ -80,6 +87,8 @@ export function updateText(u: ServerUpdate): string {
     lines.push("");
   }
   if (newest && !u.canUpdate) lines.push(`This server has no updater, so the update is run on the server: \`${u.command}\``);
+  if (u.host.finishing) lines.push("The server is finishing the update on the host (one more run of the same version, started by the server). Nothing to do.");
+  if (u.host.command) lines.push(`The host was set up by an older installer and still needs finishing: run \`${u.host.command}\` on the server.`);
   if (run.state !== "none") {
     lines.push(`Update to ${run.version ?? "?"}: ${run.state}${run.exitCode !== null ? ` (exit ${run.exitCode}${run.code ? `, ${run.code}` : ""})` : ""}.${run.message ? ` ${run.message}` : ""}`);
     if (run.state === "failed" && run.log.length > 0) lines.push(...run.log.slice(-20).map((l) => `  ${l}`));

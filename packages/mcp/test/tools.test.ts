@@ -409,6 +409,17 @@ describe("calls", () => {
     expect(seen[7]).toMatchObject({ method: "POST", path: "/v1/storage/services", body: { kind: "postgres", name: "vectors", extensions: ["vector"] } });
   });
 
+  it("list_databases and list_buckets answer in the shape their output schema declares", async () => {
+    const svc = { id: newId(idPrefixes.service), projects: [], kind: "postgres", name: "main", slug: "main", version: "18", status: "running", statusReason: null, memoryMb: 256, extensions: [], publicAccess: false, attachments: [], createdAt: T, updatedAt: T, updatedBy: { type: "user", userId: user, label: "o@example.com" } };
+    const { client } = stub(() => [200, { services: [svc], buckets: [] }]);
+    const mcp = await connect(client);
+    for (const name of ["list_databases", "list_buckets"]) {
+      const r = await mcp.callTool({ name, arguments: {} });
+      expect(r.isError, name).toBeFalsy();
+    }
+    expect((await mcp.callTool({ name: "list_databases", arguments: {} })).structuredContent).toMatchObject({ items: [{ slug: "main" }] });
+  });
+
   it("the bucket tools send the API's bodies and queries, and list_objects pages by folder", async () => {
     const listing = { prefix: "photos/", folders: ["photos/2026/"], items: [{ key: "photos/a.png", size: 12, lastModified: T }], nextCursor: "photos/a.png" };
     const { client, seen } = stub((s) => (s.path.endsWith("/objects") ? [200, listing] : [200, { id: newId(idPrefixes.bucket), deleted: true }]));
@@ -680,7 +691,7 @@ describe("project settings, people, the server and GitHub", () => {
     const idle = { state: "none", version: null, requestedAt: null, startedAt: null, finishedAt: null, exitCode: null, code: null, message: null, notPickedUp: false, log: [] };
     const state = {
       version: "0.2.0", checkAutomatically: true, updateAutomatically: false, checkedAt: T, checkError: null, breaking: true, canUpdate: false, command: "sudo camp-admin upgrade --version 0.3.1",
-      releases: [release("0.3.1", "Fixes.", false), release("0.3.0", "## Breaking changes\n- The config file moved.", true)], update: idle,
+      releases: [release("0.3.1", "Fixes.", false), release("0.3.0", "## Breaking changes\n- The config file moved.", true)], update: idle, host: { behind: false, finishing: false, command: null },
     };
     const refusal = { code: "conflict", message: "This server has no updater, so an update cannot be started from here.", hint: "Run it on the server: `sudo camp-admin upgrade --version 0.3.1`.", docsUrl: "https://example.test/errors#conflict", requestId: "req_1", detail: { reason: "update_no_updater" } };
     const { client } = stub((s) => (s.path.endsWith("/start") ? [409, refusal] : s.method === "PATCH" ? [200, { ...state, updateAutomatically: true }] : [200, state]));

@@ -34,6 +34,9 @@ READY_WAIT_SECONDS=180
 CERT_WAIT_SECONDS=120  # domain mode: how long the dashboard's certificate may take (one issuance, and Caddy's first retry)
 IP_CERT_WAIT_SECONDS=60  # IP mode with HTTPS: how long the address's certificate may take (about a second when Let's Encrypt can reach this server) before falling back to http
 KEEP_DUMPS=5           # database dumps kept in <data dir>/backups, newest first
+# How far this installer sets up the host (the firewall rules, the updater), written to the env file as CAMP_HOST_LEVEL. Raise it when a release
+# adds a host-side step the server depends on: a server started by an older installer sees a lower number and waits for this one to run (REQUIRED_HOST_LEVEL in the server).
+HOST_LEVEL=2
 
 # Deployment-time names and paths. The CAMP_INSTALL_* variables exist so the script can be tested; an
 # operator does not need them.
@@ -385,6 +388,12 @@ settle_saved_settings() {
     *) fail_now usage $EX_USAGE "CAMP_PRUNE_IMAGE_LAYERS must be true or false, but it is \"$PRUNE_LAYERS\"." \
          "Set CAMP_PRUNE_IMAGE_LAYERS=false where other software shares this server's Docker, or leave it unset." ;;
   esac
+  # The range each project's own app network is carved from (/24s; the firewall script below names it). Not refused when it differs: a project that has its network keeps it.
+  PROJECT_POOL="${CAMP_PROJECT_NETWORK_POOL:-$(env_get CAMP_PROJECT_NETWORK_POOL)}"; PROJECT_POOL="${PROJECT_POOL:-10.201.0.0/16}"
+  case "$PROJECT_POOL" in
+    [0-9]*.[0-9]*.[0-9]*.[0-9]*/[0-9]|[0-9]*.[0-9]*.[0-9]*.[0-9]*/1[0-9]|[0-9]*.[0-9]*.[0-9]*.[0-9]*/2[0-4]) ;;
+    *) fail_now usage $EX_USAGE "CAMP_PROJECT_NETWORK_POOL must be an IPv4 range of /24 or larger such as 10.201.0.0/16, but it is \"$PROJECT_POOL\"." \n         "Leave it unset for 10.201.0.0/16, or give a private range nothing else on this server or its network uses." ;;
+  esac
   # The same for where certificates come from. Only domain mode uses it; it is saved either way, so a later move to a domain keeps it.
   TLS_ISSUER="${CAMP_TLS_ISSUER:-${ND_TLS_ISSUER:-$(env_get CAMP_TLS_ISSUER)}}"; TLS_ISSUER="${TLS_ISSUER:-acme}"
   case "$TLS_ISSUER" in
@@ -614,7 +623,7 @@ install_docker() {
     apt_update &&
     apt_get install -y ca-certificates curl &&
     install -m 0755 -d /etc/apt/keyrings &&
-    curl -fsSL --connect-timeout 20 --max-time 120 --retry 3 --retry-delay 2 "https://download.docker.com/linux/${OS_ID}/gpg" -o /etc/apt/keyrings/docker.asc </dev/null &&
+    curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 120 --retry 3 --retry-delay 2 "https://download.docker.com/linux/${OS_ID}/gpg" -o /etc/apt/keyrings/docker.asc </dev/null &&
     chmod a+r /etc/apt/keyrings/docker.asc &&
     printf 'deb [arch=%s signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/%s %s stable\n' \
       "$(dpkg --print-architecture)" "$OS_ID" "$OS_CODENAME" > /etc/apt/sources.list.d/docker.list &&
@@ -648,14 +657,21 @@ fetch_release_files() {
   fetch_url="$RAW_BASE/v$VERSION_FLAG/install"
   have curl || { check_fail files_missing $EX_FILES "curl is not installed, so compose.yml and camp-admin for version $VERSION_FLAG cannot be downloaded." "Install curl (apt-get install -y curl), then run this again."; return 0; }
   for f in compose.yml camp-admin install.sh; do
-    curl -fsSL --connect-timeout 20 --max-time 60 --retry 3 --retry-delay 2 -o "$FETCH_DIR/$f" "$fetch_url/$f" </dev/null ||
+    curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 60 --retry 3 --retry-delay 2 -o "$FETCH_DIR/$f" "$fetch_url/$f" </dev/null ||
       { check_fail files_missing $EX_FILES "Could not download $fetch_url/$f." "Check the version (a release v$VERSION_FLAG must exist in the repository) and that this server can reach raw.githubusercontent.com, then run this again."; return 0; }
   done
   sums_url="$RELEASE_BASE/v$VERSION_FLAG/SHA256SUMS"
-  curl -fsSL --connect-timeout 20 --max-time 60 --retry 3 --retry-delay 2 -o "$FETCH_DIR/SHA256SUMS" "$sums_url" </dev/null ||
+  curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 60 --retry 3 --retry-delay 2 -o "$FETCH_DIR/SHA256SUMS" "$sums_url" </dev/null ||
     { check_fail files_missing $EX_FILES "Could not download $sums_url, the checksums of the install files." "Check the version (the release v$VERSION_FLAG must have a SHA256SUMS attached) and that this server can reach github.com, then run this again."; return 0; }
   have sha256sum || { check_fail files_missing $EX_FILES "sha256sum is not installed, so the downloaded files cannot be checked." "Install coreutils (it is part of every Ubuntu and Debian), then run this again."; return 0; }
-  for f in compose.yml camp-admin install.sh; do
+  # A release made with an image-digest file lists it in SHA256SUMS: then it is required and checked like the rest. An older release does not.
+  sum_files="compose.yml camp-admin install.sh"; FETCH_IMAGE=""
+  if awk '{ n = $2; sub(/^\*/, "", n); if (n == "image-digest") found = 1 } END { exit !found }' "$FETCH_DIR/SHA256SUMS"; then
+    sum_files="$sum_files image-digest"
+    curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 60 --retry 3 --retry-delay 2 -o "$FETCH_DIR/image-digest" "$RELEASE_BASE/v$VERSION_FLAG/image-digest" </dev/null ||
+      { check_fail files_missing $EX_FILES "Could not download $RELEASE_BASE/v$VERSION_FLAG/image-digest, which the release's SHA256SUMS lists." "Check that this server can reach github.com, then run this again."; return 0; }
+  fi
+  for f in $sum_files; do
     want="$(awk -v f="$f" '{ n = $2; sub(/^\*/, "", n); if (n == f) print $1 }' "$FETCH_DIR/SHA256SUMS")"
     got="$(sha256sum "$FETCH_DIR/$f" | awk '{ print $1 }')"
     [ -n "$want" ] && [ "$want" = "$got" ] ||
@@ -663,6 +679,17 @@ fetch_release_files() {
   done
   SRC_COMPOSE="$FETCH_DIR/compose.yml"; SRC_ADMIN="$FETCH_DIR/camp-admin"
   ok "downloaded compose.yml, camp-admin and install.sh for version $VERSION_FLAG from $fetch_url and checked them against $sums_url"
+  if [ -f "$FETCH_DIR/image-digest" ]; then
+    FETCH_IMAGE="$(sed -n 1p "$FETCH_DIR/image-digest")"; hex="${FETCH_IMAGE#"$PUBLISHED_IMAGE"@sha256:}"
+    case "$hex" in
+      *[!0-9a-f]*|'') hex="" ;;
+    esac
+    { [ "$FETCH_IMAGE" = "$PUBLISHED_IMAGE@sha256:$hex" ] && [ "${#hex}" -eq 64 ]; } ||
+      { FETCH_IMAGE=""; check_fail files_checksum $EX_FILES "The release's image-digest file does not hold $PUBLISHED_IMAGE@sha256:<64 hex digits>." "Nothing was changed. Do not use this release's files; tell the maintainers."; return 0; }
+    ok "the server image is pinned by digest: $FETCH_IMAGE (listed in the release's SHA256SUMS)"
+  else
+    warn "release v$VERSION_FLAG has no image-digest file (it was made before releases pinned the image), so the image is pulled by its tag, $PUBLISHED_IMAGE:$VERSION_FLAG, which is not checked against anything."
+  fi
 }
 
 resolve_sources() {
@@ -690,7 +717,7 @@ resolve_sources() {
     if [ ! -f "$BUILD_FROM/apps/server/Dockerfile" ]; then
       check_fail files_missing $EX_FILES "$BUILD_FROM/apps/server/Dockerfile does not exist." "--build-from must point at a checkout of the Nomad Basecamp source."
     fi
-  elif [ -n "$VERSION_FLAG" ]; then IMAGE="$PUBLISHED_IMAGE:$VERSION_FLAG"; IMAGE_MODE="pull"
+  elif [ -n "$VERSION_FLAG" ]; then IMAGE="${FETCH_IMAGE:-$PUBLISHED_IMAGE:$VERSION_FLAG}"; IMAGE_MODE="pull"
   elif [ -z "$IMAGE" ] && [ -n "$DEFAULT_IMAGE" ]; then IMAGE="$DEFAULT_IMAGE"; IMAGE_MODE="pull"
   fi
   if [ -z "$IMAGE" ]; then
@@ -994,8 +1021,8 @@ create_builder_network() {
 # only (other containers are not touched): drop traffic to the link-local range and to the private ranges 10/8, 172.16/12 and
 # 192.168/16 except the build network's own subnet (DOCKER-USER, which Docker never flushes; task 1.54),
 # and drop everything the builder sends to the host itself (INPUT). Replies to the builder's own connections are not INPUT.
-# One thing for the apps too: what the apps network sends to the link-local range is dropped, so an app cannot read the cloud's metadata
-# (user-data, and on some clouds credentials). Nothing else of theirs is touched: the internet, Caddy, their databases and the server's API.
+# One thing for the apps too: what the project networks (and the shared apps network) send to the link-local range is dropped, so an app cannot
+# read the cloud's metadata (user-data, and on some clouds credentials). Nothing else of theirs is touched: the internet, Caddy, their databases and the server's API.
 # An upgrade runs this again (upgrade_main), which is how a rule added here reaches a server that is already installed.
 # CAMP_INSTALL_BUILDER_HOST_RULES=skip leaves them and the AppArmor profile out (the install tests, which run this script inside a container).
 install_builder_firewall() {
@@ -1008,7 +1035,17 @@ install_builder_firewall() {
 # Written by install.sh, run again at every boot by ${NAME}-builder-firewall.service. Safe to run twice.
 set -eu
 BR=${BUILD_BR}
-rule() { chain=\$1; shift; iptables -w -C "\$chain" "\$@" 2>/dev/null || iptables -w -I "\$chain" 1 "\$@"; }
+# iptables -C exits 1 when the rule is missing; anything else (the ruleset changed under it while Docker starts) is asked again, so a
+# rule that is there is not added twice.
+rule() {
+  chain=\$1; shift; tries=0
+  while :; do
+    iptables -w -C "\$chain" "\$@" 2>/dev/null && return 0
+    [ \$? -ne 1 ] && [ \$tries -lt 5 ] || break
+    tries=\$((tries + 1)); sleep 1
+  done
+  iptables -w -I "\$chain" 1 "\$@"
+}
 # The build network's own IPv4 subnet is the one private range a build may reach (task 1.54).
 NET=\$(docker network inspect ${BUILD_NET} -f '{{range .IPAM.Config}}{{println .Subnet}}{{end}}' | grep -m1 '\.') || NET=
 [ -n "\$NET" ] || { echo "cannot read the subnet of ${BUILD_NET}" >&2; exit 1; }
@@ -1023,13 +1060,16 @@ rule DOCKER-USER -i "\$BR" -d 100.64.0.0/10 -j DROP
 rule DOCKER-USER -i "\$BR" -p tcp -m conntrack --ctstate DNAT -m multiport --dports 80,443 -j RETURN
 rule DOCKER-USER -i "\$BR" -d "\$NET" -j RETURN
 rule INPUT -i "\$BR" -j DROP
-# Apps: no cloud metadata address (169.254.169.254) or anything else link-local. Their bridge has no fixed name, so the rules name the
-# subnet of ${APPS_NET}, which is every app's way out: Docker gives a container the default route of its first network by name, and this
-# one sorts before the data services' (nomad-svcnet-*). DNS (port 53) stays open: on some clouds the resolver is at that address.
+# Apps: no cloud metadata address (169.254.169.254) or anything else link-local. Their bridges have no fixed names, so the rules name the
+# range every project network is carved from (${PROJECT_POOL}), which covers every app however many projects there are, and the subnet of
+# ${APPS_NET} (Caddy, the server and Garage; apps of an older version until the server has moved them). DNS (port 53) stays open: on some clouds
+# the resolver is at that address.
 APPS=\$(docker network inspect ${APPS_NET} -f '{{range .IPAM.Config}}{{println .Subnet}}{{end}}' | grep -m1 '\.') || APPS=
 [ -n "\$APPS" ] || { echo "cannot read the subnet of ${APPS_NET}" >&2; exit 1; }
-rule DOCKER-USER -s "\$APPS" -d 169.254.0.0/16 -p tcp ! --dport 53 -j DROP
-rule DOCKER-USER -s "\$APPS" -d 169.254.0.0/16 -p udp ! --dport 53 -j DROP
+for SRC in "\$APPS" ${PROJECT_POOL}; do
+  rule DOCKER-USER -s "\$SRC" -d 169.254.0.0/16 -p tcp ! --dport 53 -j DROP
+  rule DOCKER-USER -s "\$SRC" -d 169.254.0.0/16 -p udp ! --dport 53 -j DROP
+done
 EOF
   chmod 755 "$fw.new"; mv "$fw.new" "$fw"
   run sh "$fw" || fail_now builder_firewall $EX_START "The builder's firewall rules could not be added." \
@@ -1054,7 +1094,7 @@ EOF
   else
     warn "no systemd here: the builder's firewall rules are in place now; run $fw again after every reboot"
   fi
-  ok "builder firewall rules in place for ${BUILD_BR}, and apps on ${APPS_NET} cannot reach the cloud metadata address"
+  ok "builder firewall rules in place for ${BUILD_BR}, and apps cannot reach the cloud metadata address"
 }
 
 # ---- Updates asked for from the dashboard ----
@@ -1247,6 +1287,14 @@ install_updater() {
   ok "updates from the dashboard are on: ${NAME}-updater.path watches for $up_dir/request"
 }
 
+# The server container mounts this folder on its own (compose.yml), so its root can write in it but cannot rename or replace it: the host-root
+# updater checks and writes there. It must exist before the container starts (docker would otherwise create it as root with mode 755).
+ensure_update_dir() {
+  [ ! -L "$DATA_DIR/data" ] && [ ! -L "$DATA_DIR/data/update" ] ||
+    fail_now files_missing $EX_FILES "$DATA_DIR/data/update (or $DATA_DIR/data) is a symbolic link, so the server cannot be started with it mounted." "Nothing was changed. Remove the link (this installer does not make it), then run this again."
+  mkdir -p "$DATA_DIR/data/update" && chmod 700 "$DATA_DIR/data/update"
+}
+
 write_files() {
   step "Writing the install files in $INSTALL_DIR"
   mkdir -p "$INSTALL_DIR" "$DATA_DIR/data"
@@ -1254,6 +1302,7 @@ write_files() {
   mkdir -p "$DATA_DIR/secrets"
   chmod 700 "$DATA_DIR" "$DATA_DIR/data" "$DATA_DIR/secrets"
   chmod 755 "$INSTALL_DIR"
+  ensure_update_dir
 
   install_builder_apparmor
   PASSWORD="$(env_get CAMP_POSTGRES_PASSWORD)"
@@ -1271,11 +1320,13 @@ CAMP_HTTP_PORT=$HTTP_PORT
 CAMP_HTTPS_PORT=$HTTPS_PORT
 CAMP_ADMIN_NET=$ADMIN_NET
 CAMP_PRUNE_IMAGE_LAYERS=$PRUNE_LAYERS
+CAMP_PROJECT_NETWORK_POOL=$PROJECT_POOL
 CAMP_TLS_ISSUER=$TLS_ISSUER
 CAMP_IP_PLAIN=$IP_PLAIN
 CAMP_SERVER_IP=$SERVER_IP
 CAMP_ACME_EMAIL=$ACME_EMAIL
 CAMP_BUILDER_APPARMOR=$BUILDER_APPARMOR
+CAMP_HOST_LEVEL=$HOST_LEVEL
 EOF
   )
   if [ -f "$ENV_FILE" ] && cmp -s "$new" "$ENV_FILE"; then rm -f "$new"; ok "env file unchanged"
@@ -1745,8 +1796,10 @@ upgrade_main() {
   UP_OLD_REF="$(env_get CAMP_IMAGE)"
   container_running "$SERVER" || check_fail not_ready $EX_NOT_READY "The server container ${SERVER} is not running, so its version and its health are unknown." \
     "Start it first (docker compose -p ${NAME} --env-file ${ENV_FILE} -f ${INSTALL_DIR}/compose.yml up -d), look at 'docker logs ${SERVER}', then run this again."
-  UP_FROM="$(server_version)"
-  [ -n "$UP_FROM" ] || UP_FROM="$(docker inspect -f '{{index .Config.Labels "com.nomad-deploy.version"}}' "$SERVER" 2>/dev/null || true)"
+  # The version Docker recorded for the container (its image's label) first: a compromised server could report any version about itself and so
+  # pass the downgrade guard below. The server's own answer is only for an image from before the label.
+  UP_FROM="$(docker inspect -f '{{index .Config.Labels "com.nomad-deploy.version"}}' "$SERVER" 2>/dev/null || true)"
+  version_ok "$UP_FROM" || UP_FROM="$(server_version)"
   # An upgrade that was killed outright after it began replacing things (no handler ran), or whose rollback failed, left the way back it had
   # saved written down in $UP_MARK. While the server is not healthy that is still the only good way back, so this run uses it and makes no new
   # one: by now the container may hold the broken image and the database may be half migrated. A healthy server means that upgrade got through
@@ -1784,7 +1837,7 @@ upgrade_main() {
 
   # A published version brings its own compose.yml (a new volume or setting, such as the access log's): fetch and check it now, before anything is changed (a dry run too), so it can be applied below.
   # A build takes it from the checkout; an --image of the caller's own has no release to fetch it from, and then compose.yml stays as it is.
-  if [ "$UP_MODE" = pull ] && [ -z "${IMAGE_FLAG:-}" ]; then fetch_release_files; fi
+  if [ "$UP_MODE" = pull ] && [ -z "${IMAGE_FLAG:-}" ]; then fetch_release_files; UP_IMAGE="${FETCH_IMAGE:-$UP_IMAGE}"; fi
 
   # What the new compose.yml changes in the containers that are not the server's. Postgres on another major is refused here, before anything is touched.
   check_postgres_major
@@ -1796,7 +1849,7 @@ upgrade_main() {
   done
 
   if [ "$DRY_RUN" = 1 ]; then
-    [ "${CAMP_INSTALL_BUILDER_HOST_RULES:-}" = skip ] || plan "write ${INSTALL_DIR}/builder-firewall.sh again and run it: the iptables rules for the builder's network, and the ones that keep apps on ${APPS_NET} from the cloud metadata range 169.254.0.0/16 (rules already there are left as they are)"
+    [ "${CAMP_INSTALL_BUILDER_HOST_RULES:-}" = skip ] || plan "write ${INSTALL_DIR}/builder-firewall.sh again and run it: the iptables rules for the builder's network, and the ones that keep apps from the cloud metadata range 169.254.0.0/16 (rules already there are left as they are)"
     if [ "$UP_RESUME" = 1 ]; then plan "leave $LOCAL_IMAGE:previous as it is: the image from before the upgrade that did not finish"; else plan "keep the image now running as $LOCAL_IMAGE:previous"; fi
     if [ "$UP_MODE" = build ]; then plan "build the server image $UP_IMAGE from $BUILD_FROM/apps/server/Dockerfile (version $VERSION_FLAG)"; else plan "pull the server image $UP_IMAGE"; fi
     plan "pull every image the new compose.yml names that is not on this server yet, before anything is changed (exit $EX_PULL, nothing changed, when one cannot be pulled)"
@@ -1804,6 +1857,7 @@ upgrade_main() {
     [ "$UP_RESUME" = 0 ] || plan "a rollback puts back $up_kept all the same, the copy the upgrade that did not finish saved: the one made now is of the half-upgraded state"
     plan "put the new version's compose.yml in place when it differs (downloaded for a published version, taken from the checkout for a build; the old one is kept for a rollback)"
     in_list postgres "$UP_DRIFT" && plan "recreate Postgres (${POSTGRES}) first, same major, and wait until it is healthy: its definition changed. The database volume is kept; the server and every app that uses it lose their connection for those seconds"
+    plan "make sure $DATA_DIR/data/update exists (mode 700): the server container mounts it on its own, so it cannot be swapped for a link"
     plan "recreate the server container (${SERVER}) with the new image"
     in_list caddy "$UP_DRIFT" && plan "recreate Caddy (${CADDY}) last, after the new server is healthy: its definition changed. Its saved config and certificates are kept (volumes); the apps' ports stop answering for the seconds it takes to restart, and it must come back with the same routes"
     in_list caddy "$UP_DRIFT" || plan "${CADDY} is not touched, so apps keep answering"
@@ -1829,6 +1883,7 @@ upgrade_main() {
   # server that is already installed. They only add drops, they are the same for the old version and the new, and nothing is replaced yet.
   create_builder_network
   install_builder_firewall
+  env_set CAMP_HOST_LEVEL "$HOST_LEVEL" # after the firewall, before the server is recreated: it reads the level at start
 
   UP_OLD_ID="$(docker inspect -f '{{.Image}}' "$SERVER" </dev/null 2>/dev/null || true)"
   [ -n "$UP_OLD_ID" ] || fail_now not_ready $EX_NOT_READY "Cannot tell which image the server runs." "Look at 'docker inspect ${SERVER}', then run this again."
@@ -1861,6 +1916,7 @@ upgrade_main() {
 
   # The backup is the last of the preparation, immediately before the first thing that is replaced: the old server has been serving all the
   # while the image was built or pulled, and a rollback puts the database back to this copy.
+  ensure_update_dir
   step "Saving the database"
   take_backup
   if [ "$UP_RESUME" = 1 ]; then ROLLBACK_FILE="$up_kept"; ok "a rollback would put back $ROLLBACK_FILE, the copy the upgrade that did not finish saved"; fi
@@ -1970,11 +2026,11 @@ main() {
       plan "keep the existing database password and encryption key, the name ${NAME}, ports ${HTTP_PORT} and ${HTTPS_PORT} and the private admin network ${ADMIN_NET}.0/29; only change what differs, with docker compose up -d"
       plan "when the server container runs a different image from the one to be used (an update): save the database first to $DATA_DIR/backups (mode 600, the newest ${KEEP_DUMPS} kept), then replace it; a change of Postgres's major version is refused"
     else
-      plan "create the directories $DATA_DIR/data and $DATA_DIR/secrets (mode 700) and $INSTALL_DIR"
+      plan "create the directories $DATA_DIR/data, $DATA_DIR/data/update and $DATA_DIR/secrets (mode 700) and $INSTALL_DIR"
       plan "write $ENV_FILE (mode 600, with a new random database password that is never printed) and $INSTALL_DIR/compose.yml"
     fi
-    plan "create the Docker network ${APPS_NET} (Caddy, the server and the app containers join it; private networks and volumes are created by compose)"
-    plan "confine the automatic builder: create the Docker network ${BUILD_NET} (interface ${BUILD_BR}) for it alone; add iptables rules for that interface only (drop its traffic to the cloud metadata range 169.254.0.0/16, to private addresses 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 and 100.64.0.0/10 other than its own subnet, and to this server's own ports), and two for the apps on ${APPS_NET} (drop their traffic to 169.254.0.0/16, DNS excepted), from ${INSTALL_DIR}/builder-firewall.sh, run again at boot by the systemd unit ${NAME}-builder-firewall.service; where AppArmor is active, load the profile ${NAME}-builder (Docker's default with mount and pivot_root allowed) in /etc/apparmor.d"
+    plan "create the Docker network ${APPS_NET} (Caddy, the server and the storage join it; each project's apps get a network of their own from ${PROJECT_POOL}, made by the server when the project first deploys)"
+    plan "confine the automatic builder: create the Docker network ${BUILD_NET} (interface ${BUILD_BR}) for it alone; add iptables rules for that interface only (drop its traffic to the cloud metadata range 169.254.0.0/16, to private addresses 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 and 100.64.0.0/10 other than its own subnet, and to this server's own ports), and two each for the apps' networks (${APPS_NET} and the range ${PROJECT_POOL} the project networks are carved from: drop their traffic to 169.254.0.0/16, DNS excepted), from ${INSTALL_DIR}/builder-firewall.sh, run again at boot by the systemd unit ${NAME}-builder-firewall.service; where AppArmor is active, load the profile ${NAME}-builder (Docker's default with mount and pivot_root allowed) in /etc/apparmor.d"
     case "$IMAGE_MODE" in
       build) plan "build the server image $IMAGE from $BUILD_FROM/apps/server/Dockerfile" ;;
       pull) plan "pull the server image $IMAGE" ;;

@@ -53,8 +53,8 @@ cat > /usr/local/bin/docker <<'STUB'
 #!/bin/sh
 case "$1" in
   info) exit 0 ;;
-  inspect) echo true ;;
-  exec) echo '{"status":"ok","version":"0.2.0","checks":{}}' ;;
+  inspect) case "$*" in *Labels*) echo "$DOCKER_LABEL" ;; *) echo true ;; esac ;;
+  exec) echo '{"status":"ok","version":"'"\${SERVER_SAYS:-0.2.0}"'","checks":{}}' ;;
 esac
 STUB
 chmod +x /usr/local/bin/docker
@@ -64,8 +64,11 @@ while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift ;; http*) url="$1" ;; es
 echo "$url" >> /tmp/curl.log
 [ -z "$CURL_FAIL" ] || exit 22
 case "$url" in
+  */image-digest) echo "ghcr.io/onenomad-llc/basecamp-server@sha256:$CURL_DIGEST" > "$out" ;;
   */SHA256SUMS)
     (cd /install && sha256sum compose.yml camp-admin install.sh) > "$out"
+    # CURL_DIGEST=<64 hex digits>: a release that has an image-digest file; without it, one from before they existed.
+    [ -z "$CURL_DIGEST" ] || { echo "ghcr.io/onenomad-llc/basecamp-server@sha256:$CURL_DIGEST" > /tmp/image-digest; (cd /tmp && sha256sum image-digest) >> "$out"; }
     [ "$CURL_SUMS" != wrong ] || sed -i 's/^[0-9a-f]\\{64\\}/0000000000000000000000000000000000000000000000000000000000000000/' "$out"
     [ "$CURL_SUMS" != incomplete ] || sed -i '/camp-admin/d' "$out" ;;
   *) cp "/install/$(basename "$url")" "$out" ;;
@@ -74,7 +77,7 @@ STUB
 chmod +x /usr/local/bin/curl
 set +e
 `;
-// `env`: variables for the curl stub (CURL_FAIL, CURL_SUMS: wrong or incomplete).
+// `env`: variables for the curl stub (CURL_FAIL, CURL_SUMS: wrong or incomplete) and the docker stub (DOCKER_LABEL, SERVER_SAYS).
 const upgrade = (args: string, env = "") => sh(`${installed} ${env} sh /install/install.sh --json ${args}`);
 
 describe("the kept copy of the installer", () => {
@@ -114,6 +117,14 @@ describe("install.sh --version", () => {
     expect(real.code, real.err).toBe(33);
   });
 
+  it("takes the running version from the container's image label, not from what the server says about itself", () => {
+    const lying = upgrade("--version 0.1.0 --build-from /src --dry-run", "DOCKER_LABEL=0.2.0 SERVER_SAYS=0.0.1");
+    expect(lying.code, lying.err).toBe(33);
+    expect(lying.err).toContain("older than the running 0.2.0");
+    const nolabel = upgrade("--version 0.1.0 --build-from /src --dry-run", "SERVER_SAYS=0.2.0");
+    expect(nolabel.code, nolabel.err).toBe(33);
+  });
+
   it("with --force, a dry run plans the downgrade: backup, build, previous tag, only the server, rollback", () => {
     const r = upgrade("--version 0.1.0 --build-from /src --force --dry-run");
     expect(r.code, r.err).toBe(0);
@@ -141,6 +152,12 @@ describe("install.sh --version", () => {
     expect(pulled.code, pulled.err).toBe(0);
     expect(pulled.json).toMatchObject({ upgrade: { to: "0.3.0", mode: "pull", image: "ghcr.io/onenomad-llc/basecamp-server:0.3.0" } });
     expect(pulled.err).toContain("checked them against https://github.com/OneNomad-LLC/basecamp/releases/download/v0.3.0/SHA256SUMS");
+    const digest = "cd".repeat(32);
+    const pinned = upgrade("--version 0.3.0 --dry-run", `CURL_DIGEST=${digest}`);
+    expect(pinned.code, pinned.err).toBe(0);
+    expect(pinned.json).toMatchObject({ upgrade: { mode: "pull", image: `ghcr.io/onenomad-llc/basecamp-server@sha256:${digest}` } });
+    expect(pinned.err).toContain("the server image is pinned by digest");
+    expect(pulled.err).toContain("warning: release v0.3.0 has no image-digest file");
     const given = upgrade("--version 0.3.0 --image registry.example.test/x:0.3.0 --dry-run");
     expect(given.json).toMatchObject({ upgrade: { mode: "pull", image: "registry.example.test/x:0.3.0" } });
   });
@@ -258,6 +275,7 @@ ${installer}; code=$?`);
     expect(at("pg_dump")).toBeLessThan(at("up -d --no-deps server"));
     expect(r.docker.slice(at("pg_dump") + 1, at("up -d --no-deps server")), "nothing between the backup and the switch").toEqual([]);
     expect(r.env).toContain("CAMP_IMAGE=nomad-server:0.3.0");
+    expect(r.env, "the host level is written before the server is recreated, so it starts at it").toContain("CAMP_HOST_LEVEL=2");
     expect(r.files, "nothing of the way back is left after a finished upgrade").not.toContain(".upgrading");
     // realRun sets CAMP_INSTALL_BUILDER_HOST_RULES=skip: no firewall script, no iptables, and a warning that says so.
     expect(r.err).toContain("CAMP_INSTALL_BUILDER_HOST_RULES=skip");
@@ -278,7 +296,7 @@ ${installer}; code=$?`);
     for (const p of ["tcp", "udp"]) expect(r.iptables).toContain(`-w -I DOCKER-USER 1 -s 172.31.0.0/16 -d 169.254.0.0/16 -p ${p} ! --dport 53 -j DROP`);
     expect(r.iptables).toContain("-w -I DOCKER-USER 1 -i bb-nomad-build -d 169.254.0.0/16 -j DROP"); // the builder's own rules too
     expect(r.iptables.filter((l) => l.includes("172.31.0.0/16") && l.includes(" -I ")), "only the link-local range is closed to apps").toHaveLength(2);
-    expect(r.err).toContain("apps on nomad-apps cannot reach the cloud metadata address");
+    expect(r.err).toContain("apps cannot reach the cloud metadata address");
   });
 
   // What every rollback below must have done, in this order, and left behind.

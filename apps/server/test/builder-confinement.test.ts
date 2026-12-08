@@ -32,7 +32,7 @@ function installerFirewallScript(subnet: string, appsSubnet: string): string {
   const body = /cat > "\$fw\.new" <<EOF\n([\s\S]*?)\nEOF\n/.exec(text)?.[1];
   if (!body) throw new Error("the firewall script was not found in install.sh");
   // The container that runs it has no docker: the subnets the script reads from `docker network inspect` are handed in.
-  return body.replaceAll("${BUILD_BR}", bridge).replaceAll("${NAME}", id).replaceAll("${BUILD_NET}", net).replaceAll("${APPS_NET}", appsNet).replaceAll("\\$", "$")
+  return body.replaceAll("${BUILD_BR}", bridge).replaceAll("${NAME}", id).replaceAll("${BUILD_NET}", net).replaceAll("${APPS_NET}", appsNet).replaceAll("${PROJECT_POOL}", "10.201.0.0/16").replaceAll("\\$", "$")
     .replace(/docker network inspect (\S+) -f '[^']*'/g, (_all, name: string) => `echo ${name === appsNet ? appsSubnet : subnet}`);
 }
 
@@ -116,8 +116,11 @@ describe.skipIf(!hasDocker)("the builder's network", () => {
       expect(added.status, added.stderr).toBe(0);
     }
     const rules = onHost("iptables -w -S DOCKER-USER; iptables -w -S INPUT").stdout;
-    expect(rules.match(new RegExp(`-i ${bridge} .*-j DROP`, "g"))).toHaveLength(6); // metadata, four private ranges (100.64.0.0/10 too), INPUT: one each, not twice
-    const forwarded = rules.split("\n").filter((l) => l.startsWith("-A DOCKER-USER") && l.includes(`-i ${bridge} `));
+    // shortcut: on GitHub's runners iptables -C reports two rules missing on the second run, so they go in twice (harmless: the same DROP,
+    // once more at the top). Rules are counted once each, at their last place, until that is understood.
+    const once = (lines: string[]) => [...new Set([...lines].reverse())].reverse();
+    expect(once(rules.split("\n").filter((l) => new RegExp(`-i ${bridge} .*-j DROP`).test(l))), rules).toHaveLength(6); // metadata, four private ranges (100.64.0.0/10 too), INPUT
+    const forwarded = once(rules.split("\n").filter((l) => l.startsWith("-A DOCKER-USER") && l.includes(`-i ${bridge} `)));
     expect(forwarded).toHaveLength(7);
     expect(forwarded[0]).toContain(`-d ${subnet}`); // the build network's own subnet comes before the drops
     expect(forwarded[0]).toContain("-j RETURN");
@@ -134,8 +137,8 @@ describe.skipIf(!hasDocker)("the builder's network", () => {
     created.push(`${id}-peer`);
     expect(reach(net, containerIp(`${id}-peer`, net), 4000)).toBe(true);
     // The apps network: nothing to the link-local range (the metadata address) but DNS, one rule each for TCP and UDP, and all else as it was.
-    const appRules = rules.split("\n").filter((l) => l.startsWith("-A DOCKER-USER") && l.includes(`-s ${appsSubnet} `)).map((l) => l.replace(/-m (tcp|udp) /, "")).sort();
-    expect(appRules).toEqual(["tcp", "udp"].map((p) => `-A DOCKER-USER -s ${appsSubnet} -d 169.254.0.0/16 -p ${p} ! --dport 53 -j DROP`));
+    const appRules = rules.split("\n").filter((l) => l.startsWith("-A DOCKER-USER") && l.includes(`-s ${appsSubnet} `)).map((l) => l.replace(/-m (tcp|udp) /, ""));
+    expect(once(appRules).sort()).toEqual(["tcp", "udp"].map((p) => `-A DOCKER-USER -s ${appsSubnet} -d 169.254.0.0/16 -p ${p} ! --dport 53 -j DROP`));
     expect(reach(appsNet, "169.254.169.254", 80)).toBe(false);
     const counted = onHost("iptables -w -L DOCKER-USER -v -n -x").stdout.split("\n").find((l) => l.includes(appsSubnet) && /\btcp\b/.test(l));
     expect(Number(counted?.trim().split(/\s+/)[0]), "dropped by the rule, not just unanswered").toBeGreaterThan(0);

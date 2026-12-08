@@ -8,7 +8,7 @@ describe("readSettings", () => {
   it("fills defaults", () => {
     expect(readSettings(base)).toMatchObject({
       databaseUrl: "postgres://u:p@h/db", host: "127.0.0.1", port: 3000, caddyAdminUrl: "http://127.0.0.1:2019",
-      trustProxy: false, logLevel: "info", appsNetwork: "nomad-apps",
+      trustProxy: false, logLevel: "info", appsNetwork: "nomad-apps", projectNetworkPool: "10.201.0.0/16", hostLevel: 1, caddyContainer: "nomad-caddy",
     });
     expect(readSettings(base).keyFile.replaceAll("\\", "/")).toBe("/data/secret.key");
   });
@@ -77,6 +77,19 @@ describe("readSettings", () => {
   it("reads the apps network name", () => {
     expect(readSettings({ ...base, CAMP_APPS_NETWORK: "my-apps" }).appsNetwork).toBe("my-apps");
     expect(readSettings({ ...base, CAMP_APPS_NETWORK: "  " }).appsNetwork).toBe("nomad-apps");
+  });
+
+  it("reads the project network pool and the proxy's container name", () => {
+    expect(readSettings(base)).toMatchObject({ projectNetworkPool: "10.201.0.0/16", caddyContainer: "nomad-caddy" });
+    expect(readSettings({ ...base, CAMP_PROJECT_NETWORK_POOL: "10.50.0.0/20", CAMP_CADDY_CONTAINER: "x-caddy" })).toMatchObject({ projectNetworkPool: "10.50.0.0/20", caddyContainer: "x-caddy" });
+    expect(() => readSettings({ ...base, CAMP_PROJECT_NETWORK_POOL: "10.50.0.0/28" })).toThrow(/CAMP_PROJECT_NETWORK_POOL.*too small/);
+    expect(() => readSettings({ ...base, CAMP_PROJECT_NETWORK_POOL: "nonsense" })).toThrow(/CAMP_PROJECT_NETWORK_POOL/);
+  });
+
+  it("reads the host level, 1 when the installer did not write one", () => {
+    expect(readSettings(base).hostLevel).toBe(1);
+    expect(readSettings({ ...base, CAMP_HOST_LEVEL: "2" }).hostLevel).toBe(2);
+    expect(() => readSettings({ ...base, CAMP_HOST_LEVEL: "two" })).toThrow(/CAMP_HOST_LEVEL/);
   });
 
   it("reads who to trust for forwarded headers", () => {

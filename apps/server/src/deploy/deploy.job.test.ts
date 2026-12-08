@@ -185,7 +185,7 @@ async function seedDeployment(s: Seeded, image: string, over: { status?: "starti
 const row = async (id: string) => (await t.db.select().from(deployment).where(eq(deployment.id, id)))[0]!;
 const liveIds = async (envId: string) => (await t.db.select({ id: deployment.id }).from(deployment).where(sql`${deployment.environmentId} = ${envId} and ${deployment.status} = 'live'`)).map((r) => r.id);
 const ctxFor = (s: Seeded, over: Partial<DeployContext> = {}): DeployContext => ({
-  db: t.db, dataDir: s.dataDir, caddyAdminUrl: adminUrl, appsNetwork: net, graceMs: 300, stopTimeoutSeconds: 2,
+  db: t.db, dataDir: s.dataDir, caddyAdminUrl: adminUrl, appsNetwork: net, caddyContainer: caddyName, graceMs: 300, stopTimeoutSeconds: 2,
   health: { intervalMs: 250, requestTimeoutMs: 2000, startupMs: 4000 }, retention: false,
   // The switch sends a request through the proxy (Host header and all) before it commits; Caddy's listener is on a published port here.
   caddyHttpUrl: `http://127.0.0.1:${httpPort}`, ...over,
@@ -278,7 +278,6 @@ async function cleanup() {
   for (const tag of imageTags) await removeImage(tag, { force: true }).catch(() => undefined);
   for (const appId of appIds) await removeVolume(nextCacheVolume(appId)).catch(() => undefined);
   await removeNetwork(net).catch(() => undefined);
-  await removeNetwork(`${net}-b`).catch(() => undefined);
   for (const d of dataDirs) await rm(d, { recursive: true, force: true });
 }
 afterAll(cleanup);
@@ -356,7 +355,7 @@ describe("a first deploy", () => {
   }, 60_000);
 
   it("registers the handler for the deploy job type through the default export, once", async () => {
-    const deps = { db: t.db, config: { dataDir: await mkdtemp(join(tmpdir(), `nd-reg-${sfx}-`)), caddyAdminUrl: adminUrl, appsNetwork: net } };
+    const deps = { db: t.db, config: { dataDir: await mkdtemp(join(tmpdir(), `nd-reg-${sfx}-`)), caddyAdminUrl: adminUrl, caddyContainer: caddyName } };
     dataDirs.push(deps.config.dataDir);
     await registerDeployJob(deps);
     await expect(registerDeployJob(deps)).rejects.toThrow(/already registered/);
@@ -880,10 +879,9 @@ describe("a deploy that fails before the switch leaves the old version serving",
 
   it("B9: a version the proxy cannot reach is not switched to: the route is put back, the failure says so, the old version keeps serving", async () => {
     const { s, first, host } = await liveA();
-    const apart = `${net}-b`; // a network Caddy is not on: the test reaches the container directly, Caddy cannot
-    await ensureNetwork(apart);
+    const apart = `${caddyName}-absent`; // project networks (host level 2) and a proxy that is not on the project's network: the test reaches the container directly, Caddy cannot
     const bad = await seedDeployment(s, images.b);
-    await expect(run(s, bad, { appsNetwork: apart, probe: { intervalMs: 200, requestTimeoutMs: 1500, startupMs: 1500 } })).rejects.toBeInstanceOf(DeployFailedError);
+    await expect(run(s, bad, { hostLevel: 2, caddyContainer: apart, probe: { intervalMs: 200, requestTimeoutMs: 1500, startupMs: 1500 } })).rejects.toBeInstanceOf(DeployFailedError);
     const r = await row(bad);
     expect(r.status).toBe("failed");
     expect(r.failure).toMatchObject({ step: "switch_traffic", kind: "route_not_serving", servingDeploymentId: first });
@@ -1146,7 +1144,7 @@ describe("after a server restart", () => {
     const stuck = await seedDeployment(s, images.a);
     listing.delayMs = 1200; // recovery lists containers; make it slow
     let settled = false;
-    const registered = registerDeployJob({ db: t.db, config: { dataDir: s.dataDir, caddyAdminUrl: adminUrl, appsNetwork: net } }).then(() => { settled = true; });
+    const registered = registerDeployJob({ db: t.db, config: { dataDir: s.dataDir, caddyAdminUrl: adminUrl, caddyContainer: caddyName } }).then(() => { settled = true; });
     await sleep(400);
     expect(settled).toBe(false);
     await registered;

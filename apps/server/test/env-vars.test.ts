@@ -65,6 +65,12 @@ describe("environment variables", () => {
     expect(JSON.stringify(await t.db.select().from(auditEvent))).not.toContain(SECRET);
   });
 
+  it("a token without the deploy scope cannot list variables", async () => {
+    const { owner } = await seed();
+    const res = await t.call(routes.envList, { as: await t.tokenFor(owner, { scopes: ["logs:read"] }), params: params() });
+    expect(res.json().code).toBe("missing_scope");
+  });
+
   it("every change answers with the next-deploy note; the owner reads secrets, sorted by name", async () => {
     const { owner } = await seed();
     const res = await set(owner, { key: "B", value: "2", secret: true });
@@ -117,12 +123,12 @@ describe("environment variables", () => {
       const value = async (c: Credentials) => (await list(c)).find((i) => i.key === "SEC")!.value;
       expect(await value(await t.tokenFor(owner))).toBeNull();
       expect(await value(await t.tokenFor(owner, { scopes: ["deploy", "secrets:read"] }))).toBe(SECRET);
-      expect(await value(await t.tokenFor(owner, { scopes: ["secrets:read"], projectIds: [p.id] }))).toBe(SECRET);
+      expect(await value(await t.tokenFor(owner, { scopes: ["deploy", "secrets:read"], projectIds: [p.id] }))).toBe(SECRET);
       const admin = await member("admin");
-      expect(await value(await t.tokenFor(admin, { scopes: ["secrets:read"] }))).toBe(SECRET);
+      expect(await value(await t.tokenFor(admin, { scopes: ["deploy", "secrets:read"] }))).toBe(SECRET);
       expect(await value(await t.tokenFor(admin))).toBeNull();
       // a developer's token cannot exceed the developer
-      expect(await value(await t.tokenFor(await member("developer"), { scopes: ["secrets:read"] }))).toBeNull();
+      expect(await value(await t.tokenFor(await member("developer"), { scopes: ["deploy", "secrets:read"] }))).toBeNull();
     });
 
     it("the answer to a change shows the value only to those who may read it", async () => {

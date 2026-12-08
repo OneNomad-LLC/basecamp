@@ -2,7 +2,7 @@
 
 Nomad Basecamp is an open source deploy platform that installs on one Linux server with one command. It builds and runs any app in a container, gives each branch a preview URL, rolls back in seconds, and bundles blob storage, Postgres and Redis. A CLI (`camp`), an MCP server and a web dashboard are three clients of one API, so an AI agent can do everything a person can. It is for solo developers who build with AI agents, and for small teams and agencies who need access per project.
 
-Status: beta. The current release is 0.1.0-beta.2. What is in it is in [CHANGELOG.md](CHANGELOG.md), and every release is listed on [the releases page](https://github.com/OneNomad-LLC/basecamp/releases).
+Status: beta. The current release is 0.1.0-beta.3. What is in it is in [CHANGELOG.md](CHANGELOG.md), and every release is listed on [the releases page](https://github.com/OneNomad-LLC/basecamp/releases).
 
 ## What it does
 
@@ -30,7 +30,7 @@ Run it with `--dry-run` first: it checks the server and changes nothing. The ful
 A published release installs with one line, which pulls the release's image and needs nothing else on the server but `curl`:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/OneNomad-LLC/basecamp/v0.1.0-beta.2/install/install.sh | sudo sh -s -- --version 0.1.0-beta.2 --public-url "https://<server-ip>"
+curl -fsSL https://raw.githubusercontent.com/OneNomad-LLC/basecamp/v0.1.0-beta.3/install/install.sh | sudo sh -s -- --version 0.1.0-beta.3 --public-url "https://<server-ip>"
 ```
 
 The command line needs Node 24 or newer. It installs with `npm install -g @onenomad/cli@next` (`next` is the newest beta; without it npm gives the newest full release, once there is one). It also runs from a copy of the repository (`pnpm install`, then `packages/cli/bin/camp.js`); the install guide shows how to make that a `camp` program.

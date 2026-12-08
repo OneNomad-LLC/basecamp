@@ -236,7 +236,7 @@ async function doctorCommand(db: Db, settings: ReturnType<typeof readSettings>, 
   const up = await db.execute(sql`select 1`).then(() => true, () => false);
   const probes = realProbes({
     db, organisationId: found?.org.id ?? "", dataDir: settings.dataDir, publicBaseUrl: settings.publicBaseUrl, caddyAdminUrl: settings.caddyAdminUrl,
-    caddyHttpsUrl: settings.caddyHttpsUrl, version: serverVersion(),
+    caddyHttpsUrl: settings.caddyHttpsUrl, version: serverVersion(), hostLevel: settings.hostLevel,
   });
   const down = (): never => { throw new Error("the database is not reachable"); };
   const report = await runChecks(up ? probes : { ...probes, backup: down, offServer: down, pendingMigrations: down, services: down, storage: down });

@@ -101,7 +101,7 @@ async function seedApp(owner?: Credentials, slugOf = "proj"): Promise<Seeded> {
 }
 
 const ctxFor = (over: Partial<DeployContext> = {}): DeployContext => ({
-  db: t.db, dataDir: t.deps.config.dataDir, caddyAdminUrl: adminUrl, appsNetwork: net, graceMs: 300, stopTimeoutSeconds: 2, retention: false, ...over,
+  db: t.db, dataDir: t.deps.config.dataDir, caddyAdminUrl: adminUrl, appsNetwork: net, caddyContainer: caddyName, graceMs: 300, stopTimeoutSeconds: 2, retention: false, ...over,
 });
 
 /** A deployment as the build job leaves it: `starting`, image set, build succeeded. */
@@ -240,7 +240,7 @@ beforeAll(async () => {
       sources[key as keyof typeof dockerfiles] = tag;
     }
     // The route handler builds its deploy context from the server's config: point it at this test's Caddy and network.
-    Object.assign(t.deps.config, { caddyAdminUrl: adminUrl, caddyHttpUrl: `http://127.0.0.1:${httpPort}`, appsNetwork: net });
+    Object.assign(t.deps.config, { caddyAdminUrl: adminUrl, caddyHttpUrl: `http://127.0.0.1:${httpPort}`, caddyContainer: caddyName, appsNetwork: net });
   } catch (e) {
     await cleanup();
     throw e;

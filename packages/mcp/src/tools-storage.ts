@@ -1,5 +1,6 @@
 import { idSchema } from "@onenomad/schema/entities/common";
-import { postgresExtensions } from "@onenomad/schema/entities/service";
+import { bucketSchema } from "@onenomad/schema/entities/bucket";
+import { postgresExtensions, serviceSchema } from "@onenomad/schema/entities/service";
 import { idPrefixes } from "@onenomad/schema/ids";
 import { z } from "zod";
 import { project, storageApp, appProject, connectionEnvironments, connectionSensitive, limit, cursor, tool, written, read, dry, plural, more, dropUndefined, type ToolDef } from "./kit.ts";
@@ -7,7 +8,7 @@ import { project, storageApp, appProject, connectionEnvironments, connectionSens
 // Databases (Postgres, Redis), their backups, and buckets.
 export const storageTools: ToolDef[] = [
     tool({
-      name: "list_databases", title: "List databases", ops: ["storageList"], input: z.object({ project: project.optional().describe("Only the databases connected to this project. Leave out for the whole account.") }),
+      name: "list_databases", title: "List databases", ops: ["storageList"], output: z.object({ items: z.array(serviceSchema) }), input: z.object({ project: project.optional().describe("Only the databases connected to this project. Leave out for the whole account.") }),
       description: "List the account's databases (Postgres and Redis, which runs Valkey), each with its kind, version, status (`creating`, `running`, `failed` with `statusReason`), memory and the projects and apps it is connected to. The owner sees all of them, anyone else those connected to their projects. Never shows a password: use get_database for the connection.",
       run: async (a, { client, signal }) => {
         const { services } = await client.storageList({ query: dropUndefined({ project: a.project }), signal });
@@ -87,7 +88,7 @@ export const storageTools: ToolDef[] = [
       run: async (a, { client, signal }) => written(await client.storageServicesRestore({ params: { service: a.database }, body: { backup: a.backup_id }, dryRun: dry(a), signal }), (r) => `Restored ${a.database} from ${r.backup} in ${r.durationMs} ms. ${r.note}`),
     }),
     tool({
-      name: "list_buckets", title: "List buckets", ops: ["storageList"], input: z.object({ project: project.optional().describe("Only the buckets connected to this project. Leave out for the whole account.") }),
+      name: "list_buckets", title: "List buckets", ops: ["storageList"], output: z.object({ items: z.array(bucketSchema) }), input: z.object({ project: project.optional().describe("Only the buckets connected to this project. Leave out for the whole account.") }),
       description: "List the account's buckets (S3-compatible object storage), each public or private, with its size limit, status and the projects and apps it is connected to. The owner sees all of them, anyone else those connected to their projects. Never shows access keys.",
       run: async (a, { client, signal }) => {
         const { buckets } = await client.storageList({ query: dropUndefined({ project: a.project }), signal });

@@ -47,7 +47,7 @@ Tried and not needed here: `umount`, `setdomainname`, and the newer mount calls 
 
 Package and image registries still work: all other outbound traffic is allowed.
 
-The same script carries one thing that is not the builder's: two `DOCKER-USER` rules that drop what the apps network (`<name>-apps`) sends to `169.254.0.0/16`, so a deployed app cannot read the cloud's metadata either. They match the network's subnet as the source (its bridge has no fixed name), and leave port 53 open because on some clouds the DNS resolver is at the metadata address. Nothing else of an app's traffic is touched. An upgrade writes and runs the script again, which is how these rules reach a server installed before they existed.
+The same script carries one thing that is not the builder's: two `DOCKER-USER` rules that drop what the apps' networks send to `169.254.0.0/16`, so a deployed app cannot read the cloud's metadata either. There are two rules for the shared network `<name>-apps` and two for the range every project's own network is carved from (`CAMP_PROJECT_NETWORK_POOL`, default `10.201.0.0/16`), matched as the source (the bridges have no fixed names), and leave port 53 open because on some clouds the DNS resolver is at the metadata address. Nothing else of an app's traffic is touched. An upgrade writes and runs the script again, which is how these rules reach a server installed before they existed.
 
 A build may also reach this server's own web entrance, the way anyone on the internet does: a connection to ports 80 or 443 that Docker forwards to a published port (Caddy) is let through before the private-range drops (`--ctstate DNAT`, ports 80 and 443). Without it, a build that fetches from another app on the same server (a site whose build reads its content from a CMS hosted here) times out, because Caddy's container address is in 172.16/12.
 
@@ -65,10 +65,10 @@ Not privileged, no Docker socket, no host mounts, and the limits are unchanged (
 ## To check on the real server (Ubuntu 24.04)
 
 ```sh
-sudo sh install/install.sh ...            # prints: AppArmor profile nomad-builder loaded; builder firewall rules in place for bb-nomad-build, and apps on nomad-apps cannot reach the cloud metadata address
+sudo sh install/install.sh ...            # prints: AppArmor profile nomad-builder loaded; builder firewall rules in place for bb-nomad-build, and apps cannot reach the cloud metadata address
 sudo aa-status | grep nomad-builder
 sudo iptables -S DOCKER-USER | grep bb-nomad-build; sudo iptables -S INPUT | grep bb-nomad-build
-sudo iptables -S DOCKER-USER | grep 169.254   # also two lines with -s <the subnet of nomad-apps>; from an app, curl -m 5 http://169.254.169.254/ must fail
+sudo iptables -S DOCKER-USER | grep 169.254   # also lines with -s <the subnet of nomad-apps> and -s 10.201.0.0/16; from an app, curl -m 5 http://169.254.169.254/ must fail
 sudo systemctl is-enabled nomad-builder-firewall.service
 # deploy the three fixtures (static site, Node API, Next.js), then from a build command try
 #   curl -m 5 http://169.254.169.254/ ; curl -m 5 http://<gateway of nomad-build>:22

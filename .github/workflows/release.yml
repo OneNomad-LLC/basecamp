@@ -109,6 +109,9 @@ jobs:
     needs: [check, test]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    outputs:
+      # The pushed multi-platform image's digest (sha256:...), empty when nothing was pushed (a dry run, or a private repository).
+      digest: ${{ steps.push.outputs.digest }}
     permissions:
       contents: read
       packages: write
@@ -140,6 +143,7 @@ jobs:
           test "$label" = "$VERSION" || { echo "::error::The image says version '$label', not $VERSION"; exit 1; }
           docker run --rm --entrypoint node basecamp-server:check -e "const v=require('node:fs').existsSync('/app/apps/dashboard/dist/index.html'); if(!v||process.env.CAMP_VERSION!==process.argv[1]) process.exit(1)" "$VERSION"
       - name: Build for every platform, and push it when this is a release
+        id: push
         if: ${{ !github.event.repository.private }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -161,7 +165,14 @@ jobs:
           # shellcheck disable=SC2086  # $TAGS and $out are several words on purpose
           docker buildx build --platform "$PLATFORMS" --build-arg "CAMP_VERSION=$VERSION" \
             --label "org.opencontainers.image.source=https://github.com/OneNomad-LLC/basecamp" --label "org.opencontainers.image.version=$VERSION" \
+            --metadata-file "$RUNNER_TEMP/build-metadata.json" \
             -f apps/server/Dockerfile $TAGS $out .
+          if [ "$PUBLISH" = true ]; then
+            # The multi-platform index's digest: what the installer pulls, so a tag pushed again later cannot change what installs.
+            digest="$(jq -r '."containerimage.digest"' "$RUNNER_TEMP/build-metadata.json")"
+            case "$digest" in sha256:*) test "${#digest}" -eq 71 ;; *) false ;; esac || { echo "::error::The push did not report an image digest (got '$digest')"; exit 1; }
+            echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          fi
 
   npm:
     # After the image, not beside it: a version on npm can never be published again, so nothing goes there until the image is built and
@@ -249,10 +260,19 @@ jobs:
           cat "$RUNNER_TEMP/notes.md"
           echo "VERSION=$version" >> "$GITHUB_ENV"
       # The installer checks the files it downloads against this (install/install.sh, fetch_release_files), so it is attached beside them.
-      - name: Checksums of the install files
+      # image-digest is the one line "ghcr.io/onenomad-llc/basecamp-server@sha256:..." of the image the image job pushed: the installer pulls
+      # by it, and it is in SHA256SUMS, so a tag pushed again later cannot change what a release installs. A private release has no image.
+      - name: Checksums of the install files and the image digest
+        env:
+          DIGEST: ${{ needs.image.outputs.digest }}
         run: |
           set -euo pipefail
           (cd install && sha256sum install.sh compose.yml camp-admin) > "$RUNNER_TEMP/SHA256SUMS"
+          if [ -n "$DIGEST" ]; then
+            printf '%s@%s\n' "$IMAGE" "$DIGEST" > "$RUNNER_TEMP/image-digest"
+            (cd "$RUNNER_TEMP" && sha256sum image-digest) >> "$RUNNER_TEMP/SHA256SUMS"
+            cat "$RUNNER_TEMP/image-digest"
+          fi
           cat "$RUNNER_TEMP/SHA256SUMS"
       - name: Create the GitHub release
         if: env.PUBLISH == 'true'
@@ -262,7 +282,8 @@ jobs:
           set -euo pipefail
           case "$VERSION" in *-*) pre="--prerelease" ;; *) pre="" ;; esac
           files="install/install.sh install/compose.yml install/camp-admin $RUNNER_TEMP/SHA256SUMS"
-          # shellcheck disable=SC2086  # $pre is one flag or nothing, $files is four paths
+          if [ -f "$RUNNER_TEMP/image-digest" ]; then files="$files $RUNNER_TEMP/image-digest"; fi
+          # shellcheck disable=SC2086  # $pre is one flag or nothing, $files is four or five paths
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release edit "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" $pre
             gh release upload "$GITHUB_REF_NAME" $files --clobber
@@ -271,4 +292,4 @@ jobs:
           fi
       - name: Dry run
         if: env.PUBLISH != 'true'
-        run: 'echo "Dry run, so no release is created. It would be named ${GITHUB_REF_NAME:-the tag}, with the notes above and install/install.sh, compose.yml, camp-admin and SHA256SUMS attached."'
+        run: 'echo "Dry run, so no release is created. It would be named ${GITHUB_REF_NAME:-the tag}, with the notes above and install/install.sh, compose.yml, camp-admin, SHA256SUMS and (when the image is pushed) image-digest attached."'

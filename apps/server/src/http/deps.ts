@@ -32,6 +32,12 @@ export interface Config {
   caddyHttpUrl?: string | null;
   /** The Docker network app containers join (CAMP_APPS_NETWORK). Unset means `nomad-apps`. */
   appsNetwork?: string;
+  /** The range each project's app network is carved from (CAMP_PROJECT_NETWORK_POOL). Unset: 10.201.0.0/16. */
+  projectNetworkPool?: string;
+  /** How far the installer set up the host (CAMP_HOST_LEVEL). Unset: 1, so apps stay on the shared apps network. */
+  hostLevel?: number;
+  /** The proxy's container name (CAMP_CADDY_CONTAINER), which joins every project network. Unset: `nomad-caddy`. */
+  caddyContainer?: string;
   cookie: { name: string; secure: boolean };
   /** Largest single uploaded file. Enforced by the multipart parser. */
   maxUploadBytes: number;

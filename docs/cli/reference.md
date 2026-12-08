@@ -698,7 +698,7 @@ Options:
 - `--build-command <cmd>`: build command, at most 4096 characters; an empty string goes back to the detected one
 - `--start-command <cmd>`: start command, at most 4096 characters; an empty string goes back to the detected one
 - `--build-memory <mb>`: memory limit for building, in MB (256 to 65536, default 2048); separate from --memory. An empty string goes back to the default
-- `--build-timeout <minutes>`: a build still running after this many minutes is stopped (1 to 360, default 30). An empty string goes back to the default
+- `--build-timeout <minutes>`: a build still running after this many minutes is stopped (1 to 240, default 30). An empty string goes back to the default
 
 ````text
 Examples:
@@ -768,7 +768,7 @@ Options:
 - `--build-command <cmd>`: build command, at most 4096 characters; an empty string goes back to the detected one
 - `--start-command <cmd>`: start command, at most 4096 characters; an empty string goes back to the detected one
 - `--build-memory <mb>`: memory limit for building, in MB (256 to 65536, default 2048); separate from --memory. An empty string goes back to the default
-- `--build-timeout <minutes>`: a build still running after this many minutes is stopped (1 to 360, default 30). An empty string goes back to the default
+- `--build-timeout <minutes>`: a build still running after this many minutes is stopped (1 to 240, default 30). An empty string goes back to the default
 
 ````text
 Examples:

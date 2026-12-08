@@ -1,3 +1,4 @@
+import { totalmem } from "node:os";
 import { eq } from "drizzle-orm";
 import { KEEP_PREVIOUS_LIVE_DEPLOYMENTS } from "../src/deploy/retention.ts";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -101,9 +102,20 @@ describe("appsCreate", () => {
     expect(plain.buildSettings).toMatchObject({ buildMemoryLimitMb: null, buildTimeoutMinutes: null });
     const set = appSchema.parse((await create(owner, shop.slug, { name: "Big", memoryLimitMb: 128, buildSettings: { buildMemoryLimitMb: 2048, buildTimeoutMinutes: 45 } as CreateBody["buildSettings"] })).json());
     expect(set).toMatchObject({ memoryLimitMb: 128, buildSettings: { buildMemoryLimitMb: 2048, buildTimeoutMinutes: 45 } });
-    for (const buildSettings of [{ buildMemoryLimitMb: 255 }, { buildMemoryLimitMb: 65537 }, { buildMemoryLimitMb: 512.5 }, { buildTimeoutMinutes: 0 }, { buildTimeoutMinutes: 361 }]) {
+    for (const buildSettings of [{ buildMemoryLimitMb: 255 }, { buildMemoryLimitMb: 65537 }, { buildMemoryLimitMb: 512.5 }, { buildTimeoutMinutes: 0 }, { buildTimeoutMinutes: 241 }]) {
       const res = await create(owner, shop.slug, { name: "Bad", buildSettings: buildSettings as CreateBody["buildSettings"] });
       expect(res.json().code, JSON.stringify(buildSettings)).toBe("validation_failed");
+    }
+  });
+
+  it("refuses a memory limit above the host's memory, for the app and for its build", async () => {
+    const owner = await t.signedInOwner();
+    const shop = await seedShop(owner);
+    const above = Math.ceil(totalmem() / 1048576) + 1;
+    for (const body of [{ memoryLimitMb: above }, { buildSettings: { buildMemoryLimitMb: above } as CreateBody["buildSettings"] }]) {
+      const res = await create(owner, shop.slug, { name: "Huge", ...body });
+      expect(res.statusCode).toBe(400);
+      expect(res.json()).toMatchObject({ code: "validation_failed", detail: { reason: "invalid_request" } });
     }
   });
 
