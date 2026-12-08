@@ -1035,7 +1035,17 @@ install_builder_firewall() {
 # Written by install.sh, run again at every boot by ${NAME}-builder-firewall.service. Safe to run twice.
 set -eu
 BR=${BUILD_BR}
-rule() { chain=\$1; shift; iptables -w -C "\$chain" "\$@" 2>/dev/null || iptables -w -I "\$chain" 1 "\$@"; }
+# iptables -C exits 1 when the rule is missing; anything else (the ruleset changed under it while Docker starts) is asked again, so a
+# rule that is there is not added twice.
+rule() {
+  chain=\$1; shift; tries=0
+  while :; do
+    iptables -w -C "\$chain" "\$@" 2>/dev/null && return 0
+    [ \$? -ne 1 ] && [ \$tries -lt 5 ] || break
+    tries=\$((tries + 1)); sleep 1
+  done
+  iptables -w -I "\$chain" 1 "\$@"
+}
 # The build network's own IPv4 subnet is the one private range a build may reach (task 1.54).
 NET=\$(docker network inspect ${BUILD_NET} -f '{{range .IPAM.Config}}{{println .Subnet}}{{end}}' | grep -m1 '\.') || NET=
 [ -n "\$NET" ] || { echo "cannot read the subnet of ${BUILD_NET}" >&2; exit 1; }
