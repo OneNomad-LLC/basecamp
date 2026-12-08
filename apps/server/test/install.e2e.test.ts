@@ -177,6 +177,7 @@ slowDescribe("install.sh, a real install", () => {
   let cookie = "";
   let clientIp = "";
   let appId = "";
+  let projectId = "";
   let firstDeployment = "";
   let upgradeImage = "";
   const appHost = `web-demo.${publicHost.replaceAll(".", "-")}.sslip.io`;
@@ -203,7 +204,7 @@ slowDescribe("install.sh, a real install", () => {
       if (images.length) docker(["rmi", "--no-prune", "-f", ...images]);
       docker(["volume", "rm", `nomad-buildcache-${appId}`]);
     }
-    for (const n of [apps, `${id}_db`, `${id}_edge`, `${id}_admin`, `${id}-build`, clash]) docker(["network", "rm", n]);
+    for (const n of [apps, `${id}_db`, `${id}_edge`, `${id}_admin`, `${id}-build`, clash, ...(projectId ? [`nomad-prj-${projectId}`] : [])]) docker(["network", "rm", n]);
     for (const v of [`${id}_pgdata`, `${id}_caddy_data`, `${id}_caddy_config`]) docker(["volume", "rm", v]);
     docker(["run", "--rm", "-v", "/tmp:/t", "alpine", "rm", "-rf", `/t/${id}`]);
     rmSync(tmp, { recursive: true, force: true });
@@ -300,6 +301,7 @@ slowDescribe("install.sh, a real install", () => {
     const project = post("/v1/projects", { name: "Demo" }, cookie);
     expect(project.status, project.body).toBe(201);
     expect(json(project).slug).toBe("demo");
+    projectId = json(project).id as string;
     const created = post("/v1/projects/demo/apps", { name: "Web" }, cookie);
     expect(created.status, created.body).toBe(201);
     appId = json(created).id as string;
@@ -310,10 +312,11 @@ slowDescribe("install.sh, a real install", () => {
     firstDeployment = startDeployment(appId, upload(cookie, await sourceArchive(listenWith)));
     expect(await finished(firstDeployment), sql(`select failure from deployment where id = '${firstDeployment}'`)).toBe("live");
 
-    // The app container is on the apps network and nothing else, and the health check URL the job built answers from the server.
+    // A fresh install is at the current host level, so the app container is on its project's network and nothing else, and the health
+    // check URL the job built answers from the server.
     const container = `nd-${firstDeployment}`;
     const attached = Object.keys((JSON.parse(docker(["inspect", container]).stdout) as { NetworkSettings: { Networks: object } }[])[0]!.NetworkSettings.Networks);
-    expect(attached).toEqual([apps]);
+    expect(attached).toEqual([`nomad-prj-${projectId}`]);
     expect(inServer(`
 const { inspectContainer } = await import("/app/apps/server/src/docker/containers.ts");
 const a = (await inspectContainer(${JSON.stringify(container)})).internalAddress;
