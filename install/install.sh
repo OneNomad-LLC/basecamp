@@ -1247,6 +1247,14 @@ install_updater() {
   ok "updates from the dashboard are on: ${NAME}-updater.path watches for $up_dir/request"
 }
 
+# The server container mounts this folder on its own (compose.yml), so its root can write in it but cannot rename or replace it: the host-root
+# updater checks and writes there. It must exist before the container starts (docker would otherwise create it as root with mode 755).
+ensure_update_dir() {
+  [ ! -L "$DATA_DIR/data" ] && [ ! -L "$DATA_DIR/data/update" ] ||
+    fail_now files_missing $EX_FILES "$DATA_DIR/data/update (or $DATA_DIR/data) is a symbolic link, so the server cannot be started with it mounted." "Nothing was changed. Remove the link (this installer does not make it), then run this again."
+  mkdir -p "$DATA_DIR/data/update" && chmod 700 "$DATA_DIR/data/update"
+}
+
 write_files() {
   step "Writing the install files in $INSTALL_DIR"
   mkdir -p "$INSTALL_DIR" "$DATA_DIR/data"
@@ -1254,6 +1262,7 @@ write_files() {
   mkdir -p "$DATA_DIR/secrets"
   chmod 700 "$DATA_DIR" "$DATA_DIR/data" "$DATA_DIR/secrets"
   chmod 755 "$INSTALL_DIR"
+  ensure_update_dir
 
   install_builder_apparmor
   PASSWORD="$(env_get CAMP_POSTGRES_PASSWORD)"
@@ -1804,6 +1813,7 @@ upgrade_main() {
     [ "$UP_RESUME" = 0 ] || plan "a rollback puts back $up_kept all the same, the copy the upgrade that did not finish saved: the one made now is of the half-upgraded state"
     plan "put the new version's compose.yml in place when it differs (downloaded for a published version, taken from the checkout for a build; the old one is kept for a rollback)"
     in_list postgres "$UP_DRIFT" && plan "recreate Postgres (${POSTGRES}) first, same major, and wait until it is healthy: its definition changed. The database volume is kept; the server and every app that uses it lose their connection for those seconds"
+    plan "make sure $DATA_DIR/data/update exists (mode 700): the server container mounts it on its own, so it cannot be swapped for a link"
     plan "recreate the server container (${SERVER}) with the new image"
     in_list caddy "$UP_DRIFT" && plan "recreate Caddy (${CADDY}) last, after the new server is healthy: its definition changed. Its saved config and certificates are kept (volumes); the apps' ports stop answering for the seconds it takes to restart, and it must come back with the same routes"
     in_list caddy "$UP_DRIFT" || plan "${CADDY} is not touched, so apps keep answering"
@@ -1861,6 +1871,7 @@ upgrade_main() {
 
   # The backup is the last of the preparation, immediately before the first thing that is replaced: the old server has been serving all the
   # while the image was built or pulled, and a rollback puts the database back to this copy.
+  ensure_update_dir
   step "Saving the database"
   take_backup
   if [ "$UP_RESUME" = 1 ]; then ROLLBACK_FILE="$up_kept"; ok "a rollback would put back $ROLLBACK_FILE, the copy the upgrade that did not finish saved"; fi
@@ -1970,7 +1981,7 @@ main() {
       plan "keep the existing database password and encryption key, the name ${NAME}, ports ${HTTP_PORT} and ${HTTPS_PORT} and the private admin network ${ADMIN_NET}.0/29; only change what differs, with docker compose up -d"
       plan "when the server container runs a different image from the one to be used (an update): save the database first to $DATA_DIR/backups (mode 600, the newest ${KEEP_DUMPS} kept), then replace it; a change of Postgres's major version is refused"
     else
-      plan "create the directories $DATA_DIR/data and $DATA_DIR/secrets (mode 700) and $INSTALL_DIR"
+      plan "create the directories $DATA_DIR/data, $DATA_DIR/data/update and $DATA_DIR/secrets (mode 700) and $INSTALL_DIR"
       plan "write $ENV_FILE (mode 600, with a new random database password that is never printed) and $INSTALL_DIR/compose.yml"
     fi
     plan "create the Docker network ${APPS_NET} (Caddy, the server and the app containers join it; private networks and volumes are created by compose)"

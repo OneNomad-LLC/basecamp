@@ -94,6 +94,9 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
       # Uploads and logs.
       - ${CAMP_DATA_DIR:?}/data:/var/lib/nomad
+      # The folder the host's updater shares with the server, mounted on its own: a mountpoint cannot be renamed or replaced from inside the
+      # container, so its root cannot swap the folder for a link between the updater's check and its write. install.sh creates it first.
+      - ${CAMP_DATA_DIR:?}/data/update:/var/lib/nomad/update
       # The encryption key, on its own so it is never inside the database volume.
       - ${CAMP_DATA_DIR:?}/secrets:/secrets
       # Caddy's config volume, read only: the access log is in it (Caddy rotates it: 50 MB, three old files). It holds no certificates or keys: those are in caddy_data.

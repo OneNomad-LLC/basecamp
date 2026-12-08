@@ -296,6 +296,11 @@ function composeConfig(base: NodeJS.ProcessEnv = process.env): { services: Recor
 }
 
 describe("install/compose.yml", () => {
+  it("mounts the updater's folder on its own, so the server's root cannot replace it with a link", () => {
+    const vols = composeConfig().services.server!.volumes as { source: string; target: string }[];
+    expect(vols.find((v) => v.target === "/var/lib/nomad/update")?.source).toBe("/var/lib/nomad/data/update");
+  });
+
   it("rotates the log of all three platform containers (D7)", () => {
     const { services } = composeConfig();
     for (const name of ["postgres", "server", "caddy"]) {
