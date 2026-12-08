@@ -3,6 +3,18 @@
 All notable changes to Nomad Basecamp. The server image and the npm packages (`@onenomad/schema`, `@onenomad/sdk`,
 `@onenomad/flags`, `@onenomad/insights`, `@onenomad/mcp`, `@onenomad/cli`) share one version number. Releases are named `v<version>`.
 
+## Unreleased
+
+### Security
+
+- Apps of different projects can no longer reach each other. Every project now has a network of its own, and its apps (production and
+  previews) join only it, and no longer the one network every app shared. Before, an app could call another project's app directly and so
+  bypass that project's Deployment Protection and firewall, which the proxy enforces, and could reach the object storage's cluster and admin
+  ports. Apps of one project still reach each other by container name. Each project's network gets a /24 from `10.201.0.0/16`
+  (`CAMP_PROJECT_NETWORK_POOL` changes the range); the cloud metadata firewall rules cover that range too.
+- A server that has apps moves them to their project networks when it starts, without restarting them. The "Apps share one network" known
+  limit below no longer applies.
+
 ## 0.1.0-beta.2
 
 Security fixes from an audit, and limits that keep a server's disk from filling up. Update every server running 0.1.0-beta.1.

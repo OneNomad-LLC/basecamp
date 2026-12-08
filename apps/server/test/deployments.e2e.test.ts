@@ -75,6 +75,7 @@ beforeAll(async () => {
   resetHandlers();
   t.deps.config.caddyAdminUrl = adminUrl;
   t.deps.config.appsNetwork = net;
+  t.deps.config.caddyContainer = caddyName;
   t.deps.config.caddyHttpUrl = `http://127.0.0.1:${httpPort}`; // the switch sends a request through Caddy before it commits
   registerBuildJob(t.deps);
   await registerDeployJob(t.deps);

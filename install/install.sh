@@ -385,6 +385,12 @@ settle_saved_settings() {
     *) fail_now usage $EX_USAGE "CAMP_PRUNE_IMAGE_LAYERS must be true or false, but it is \"$PRUNE_LAYERS\"." \
          "Set CAMP_PRUNE_IMAGE_LAYERS=false where other software shares this server's Docker, or leave it unset." ;;
   esac
+  # The range each project's own app network is carved from (/24s; the firewall script below names it). Not refused when it differs: a project that has its network keeps it.
+  PROJECT_POOL="${CAMP_PROJECT_NETWORK_POOL:-$(env_get CAMP_PROJECT_NETWORK_POOL)}"; PROJECT_POOL="${PROJECT_POOL:-10.201.0.0/16}"
+  case "$PROJECT_POOL" in
+    [0-9]*.[0-9]*.[0-9]*.[0-9]*/[0-9]|[0-9]*.[0-9]*.[0-9]*.[0-9]*/1[0-9]|[0-9]*.[0-9]*.[0-9]*.[0-9]*/2[0-4]) ;;
+    *) fail_now usage $EX_USAGE "CAMP_PROJECT_NETWORK_POOL must be an IPv4 range of /24 or larger such as 10.201.0.0/16, but it is \"$PROJECT_POOL\"." \n         "Leave it unset for 10.201.0.0/16, or give a private range nothing else on this server or its network uses." ;;
+  esac
   # The same for where certificates come from. Only domain mode uses it; it is saved either way, so a later move to a domain keeps it.
   TLS_ISSUER="${CAMP_TLS_ISSUER:-${ND_TLS_ISSUER:-$(env_get CAMP_TLS_ISSUER)}}"; TLS_ISSUER="${TLS_ISSUER:-acme}"
   case "$TLS_ISSUER" in
@@ -1012,8 +1018,8 @@ create_builder_network() {
 # only (other containers are not touched): drop traffic to the link-local range and to the private ranges 10/8, 172.16/12 and
 # 192.168/16 except the build network's own subnet (DOCKER-USER, which Docker never flushes; task 1.54),
 # and drop everything the builder sends to the host itself (INPUT). Replies to the builder's own connections are not INPUT.
-# One thing for the apps too: what the apps network sends to the link-local range is dropped, so an app cannot read the cloud's metadata
-# (user-data, and on some clouds credentials). Nothing else of theirs is touched: the internet, Caddy, their databases and the server's API.
+# One thing for the apps too: what the project networks (and the shared apps network) send to the link-local range is dropped, so an app cannot
+# read the cloud's metadata (user-data, and on some clouds credentials). Nothing else of theirs is touched: the internet, Caddy, their databases and the server's API.
 # An upgrade runs this again (upgrade_main), which is how a rule added here reaches a server that is already installed.
 # CAMP_INSTALL_BUILDER_HOST_RULES=skip leaves them and the AppArmor profile out (the install tests, which run this script inside a container).
 install_builder_firewall() {
@@ -1041,13 +1047,16 @@ rule DOCKER-USER -i "\$BR" -d 100.64.0.0/10 -j DROP
 rule DOCKER-USER -i "\$BR" -p tcp -m conntrack --ctstate DNAT -m multiport --dports 80,443 -j RETURN
 rule DOCKER-USER -i "\$BR" -d "\$NET" -j RETURN
 rule INPUT -i "\$BR" -j DROP
-# Apps: no cloud metadata address (169.254.169.254) or anything else link-local. Their bridge has no fixed name, so the rules name the
-# subnet of ${APPS_NET}, which is every app's way out: Docker gives a container the default route of its first network by name, and this
-# one sorts before the data services' (nomad-svcnet-*). DNS (port 53) stays open: on some clouds the resolver is at that address.
+# Apps: no cloud metadata address (169.254.169.254) or anything else link-local. Their bridges have no fixed names, so the rules name the
+# range every project network is carved from (${PROJECT_POOL}), which covers every app however many projects there are, and the subnet of
+# ${APPS_NET} (Caddy, the server and Garage; apps of an older version until the server has moved them). DNS (port 53) stays open: on some clouds
+# the resolver is at that address.
 APPS=\$(docker network inspect ${APPS_NET} -f '{{range .IPAM.Config}}{{println .Subnet}}{{end}}' | grep -m1 '\.') || APPS=
 [ -n "\$APPS" ] || { echo "cannot read the subnet of ${APPS_NET}" >&2; exit 1; }
-rule DOCKER-USER -s "\$APPS" -d 169.254.0.0/16 -p tcp ! --dport 53 -j DROP
-rule DOCKER-USER -s "\$APPS" -d 169.254.0.0/16 -p udp ! --dport 53 -j DROP
+for SRC in "\$APPS" ${PROJECT_POOL}; do
+  rule DOCKER-USER -s "\$SRC" -d 169.254.0.0/16 -p tcp ! --dport 53 -j DROP
+  rule DOCKER-USER -s "\$SRC" -d 169.254.0.0/16 -p udp ! --dport 53 -j DROP
+done
 EOF
   chmod 755 "$fw.new"; mv "$fw.new" "$fw"
   run sh "$fw" || fail_now builder_firewall $EX_START "The builder's firewall rules could not be added." \
@@ -1072,7 +1081,7 @@ EOF
   else
     warn "no systemd here: the builder's firewall rules are in place now; run $fw again after every reboot"
   fi
-  ok "builder firewall rules in place for ${BUILD_BR}, and apps on ${APPS_NET} cannot reach the cloud metadata address"
+  ok "builder firewall rules in place for ${BUILD_BR}, and apps cannot reach the cloud metadata address"
 }
 
 # ---- Updates asked for from the dashboard ----
@@ -1298,6 +1307,7 @@ CAMP_HTTP_PORT=$HTTP_PORT
 CAMP_HTTPS_PORT=$HTTPS_PORT
 CAMP_ADMIN_NET=$ADMIN_NET
 CAMP_PRUNE_IMAGE_LAYERS=$PRUNE_LAYERS
+CAMP_PROJECT_NETWORK_POOL=$PROJECT_POOL
 CAMP_TLS_ISSUER=$TLS_ISSUER
 CAMP_IP_PLAIN=$IP_PLAIN
 CAMP_SERVER_IP=$SERVER_IP
@@ -1825,7 +1835,7 @@ upgrade_main() {
   done
 
   if [ "$DRY_RUN" = 1 ]; then
-    [ "${CAMP_INSTALL_BUILDER_HOST_RULES:-}" = skip ] || plan "write ${INSTALL_DIR}/builder-firewall.sh again and run it: the iptables rules for the builder's network, and the ones that keep apps on ${APPS_NET} from the cloud metadata range 169.254.0.0/16 (rules already there are left as they are)"
+    [ "${CAMP_INSTALL_BUILDER_HOST_RULES:-}" = skip ] || plan "write ${INSTALL_DIR}/builder-firewall.sh again and run it: the iptables rules for the builder's network, and the ones that keep apps from the cloud metadata range 169.254.0.0/16 (rules already there are left as they are)"
     if [ "$UP_RESUME" = 1 ]; then plan "leave $LOCAL_IMAGE:previous as it is: the image from before the upgrade that did not finish"; else plan "keep the image now running as $LOCAL_IMAGE:previous"; fi
     if [ "$UP_MODE" = build ]; then plan "build the server image $UP_IMAGE from $BUILD_FROM/apps/server/Dockerfile (version $VERSION_FLAG)"; else plan "pull the server image $UP_IMAGE"; fi
     plan "pull every image the new compose.yml names that is not on this server yet, before anything is changed (exit $EX_PULL, nothing changed, when one cannot be pulled)"
@@ -2004,8 +2014,8 @@ main() {
       plan "create the directories $DATA_DIR/data, $DATA_DIR/data/update and $DATA_DIR/secrets (mode 700) and $INSTALL_DIR"
       plan "write $ENV_FILE (mode 600, with a new random database password that is never printed) and $INSTALL_DIR/compose.yml"
     fi
-    plan "create the Docker network ${APPS_NET} (Caddy, the server and the app containers join it; private networks and volumes are created by compose)"
-    plan "confine the automatic builder: create the Docker network ${BUILD_NET} (interface ${BUILD_BR}) for it alone; add iptables rules for that interface only (drop its traffic to the cloud metadata range 169.254.0.0/16, to private addresses 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 and 100.64.0.0/10 other than its own subnet, and to this server's own ports), and two for the apps on ${APPS_NET} (drop their traffic to 169.254.0.0/16, DNS excepted), from ${INSTALL_DIR}/builder-firewall.sh, run again at boot by the systemd unit ${NAME}-builder-firewall.service; where AppArmor is active, load the profile ${NAME}-builder (Docker's default with mount and pivot_root allowed) in /etc/apparmor.d"
+    plan "create the Docker network ${APPS_NET} (Caddy, the server and the storage join it; each project's apps get a network of their own from ${PROJECT_POOL}, made by the server when the project first deploys)"
+    plan "confine the automatic builder: create the Docker network ${BUILD_NET} (interface ${BUILD_BR}) for it alone; add iptables rules for that interface only (drop its traffic to the cloud metadata range 169.254.0.0/16, to private addresses 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 and 100.64.0.0/10 other than its own subnet, and to this server's own ports), and two each for the apps' networks (${APPS_NET} and the range ${PROJECT_POOL} the project networks are carved from: drop their traffic to 169.254.0.0/16, DNS excepted), from ${INSTALL_DIR}/builder-firewall.sh, run again at boot by the systemd unit ${NAME}-builder-firewall.service; where AppArmor is active, load the profile ${NAME}-builder (Docker's default with mount and pivot_root allowed) in /etc/apparmor.d"
     case "$IMAGE_MODE" in
       build) plan "build the server image $IMAGE from $BUILD_FROM/apps/server/Dockerfile" ;;
       pull) plan "pull the server image $IMAGE" ;;

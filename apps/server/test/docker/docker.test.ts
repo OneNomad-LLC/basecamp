@@ -10,6 +10,7 @@ import { buildImage, ensureImagePulled, listImages, removeImage } from "../../sr
 import { LABEL_MANAGED } from "../../src/docker/labels.ts";
 import { type LogEntry, streamLogs } from "../../src/docker/logs.ts";
 import { ensureNetwork, removeNetwork } from "../../src/docker/networks.ts";
+import { connectToNetwork, disconnectFromNetwork, ensureProjectNetwork, listProjectNetworks, removeProjectNetwork } from "../../src/docker/project-networks.ts";
 import { getStats } from "../../src/docker/stats.ts";
 import { buildCacheVolume, removeVolume } from "../../src/docker/volumes.ts";
 
@@ -280,4 +281,88 @@ ${extra}`);
     await removeImage(tag);
     expect((await listImages(owner)).length).toBe(0);
   });
+});
+
+describe("project networks", () => {
+  const prjA = `prj_a${run}`;
+  const prjB = `prj_b${run}`;
+  const proxy = `nd-test-proxy-${run}`;
+  const legacy = `nd-test-legacy-${run}`;
+  const serve = ["sh", "-c", "mkdir -p /www && echo hi > /www/index.html && exec httpd -f -p 8080 -h /www"];
+  const names: string[] = [];
+  const web = async (project: string, command = serve) => {
+    const name = `nd-test-${rand()}`;
+    names.push(name);
+    await runContainer({ image: BASE, name, owner, network: (await ensureProjectNetwork(project, { pool: "10.201.0.0/16", platform: [proxy] })).name, command, port: 8080 });
+    return name;
+  };
+  const subnetOf = async (p: string): Promise<string | undefined> => (await docker().getNetwork(`nomad-prj-${p}`).inspect()).IPAM?.Config?.[0]?.Subnet;
+  /** Whether `from` can fetch `url`: busybox wget's exit code. */
+  async function reach(from: string, url: string): Promise<boolean> {
+    const exec = await docker().getContainer(from).exec({ Cmd: ["wget", "-q", "-O", "-", "-T", "3", url], AttachStdout: true, AttachStderr: true });
+    const stream = await exec.start({});
+    await new Promise<void>((r) => { stream.on("end", r); stream.on("close", r); stream.resume(); });
+    return (await exec.inspect()).ExitCode === 0;
+  }
+
+  beforeAll(async () => {
+    names.push(proxy);
+    await docker().createContainer({ name: proxy, Image: BASE, Cmd: ["sleep", "300"], Labels: { [LABEL_MANAGED]: "true" } }).then((c) => c.start());
+  }, 60_000);
+
+  afterAll(async () => {
+    for (const n of names) await removeContainer(n, { force: true }).catch(() => undefined);
+    await docker().getContainer(proxy).remove({ force: true }).catch(() => undefined);
+    for (const n of [...(await listProjectNetworks()).filter((x) => x.endsWith(run)), legacy]) await removeNetwork(n).catch(() => undefined);
+  }, 60_000);
+
+  it("keeps apps of different projects apart, lets apps of one project and the proxy reach each other by name", async () => {
+    const [a1, a2, b1] = [await web(prjA), await web(prjA), await web(prjB)];
+    await until(() => reach(proxy, `http://${a1}:8080/`).catch(() => false));
+    expect(await subnetOf(prjA)).toMatch(/^10\.201\.\d+\.0\/24$/);
+    expect(await reach(a1, `http://${a2}:8080/`)).toBe(true);
+    expect(await reach(proxy, `http://${a1}:8080/`)).toBe(true);
+    expect(await reach(proxy, `http://${b1}:8080/`)).toBe(true);
+    expect(await reach(a1, `http://${b1}:8080/`)).toBe(false);
+    const b1Ip = (await inspectContainer(b1))!.internalAddress!.host;
+    expect(await reach(a1, `http://${b1Ip}:8080/`)).toBe(false);
+    expect((await inspectContainer(b1))!.networks).toEqual([`nomad-prj-${prjB}`]);
+    const subnets = await Promise.all([prjA, prjB].map(subnetOf));
+    expect(new Set(subnets).size).toBe(2);
+    // Called again: same network, same subnet, nothing changes.
+    await ensureProjectNetwork(prjA, { pool: "10.201.0.0/16", platform: [proxy, `nd-test-absent-${run}`] });
+    expect(await subnetOf(prjA)).toBe(subnets[0]);
+  }, 120_000);
+
+  it("moves a running container from a shared network to its project's without a restart, and it still works after one", async () => {
+    await ensureNetwork(legacy);
+    const old = `nd-test-${rand()}`;
+    names.push(old);
+    await runContainer({ image: BASE, name: old, owner, network: legacy, command: serve, restart: "unless-stopped" });
+    const before = (await inspectContainer(old))!.startedAt;
+    const peer = await web(prjA);
+    const net = (await ensureProjectNetwork(prjA, { pool: "10.201.0.0/16", platform: [proxy] })).name;
+    expect(await connectToNetwork(net, old)).toBe(true);
+    expect(await connectToNetwork(net, old)).toBe(true); // already there is fine
+    expect(await connectToNetwork(net, `nd-test-absent-${run}`)).toBe(false);
+    await disconnectFromNetwork(legacy, old);
+    await disconnectFromNetwork(legacy, old); // and so is not being there
+    const after = (await inspectContainer(old))!;
+    expect(after.networks).toEqual([net]);
+    expect(after.startedAt).toEqual(before);
+    expect(await reach(proxy, `http://${old}:8080/`)).toBe(true);
+    expect(await reach(peer, `http://${old}:8080/`)).toBe(true);
+    await docker().getContainer(old).restart({ t: 1 });
+    await until(() => reach(proxy, `http://${old}:8080/`).catch(() => false));
+    expect((await inspectContainer(old))!.networks).toEqual([net]);
+  }, 120_000);
+
+  it("removes a project's network once its apps are gone, and leaves the proxy running", async () => {
+    for (const n of names) if (n !== proxy) await removeContainer(n, { force: true });
+    await removeProjectNetwork(prjA, [proxy]);
+    await removeProjectNetwork(prjB, [proxy]);
+    await removeProjectNetwork(prjB, [proxy]); // gone already is fine
+    expect((await listProjectNetworks()).filter((n) => n.endsWith(run))).toEqual([]);
+    expect((await docker().getContainer(proxy).inspect()).State.Running).toBe(true);
+  }, 60_000);
 });

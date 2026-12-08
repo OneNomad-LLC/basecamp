@@ -3,6 +3,7 @@ import { isIP } from "node:net";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { brand } from "@onenomad/schema/brand";
+import { checkPool, DEFAULT_PROJECT_NETWORK_POOL } from "../docker/subnets.ts";
 
 // Start-up settings, read from environment variables that begin with brand.envPrefix.
 // Required: DATABASE_URL, DATA_DIR, PUBLIC_BASE_URL. Everything else has a default.
@@ -43,6 +44,10 @@ export interface Settings {
   caddyHttpsUrl: string | null;
   /** The Docker network app containers join. Caddy must be attached to it too. */
   appsNetwork: string;
+  /** The IPv4 range each project's own app network is carved from, in /24s (CAMP_PROJECT_NETWORK_POOL). */
+  projectNetworkPool: string;
+  /** The proxy's container name (CAMP_CADDY_CONTAINER): it joins every project network. */
+  caddyContainer: string;
   /** Whose X-Forwarded-For is believed: true (anyone: only when nothing but the proxy can reach the server), false, or addresses and CIDR ranges. */
   trustProxy: boolean | string[];
   maxUploadBytes: number;
@@ -169,6 +174,10 @@ export function readSettings(env: Record<string, string | undefined>): Settings 
     }
     return explicit;
   };
+  const projectNetworkPool = (): string => {
+    const raw = optional("PROJECT_NETWORK_POOL") ?? DEFAULT_PROJECT_NETWORK_POOL;
+    try { return checkPool(raw); } catch (e) { throw new SettingsError(`${name("PROJECT_NETWORK_POOL")}: ${(e as Error).message}`); }
+  };
   const accessLogFile = (): string | null => {
     const file = optional("ACCESS_LOG_FILE");
     return file && existsSync(dirname(file)) ? file : null;
@@ -203,6 +212,8 @@ export function readSettings(env: Record<string, string | undefined>): Settings 
     caddyHttpUrl: caddyHttpUrl(),
     caddyHttpsUrl: appsDomain || ipTls ? caddyHttpsUrl() : null,
     appsNetwork: optional("APPS_NETWORK") ?? DEFAULT_APPS_NETWORK,
+    projectNetworkPool: projectNetworkPool(),
+    caddyContainer: optional("CADDY_CONTAINER") ?? "nomad-caddy",
     trustProxy: parseTrustProxy(optional("TRUST_PROXY")),
     maxUploadBytes: integer("MAX_UPLOAD_BYTES", 512 * 1024 * 1024),
     logLevel: optional("LOG_LEVEL") ?? "info",
