@@ -239,12 +239,12 @@ pid=$!
 n=0; until grep -q 'up -d --no-deps server' /tmp/docker.log 2>/dev/null || [ $n -gt 150 ]; do sleep 0.2; n=$((n + 1)); done; sleep 1`;
 
 describe("install.sh --version, for real", () => {
-  it("keeps only the newest 3 saved copies of the database after a successful upgrade", () => {
+  it("keeps only the newest 5 saved copies of the database after a successful upgrade, as an install does", () => {
     const r = realRun(`mkdir -p /var/lib/nomad/backups; for d in 20250101 20250102 20250103 20250104 20250105; do echo x > /var/lib/nomad/backups/nomad-$d-000000.dump; done
 ${installer}; code=$?`);
     expect(r.code, r.err).toBe(0);
-    expect(r.dumps).toHaveLength(3);
-    expect(r.dumps.filter((d) => /^nomad-2025010[123]/.test(d)), "the oldest are gone").toEqual([]);
+    expect(r.dumps).toHaveLength(5);
+    expect(r.dumps.filter((d) => /^nomad-20250101/.test(d)), "the oldest is gone").toEqual([]);
   });
 
   it("saves the database after the new image is built, immediately before the server is replaced", () => {
