@@ -64,8 +64,11 @@ while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift ;; http*) url="$1" ;; es
 echo "$url" >> /tmp/curl.log
 [ -z "$CURL_FAIL" ] || exit 22
 case "$url" in
+  */image-digest) echo "ghcr.io/onenomad-llc/basecamp-server@sha256:$CURL_DIGEST" > "$out" ;;
   */SHA256SUMS)
     (cd /install && sha256sum compose.yml camp-admin install.sh) > "$out"
+    # CURL_DIGEST=<64 hex digits>: a release that has an image-digest file; without it, one from before they existed.
+    [ -z "$CURL_DIGEST" ] || { echo "ghcr.io/onenomad-llc/basecamp-server@sha256:$CURL_DIGEST" > /tmp/image-digest; (cd /tmp && sha256sum image-digest) >> "$out"; }
     [ "$CURL_SUMS" != wrong ] || sed -i 's/^[0-9a-f]\\{64\\}/0000000000000000000000000000000000000000000000000000000000000000/' "$out"
     [ "$CURL_SUMS" != incomplete ] || sed -i '/camp-admin/d' "$out" ;;
   *) cp "/install/$(basename "$url")" "$out" ;;
@@ -141,6 +144,12 @@ describe("install.sh --version", () => {
     expect(pulled.code, pulled.err).toBe(0);
     expect(pulled.json).toMatchObject({ upgrade: { to: "0.3.0", mode: "pull", image: "ghcr.io/onenomad-llc/basecamp-server:0.3.0" } });
     expect(pulled.err).toContain("checked them against https://github.com/OneNomad-LLC/basecamp/releases/download/v0.3.0/SHA256SUMS");
+    const digest = "cd".repeat(32);
+    const pinned = upgrade("--version 0.3.0 --dry-run", `CURL_DIGEST=${digest}`);
+    expect(pinned.code, pinned.err).toBe(0);
+    expect(pinned.json).toMatchObject({ upgrade: { mode: "pull", image: `ghcr.io/onenomad-llc/basecamp-server@sha256:${digest}` } });
+    expect(pinned.err).toContain("the server image is pinned by digest");
+    expect(pulled.err).toContain("warning: release v0.3.0 has no image-digest file");
     const given = upgrade("--version 0.3.0 --image registry.example.test/x:0.3.0 --dry-run");
     expect(given.json).toMatchObject({ upgrade: { mode: "pull", image: "registry.example.test/x:0.3.0" } });
   });

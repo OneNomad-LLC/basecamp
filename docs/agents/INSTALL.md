@@ -51,7 +51,7 @@ Some values differ from release to release. Where one is needed, this file uses 
 | `<REPO-URL>` | the address the source repository is cloned from. Today: the address you were given for this repository, which is where you got this file |
 | `<VERSION>` | the release to install: `0.1.0-beta.1` for the first one (the newest is on the repository's releases page) |
 | `<INSTALL-URL>` | the install script of that release, which fetches `compose.yml` and `camp-admin` of the same release itself: `https://raw.githubusercontent.com/OneNomad-LLC/basecamp/v<VERSION>/install/install.sh`, with `<VERSION>` filled in |
-| `<IMAGE-REF>` | the release's server image, which `--version` pulls itself: `ghcr.io/onenomad-llc/basecamp-server:<VERSION>` |
+| `<IMAGE-REF>` | the release's server image, which `--version` pulls itself: `ghcr.io/onenomad-llc/basecamp-server@sha256:<digest>`, the digest from the release's `image-digest` file (a release from before that file existed: `ghcr.io/onenomad-llc/basecamp-server:<VERSION>`) |
 | `<NPM-PACKAGE>` | the published command-line package, for `npm install -g`: `@onenomad/cli@next` while the newest release is a beta, `@onenomad/cli` otherwise |
 
 These names are stand-ins today and will change with the final name (Q-1). Use them exactly as written now.
@@ -1276,7 +1276,7 @@ Run the command, read the exit code, find the row. Where a row says "stop", chan
 | 17 | `docker_too_old`, `compose_missing` | Docker older than 24, or no compose plugin | `docker version --format '{{.Server.Version}}'`. If Docker came from the distribution (`docker.io`) and `docker ps -a` lists no containers, ask the person, then `sudo apt-get remove -y docker.io` and run the installer again, which installs Docker from Docker's repository. If containers exist, stop. A Docker from snap is refused with its own code (27) |
 | 18 | `no_image` | no server image to use | add `--build-from "$CHECKOUT"` |
 | 19 | `no_address` | cannot work out the server's address (for a domain: its public IPv4 address, when the one on its default route is private, as behind NAT) | pass `--public-url`, and for a domain `--server-ip` (section 3) |
-| 20 | `files_missing`, `files_checksum` | `compose.yml`, `camp-admin` or the Dockerfile not found, or a downloaded install file does not match the release's `SHA256SUMS` | run `install.sh` from the checkout, and check section 1.4. A checksum failure changed nothing: run again, and if it repeats do not use the files |
+| 20 | `files_missing`, `files_checksum` | `compose.yml`, `camp-admin` or the Dockerfile not found, or a downloaded install file (or the release's `image-digest`) does not match the release's `SHA256SUMS` | run `install.sh` from the checkout, and check section 1.4. A checksum failure changed nothing: run again, and if it repeats do not use the files |
 | 21 | `image_build`, `image_pull`, `image_missing` | the server image could not be built or pulled | read the build output in the log. Out of disk: `df -h /var/lib/docker`; the server clears unused image layers when it starts, so `sudo docker restart nomad-server` reclaims some space (not run). Then run again |
 | 22 | `start` | a container did not start | read the output in the log. A port conflict names the port. A clash with the private admin network `10.255.77.0/29` names that range: pick a free one and pass it on this and every later run, see below |
 | 23 | `not_ready` | the server was not healthy in 180 seconds | `sudo docker logs nomad-server --tail 50`. A bad setting or an unreachable database is the usual cause. Fix it and run again |
@@ -1773,13 +1773,13 @@ On a server without systemd the installer leaves the updater out and says so in 
 
 This section works for a version that has been published (the repository's releases page lists them; the first is `0.1.0-beta.1`): for any other there is no image under that name and no package on npm. The placeholders in the commands are in the table at the top.
 
-The server, on a fresh server, in one line. The script comes from the release's tag, and with `--version` it downloads that tag's `compose.yml`, `camp-admin` and a copy of itself, pulls `<IMAGE-REF>` (the image the release published) and installs it. It needs `curl`:
+The server, on a fresh server, in one line. The script comes from the release's tag, and with `--version` it downloads that tag's `compose.yml`, `camp-admin`, a copy of itself and the release's `image-digest` (all checked against its `SHA256SUMS`), pulls `<IMAGE-REF>` (the image the release published) and installs it. It needs `curl`:
 
 ```sh-future
 curl -fsSL <INSTALL-URL> | sudo sh -s -- --json --version <VERSION> --public-url "$PUBLIC_URL"
 ```
 
-Run it with `--dry-run` first, as in section 2: the checks run, and the three files are downloaded to a temporary folder that is removed again. If it fails part way, run the same line again: it keeps what it made. On a server where Nomad Basecamp is already installed, `--version` upgrades it instead (section 13), and then it cannot also change the address.
+Run it with `--dry-run` first, as in section 2: the checks run, and the files are downloaded to a temporary folder that is removed again. If it fails part way, run the same line again: it keeps what it made. On a server where Nomad Basecamp is already installed, `--version` upgrades it instead (section 13), and then it cannot also change the address.
 
 The command line, on the CLI machine, in place of section 6.1 (Node 24 or newer):
 

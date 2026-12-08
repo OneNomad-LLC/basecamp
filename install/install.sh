@@ -655,7 +655,14 @@ fetch_release_files() {
   curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 60 --retry 3 --retry-delay 2 -o "$FETCH_DIR/SHA256SUMS" "$sums_url" </dev/null ||
     { check_fail files_missing $EX_FILES "Could not download $sums_url, the checksums of the install files." "Check the version (the release v$VERSION_FLAG must have a SHA256SUMS attached) and that this server can reach github.com, then run this again."; return 0; }
   have sha256sum || { check_fail files_missing $EX_FILES "sha256sum is not installed, so the downloaded files cannot be checked." "Install coreutils (it is part of every Ubuntu and Debian), then run this again."; return 0; }
-  for f in compose.yml camp-admin install.sh; do
+  # A release made with an image-digest file lists it in SHA256SUMS: then it is required and checked like the rest. An older release does not.
+  sum_files="compose.yml camp-admin install.sh"; FETCH_IMAGE=""
+  if awk '{ n = $2; sub(/^\*/, "", n); if (n == "image-digest") found = 1 } END { exit !found }' "$FETCH_DIR/SHA256SUMS"; then
+    sum_files="$sum_files image-digest"
+    curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 60 --retry 3 --retry-delay 2 -o "$FETCH_DIR/image-digest" "$RELEASE_BASE/v$VERSION_FLAG/image-digest" </dev/null ||
+      { check_fail files_missing $EX_FILES "Could not download $RELEASE_BASE/v$VERSION_FLAG/image-digest, which the release's SHA256SUMS lists." "Check that this server can reach github.com, then run this again."; return 0; }
+  fi
+  for f in $sum_files; do
     want="$(awk -v f="$f" '{ n = $2; sub(/^\*/, "", n); if (n == f) print $1 }' "$FETCH_DIR/SHA256SUMS")"
     got="$(sha256sum "$FETCH_DIR/$f" | awk '{ print $1 }')"
     [ -n "$want" ] && [ "$want" = "$got" ] ||
@@ -663,6 +670,17 @@ fetch_release_files() {
   done
   SRC_COMPOSE="$FETCH_DIR/compose.yml"; SRC_ADMIN="$FETCH_DIR/camp-admin"
   ok "downloaded compose.yml, camp-admin and install.sh for version $VERSION_FLAG from $fetch_url and checked them against $sums_url"
+  if [ -f "$FETCH_DIR/image-digest" ]; then
+    FETCH_IMAGE="$(sed -n 1p "$FETCH_DIR/image-digest")"; hex="${FETCH_IMAGE#"$PUBLISHED_IMAGE"@sha256:}"
+    case "$hex" in
+      *[!0-9a-f]*|'') hex="" ;;
+    esac
+    { [ "$FETCH_IMAGE" = "$PUBLISHED_IMAGE@sha256:$hex" ] && [ "${#hex}" -eq 64 ]; } ||
+      { FETCH_IMAGE=""; check_fail files_checksum $EX_FILES "The release's image-digest file does not hold $PUBLISHED_IMAGE@sha256:<64 hex digits>." "Nothing was changed. Do not use this release's files; tell the maintainers."; return 0; }
+    ok "the server image is pinned by digest: $FETCH_IMAGE (listed in the release's SHA256SUMS)"
+  else
+    warn "release v$VERSION_FLAG has no image-digest file (it was made before releases pinned the image), so the image is pulled by its tag, $PUBLISHED_IMAGE:$VERSION_FLAG, which is not checked against anything."
+  fi
 }
 
 resolve_sources() {
@@ -690,7 +708,7 @@ resolve_sources() {
     if [ ! -f "$BUILD_FROM/apps/server/Dockerfile" ]; then
       check_fail files_missing $EX_FILES "$BUILD_FROM/apps/server/Dockerfile does not exist." "--build-from must point at a checkout of the Nomad Basecamp source."
     fi
-  elif [ -n "$VERSION_FLAG" ]; then IMAGE="$PUBLISHED_IMAGE:$VERSION_FLAG"; IMAGE_MODE="pull"
+  elif [ -n "$VERSION_FLAG" ]; then IMAGE="${FETCH_IMAGE:-$PUBLISHED_IMAGE:$VERSION_FLAG}"; IMAGE_MODE="pull"
   elif [ -z "$IMAGE" ] && [ -n "$DEFAULT_IMAGE" ]; then IMAGE="$DEFAULT_IMAGE"; IMAGE_MODE="pull"
   fi
   if [ -z "$IMAGE" ]; then
@@ -1793,7 +1811,7 @@ upgrade_main() {
 
   # A published version brings its own compose.yml (a new volume or setting, such as the access log's): fetch and check it now, before anything is changed (a dry run too), so it can be applied below.
   # A build takes it from the checkout; an --image of the caller's own has no release to fetch it from, and then compose.yml stays as it is.
-  if [ "$UP_MODE" = pull ] && [ -z "${IMAGE_FLAG:-}" ]; then fetch_release_files; fi
+  if [ "$UP_MODE" = pull ] && [ -z "${IMAGE_FLAG:-}" ]; then fetch_release_files; UP_IMAGE="${FETCH_IMAGE:-$UP_IMAGE}"; fi
 
   # What the new compose.yml changes in the containers that are not the server's. Postgres on another major is refused here, before anything is touched.
   check_postgres_major
