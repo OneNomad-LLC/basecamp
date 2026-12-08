@@ -69,6 +69,7 @@ export async function runContainer(options: RunContainerOptions): Promise<string
       HostConfig: {
         NetworkMode: network,
         Privileged: false,
+        CapDrop: ["NET_RAW"], // no ARP spoofing or raw sockets on the apps bridge shared with other apps
         ReadonlyRootfs: false,
         SecurityOpt: ["no-new-privileges"],
         PidsLimit: options.pidsLimit ?? DEFAULT_PIDS_LIMIT,

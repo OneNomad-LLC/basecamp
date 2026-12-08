@@ -130,6 +130,7 @@ describe("docker module against the real daemon", () => {
     expect(raw.HostConfig.Memory).toBe(64 * 1024 * 1024);
     expect(raw.HostConfig.NanoCpus).toBe(5e8);
     expect(raw.HostConfig.Privileged).toBe(false);
+    expect(raw.HostConfig.CapDrop).toEqual(["NET_RAW"]);
     expect(raw.HostConfig.NetworkMode).toBe(netName);
     expect(raw.HostConfig.Binds ?? []).toEqual([]);
     expect(raw.Config.Labels[LABEL_MANAGED]).toBe("true");
