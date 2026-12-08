@@ -53,7 +53,7 @@ cat > /usr/local/bin/docker <<'STUB'
 #!/bin/sh
 case "$1" in
   info) exit 0 ;;
-  inspect) case "$*" in *Labels*) echo "\$DOCKER_LABEL" ;; *) echo true ;; esac ;;
+  inspect) case "$*" in *Labels*) echo "$DOCKER_LABEL" ;; *) echo true ;; esac ;;
   exec) echo '{"status":"ok","version":"'"\${SERVER_SAYS:-0.2.0}"'","checks":{}}' ;;
 esac
 STUB
