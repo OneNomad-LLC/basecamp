@@ -5,8 +5,23 @@ import { LABEL_APP, ownerLabels, testRunLabels, type Owner } from "./labels.ts";
 
 const safe = (appId: string) => appId.replace(/[^a-zA-Z0-9_.-]/g, "_");
 
+const BUILD_CACHE_PREFIX = "nomad-buildcache-";
+
 /** The BuildKit cache volume of an app's builds. The one place that knows the name rule. */
-export const buildCacheVolume = (appId: string): string => `nomad-buildcache-${safe(appId)}`;
+export const buildCacheVolume = (appId: string): string => `${BUILD_CACHE_PREFIX}${safe(appId)}`;
+
+/** The build-cache volumes on the daemon. Docker made them when a build first mounted one, so they carry no label: found by name, with the day each was made. */
+export async function listBuildCacheVolumes(): Promise<{ name: string; createdAt: Date | undefined }[]> {
+  try {
+    const r = await docker().listVolumes();
+    return (r.Volumes ?? []).filter((v) => v.Name.startsWith(BUILD_CACHE_PREFIX)).map((v) => {
+      const at = (v as { CreatedAt?: string }).CreatedAt;
+      return { name: v.Name, createdAt: at ? new Date(at) : undefined };
+    });
+  } catch (err) {
+    throw mapDockerError(err, "volume list");
+  }
+}
 
 /** The volume that holds a Next.js app's `.next/cache` (task 5.2): one per app, shared by every version of it. */
 export const nextCacheVolume = (appId: string): string => `nomad-nextcache-${safe(appId)}`;

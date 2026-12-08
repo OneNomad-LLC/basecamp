@@ -9,6 +9,7 @@ import { pruneDanglingLayers } from "./docker/images.ts";
 import { retireContainers } from "./deploy/deploy.job.ts";
 import { RolloutManager } from "./rollout/manager.ts";
 import { caddyRolloutOps } from "./rollout/ops.ts";
+import { throttledDiskUpkeep } from "./deploy/disk-upkeep.ts";
 import { throttledNextCacheUpkeep } from "./deploy/next-cache.ts";
 import { startScheduler } from "./cron/scheduler.ts";
 import { reconcileBuckets } from "./buckets/provision.job.ts";
@@ -113,16 +114,18 @@ async function main() {
 
   // Before the worker claims any job, so no build of ours is running: removing an image keeps its untagged layers
   // (see removeImage), and this is where they are reclaimed. Only here, never from a job: a layer an old build left
-  // can be the cache hit of a build that is starting. Not where the Docker daemon is shared: CAMP_PRUNE_IMAGE_LAYERS=false.
+  // can be the cache hit of a build that is starting. The hourly upkeep below repeats it, only while no build is queued or running. Not where the Docker daemon is shared: CAMP_PRUNE_IMAGE_LAYERS=false.
   if (s.pruneImageLayers) await pruneDanglingLayers().catch((e: unknown) => app.log.warn({ reason: reasonOf(e) }, "Could not remove unused image layers."));
   else app.log.info("Not clearing unused image layers at start (CAMP_PRUNE_IMAGE_LAYERS is false); they stay until someone runs docker image prune.");
 
   // Next.js cache volumes (F14): leftovers of deleted apps go, the others are held to their size cap; every few hours, on the worker's upkeep tick.
   const nextCacheUpkeep = throttledNextCacheUpkeep(db, { log: app.log });
+  // Hourly, and only while no build is queued or running: untagged image layers, and the build cache of an app idle for two weeks.
+  const diskUpkeep = throttledDiskUpkeep(db, { log: app.log, pruneLayers: s.pruneImageLayers });
   const stopWorker = new AbortController();
   const worker = runWorker({
     db, workerId: `${hostname()}-${process.pid}`, pollIntervalMs: JOB_POLL_INTERVAL_MS, concurrency: MAX_JOBS_AT_ONCE, groupLimits: { [BUILD_GROUP]: MAX_BUILDS_AT_ONCE, [BACKUP_GROUP]: 1, [WEBHOOK_JOB_TYPE]: 1 }, signal: stopWorker.signal, log: app.log, paused: () => isRestoring(s.dataDir),
-    housekeeping: async () => { await pruneAuthRows(db, deps.clock()); await nextCacheUpkeep(); },
+    housekeeping: async () => { await pruneAuthRows(db, deps.clock()); await nextCacheUpkeep(); await diskUpkeep(); },
   });
 
   // Object storage (F16): if the server has buckets, Garage must be running and its name in Caddy. In the background: a server that cannot reach Docker still serves its API.
