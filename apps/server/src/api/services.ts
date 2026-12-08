@@ -16,7 +16,7 @@ import { readCredentials } from "../services/env.ts";
 import { kinds } from "../services/kinds.ts";
 import { PROVISION_JOB_TYPE } from "../services/provision.job.ts";
 import { connectionOf, removeServiceOutsideDatabase, toServices, type ServiceRow } from "../services/view.ts";
-import { mayReadSecrets, openApp, openScope, reach, seenProjects, type Asker, type StoreCtx } from "../storage/access.ts";
+import { mayReadSecrets, needSecretsToConnect, openApp, openScope, reach, seenProjects, type Asker, type StoreCtx } from "../storage/access.ts";
 
 // Databases (Postgres, Valkey) belong to the account (task 8.3). Each handler here answers two routes: the project's (`/v1/projects/{project}/services/...`,
 // as before) and the account's (`/v1/storage/services/...`). The project one shows and reaches the databases connected to that project; the account one,
@@ -208,7 +208,8 @@ export default (handle: Registrar) => {
     const { db, clock } = ctx.deps;
     const body = (ctx as Ctx<typeof routes.storageServicesAttach>).body;
     const { principal, proj, theApp } = await openApp(ctx, body.app, body.project);
-    const { row } = await findService(ctx, { principal, proj: null });
+    const { row, visible } = await findService(ctx, { principal, proj: null });
+    await needSecretsToConnect(ctx.deps.db, principal, proj, visible);
     const variable = body.variable ?? kinds[row.kind]?.defaultVariable ?? "DATABASE_URL";
     const mine = await db.select().from(serviceAttachment).where(eq(serviceAttachment.appId, theApp.id));
     if (mine.some((a) => a.serviceId === row.id)) {

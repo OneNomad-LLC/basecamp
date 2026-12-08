@@ -77,6 +77,15 @@ export async function mayReadSecrets(db: DbOrTx, { principal, proj }: Asker, vis
   return false;
 }
 
+/**
+ * Connecting a store to an app of `proj`: free when `proj` is already one of the store's projects (the app gains no reach); else the app would receive the
+ * store's credentials from a project that may not be the caller's to read, so they must be allowed its secrets on a project it is connected to.
+ */
+export async function needSecretsToConnect(db: DbOrTx, principal: Principal, proj: ProjectRow, visible: string[] | null): Promise<void> {
+  if (!visible || visible.includes(proj.id) || (await mayReadSecrets(db, { principal, proj: null }, visible))) return;
+  throw new ApiException(apiError("forbidden", { reason: "role_too_low", needs: "admin" }, { message: "Only a project admin of a project this is connected to can connect it to another project.", hint: "Ask an admin of that project." }));
+}
+
 /** The projects an attachment list shows, once each, by slug. */
 export function projectsOf(attachments: readonly { projectId: string; project: string; projectName: string }[]): StorageProject[] {
   const seen = new Map<string, StorageProject>();
