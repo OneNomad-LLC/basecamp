@@ -46,6 +46,7 @@ export const diagnosisKinds = [
   "certificate_not_issued",
   "source_unavailable",
   "source_too_large",
+  "disk_full",
   "image_missing",
   "out_of_memory",
   "build_out_of_memory",

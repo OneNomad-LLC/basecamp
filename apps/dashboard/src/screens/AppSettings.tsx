@@ -23,6 +23,7 @@ const fromApp = (a: App): Draft => ({
   memoryLimitMb: String(a.memoryLimitMb),
   cpuLimit: String(a.cpuLimit),
   skewProtectionMinutes: String(a.skewProtectionMinutes),
+  rollbackVersionsKept: String(a.rollbackVersionsKept),
   builder: a.buildSettings.builder,
   rootDirectory: a.buildSettings.rootDirectory,
   installCommand: a.buildSettings.installCommand ?? "",
@@ -44,8 +45,8 @@ const groups: { key: string; title: string; lede: string; fields: string[]; body
   { key: "general", title: "Name", lede: "Shown in the dashboard and the CLI. The slug in commands and addresses stays the same.", fields: ["name"], body: (d) => ({ name: d.name!.trim() }) },
   {
     key: "runtime", title: "Runtime", lede: "How the running app is started and checked. The health check must answer 2xx or 3xx before traffic switches to a new version.",
-    fields: ["port", "healthCheckPath", "memoryLimitMb", "cpuLimit", "skewProtectionMinutes"],
-    body: (d) => ({ port: num(d.port!), healthCheckPath: d.healthCheckPath!, memoryLimitMb: num(d.memoryLimitMb!), cpuLimit: num(d.cpuLimit!), skewProtectionMinutes: num(d.skewProtectionMinutes!) }),
+    fields: ["port", "healthCheckPath", "memoryLimitMb", "cpuLimit", "skewProtectionMinutes", "rollbackVersionsKept"],
+    body: (d) => ({ port: num(d.port!), healthCheckPath: d.healthCheckPath!, memoryLimitMb: num(d.memoryLimitMb!), cpuLimit: num(d.cpuLimit!), skewProtectionMinutes: num(d.skewProtectionMinutes!), rollbackVersionsKept: num(d.rollbackVersionsKept!) }),
   },
   {
     key: "build", title: "Build", lede: "How a deployed folder becomes an image. Leave a command empty to let the automatic builder choose.",
@@ -137,6 +138,7 @@ export function AppSettings({ projectRef, appRef }: { projectRef: string; appRef
     memoryLimitMb: <Field id="memoryLimitMb" label="Memory (MB)" help="The running app is stopped if it goes over this." error={errors.memoryLimitMb}>{input("memoryLimitMb", { mono: true, numeric: true })}</Field>,
     cpuLimit: <Field id="cpuLimit" label="CPU (cores)" error={errors.cpuLimit}>{input("cpuLimit", { mono: true, numeric: true })}</Field>,
     skewProtectionMinutes: <Field id="skewProtectionMinutes" label="Skew Protection (minutes)" help="Next.js apps: after a deploy the version before it keeps running this long, so tabs opened on it keep working. 0 turns it off." error={errors.skewProtectionMinutes}>{input("skewProtectionMinutes", { mono: true, numeric: true })}</Field>,
+    rollbackVersionsKept: <Field id="rollbackVersionsKept" label="Rollback versions kept" help="How many earlier versions that were live keep their image, so you can roll back to them (1 to 50). Older ones are removed to save disk space." error={errors.rollbackVersionsKept}>{input("rollbackVersionsKept", { mono: true, numeric: true })}</Field>,
     builder: (
       <Field id="builder" label="Builder" error={errors.builder}>
         <div className="select select-block"><select id="builder" value={draft.builder} onChange={set("builder")}><option value="auto">Automatic: detect the framework</option><option value="dockerfile">Dockerfile in the root directory</option></select></div>

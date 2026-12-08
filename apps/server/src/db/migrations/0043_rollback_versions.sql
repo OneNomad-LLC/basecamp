@@ -1,0 +1,1 @@
+ALTER TABLE "app" ADD COLUMN "rollback_versions_kept" integer DEFAULT 10 NOT NULL;

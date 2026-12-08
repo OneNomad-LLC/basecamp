@@ -19,12 +19,13 @@ Who may do what:
 | `domain.misconfigured` | a verified domain's DNS no longer points at this server. **`domain.recovered` follows on the same switch** when it is right again. See [Custom domains](domains.md#the-automatic-checks) | the project's channels |
 | `backup.failed` | a backup's dump or its copy off the server failed. See [Backups](backups.md) | the **server's** channels only |
 | `update.waiting` | **Update Automatically** is on and a check found a newer release of Basecamp that has breaking changes, so it was not installed. One message per release. See [Updating from the dashboard](server-admin.md#updating-from-the-dashboard) | the **server's** channels only |
+| `disk.high` | the server's disk is 85% full. One message per crossing: it is sent again only after the disk has been below 80%. New builds are refused while less than 10 GB (or a tenth of a smaller disk) is free; the deployment then fails with kind `disk_full` | the **server's** channels only |
 
 Notes:
 
-- A channel hears all six unless you say otherwise (`--events`). Turning an event off for a channel turns off its recovery message too.
+- A channel hears all seven unless you say otherwise (`--events`). Turning an event off for a channel turns off its recovery message too.
 - An app in the middle of a deploy is not checked, so a deploy does not raise `app.down`.
-- `backup.failed` belongs to no project (a database belongs to the account), so only a **server** channel hears it. A project channel that has `backup.failed` switched on never receives one. The same goes for `update.waiting`.
+- `backup.failed` belongs to no project (a database belongs to the account), so only a **server** channel hears it. A project channel that has `backup.failed` switched on never receives one. The same goes for `update.waiting` and `disk.high`.
 - A message names the project and the app, says what happened and when, and links to the dashboard page about it. Nothing secret is put in a message.
 
 ## Add a channel

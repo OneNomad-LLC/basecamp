@@ -2,7 +2,7 @@
 // Every message names the project, the app, what happened, when, and links to the dashboard page about it. Nothing secret is in an event's
 // detail (the writers see to that), so nothing here needs to hide anything.
 
-export type EventType = "deploy.failed" | "app.down" | "app.recovered" | "cron.failed" | "backup.failed" | "domain.misconfigured" | "domain.recovered" | "update.waiting" | "test";
+export type EventType = "deploy.failed" | "app.down" | "app.recovered" | "cron.failed" | "backup.failed" | "domain.misconfigured" | "domain.recovered" | "update.waiting" | "disk.high" | "test";
 
 /** An `app_event` row with the names a message needs. */
 export interface EventView {
@@ -45,7 +45,7 @@ export function linkFor(e: EventView): string {
     case "cron.failed": return app ? `${app}/cron` : e.baseUrl;
     case "app.down": case "app.recovered": return app ?? e.baseUrl;
     case "domain.misconfigured": case "domain.recovered": return app ? `${app}/domains` : e.baseUrl;
-    case "backup.failed": case "update.waiting": return `${e.baseUrl}/settings`;
+    case "backup.failed": case "update.waiting": case "disk.high": return `${e.baseUrl}/settings`;
     default: return e.project ? `${e.baseUrl}/projects/${e.project.slug}/settings` : `${e.baseUrl}/settings`;
   }
 }
@@ -76,6 +76,8 @@ export function describe(e: EventView): Message {
       return { ...base, tone: "bad", title: `Backup failed: ${str(d.target) || "backup"}`, text: `${where}: the ${str(d.stage) === "upload" ? "off-server copy of the" : ""} backup of ${str(d.target)} failed.${d.error ? ` ${str(d.error)}` : ""}${d.localCopyKept ? " The copy on the server was kept." : ""}`.replace(/\s+/g, " ").trim() };
     case "update.waiting":
       return { ...base, tone: "info", title: `Update waiting: version ${str(d.version)}`, text: `${where}: version ${str(d.version)} is available, but it has breaking changes${Array.isArray(d.breaking) && d.breaking.length ? ` (in ${d.breaking.map(str).join(", ")})` : ""}, so it was not installed automatically. Read the release notes, then start the update in Settings.` };
+    case "disk.high":
+      return { ...base, tone: "bad", title: `Disk ${str(d.usedPercent)}% full`, text: `${where}: the disk is ${str(d.usedPercent)}% full (${(Number(d.freeBytes) / 1024 ** 3).toFixed(1)} GB free of ${(Number(d.totalBytes) / 1024 ** 3).toFixed(0)} GB). New builds are refused when less than 10 GB, or a tenth of the disk, is free. Remove apps or old deployments you no longer need, or add disk space.` };
     default:
       return { ...base, tone: "info", title: "Test message", text: `${where}: this is a test message from Nomad Basecamp. If you can read it, this channel works.` };
   }
