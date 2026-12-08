@@ -17,6 +17,7 @@ import { listContainers, removeContainer } from "../src/docker/containers.ts";
 import { ensureImagePulled, removeImage } from "../src/docker/images.ts";
 import { LABEL_MANAGED, testRunLabels } from "../src/docker/labels.ts";
 import { ensureNetwork, removeNetwork } from "../src/docker/networks.ts";
+import { projectNetworkName } from "../src/docker/project-networks.ts";
 import { removeServiceObjects, serviceContainerName, serviceNetworkName, serviceVolumeName } from "../src/docker/services.ts";
 import { resetHandlers, runWorker } from "../src/jobs/queue.ts";
 import { routeHostname } from "../src/proxy/address.ts";
@@ -272,7 +273,7 @@ describe("an attached app", () => {
     const [app] = await listContainers({ appId: s.app.id, deploymentId: id });
     const info = await docker().getContainer(app!.id).inspect();
     expect(info.Config.Env.map((e) => e.split("=")[0])).toContain("REDIS_URL");
-    expect(Object.keys(info.NetworkSettings.Networks).sort()).toEqual([net, serviceNetworkName(d.id)].sort());
+    expect(Object.keys(info.NetworkSettings.Networks).sort()).toEqual([projectNetworkName(s.project.id), serviceNetworkName(d.id)].sort()); // its project's network, not the shared one
     expect((await cli(serviceNetworkName(d.id), d.connection!.url, "get note")).out).toBe("written by the app");
   }, 360_000);
 
