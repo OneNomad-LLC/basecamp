@@ -794,3 +794,13 @@ describe("previewsFromForks", () => {
     expect((await t.call(routes.appsUpdate, { as: devToken, params: path, body: { previewsFromForks: true } })).statusCode).toBe(403);
   });
 });
+
+describe("the rate limit", () => {
+  it("answers 429 to one address that sends more than 300 deliveries in a minute, before it reads the body", async () => {
+    const w = await world();
+    const statuses: number[] = [];
+    for (let i = 0; i < 305; i++) statuses.push((await rawPost(w, "{}", { "x-hub-signature-256": "bad" })).status);
+    expect(statuses.filter((c) => c === 429).length).toBeGreaterThan(0);
+    expect(statuses[0]).toBe(401);
+  });
+});
