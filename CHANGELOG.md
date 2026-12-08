@@ -3,6 +3,42 @@
 All notable changes to Nomad Basecamp. The server image and the npm packages (`@onenomad/schema`, `@onenomad/sdk`,
 `@onenomad/flags`, `@onenomad/insights`, `@onenomad/mcp`, `@onenomad/cli`) share one version number. Releases are named `v<version>`.
 
+## 0.1.0-beta.2
+
+Security fixes from an audit, and limits that keep a server's disk from filling up. Update every server running 0.1.0-beta.1.
+
+### Security
+
+- The updater that installs a release asked for from the dashboard runs as root on the host. It no longer writes through a symbolic link
+  in the folder it shares with the server container, so a compromised server can no longer use it to change files on the host. It now
+  keeps its working files in `<data dir>/updater`. A server gets this fix from the first update installed by this release's installer.
+- Connecting a database or bucket to an app of another project now needs the right to read its secrets on a project it is already
+  connected to. Before, any member of such a project, a viewer included, could connect it and read its credentials through their own app.
+- A token limited to some projects, with the `tokens:manage` scope, now lists and revokes only tokens limited to some of those projects.
+- The password page of Deployment Protection counts an attempt before it checks the password, so parallel guesses can no longer pass its
+  limit of ten. Visitors on one IPv6 network share one limit there and in the analytics intake.
+- The GitHub webhook has a rate limit, checked before the body is read.
+- App containers no longer have the `NET_RAW` capability. An app that sends raw packets (`ping`, for example) cannot do so any more.
+- With private notification and log drain targets allowed, link-local addresses (the cloud metadata address) and the server's internal
+  admin network stay refused.
+- The automatic builder can no longer reach `100.64.0.0/10`.
+- `camp mcp`: `deploy_folder` only sends the folder `camp mcp` was started in, or a folder below it. App and build logs reach the model
+  marked as untrusted text. `detach_database` and `detach_bucket` are marked destructive.
+- `camp login` opens the approval link only when it is on the server you named. The approval page shows the address the request came from
+  and when it started.
+- `camp logs` removes terminal control sequences from app output.
+
+### Disk
+
+- Untagged image layers left by builds are removed every hour when no build is running, not only when the server starts.
+- Each app's build cache is capped at 3 GB (`CAMP_BUILD_CACHE_GB` in the server's `.env` changes it). The cache of an app not built for 14
+  days is removed.
+- How many earlier versions an app keeps for rollback is a setting: `camp apps set <app> --rollback-versions <n>` or the app's settings
+  in the dashboard, 1 to 50, 10 by default.
+- A build is refused when less than 10 GB, or 10% of the disk, is free, and the failed deployment says how to free space. A new server
+  notification, `disk.high`, tells you when the disk is 85% full; server channels that hear `backup.failed` get it too.
+- An upgrade keeps the newest five database copies in `<data dir>/backups`, as an install does. Before, every upgrade left one more.
+
 ## 0.1.0-beta.1
 
 The first public release, and a beta. Everything below is new.
