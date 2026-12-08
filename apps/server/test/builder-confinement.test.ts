@@ -116,14 +116,14 @@ describe.skipIf(!hasDocker)("the builder's network", () => {
       expect(added.status, added.stderr).toBe(0);
     }
     const rules = onHost("iptables -w -S DOCKER-USER; iptables -w -S INPUT").stdout;
-    expect(rules.match(new RegExp(`-i ${bridge} .*-j DROP`, "g"))).toHaveLength(5); // metadata, three private ranges, INPUT: one each, not twice
+    expect(rules.match(new RegExp(`-i ${bridge} .*-j DROP`, "g"))).toHaveLength(6); // metadata, four private ranges (100.64.0.0/10 too), INPUT: one each, not twice
     const forwarded = rules.split("\n").filter((l) => l.startsWith("-A DOCKER-USER") && l.includes(`-i ${bridge} `));
-    expect(forwarded).toHaveLength(6);
+    expect(forwarded).toHaveLength(7);
     expect(forwarded[0]).toContain(`-d ${subnet}`); // the build network's own subnet comes before the drops
     expect(forwarded[0]).toContain("-j RETURN");
     // Then this server's web entrance (Caddy's published 80 and 443), before the private-range drops that would catch its address.
     expect(forwarded[1]).toMatch(/--ctstate DNAT .*--dports 80,443 -j RETURN/);
-    for (const range of ["169.254.0.0/16", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]) expect(forwarded.some((l) => l.includes(`-d ${range} `) && l.includes("-j DROP"))).toBe(true);
+    for (const range of ["169.254.0.0/16", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10"]) expect(forwarded.some((l) => l.includes(`-d ${range} `) && l.includes("-j DROP"))).toBe(true);
     expect(reach(net, gateway, hostPort)).toBe(false);
     expect(reach(net, "169.254.169.254", 80)).toBe(false);
     expect(dropped("INPUT")).toBeGreaterThan(0);
