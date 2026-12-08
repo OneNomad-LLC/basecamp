@@ -29,6 +29,11 @@ export function canOpenBrowser(env: Record<string, string | undefined>, platform
   return true;
 }
 
+/** The server picks the link, so it is only opened in the browser when it points back at the server the person named. */
+export function sameOrigin(url: string, server: string): boolean {
+  try { return new URL(url).origin === new URL(server).origin; } catch { return false; }
+}
+
 const readAll = async (stream: NodeJS.ReadableStream): Promise<string> => {
   let text = "";
   for await (const chunk of stream) text += String(chunk);
@@ -201,7 +206,9 @@ export default function register(program: Command, ctx: Context): void {
         `This waits up to ${minutes} minute${minutes === 1 ? "" : "s"}. Press Ctrl-C to cancel.`,
       ].join("\n"),
     );
-    if (opts.browser && canOpenBrowser(ctx.io.env, ctx.platform, Boolean(ctx.io.stdout.isTTY))) {
+    if (!sameOrigin(started.verificationUrl, server)) {
+      ctx.out.warn(`Not opening the link: it is not on ${server}. Open it only if you trust that address.`);
+    } else if (opts.browser && canOpenBrowser(ctx.io.env, ctx.platform, Boolean(ctx.io.stdout.isTTY))) {
       try {
         const child = await open(started.verificationUrl);
         child.once("error", () => {}); // a missing opener (no xdg-open) must not crash the wait
