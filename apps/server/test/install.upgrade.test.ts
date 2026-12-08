@@ -53,8 +53,8 @@ cat > /usr/local/bin/docker <<'STUB'
 #!/bin/sh
 case "$1" in
   info) exit 0 ;;
-  inspect) echo true ;;
-  exec) echo '{"status":"ok","version":"0.2.0","checks":{}}' ;;
+  inspect) case "$*" in *Labels*) echo "\$DOCKER_LABEL" ;; *) echo true ;; esac ;;
+  exec) echo '{"status":"ok","version":"'"\${SERVER_SAYS:-0.2.0}"'","checks":{}}' ;;
 esac
 STUB
 chmod +x /usr/local/bin/docker
@@ -77,7 +77,7 @@ STUB
 chmod +x /usr/local/bin/curl
 set +e
 `;
-// `env`: variables for the curl stub (CURL_FAIL, CURL_SUMS: wrong or incomplete).
+// `env`: variables for the curl stub (CURL_FAIL, CURL_SUMS: wrong or incomplete) and the docker stub (DOCKER_LABEL, SERVER_SAYS).
 const upgrade = (args: string, env = "") => sh(`${installed} ${env} sh /install/install.sh --json ${args}`);
 
 describe("the kept copy of the installer", () => {
@@ -115,6 +115,14 @@ describe("install.sh --version", () => {
     expect(r.err).toContain("--force");
     const real = upgrade("--version 0.1.0 --build-from /src");
     expect(real.code, real.err).toBe(33);
+  });
+
+  it("takes the running version from the container's image label, not from what the server says about itself", () => {
+    const lying = upgrade("--version 0.1.0 --build-from /src --dry-run", "DOCKER_LABEL=0.2.0 SERVER_SAYS=0.0.1");
+    expect(lying.code, lying.err).toBe(33);
+    expect(lying.err).toContain("older than the running 0.2.0");
+    const nolabel = upgrade("--version 0.1.0 --build-from /src --dry-run", "SERVER_SAYS=0.2.0");
+    expect(nolabel.code, nolabel.err).toBe(33);
   });
 
   it("with --force, a dry run plans the downgrade: backup, build, previous tag, only the server, rollback", () => {

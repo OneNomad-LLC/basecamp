@@ -1772,8 +1772,10 @@ upgrade_main() {
   UP_OLD_REF="$(env_get CAMP_IMAGE)"
   container_running "$SERVER" || check_fail not_ready $EX_NOT_READY "The server container ${SERVER} is not running, so its version and its health are unknown." \
     "Start it first (docker compose -p ${NAME} --env-file ${ENV_FILE} -f ${INSTALL_DIR}/compose.yml up -d), look at 'docker logs ${SERVER}', then run this again."
-  UP_FROM="$(server_version)"
-  [ -n "$UP_FROM" ] || UP_FROM="$(docker inspect -f '{{index .Config.Labels "com.nomad-deploy.version"}}' "$SERVER" 2>/dev/null || true)"
+  # The version Docker recorded for the container (its image's label) first: a compromised server could report any version about itself and so
+  # pass the downgrade guard below. The server's own answer is only for an image from before the label.
+  UP_FROM="$(docker inspect -f '{{index .Config.Labels "com.nomad-deploy.version"}}' "$SERVER" 2>/dev/null || true)"
+  version_ok "$UP_FROM" || UP_FROM="$(server_version)"
   # An upgrade that was killed outright after it began replacing things (no handler ran), or whose rollback failed, left the way back it had
   # saved written down in $UP_MARK. While the server is not healthy that is still the only good way back, so this run uses it and makes no new
   # one: by now the container may hold the broken image and the database may be half migrated. A healthy server means that upgrade got through
