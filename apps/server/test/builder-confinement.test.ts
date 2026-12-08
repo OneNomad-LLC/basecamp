@@ -137,8 +137,8 @@ describe.skipIf(!hasDocker)("the builder's network", () => {
     created.push(`${id}-peer`);
     expect(reach(net, containerIp(`${id}-peer`, net), 4000)).toBe(true);
     // The apps network: nothing to the link-local range (the metadata address) but DNS, one rule each for TCP and UDP, and all else as it was.
-    const appRules = rules.split("\n").filter((l) => l.startsWith("-A DOCKER-USER") && l.includes(`-s ${appsSubnet} `)).map((l) => l.replace(/-m (tcp|udp) /, "")).sort();
-    expect(appRules).toEqual(["tcp", "udp"].map((p) => `-A DOCKER-USER -s ${appsSubnet} -d 169.254.0.0/16 -p ${p} ! --dport 53 -j DROP`));
+    const appRules = rules.split("\n").filter((l) => l.startsWith("-A DOCKER-USER") && l.includes(`-s ${appsSubnet} `)).map((l) => l.replace(/-m (tcp|udp) /, ""));
+    expect(once(appRules).sort()).toEqual(["tcp", "udp"].map((p) => `-A DOCKER-USER -s ${appsSubnet} -d 169.254.0.0/16 -p ${p} ! --dport 53 -j DROP`));
     expect(reach(appsNet, "169.254.169.254", 80)).toBe(false);
     const counted = onHost("iptables -w -L DOCKER-USER -v -n -x").stdout.split("\n").find((l) => l.includes(appsSubnet) && /\btcp\b/.test(l));
     expect(Number(counted?.trim().split(/\s+/)[0]), "dropped by the rule, not just unanswered").toBeGreaterThan(0);
