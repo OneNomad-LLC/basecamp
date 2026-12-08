@@ -50,7 +50,7 @@ const commitOf = z.object({
 /** `a/b` to its two names, each safe in a path. A name GitHub would never accept is refused before it is put in an address. */
 export function repoPath(repo: string): string {
   const [owner, name, ...more] = repo.split("/");
-  if (!owner || !name || more.length || !/^[\w.-]+$/.test(owner) || !/^[\w.-]+$/.test(name)) throw new Error(`Not a repository name: ${repo}`);
+  if (!owner || !name || more.length || !/^[\w.-]+$/.test(owner) || !/^[\w.-]+$/.test(name) || [owner, name].some((x) => x === "." || x === "..")) throw new Error(`Not a repository name: ${repo}`);
   return `/repos/${owner}/${name}`;
 }
 
