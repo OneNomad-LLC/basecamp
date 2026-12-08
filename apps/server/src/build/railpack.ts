@@ -24,6 +24,12 @@ const FRONTEND_IMAGE = `ghcr.io/railwayapp/railpack-frontend:v${RAILPACK_VERSION
 export const BUILDER_TAG = `nomad-builder:railpack-${RAILPACK_VERSION}-buildkit-0.34.2`;
 const BUILDER_OWNER: Owner = { appId: "nomad-builder" };
 
+/** The most one app's BuildKit cache keeps, in MB (CAMP_BUILD_CACHE_GB, default 3 GB). Unset or not a positive number: the default. */
+export function buildCacheKeepMb(raw: string | undefined = process.env.CAMP_BUILD_CACHE_GB): number {
+  const gb = Number(raw?.trim());
+  return Math.round((gb > 0 ? gb : 3) * 1000);
+}
+
 // sha256 of the release archives, from the release's checksums.txt.
 const BUILDER_DOCKERFILE = `FROM ${BUILDKIT_IMAGE}
 USER root
@@ -40,7 +46,8 @@ USER 1000:1000
 // stdout carries only the finished image tarball. "==> " lines mark the steps.
 const SCRIPT = `set -eu
 echo "==> start builder" >&2
-rootlesskit buildkitd --oci-worker-no-process-sandbox >/tmp/buildkitd.log 2>&1 &
+# Reserved,Free,Maximum in MB: BuildKit's own default keeps about a tenth of the disk, per app.
+rootlesskit buildkitd --oci-worker-no-process-sandbox --oci-worker-gc-keepstorage="$ND_CACHE_KEEP_MB,0,$ND_CACHE_KEEP_MB" >/tmp/buildkitd.log 2>&1 &
 i=0
 until buildctl debug workers >/dev/null 2>&1; do
   i=$((i+1))
@@ -274,6 +281,7 @@ export async function runRailpack(options: RailpackBuildOptions): Promise<string
       Entrypoint: ["sh", "-c", SCRIPT],
       Env: [
         `OUT_TAG=${outTag}`,
+        `ND_CACHE_KEEP_MB=${buildCacheKeepMb()}`,
         ...(options.env && Object.keys(envVars).length
           ? [`ND_BUILD_VARS=${Object.keys(envVars).join(" ")}`, `ND_ENV_HASH=${options.env.hash}`, ...Object.entries(envVars).map(([k, v]) => `NDV_${k}=${v}`)]
           : []),

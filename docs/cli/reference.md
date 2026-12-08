@@ -752,6 +752,7 @@ Options:
 
 - `--name <name>`: rename the app (its slug does not change)
 - `--skew-window <minutes>`: Next.js apps: keep the previous version running this long after a deploy so open browser tabs keep working (0 to 1440, default 60; 0 turns it off)
+- `--rollback-versions <count>`: how many earlier versions that were live keep their image so you can roll back to them (1 to 50, default 10). Older ones are removed to save disk space
 - `--fork-previews <on|off>`: whether a pull request from a fork gets a preview (default off: a fork's code is built with the preview variables, so only a project admin can turn it on). Applies at once
 - `--deploy-on-push <on|off>`: GitHub apps: whether a push to the production branch deploys it (default on). Off: deploy with `apps sync`. Owner or project admin; applies at once
 - `--production-branch <branch>`: GitHub apps: the branch that deploys to production. Deploys nothing now: the next push to it, or `apps sync`, does. Owner or project admin
@@ -3467,7 +3468,7 @@ LOGIN
 
 OUTPUT
   stdout is the protocol and nothing else. Logs go to stderr, never the token. deploy_folder's `path` is relative to the folder the client started
-  this command in; its `dry_run` packs nothing and uploads nothing: it lists the files that would be sent and what the server would do (.camp is never sent).
+  this command in, and must stay inside it (nothing outside can be sent); its `dry_run` packs nothing and uploads nothing: it lists the files that would be sent and what the server would do (.camp is never sent).
 
 CLIENT CONFIGURATION (command `camp`, args ["mcp"]; the env block is optional when you are logged in)
   Claude Code:     claude mcp add basecamp -- camp mcp
@@ -3544,7 +3545,7 @@ Examples:
   printf '%s' "$URL" | camp notify channels add chat --webhook-stdin --format discord --events deploy.failed,app.down
   camp notify channels add team --email dev@example.com,ops@example.com
 
-Events: deploy.failed, app.down, cron.failed, backup.failed, domain.misconfigured, update.waiting. `app.down` also sends the recovery message. Each channel hears about every event unless --events says otherwise.
+Events: deploy.failed, app.down, cron.failed, backup.failed, domain.misconfigured, update.waiting, disk.high. `app.down` also sends the recovery message. Each channel hears about every event unless --events says otherwise.
 At most 20 channels per project. Email is refused (exit 11) until the owner has saved SMTP settings.
 The project comes from --project, then CAMP_PROJECT; with --platform it is the server's own channels (owner only). Needs a project admin (or the owner) and, for a token, the `deploy` scope.
 
@@ -3583,7 +3584,7 @@ Examples:
   camp notify channels update ops --events ""
   camp notify channels update ops --rename pager
 
-Events: deploy.failed, app.down, cron.failed, backup.failed, domain.misconfigured, update.waiting. `app.down` also sends the recovery message. Each channel hears about every event unless --events says otherwise.
+Events: deploy.failed, app.down, cron.failed, backup.failed, domain.misconfigured, update.waiting, disk.high. `app.down` also sends the recovery message. Each channel hears about every event unless --events says otherwise.
 The project comes from --project, then CAMP_PROJECT; with --platform it is the server's own channels (owner only). Needs a project admin (or the owner) and, for a token, the `deploy` scope.
 
 Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:

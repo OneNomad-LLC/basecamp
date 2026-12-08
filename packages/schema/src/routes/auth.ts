@@ -111,6 +111,8 @@ export const cliLoginLookup = defineRoute({
   query: z.object({ code: z.string().min(1).describe("The code the CLI printed, for example BCDF-GHJK.") }),
   response: z.object({
     clientName: z.string().describe("What the program calls itself. Unverified."),
+    requestedFrom: z.string().describe("The network address the login was started from, as the server saw it."),
+    requestedAt: timestamp,
     expiresAt: timestamp,
   }).meta({ id: "CliLoginPending" }),
   // A code that is unknown, already answered or expired is not_found. Guessing is rate limited like cliLoginApprove.

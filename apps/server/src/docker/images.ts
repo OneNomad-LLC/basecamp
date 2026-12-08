@@ -168,8 +168,7 @@ export async function removeImage(ref: string, options: { force?: boolean; unlab
 /**
  * Delete untagged layers left behind by builds and by `removeImage` (which keeps them, see there). Call it when the
  * server starts, before it claims jobs. Only layers older than an hour, so a build running in another process is safe.
- * shortcut: untagged layers pile up between server starts; upgrade to BuildKit for Dockerfile builds (its cache has no
- * such race) or sweep on a timer when a server goes weeks between restarts.
+ * The server also calls it hourly, but only while no build is queued or running (deploy/disk-upkeep.ts).
  */
 export async function pruneDanglingLayers(): Promise<void> {
   try {

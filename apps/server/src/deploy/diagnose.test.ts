@@ -119,6 +119,15 @@ describe("result shape", () => {
   });
 });
 
+describe("the disk is nearly full", () => {
+  it("a refused build says how much is free and how to make room", () => {
+    const d = diagnose(build("detect", [], { diskLow: { freeBytes: 3 * 1024 ** 3, totalBytes: 154 * 1024 ** 3 } }));
+    expect(d.kind).toBe("disk_full");
+    expect(d.reason).toContain("only 3.0 GB of the server's 154.0 GB disk is free");
+    expect(d.nextAction).toContain(`${nd} apps set web --rollback-versions 3`);
+  });
+});
+
 describe("the code could not be fetched from GitHub", () => {
   const source = (problem: NonNullable<DiagnoseFacts["source"]>["problem"], detail?: string) =>
     diagnose(build("", [], { source: { problem, repository: "acme/web", ...(detail && { detail }) } }));

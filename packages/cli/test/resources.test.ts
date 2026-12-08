@@ -564,6 +564,8 @@ describe("the commands the failure diagnosis prints", () => {
     { ...base, container: running, check: { port: 3000, path: "/x", saw: { status: 404 } } },
     { ...base, container: running, check: { port: 3000, path: "/", saw: { status: 403 } } },
     { ...base, container: running, check: { port: 3000, path: "/", saw: "timeout" }, lastLines: ["Compiling..."] },
+    // A build refused because the disk was nearly full.
+    { ...base, step: "build", buildStep: "detect", diskLow: { freeBytes: 3 * 1024 ** 3, totalBytes: 154 * 1024 ** 3 } },
   ];
   // Every `camp apps ...` command in the text, up to the next `&&`, backtick or full stop that ends a sentence.
   const printed = (): string[] => {
@@ -580,15 +582,15 @@ describe("the commands the failure diagnosis prints", () => {
   it("covers every apps command diagnose.ts can print, so a new form cannot slip past this test", () => {
     const source = readFileSync(new URL("../../../apps/server/src/deploy/diagnose.ts", import.meta.url), "utf8");
     const inSource = new Set([...source.matchAll(/cmd\("apps", "set", [^,]+, "(--[a-z-]+)"/g)].map((m) => m[1]));
-    expect([...inSource].sort()).toEqual(["--build-memory", "--build-timeout", "--health-path", "--memory", "--port"]);
+    expect([...inSource].sort()).toEqual(["--build-memory", "--build-timeout", "--health-path", "--memory", "--port", "--rollback-versions"]);
     const flags = new Set(printed().map((c) => /(--[a-z-]+)/.exec(c)![1]));
-    expect([...flags].sort()).toEqual(["--build-memory", "--build-timeout", "--health-path", "--memory", "--port"]);
+    expect([...flags].sort()).toEqual(["--build-memory", "--build-timeout", "--health-path", "--memory", "--port", "--rollback-versions"]);
   });
 
   it("accepts each printed command (a <placeholder> filled in) and sends the right body", async () => {
     const site = project("My site", "my-site");
     const s = await fake({ "GET /v1/projects": () => page([listed(site)]), [`GET /v1/projects/${site.id}/apps`]: () => page([]), [`PATCH /v1/projects/${site.id}/apps/web`]: (c) => [200, { ...appOf(site.id, c.body as Record<string, unknown>), ...later }] });
-    const expected: Record<string, unknown> = { "--port": { port: 8080 }, "--memory": { memoryLimitMb: 1024 }, "--build-memory": { buildSettings: { buildMemoryLimitMb: 2048 } }, "--build-timeout": { buildSettings: { buildTimeoutMinutes: 60 } }, "--health-path": { healthCheckPath: "/" } };
+    const expected: Record<string, unknown> = { "--port": { port: 8080 }, "--memory": { memoryLimitMb: 1024 }, "--build-memory": { buildSettings: { buildMemoryLimitMb: 2048 } }, "--build-timeout": { buildSettings: { buildTimeoutMinutes: 60 } }, "--health-path": { healthCheckPath: "/" }, "--rollback-versions": { rollbackVersionsKept: 3 } };
     const commands = printed();
     expect(commands.length).toBeGreaterThanOrEqual(4);
     for (const command of commands) {

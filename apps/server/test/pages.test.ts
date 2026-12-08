@@ -144,6 +144,8 @@ describe("the pages", () => {
     // the client's own name, labelled as its claim and filled in by the script as text
     expect(html).toContain("The program says it is");
     expect(html).toContain('id="client"');
+    expect(html).toContain('id="requested"');
+    expect(html).toContain("Approve only if you just ran camp login yourself in a terminal.");
     expect(html).toContain("Approve");
     expect(html).toContain("Deny");
   });

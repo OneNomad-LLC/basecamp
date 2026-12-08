@@ -196,6 +196,23 @@ describe("who may", () => {
   });
 });
 
+describe("connecting to another project's app", () => {
+  it("lets only someone who may read a connected project's secrets connect its database to an app of another project", async () => {
+    const { owner, member } = await seed();
+    const blog = await seedDeployable(t.db, owner.organisationId, { projectSlug: "blog", appSlug: "site" });
+    await made(owner);
+    await attach(owner);
+    const join = async (role: ProjectRole) => {
+      const u = await member(role);
+      await t.db.insert(projectMember).values({ organisationId: owner.organisationId, projectId: blog.project.id, userId: u.userId, role: "developer" });
+      return u;
+    };
+    const into = (as: Credentials) => t.call(routes.storageServicesAttach, { as, params: { service: "main" }, body: { project: "blog", app: "site" } });
+    expect((await into(await join("viewer"))).statusCode).toBe(403);
+    expect((await into(await join("admin"))).statusCode).toBe(201);
+  });
+});
+
 describe("reading the connection", () => {
   it("gives the owner and a project admin the connection with its password, and a developer and a viewer none", async () => {
     const { owner, member } = await seed();

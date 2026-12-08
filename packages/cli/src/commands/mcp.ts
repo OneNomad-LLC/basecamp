@@ -1,5 +1,5 @@
-import { statSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { realpathSync, statSync } from "node:fs";
+import { dirname, relative, isAbsolute, resolve } from "node:path";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { createMcpServer, type DeployFolderInput, type ToolContext } from "@onenomad/mcp/server";
 import type { Deployment } from "@onenomad/schema/entities/deployment";
@@ -27,11 +27,13 @@ const where = (branch: string | undefined) => (branch !== undefined ? `preview o
 
 async function deployFolder(cli: Context, input: DeployFolderInput, tool: ToolContext): Promise<Deployment | DryRunPlan> {
   const { client, signal } = tool;
-  // Relative to where the client launched this process; anything this machine allows is fine, the user's own agent is asking.
-  const dir = resolve(cli.cwd, input.path);
+  // The model chooses the path, so it may only name the folder the client started this process in, or one below it. Real paths: no symlink or .. gets out.
+  let dir = resolve(cli.cwd, input.path);
   let isDir = false;
-  try { isDir = statSync(dir).isDirectory(); } catch { /* reported below */ }
-  if (!isDir) throw refuse(`"${input.path}" is not a folder (looked for ${dir}).`, "Give the folder that holds the app, absolute or relative to where this server was started.");
+  try { dir = realpathSync(dir); isDir = statSync(dir).isDirectory(); } catch { /* reported below */ }
+  if (!isDir) throw refuse(`"${input.path}" is not a folder (looked for ${dir}).`, "Give the folder that holds the app, relative to where this server was started.");
+  const inside = relative(realpathSync(cli.cwd), dir);
+  if (inside.startsWith("..") || isAbsolute(inside)) throw refuse(`"${input.path}" is outside the folder this server was started in (${cli.cwd}).`, "deploy_folder only reads that folder and the ones below it. Start `camp mcp` in the folder that holds the app.");
   const preview = input.preview_branch !== undefined ? { preview: { branch: input.preview_branch } } : {};
 
   try {
@@ -114,7 +116,7 @@ export default function register(program: Command, ctx: Context): void {
       "",
       "OUTPUT",
       "  stdout is the protocol and nothing else. Logs go to stderr, never the token. deploy_folder's `path` is relative to the folder the client started",
-      `  this command in; its \`dry_run\` packs nothing and uploads nothing: it lists the files that would be sent and what the server would do (${toolFolder} is never sent).`,
+      `  this command in, and must stay inside it (nothing outside can be sent); its \`dry_run\` packs nothing and uploads nothing: it lists the files that would be sent and what the server would do (${toolFolder} is never sent).`,
       "",
       "CLIENT CONFIGURATION (command `camp`, args [\"mcp\"]; the env block is optional when you are logged in)",
       "  Claude Code:     claude mcp add basecamp -- camp mcp",

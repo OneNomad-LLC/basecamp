@@ -336,6 +336,8 @@ Query:
 Answer (status 200):
 
 - `clientName` (string, required): What the program calls itself. Unverified.
+- `requestedFrom` (string, required): The network address the login was started from, as the server saw it.
+- `requestedAt` (string (date-time), required): A moment in UTC with milliseconds, for example 2026-12-03T10:00:00.123Z. Fixed width, so two of them compare as strings.
 - `expiresAt` (string (date-time), required): A moment in UTC with milliseconds, for example 2026-12-03T10:00:00.123Z. Fixed width, so two of them compare as strings.
 
 Errors, each with the HTTP status it comes with:
@@ -696,7 +698,7 @@ Answer (status 201):
     - `app.previewBranches.patterns` (array of string, required): Which branches get a preview. Empty means every branch. `*` matches any characters, including `/`. A pattern that starts with `!` leaves branches out, for example `["*", "!dependabot/*"]`. Default: `[]`.
   - `app.previewsFromForks` (boolean, required): Whether a pull request from a fork gets a preview. Off by default: a fork's code is built with the preview variables, which can hold secrets. Only a project admin turns it on. Default: `false`.
   - `app.skewProtectionMinutes` (integer, required): Next.js apps only: how many minutes the previous version keeps running after a deploy so tabs opened on it keep working (0 turns it off, at most 1440). Default 60. Only the immediately previous version is kept. Default: `60`.
-  - `app.rollbackVersionsKept` (integer, required): How many earlier versions that went live are kept so a rollback can reach them, besides the one serving now. Older ones lose their image, log and source.
+  - `app.rollbackVersionsKept` (integer, required): How many earlier versions that went live are kept so a rollback can reach them, besides the one serving now (1 to 50). Default 10. Older ones lose their image, log and source. Default: `10`.
   - `app.createdAt` (string (date-time), required): A moment in UTC with milliseconds, for example 2026-12-03T10:00:00.123Z. Fixed width, so two of them compare as strings.
 - `deployment` (object, required): The production deployment of the branch's latest commit, just queued.
   - `deployment.id` (string, required)
@@ -721,7 +723,7 @@ Answer (status 201):
     - `deployment.steps[].finishedAt` (string (date-time) or null, required)
   - `deployment.failure` (object or null, required)
     - `deployment.failure.step` (string, required): One of the known values (build, start_container, health_check, switch_traffic). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
-    - `deployment.failure.kind` (string, required): One of the known values (cancelled, server_restarted, address_unavailable, proxy_unavailable, address_conflict, route_not_serving, certificate_not_issued, source_unavailable, source_too_large, image_missing, out_of_memory, build_out_of_memory, build_timeout, no_build_method, package_manager_unavailable, lockfile_missing, lockfile_out_of_step, install_network, install_package_missing, build_script_missing, start_command_missing, compile_error, dockerfile_step_failed, port_in_use, missing_env_var, missing_module, start_command_not_found, exited_early, wrong_port, localhost_only, health_path_not_found, health_status_error, health_timeout, health_refused, unrecognised). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error. Default: `"unrecognised"`.
+    - `deployment.failure.kind` (string, required): One of the known values (cancelled, server_restarted, address_unavailable, proxy_unavailable, address_conflict, route_not_serving, certificate_not_issued, source_unavailable, source_too_large, disk_full, image_missing, out_of_memory, build_out_of_memory, build_timeout, no_build_method, package_manager_unavailable, lockfile_missing, lockfile_out_of_step, install_network, install_package_missing, build_script_missing, start_command_missing, compile_error, dockerfile_step_failed, port_in_use, missing_env_var, missing_module, start_command_not_found, exited_early, wrong_port, localhost_only, health_path_not_found, health_status_error, health_timeout, health_refused, unrecognised). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error. Default: `"unrecognised"`.
     - `deployment.failure.reason` (string, required)
     - `deployment.failure.lastLines` (array of string, required): The last lines of the failing step's log. Log content: empty (and `logsHidden` true) unless the caller may read logs: a member of the project, or a token with `logs:read`.
     - `deployment.failure.nextAction` (string, required)
@@ -969,7 +971,7 @@ Answer (status 201):
   - `previewBranches.patterns` (array of string, required): Which branches get a preview. Empty means every branch. `*` matches any characters, including `/`. A pattern that starts with `!` leaves branches out, for example `["*", "!dependabot/*"]`. Default: `[]`.
 - `previewsFromForks` (boolean, required): Whether a pull request from a fork gets a preview. Off by default: a fork's code is built with the preview variables, which can hold secrets. Only a project admin turns it on. Default: `false`.
 - `skewProtectionMinutes` (integer, required): Next.js apps only: how many minutes the previous version keeps running after a deploy so tabs opened on it keep working (0 turns it off, at most 1440). Default 60. Only the immediately previous version is kept. Default: `60`.
-- `rollbackVersionsKept` (integer, required): How many earlier versions that went live are kept so a rollback can reach them, besides the one serving now. Older ones lose their image, log and source.
+- `rollbackVersionsKept` (integer, required): How many earlier versions that went live are kept so a rollback can reach them, besides the one serving now (1 to 50). Default 10. Older ones lose their image, log and source. Default: `10`.
 - `createdAt` (string (date-time), required): A moment in UTC with milliseconds, for example 2026-12-03T10:00:00.123Z. Fixed width, so two of them compare as strings.
 
 Errors, each with the HTTP status it comes with:
@@ -1034,7 +1036,7 @@ Answer (status 200):
     - `items[].previewBranches.patterns` (array of string, required): Which branches get a preview. Empty means every branch. `*` matches any characters, including `/`. A pattern that starts with `!` leaves branches out, for example `["*", "!dependabot/*"]`. Default: `[]`.
   - `items[].previewsFromForks` (boolean, required): Whether a pull request from a fork gets a preview. Off by default: a fork's code is built with the preview variables, which can hold secrets. Only a project admin turns it on. Default: `false`.
   - `items[].skewProtectionMinutes` (integer, required): Next.js apps only: how many minutes the previous version keeps running after a deploy so tabs opened on it keep working (0 turns it off, at most 1440). Default 60. Only the immediately previous version is kept. Default: `60`.
-  - `items[].rollbackVersionsKept` (integer, required): How many earlier versions that went live are kept so a rollback can reach them, besides the one serving now. Older ones lose their image, log and source.
+  - `items[].rollbackVersionsKept` (integer, required): How many earlier versions that went live are kept so a rollback can reach them, besides the one serving now (1 to 50). Default 10. Older ones lose their image, log and source. Default: `10`.
   - `items[].createdAt` (string (date-time), required): A moment in UTC with milliseconds, for example 2026-12-03T10:00:00.123Z. Fixed width, so two of them compare as strings.
 - `nextCursor` (string or null, required): Pass it as `cursor` to get the next page; null means this was the last.
 
@@ -1093,7 +1095,7 @@ Answer (status 200):
   - `previewBranches.patterns` (array of string, required): Which branches get a preview. Empty means every branch. `*` matches any characters, including `/`. A pattern that starts with `!` leaves branches out, for example `["*", "!dependabot/*"]`. Default: `[]`.
 - `previewsFromForks` (boolean, required): Whether a pull request from a fork gets a preview. Off by default: a fork's code is built with the preview variables, which can hold secrets. Only a project admin turns it on. Default: `false`.
 - `skewProtectionMinutes` (integer, required): Next.js apps only: how many minutes the previous version keeps running after a deploy so tabs opened on it keep working (0 turns it off, at most 1440). Default 60. Only the immediately previous version is kept. Default: `60`.
-- `rollbackVersionsKept` (integer, required): How many earlier versions that went live are kept so a rollback can reach them, besides the one serving now. Older ones lose their image, log and source.
+- `rollbackVersionsKept` (integer, required): How many earlier versions that went live are kept so a rollback can reach them, besides the one serving now (1 to 50). Default 10. Older ones lose their image, log and source. Default: `10`.
 - `createdAt` (string (date-time), required): A moment in UTC with milliseconds, for example 2026-12-03T10:00:00.123Z. Fixed width, so two of them compare as strings.
 
 Errors, each with the HTTP status it comes with:
@@ -1140,6 +1142,7 @@ Body (JSON):
 - `cpuLimit` (number)
 - `memoryLimitMb` (integer)
 - `skewProtectionMinutes` (integer)
+- `rollbackVersionsKept` (integer)
 - `previewsFromForks` (boolean): Turning it on needs the project admin role (a fork's build can read the preview variables).
 - `previewBranches` (object): Which branches get a preview: send `enabled`, `patterns` or both; what is left out stays. Needs the owner or a project admin. Applies at once.
   - `previewBranches.enabled` (boolean): Whether a push to a branch, or a pull request, makes a preview. Off: only a branch with a domain of its own is deployed.
@@ -1176,7 +1179,7 @@ Answer (status 200):
   - `previewBranches.patterns` (array of string, required): Which branches get a preview. Empty means every branch. `*` matches any characters, including `/`. A pattern that starts with `!` leaves branches out, for example `["*", "!dependabot/*"]`. Default: `[]`.
 - `previewsFromForks` (boolean, required): Whether a pull request from a fork gets a preview. Off by default: a fork's code is built with the preview variables, which can hold secrets. Only a project admin turns it on. Default: `false`.
 - `skewProtectionMinutes` (integer, required): Next.js apps only: how many minutes the previous version keeps running after a deploy so tabs opened on it keep working (0 turns it off, at most 1440). Default 60. Only the immediately previous version is kept. Default: `60`.
-- `rollbackVersionsKept` (integer, required): How many earlier versions that went live are kept so a rollback can reach them, besides the one serving now. Older ones lose their image, log and source.
+- `rollbackVersionsKept` (integer, required): How many earlier versions that went live are kept so a rollback can reach them, besides the one serving now (1 to 50). Default 10. Older ones lose their image, log and source. Default: `10`.
 - `createdAt` (string (date-time), required): A moment in UTC with milliseconds, for example 2026-12-03T10:00:00.123Z. Fixed width, so two of them compare as strings.
 - `appliesOnNextDeploy` (boolean, required)
 - `note` (string or null, required)
@@ -1297,7 +1300,7 @@ Answer (status 201):
     - `app.previewBranches.patterns` (array of string, required): Which branches get a preview. Empty means every branch. `*` matches any characters, including `/`. A pattern that starts with `!` leaves branches out, for example `["*", "!dependabot/*"]`. Default: `[]`.
   - `app.previewsFromForks` (boolean, required): Whether a pull request from a fork gets a preview. Off by default: a fork's code is built with the preview variables, which can hold secrets. Only a project admin turns it on. Default: `false`.
   - `app.skewProtectionMinutes` (integer, required): Next.js apps only: how many minutes the previous version keeps running after a deploy so tabs opened on it keep working (0 turns it off, at most 1440). Default 60. Only the immediately previous version is kept. Default: `60`.
-  - `app.rollbackVersionsKept` (integer, required): How many earlier versions that went live are kept so a rollback can reach them, besides the one serving now. Older ones lose their image, log and source.
+  - `app.rollbackVersionsKept` (integer, required): How many earlier versions that went live are kept so a rollback can reach them, besides the one serving now (1 to 50). Default 10. Older ones lose their image, log and source. Default: `10`.
   - `app.createdAt` (string (date-time), required): A moment in UTC with milliseconds, for example 2026-12-03T10:00:00.123Z. Fixed width, so two of them compare as strings.
 - `deployment` (object, required): The production deployment of the branch's latest commit, just queued.
   - `deployment.id` (string, required)
@@ -1322,7 +1325,7 @@ Answer (status 201):
     - `deployment.steps[].finishedAt` (string (date-time) or null, required)
   - `deployment.failure` (object or null, required)
     - `deployment.failure.step` (string, required): One of the known values (build, start_container, health_check, switch_traffic). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
-    - `deployment.failure.kind` (string, required): One of the known values (cancelled, server_restarted, address_unavailable, proxy_unavailable, address_conflict, route_not_serving, certificate_not_issued, source_unavailable, source_too_large, image_missing, out_of_memory, build_out_of_memory, build_timeout, no_build_method, package_manager_unavailable, lockfile_missing, lockfile_out_of_step, install_network, install_package_missing, build_script_missing, start_command_missing, compile_error, dockerfile_step_failed, port_in_use, missing_env_var, missing_module, start_command_not_found, exited_early, wrong_port, localhost_only, health_path_not_found, health_status_error, health_timeout, health_refused, unrecognised). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error. Default: `"unrecognised"`.
+    - `deployment.failure.kind` (string, required): One of the known values (cancelled, server_restarted, address_unavailable, proxy_unavailable, address_conflict, route_not_serving, certificate_not_issued, source_unavailable, source_too_large, disk_full, image_missing, out_of_memory, build_out_of_memory, build_timeout, no_build_method, package_manager_unavailable, lockfile_missing, lockfile_out_of_step, install_network, install_package_missing, build_script_missing, start_command_missing, compile_error, dockerfile_step_failed, port_in_use, missing_env_var, missing_module, start_command_not_found, exited_early, wrong_port, localhost_only, health_path_not_found, health_status_error, health_timeout, health_refused, unrecognised). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error. Default: `"unrecognised"`.
     - `deployment.failure.reason` (string, required)
     - `deployment.failure.lastLines` (array of string, required): The last lines of the failing step's log. Log content: empty (and `logsHidden` true) unless the caller may read logs: a member of the project, or a token with `logs:read`.
     - `deployment.failure.nextAction` (string, required)
@@ -1396,7 +1399,7 @@ Answer (status 202):
   - `steps[].finishedAt` (string (date-time) or null, required)
 - `failure` (object or null, required)
   - `failure.step` (string, required): One of the known values (build, start_container, health_check, switch_traffic). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
-  - `failure.kind` (string, required): One of the known values (cancelled, server_restarted, address_unavailable, proxy_unavailable, address_conflict, route_not_serving, certificate_not_issued, source_unavailable, source_too_large, image_missing, out_of_memory, build_out_of_memory, build_timeout, no_build_method, package_manager_unavailable, lockfile_missing, lockfile_out_of_step, install_network, install_package_missing, build_script_missing, start_command_missing, compile_error, dockerfile_step_failed, port_in_use, missing_env_var, missing_module, start_command_not_found, exited_early, wrong_port, localhost_only, health_path_not_found, health_status_error, health_timeout, health_refused, unrecognised). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error. Default: `"unrecognised"`.
+  - `failure.kind` (string, required): One of the known values (cancelled, server_restarted, address_unavailable, proxy_unavailable, address_conflict, route_not_serving, certificate_not_issued, source_unavailable, source_too_large, disk_full, image_missing, out_of_memory, build_out_of_memory, build_timeout, no_build_method, package_manager_unavailable, lockfile_missing, lockfile_out_of_step, install_network, install_package_missing, build_script_missing, start_command_missing, compile_error, dockerfile_step_failed, port_in_use, missing_env_var, missing_module, start_command_not_found, exited_early, wrong_port, localhost_only, health_path_not_found, health_status_error, health_timeout, health_refused, unrecognised). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error. Default: `"unrecognised"`.
   - `failure.reason` (string, required)
   - `failure.lastLines` (array of string, required): The last lines of the failing step's log. Log content: empty (and `logsHidden` true) unless the caller may read logs: a member of the project, or a token with `logs:read`.
   - `failure.nextAction` (string, required)
@@ -1552,7 +1555,7 @@ Answer (status 200):
   - `steps[].finishedAt` (string (date-time) or null, required)
 - `failure` (object or null, required)
   - `failure.step` (string, required): One of the known values (build, start_container, health_check, switch_traffic). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
-  - `failure.kind` (string, required): One of the known values (cancelled, server_restarted, address_unavailable, proxy_unavailable, address_conflict, route_not_serving, certificate_not_issued, source_unavailable, source_too_large, image_missing, out_of_memory, build_out_of_memory, build_timeout, no_build_method, package_manager_unavailable, lockfile_missing, lockfile_out_of_step, install_network, install_package_missing, build_script_missing, start_command_missing, compile_error, dockerfile_step_failed, port_in_use, missing_env_var, missing_module, start_command_not_found, exited_early, wrong_port, localhost_only, health_path_not_found, health_status_error, health_timeout, health_refused, unrecognised). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error. Default: `"unrecognised"`.
+  - `failure.kind` (string, required): One of the known values (cancelled, server_restarted, address_unavailable, proxy_unavailable, address_conflict, route_not_serving, certificate_not_issued, source_unavailable, source_too_large, disk_full, image_missing, out_of_memory, build_out_of_memory, build_timeout, no_build_method, package_manager_unavailable, lockfile_missing, lockfile_out_of_step, install_network, install_package_missing, build_script_missing, start_command_missing, compile_error, dockerfile_step_failed, port_in_use, missing_env_var, missing_module, start_command_not_found, exited_early, wrong_port, localhost_only, health_path_not_found, health_status_error, health_timeout, health_refused, unrecognised). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error. Default: `"unrecognised"`.
   - `failure.reason` (string, required)
   - `failure.lastLines` (array of string, required): The last lines of the failing step's log. Log content: empty (and `logsHidden` true) unless the caller may read logs: a member of the project, or a token with `logs:read`.
   - `failure.nextAction` (string, required)
@@ -1674,7 +1677,7 @@ Answer (status 202):
   - `steps[].finishedAt` (string (date-time) or null, required)
 - `failure` (object or null, required)
   - `failure.step` (string, required): One of the known values (build, start_container, health_check, switch_traffic). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
-  - `failure.kind` (string, required): One of the known values (cancelled, server_restarted, address_unavailable, proxy_unavailable, address_conflict, route_not_serving, certificate_not_issued, source_unavailable, source_too_large, image_missing, out_of_memory, build_out_of_memory, build_timeout, no_build_method, package_manager_unavailable, lockfile_missing, lockfile_out_of_step, install_network, install_package_missing, build_script_missing, start_command_missing, compile_error, dockerfile_step_failed, port_in_use, missing_env_var, missing_module, start_command_not_found, exited_early, wrong_port, localhost_only, health_path_not_found, health_status_error, health_timeout, health_refused, unrecognised). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error. Default: `"unrecognised"`.
+  - `failure.kind` (string, required): One of the known values (cancelled, server_restarted, address_unavailable, proxy_unavailable, address_conflict, route_not_serving, certificate_not_issued, source_unavailable, source_too_large, disk_full, image_missing, out_of_memory, build_out_of_memory, build_timeout, no_build_method, package_manager_unavailable, lockfile_missing, lockfile_out_of_step, install_network, install_package_missing, build_script_missing, start_command_missing, compile_error, dockerfile_step_failed, port_in_use, missing_env_var, missing_module, start_command_not_found, exited_early, wrong_port, localhost_only, health_path_not_found, health_status_error, health_timeout, health_refused, unrecognised). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error. Default: `"unrecognised"`.
   - `failure.reason` (string, required)
   - `failure.lastLines` (array of string, required): The last lines of the failing step's log. Log content: empty (and `logsHidden` true) unless the caller may read logs: a member of the project, or a token with `logs:read`.
   - `failure.nextAction` (string, required)
@@ -1750,7 +1753,7 @@ Answer (status 200):
     - `items[].steps[].finishedAt` (string (date-time) or null, required)
   - `items[].failure` (object or null, required)
     - `items[].failure.step` (string, required): One of the known values (build, start_container, health_check, switch_traffic). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
-    - `items[].failure.kind` (string, required): One of the known values (cancelled, server_restarted, address_unavailable, proxy_unavailable, address_conflict, route_not_serving, certificate_not_issued, source_unavailable, source_too_large, image_missing, out_of_memory, build_out_of_memory, build_timeout, no_build_method, package_manager_unavailable, lockfile_missing, lockfile_out_of_step, install_network, install_package_missing, build_script_missing, start_command_missing, compile_error, dockerfile_step_failed, port_in_use, missing_env_var, missing_module, start_command_not_found, exited_early, wrong_port, localhost_only, health_path_not_found, health_status_error, health_timeout, health_refused, unrecognised). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error. Default: `"unrecognised"`.
+    - `items[].failure.kind` (string, required): One of the known values (cancelled, server_restarted, address_unavailable, proxy_unavailable, address_conflict, route_not_serving, certificate_not_issued, source_unavailable, source_too_large, disk_full, image_missing, out_of_memory, build_out_of_memory, build_timeout, no_build_method, package_manager_unavailable, lockfile_missing, lockfile_out_of_step, install_network, install_package_missing, build_script_missing, start_command_missing, compile_error, dockerfile_step_failed, port_in_use, missing_env_var, missing_module, start_command_not_found, exited_early, wrong_port, localhost_only, health_path_not_found, health_status_error, health_timeout, health_refused, unrecognised). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error. Default: `"unrecognised"`.
     - `items[].failure.reason` (string, required)
     - `items[].failure.lastLines` (array of string, required): The last lines of the failing step's log. Log content: empty (and `logsHidden` true) unless the caller may read logs: a member of the project, or a token with `logs:read`.
     - `items[].failure.nextAction` (string, required)
@@ -1816,7 +1819,7 @@ Answer (status 200):
   - `steps[].finishedAt` (string (date-time) or null, required)
 - `failure` (object or null, required)
   - `failure.step` (string, required): One of the known values (build, start_container, health_check, switch_traffic). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
-  - `failure.kind` (string, required): One of the known values (cancelled, server_restarted, address_unavailable, proxy_unavailable, address_conflict, route_not_serving, certificate_not_issued, source_unavailable, source_too_large, image_missing, out_of_memory, build_out_of_memory, build_timeout, no_build_method, package_manager_unavailable, lockfile_missing, lockfile_out_of_step, install_network, install_package_missing, build_script_missing, start_command_missing, compile_error, dockerfile_step_failed, port_in_use, missing_env_var, missing_module, start_command_not_found, exited_early, wrong_port, localhost_only, health_path_not_found, health_status_error, health_timeout, health_refused, unrecognised). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error. Default: `"unrecognised"`.
+  - `failure.kind` (string, required): One of the known values (cancelled, server_restarted, address_unavailable, proxy_unavailable, address_conflict, route_not_serving, certificate_not_issued, source_unavailable, source_too_large, disk_full, image_missing, out_of_memory, build_out_of_memory, build_timeout, no_build_method, package_manager_unavailable, lockfile_missing, lockfile_out_of_step, install_network, install_package_missing, build_script_missing, start_command_missing, compile_error, dockerfile_step_failed, port_in_use, missing_env_var, missing_module, start_command_not_found, exited_early, wrong_port, localhost_only, health_path_not_found, health_status_error, health_timeout, health_refused, unrecognised). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error. Default: `"unrecognised"`.
   - `failure.reason` (string, required)
   - `failure.lastLines` (array of string, required): The last lines of the failing step's log. Log content: empty (and `logsHidden` true) unless the caller may read logs: a member of the project, or a token with `logs:read`.
   - `failure.nextAction` (string, required)
@@ -1883,7 +1886,7 @@ Answer (status 200):
   - `steps[].finishedAt` (string (date-time) or null, required)
 - `failure` (object or null, required)
   - `failure.step` (string, required): One of the known values (build, start_container, health_check, switch_traffic). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
-  - `failure.kind` (string, required): One of the known values (cancelled, server_restarted, address_unavailable, proxy_unavailable, address_conflict, route_not_serving, certificate_not_issued, source_unavailable, source_too_large, image_missing, out_of_memory, build_out_of_memory, build_timeout, no_build_method, package_manager_unavailable, lockfile_missing, lockfile_out_of_step, install_network, install_package_missing, build_script_missing, start_command_missing, compile_error, dockerfile_step_failed, port_in_use, missing_env_var, missing_module, start_command_not_found, exited_early, wrong_port, localhost_only, health_path_not_found, health_status_error, health_timeout, health_refused, unrecognised). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error. Default: `"unrecognised"`.
+  - `failure.kind` (string, required): One of the known values (cancelled, server_restarted, address_unavailable, proxy_unavailable, address_conflict, route_not_serving, certificate_not_issued, source_unavailable, source_too_large, disk_full, image_missing, out_of_memory, build_out_of_memory, build_timeout, no_build_method, package_manager_unavailable, lockfile_missing, lockfile_out_of_step, install_network, install_package_missing, build_script_missing, start_command_missing, compile_error, dockerfile_step_failed, port_in_use, missing_env_var, missing_module, start_command_not_found, exited_early, wrong_port, localhost_only, health_path_not_found, health_status_error, health_timeout, health_refused, unrecognised). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error. Default: `"unrecognised"`.
   - `failure.reason` (string, required)
   - `failure.lastLines` (array of string, required): The last lines of the failing step's log. Log content: empty (and `logsHidden` true) unless the caller may read logs: a member of the project, or a token with `logs:read`.
   - `failure.nextAction` (string, required)
@@ -7209,7 +7212,7 @@ Body (JSON):
 - `url` (string (uri)): A webhook's address. Required for `webhook`.
 - `format` ("slack" | "discord" | "json"): A webhook's message format. Default `json`.
 - `to` (array of string (email)): An email channel's recipients. Required for `email`; needs the owner's SMTP settings.
-- `events` (array of "deploy.failed" | "app.down" | "cron.failed" | "backup.failed" | "domain.misconfigured" | "update.waiting"): The events it hears about. Default: every event.
+- `events` (array of "deploy.failed" | "app.down" | "cron.failed" | "backup.failed" | "domain.misconfigured" | "update.waiting" | "disk.high"): The events it hears about. Default: every event.
 
 Answer (status 201):
 
@@ -7260,7 +7263,7 @@ Body (JSON):
 - `url` (string (uri)): Replaces a webhook's address.
 - `format` ("slack" | "discord" | "json")
 - `to` (array of string (email))
-- `events` (array of "deploy.failed" | "app.down" | "cron.failed" | "backup.failed" | "domain.misconfigured" | "update.waiting"): Replaces the list of events it hears about. An empty list silences it.
+- `events` (array of "deploy.failed" | "app.down" | "cron.failed" | "backup.failed" | "domain.misconfigured" | "update.waiting" | "disk.high"): Replaces the list of events it hears about. An empty list silences it.
 
 Answer (status 200):
 
@@ -7375,7 +7378,7 @@ Answer (status 200):
   - `items[].channelId` (string, required)
   - `items[].channelName` (string, required)
   - `items[].eventId` (string, required)
-  - `items[].event` (string, required): One of the known values (deploy.failed, app.down, cron.failed, backup.failed, domain.misconfigured, update.waiting, app.recovered, domain.recovered). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
+  - `items[].event` (string, required): One of the known values (deploy.failed, app.down, cron.failed, backup.failed, domain.misconfigured, update.waiting, disk.high, app.recovered, domain.recovered). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
   - `items[].status` (string, required): One of the known values (pending, sent, failed, skipped). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
   - `items[].attempts` (integer, required)
   - `items[].lastError` (string or null, required)
@@ -7447,7 +7450,7 @@ Body (JSON):
 - `url` (string (uri)): A webhook's address. Required for `webhook`.
 - `format` ("slack" | "discord" | "json"): A webhook's message format. Default `json`.
 - `to` (array of string (email)): An email channel's recipients. Required for `email`; needs the owner's SMTP settings.
-- `events` (array of "deploy.failed" | "app.down" | "cron.failed" | "backup.failed" | "domain.misconfigured" | "update.waiting"): The events it hears about. Default: every event.
+- `events` (array of "deploy.failed" | "app.down" | "cron.failed" | "backup.failed" | "domain.misconfigured" | "update.waiting" | "disk.high"): The events it hears about. Default: every event.
 
 Answer (status 201):
 
@@ -7497,7 +7500,7 @@ Body (JSON):
 - `url` (string (uri)): Replaces a webhook's address.
 - `format` ("slack" | "discord" | "json")
 - `to` (array of string (email))
-- `events` (array of "deploy.failed" | "app.down" | "cron.failed" | "backup.failed" | "domain.misconfigured" | "update.waiting"): Replaces the list of events it hears about. An empty list silences it.
+- `events` (array of "deploy.failed" | "app.down" | "cron.failed" | "backup.failed" | "domain.misconfigured" | "update.waiting" | "disk.high"): Replaces the list of events it hears about. An empty list silences it.
 
 Answer (status 200):
 
@@ -7606,7 +7609,7 @@ Answer (status 200):
   - `items[].channelId` (string, required)
   - `items[].channelName` (string, required)
   - `items[].eventId` (string, required)
-  - `items[].event` (string, required): One of the known values (deploy.failed, app.down, cron.failed, backup.failed, domain.misconfigured, update.waiting, app.recovered, domain.recovered). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
+  - `items[].event` (string, required): One of the known values (deploy.failed, app.down, cron.failed, backup.failed, domain.misconfigured, update.waiting, disk.high, app.recovered, domain.recovered). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
   - `items[].status` (string, required): One of the known values (pending, sent, failed, skipped). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
   - `items[].attempts` (integer, required)
   - `items[].lastError` (string or null, required)

@@ -53,4 +53,19 @@ describe("rate limiter", () => {
     limit({ key: "k0", max: 1, windowMs: 1_000 });
     expect(() => limit({ key: "k0", max: 1, windowMs: 1_000 })).toThrow();
   });
+
+  it("refund gives one count back", () => {
+    const limit = createRateLimiter(() => new Date(1_000_000));
+    limit({ key: "a", max: 1, windowMs: 10_000 });
+    limit.refund("a");
+    limit({ key: "a", max: 1, windowMs: 10_000 });
+    expect(() => limit({ key: "a", max: 1, windowMs: 10_000 })).toThrow();
+  });
+
+  it("holds at most maxKeys keys and forgets the oldest first", () => {
+    const limit = createRateLimiter(() => new Date(1_000_000), 3);
+    for (const k of ["a", "b", "c", "d"]) limit({ key: k, max: 1, windowMs: 10_000 });
+    limit({ key: "a", max: 1, windowMs: 10_000 }); // "a" was evicted: a fresh window
+    expect(() => limit({ key: "d", max: 1, windowMs: 10_000 })).toThrow(); // "d" is still held
+  });
 });

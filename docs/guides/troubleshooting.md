@@ -42,6 +42,7 @@ A deployment has four steps: `build`, `start_container`, `health_check` and `swi
 | `dockerfile_step_failed` | a Dockerfile instruction failed (it is quoted) | read the output above that line (`failure.command`), reproduce that instruction locally, fix it |
 | `build_out_of_memory` | the build ran out of memory. A build has its own limit, 2,048 MB by default, separate from the app's | `camp apps set web --build-memory 4096 && camp deploy --prod`. The server needs that memory free while it builds, so ask the person before going past 2,048 MB on a small server |
 | `build_timeout` | the build ran past its time limit (30 minutes by default) and was stopped. Most often it is short of memory and thrashing | read the end of the log; if it stops in a compile step, raise the build memory as above; if it stops at an install or a prompt, fix that; if it is only slow, `camp apps set web --build-timeout 60` |
+| `disk_full` | the build was refused before it started because the server's disk has less than 10 GB (or a tenth of a small disk) free | delete apps and old deployments you no longer need, or keep fewer old versions with `camp apps set web --rollback-versions 3`, or add disk space; then `camp deploy --prod` |
 
 ### Getting the code
 

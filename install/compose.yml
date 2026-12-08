@@ -78,6 +78,7 @@ services:
       CAMP_BUILDER_NETWORK: ${CAMP_NAME:?}-build
       CAMP_BUILDER_APPARMOR: ${CAMP_BUILDER_APPARMOR:-}
       CAMP_PRUNE_IMAGE_LAYERS: ${CAMP_PRUNE_IMAGE_LAYERS:-true}
+      CAMP_BUILD_CACHE_GB: ${CAMP_BUILD_CACHE_GB:-3}
       # Domain mode (an https CAMP_PUBLIC_BASE_URL at a name): the server's IPv4 address, where certificates come from (acme is
       # Let's Encrypt, acme-staging its rehearsal directory, internal Caddy's own test authority) and a contact address for the
       # authority. In IP mode with HTTPS (an https CAMP_PUBLIC_BASE_URL at an address) only the issuer is used; plain IP mode

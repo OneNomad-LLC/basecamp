@@ -18,7 +18,7 @@ import { validationFailed } from "../http/errors.ts";
 import type { Ctx, Registrar } from "../http/handle.ts";
 import { enqueue } from "../jobs/queue.ts";
 import { isUniqueViolation } from "../projects/slug.ts";
-import { mayReadSecrets, needOnConnected, openApp, openScope, reach, seenProjects, type Asker } from "../storage/access.ts";
+import { mayReadSecrets, needSecretsToConnect, needOnConnected, openApp, openScope, reach, seenProjects, type Asker } from "../storage/access.ts";
 
 // Buckets belong to the account (task 8.3). As for databases (api/services.ts), each handler answers the project's route (`/v1/projects/{project}/buckets/...`)
 // and the account's (`/v1/storage/buckets/...`): the project's shows and reaches the buckets connected to that project, the account's every bucket the caller
@@ -273,7 +273,8 @@ export default (handle: Registrar) => {
     const { db, clock, config } = ctx.deps;
     const body = (ctx as Ctx<typeof routes.storageBucketsAttach>).body;
     const { principal, proj, theApp } = await openApp(ctx, body.app, body.project);
-    const { row } = await findBucket(ctx, { principal, proj: null });
+    const { row, visible } = await findBucket(ctx, { principal, proj: null });
+    await needSecretsToConnect(ctx.deps.db, principal, proj, visible);
     const prefix = body.prefix ?? defaultBucketPrefix;
     if (row.status !== "running" || !row.garageId) throw notRunning(row);
     const mine = await db.select().from(bucketAttachment).where(eq(bucketAttachment.appId, theApp.id));

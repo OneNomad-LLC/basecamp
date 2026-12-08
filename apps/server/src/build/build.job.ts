@@ -24,6 +24,7 @@ import { tryRecordDeployFailed } from "../notify/events.ts";
 import { pendingBucketsFor } from "../buckets/provision.job.ts";
 import { BuildPlanError, BuildStepError, executePlan, planBuild } from "./plan.ts";
 import { extractUpload } from "./upload.ts";
+import { DiskLowError, diskSpace, tooFullToBuild } from "../usage/disk.ts";
 
 export const BUILD_JOB_TYPE = "build";
 export const DEPLOY_JOB_TYPE = "deploy";
@@ -140,6 +141,7 @@ function explain(err: unknown): string | null {
   // a step was killed for memory) is only in the error, so the log gets it.
   if (err instanceof BuildStepError) return err.method === "dockerfile" ? err.message : null;
   if (err instanceof BuildPlanError) return `${err.message} ${err.hint}`;
+  if (err instanceof DiskLowError) return err.message;
   if (err instanceof ApiException) return `${err.error.message} ${err.error.hint}`;
   return "The server hit an unexpected error while building. Check the server logs, then deploy again.";
 }
@@ -224,6 +226,8 @@ export async function runBuild(ctx: BuildContext, job: Pick<JobInfo, "payload">,
     timer = setTimeout(() => { timedOut = true; stop.abort(new Error("The build ran past its time limit.")); }, timeoutMs);
 
     try {
+      const disk = await diskSpace(dataDir);
+      if (tooFullToBuild(disk)) throw new DiskLowError(disk);
       if (!dep.sourceUploadId) throw new Error("This deployment has no uploaded source to build.");
       await mkdir(workDir, { recursive: true });
       log("system", "Unpacking the upload.");
@@ -283,6 +287,7 @@ export async function runBuild(ctx: BuildContext, job: Pick<JobInfo, "payload">,
       const buildStep = buildStepOf(err);
       const failure = diagnose({
         ...(await loadBaseFacts(db, dep, theApp)), step: "build", lastLines: lines, secrets, ...(buildStep ? { buildStep } : {}),
+        ...(err instanceof DiskLowError ? { diskLow: err.space } : {}),
         ...(timedOut ? { buildTimeout: { ranSeconds: (Date.now() - startedAt.getTime()) / 1000, limitSeconds: timeoutMs / 1000 } } : {}),
       });
       log("system", failure.reason);

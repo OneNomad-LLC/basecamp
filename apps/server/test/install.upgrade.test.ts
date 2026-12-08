@@ -239,6 +239,14 @@ pid=$!
 n=0; until grep -q 'up -d --no-deps server' /tmp/docker.log 2>/dev/null || [ $n -gt 150 ]; do sleep 0.2; n=$((n + 1)); done; sleep 1`;
 
 describe("install.sh --version, for real", () => {
+  it("keeps only the newest 5 saved copies of the database after a successful upgrade, as an install does", () => {
+    const r = realRun(`mkdir -p /var/lib/nomad/backups; for d in 20250101 20250102 20250103 20250104 20250105; do echo x > /var/lib/nomad/backups/nomad-$d-000000.dump; done
+${installer}; code=$?`);
+    expect(r.code, r.err).toBe(0);
+    expect(r.dumps).toHaveLength(5);
+    expect(r.dumps.filter((d) => /^nomad-20250101/.test(d)), "the oldest is gone").toEqual([]);
+  });
+
   it("saves the database after the new image is built, immediately before the server is replaced", () => {
     const r = realRun(`${installer}; code=$?`);
     expect(r.code, r.err).toBe(0);
@@ -395,7 +403,7 @@ ${installer}; code=$?`);
     expect(r.code, r.err).toBe(0);
     expect(r.notes[0]).toContain("/opt/nomad/updater.sh and the systemd units nomad-updater.path (it watches for /var/lib/nomad/data/update/request) and nomad-updater.service");
     expect(r.files).toContain("updater.sh");
-    expect(r.units).toContain("PathExists=/var/lib/nomad/data/update/request\nPathExists=/var/lib/nomad/data/update/request.taken\n"); // a new request, and a run that never finished
+    expect(r.units).toContain("PathExists=/var/lib/nomad/data/update/request\nPathExists=/var/lib/nomad/updater/request.taken\n"); // a new request, and a run that never finished (kept in the runner own folder)
     expect(r.units).toContain("ExecStart=/opt/nomad/updater.sh");
     expect(r.systemctl).toEqual(["daemon-reload", "enable --now nomad-updater.path"]);
     expect(r.update).toEqual({ updater: "format=1" });
@@ -422,7 +430,7 @@ ${installUpdater} 2>>/tmp/err; echo "refused: $? $(ls ${dir})" >> /tmp/notes`);
     // The request was gone, and the status said "running", before the installer started.
     expect(r.notes).toEqual([
       "args: --json --version 0.3.0",
-      "at start: log request.taken result status updater ", // request.taken and result are the runner's own, and gone when it ends
+      "at start: log status updater ", // request.taken and result are the runner's own, in /var/lib/nomad/updater, and gone when it ends
       expect.stringMatching(new RegExp(`^status at start: id=req_1-a version=0\\.3\\.0 state=running started_at=${time} $`)),
       `700 ${dir}`, `600 ${dir}/status`, `600 ${dir}/log`,
     ]);
@@ -435,6 +443,17 @@ ${installUpdater} 2>>/tmp/err; echo "refused: $? $(ls ${dir})" >> /tmp/notes`);
     expect(r.env).toContain("CAMP_IMAGE=ghcr.io/onenomad-llc/basecamp-server:0.3.0");
     // The upgrade it ran installed the updater again, over the script that was running it.
     expect(r.systemctl.filter((l) => l.startsWith("enable"))).toEqual(["enable --now nomad-updater.path", "enable --now nomad-updater.path"]);
+  });
+
+  it("never writes through a link the server planted in the update folder: the name is replaced, the target is untouched", () => {
+    const r = realRun(`${withUpdater}echo keep > /tmp/target
+for n in log status status.new result; do ln -s /tmp/target ${dir}/$n; done
+${request("req6", "0.3.0")}${runUpdater}echo "target: $(cat /tmp/target)" >> /tmp/notes
+for n in log status; do [ -L ${dir}/$n ] && echo "$n is a link" >> /tmp/notes; done`);
+    expect(r.code, r.err).toBe(0);
+    expect(r.notes.at(-1)).toBe("target: keep");
+    expect(r.update.status).toContain("state=succeeded");
+    expect(r.update.log).toContain('"upgraded":true');
   });
 
   it("ends failed, with the installer's exit code and its message, when the new server does not start and the old version is put back", () => {
@@ -464,7 +483,7 @@ kill -KILL -$pid; wait $pid
 echo "left: $(ls ${dir} | tr '\\n' ' ')$(grep '^state=' ${dir}/status)" >> /tmp/notes
 ${runUpdater}`);
     // What the path unit watches for is still there, with a status nothing else would correct; the start it causes puts both right.
-    expect(r.notes.at(-1)).toBe("left: log request.taken result status updater state=running");
+    expect(r.notes.at(-1)).toBe("left: log status updater state=running");
     expect(r.code, r.err).toBe(0);
     expect(r.update.status).toMatch(new RegExp(`^id=req5\nversion=0\\.3\\.0\nstate=failed\nstarted_at=${time}\nfinished_at=${time}\nexit_code=1\ncode=interrupted\nmessage=The update to version 0\\.3\\.0 was interrupted before it finished: the updater was killed, or the server restarted\\.`));
     expect(Object.keys(r.update).sort()).toEqual(["log", "status", "updater"]);
