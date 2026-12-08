@@ -1,3 +1,4 @@
+import { totalmem } from "node:os";
 import { and, count, desc, eq, like } from "drizzle-orm";
 import { ApiException, apiError } from "@onenomad/schema/errors";
 import { idPrefixes, newId, type Id } from "@onenomad/schema/ids";
@@ -20,6 +21,15 @@ const NEXT_DEPLOY = "A change to the settings takes effect on the next deploy. T
 
 const takenAppSlugs = async (db: Db, projectId: string, base: string): Promise<Set<string>> =>
   new Set((await db.select({ slug: app.slug }).from(app).where(and(eq(app.projectId, projectId), like(app.slug, `${base}%`)))).map((r) => r.slug));
+
+/** A memory limit above what the host has can never be met: the container would not start, or a build would exhaust the host. */
+function refuseAboveHostMemory(input: { memoryLimitMb?: number; buildSettings?: { buildMemoryLimitMb?: number | null } }): void {
+  const hostMb = Math.floor(totalmem() / 1048576);
+  const issues = ([["memoryLimitMb", input.memoryLimitMb], ["buildSettings.buildMemoryLimitMb", input.buildSettings?.buildMemoryLimitMb]] as const)
+    .filter(([, mb]) => mb != null && mb > hostMb)
+    .map(([path]) => ({ in: "body" as const, path, message: `This server has ${hostMb} MB of memory; a limit cannot be above it.` }));
+  if (issues.length > 0) throw new ApiException(apiError("validation_failed", { reason: "invalid_request", issues }, { message: issues[0]!.message, hint: `Use at most ${hostMb} MB.` }));
+}
 
 /** The settings an update would change, as `{ field: { from, to } }`. Fields left out, or set to what they already are, are not listed. */
 function changesOf(row: AppRow, input: UpdateAppInput): { set: Partial<typeof app.$inferInsert>; changes: Record<string, { from: unknown; to: unknown }> } {
@@ -67,6 +77,7 @@ export default (handle: Registrar) => {
     const proj = await findProject(db, ctx.principal!.organisationId, ctx.params.project);
     const principal = await ctx.authorize({ organisationId: proj.organisationId, projectId: proj.id });
     const body = ctx.body;
+    refuseAboveHostMemory(body);
 
     // One server per organisation in this version.
     const [srv] = await db.select().from(server).where(eq(server.organisationId, proj.organisationId)).limit(1);
@@ -135,6 +146,7 @@ export default (handle: Registrar) => {
     const proj = await findProject(db, ctx.principal!.organisationId, ctx.params.project);
     const row = await findApp(db, proj, ctx.params.app);
     const principal = await ctx.authorize({ organisationId: row.organisationId, projectId: proj.id });
+    refuseAboveHostMemory(ctx.body);
     const { set, changes } = changesOf(row, ctx.body);
     const changed = Object.keys(changes);
     // A fork's build can read the preview variables: only an admin (or the owner) lets forks have previews.
