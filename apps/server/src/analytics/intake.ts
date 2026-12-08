@@ -6,6 +6,7 @@ import { app } from "../db/schema.ts";
 import type { Deps } from "../http/deps.ts";
 import { issuesOf, validationFailed } from "../http/errors.ts";
 import { createRateLimiter } from "../http/ratelimit.ts";
+import { visitorKey } from "../firewall/address.ts";
 import { dayOf } from "../insights/store.ts";
 import { hostName } from "../metrics/parse.ts";
 import { parseAgent } from "./agent.ts";
@@ -90,7 +91,7 @@ export function registerAnalyticsIntake(server: FastifyInstance, deps: Deps): vo
     const userAgent = String(request.headers["user-agent"] ?? "");
     const agent = parseAgent(userAgent);
     if (agent.bot) return reply.code(204).send();
-    limit({ key: `ip:${request.ip}`, max: analyticsLimits.ratePerIpPerMinute, windowMs: 60_000 });
+    limit({ key: `ip:${visitorKey(request.ip)}`, max: analyticsLimits.ratePerIpPerMinute, windowMs: 60_000 });
     limit({ key: `app:${found.appId}`, max: analyticsLimits.ratePerAppPerMinute, windowMs: 60_000 });
 
     let body = request.body;
