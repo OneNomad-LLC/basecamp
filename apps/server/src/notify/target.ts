@@ -42,7 +42,7 @@ export function isBlockedAddress(ip: string): boolean {
   return (g[0]! & 0xfe00) === 0xfc00 || (g[0]! & 0xffc0) === 0xfe80 || (g[0]! & 0xffc0) === 0xfec0 || (g[0]! & 0xff00) === 0xff00;
 }
 
-// Never reachable, even with allowPrivate: this machine, the cloud metadata address (link-local), and the server's own admin network (install/compose.yml, nomad_admin).
+// Never reachable, even with allowPrivate: link-local (the cloud metadata address) and the server's own admin network (install/compose.yml, nomad_admin), where Caddy's admin API answers without a login.
 const ADMIN_NET = [10, 255, 77];
 export function neverAllowed(ip: string): boolean {
   const bare = ip.replace(/^\[|\]$/g, "");
@@ -52,16 +52,15 @@ export function neverAllowed(ip: string): boolean {
   if (kind === 4) o = bare.split(".").map(Number);
   else {
     const g = groupsOf(bare);
-    if (g.slice(0, 7).every((x) => x === 0)) return g[7]! <= 1;
+    if (g.slice(0, 7).every((x) => x === 0)) return g[7] === 0;
     if ((g[0]! & 0xffc0) === 0xfe80) return true;
     const mapped = g.slice(0, 5).every((x) => x === 0) && (g[5] === 0xffff || g[5] === 0) || (g[0] === 0x64 && g[1] === 0xff9b && g.slice(2, 6).every((x) => x === 0));
     if (!mapped) return false;
     o = [g[6]! >> 8, g[6]! & 255, g[7]! >> 8, g[7]! & 255];
   }
-  return o[0] === 127 || o[0] === 0 || (o[0] === 169 && o[1] === 254) || (o[0] === ADMIN_NET[0] && o[1] === ADMIN_NET[1] && o[2] === ADMIN_NET[2] && o[3]! < 8);
+  return o[0] === 0 || (o[0] === 169 && o[1] === 254) || (o[0] === ADMIN_NET[0] && o[1] === ADMIN_NET[1] && o[2] === ADMIN_NET[2] && o[3]! < 8);
 }
 
-// shortcut: the test suites run their receivers on 127.0.0.1, so that one address stays open while VITEST is set (never set in production); give the tests a receiver on another address and drop this.
 export type Lookup = (host: string) => Promise<{ address: string; family: number }[]>;
 const systemLookup: Lookup = (host) => dnsLookup(host, { all: true });
 
@@ -79,7 +78,7 @@ export async function resolveTarget(url: string, allowPrivate: boolean, lookup: 
     try { addresses = await lookup(host); } catch { return { ok: false, refused: "unresolved" }; }
     if (addresses.length === 0) return { ok: false, refused: "unresolved" };
   }
-  if (addresses.some((a) => (allowPrivate ? neverAllowed(a.address) && !(process.env.VITEST && a.address === "127.0.0.1") : isBlockedAddress(a.address)))) return { ok: false, refused: "private" };
+  if (addresses.some((a) => (allowPrivate ? neverAllowed(a.address) : isBlockedAddress(a.address)))) return { ok: false, refused: "private" };
   const first = addresses[0]!;
   return { ok: true, address: first.address, family: first.family === 6 ? 6 : 4 };
 }

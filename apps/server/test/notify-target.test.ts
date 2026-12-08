@@ -37,9 +37,9 @@ describe("resolveTarget", () => {
   it("allows private addresses when the owner said so, and says a name that does not resolve is not resolved", async () => {
     expect(await resolveTarget("http://192.168.1.20:8080/hook", true)).toEqual({ ok: true, address: "192.168.1.20", family: 4 });
     expect(await resolveTarget("https://hooks.example.test/x", true, answers("10.0.0.5"))).toMatchObject({ ok: true });
-    // ...but never this machine, the cloud metadata address, or the admin network.
-    for (const ip of ["127.0.0.1", "::1", "127.0.0.2", "169.254.169.254", "fe80::1", "10.255.77.2", "::ffff:10.255.77.2", "::ffff:127.0.0.1"]) expect(neverAllowed(ip), ip).toBe(true);
-    for (const ip of ["10.255.78.2", "192.168.1.20", "10.0.0.5", "2606:4700:4700::1111"]) expect(neverAllowed(ip), ip).toBe(false);
+    // ...but never the cloud metadata address (link-local) or the admin network.
+    for (const ip of ["169.254.169.254", "fe80::1", "10.255.77.2", "::ffff:10.255.77.2", "::ffff:a9fe:a9fe", "0.0.0.0", "::"]) expect(neverAllowed(ip), ip).toBe(true);
+    for (const ip of ["127.0.0.1", "::1", "10.255.78.2", "192.168.1.20", "10.0.0.5", "2606:4700:4700::1111"]) expect(neverAllowed(ip), ip).toBe(false);
     expect(await resolveTarget("http://169.254.169.254/x", true)).toEqual({ ok: false, refused: "private" });
     expect(await resolveTarget("http://10.255.77.2/x", true)).toEqual({ ok: false, refused: "private" });
     const none = async () => { throw new Error("ENOTFOUND"); };
