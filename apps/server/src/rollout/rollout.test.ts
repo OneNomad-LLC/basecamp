@@ -93,7 +93,7 @@ async function seedDeployment(s: Seeded, image: string) {
 const row = async (id: string) => (await t.db.select().from(deployment).where(eq(deployment.id, id)))[0]!;
 const releases = (appId: string) => t.db.select().from(rollout).where(eq(rollout.appId, appId));
 const ctxFor = (s: Seeded): DeployContext => ({
-  db: t.db, dataDir: s.dataDir, caddyAdminUrl: adminUrl, caddyContainer: caddyName, graceMs: 300, stopTimeoutSeconds: 2,
+  db: t.db, dataDir: s.dataDir, caddyAdminUrl: adminUrl, appsNetwork: net, caddyContainer: caddyName, graceMs: 300, stopTimeoutSeconds: 2,
   health: { intervalMs: 250, requestTimeoutMs: 2000, startupMs: 4000 }, retention: false, caddyHttpUrl: `http://127.0.0.1:${httpPort}`,
 });
 const deploy = (s: Seeded, id: string) => runDeploy(ctxFor(s), { payload: { deploymentId: id } }, new AbortController().signal);

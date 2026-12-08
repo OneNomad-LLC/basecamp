@@ -1640,6 +1640,7 @@ Each check is `ok`, `warn` or `fail`, with what was found and, for anything not 
 | `services` | a database is not running | a database failed |
 | `storage` | | buckets exist and Garage is stopped or missing |
 | `compose` | Postgres or Caddy runs an older definition than the install's `compose.yml` (a release changed it and the upgrade did not apply it, or the file was edited). Only `camp-admin doctor` on the server can see that file; `camp server doctor` says so and is `ok` | |
+| `host` | the host was set up by an older installer than this server needs (the hint gives `sudo camp-admin upgrade --version <running version>`; a dashboard update runs it by itself) | |
 
 Read the `fix` of each failed check and do only what it says. Free space and a stuck certificate are the usual ones. Anything that needs a decision (deleting data, giving the server more memory or disk) is the person's.
 
