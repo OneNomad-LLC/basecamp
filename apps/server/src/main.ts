@@ -27,7 +27,7 @@ import { startUsageScheduler } from "./usage/scheduler.ts";
 import { startNotifyScheduler } from "./notify/scheduler.ts";
 import { startDomainChecker } from "./domains/checker.ts";
 import { startUpdateScheduler } from "./update/check.ts";
-import { finishHostAtStart } from "./update/finish.ts";
+import { finishHost } from "./update/finish.ts";
 import { runWorker } from "./jobs/queue.ts";
 import { logError, reasonOf, serverLoggerOptions, type Logger } from "./logger.ts";
 import { createProxyReadiness } from "./proxy/readiness.ts";
@@ -129,7 +129,7 @@ async function main() {
   const stopWorker = new AbortController();
   const worker = runWorker({
     db, workerId: `${hostname()}-${process.pid}`, pollIntervalMs: JOB_POLL_INTERVAL_MS, concurrency: MAX_JOBS_AT_ONCE, groupLimits: { [BUILD_GROUP]: MAX_BUILDS_AT_ONCE, [BACKUP_GROUP]: 1, [WEBHOOK_JOB_TYPE]: 1 }, signal: stopWorker.signal, log: app.log, paused: () => isRestoring(s.dataDir),
-    housekeeping: async () => { await pruneAuthRows(db, deps.clock()); await nextCacheUpkeep(); await diskUpkeep(); await reconcileProjectNetworks(db, deps.config, app.log); },
+    housekeeping: async () => { await pruneAuthRows(db, deps.clock()); await nextCacheUpkeep(); await diskUpkeep(); await reconcileProjectNetworks(db, deps.config, app.log); try { finishHost(deps, app.log); } catch (e) { app.log.warn({ reason: reasonOf(e) }, "Could not ask the updater to finish setting up the host."); } },
   });
 
   // Object storage (F16): if the server has buckets, Garage must be running and its name in Caddy. In the background: a server that cannot reach Docker still serves its API.
@@ -168,7 +168,7 @@ async function main() {
   // Custom domains (11.3): pending ones are checked every minute at first and verify themselves; verified ones hourly, flagged when their DNS moves (see domains/checker.ts).
   const domainChecker = startDomainChecker({ db, config: deps.config, clock: deps.clock, holder: `${hostname()}-${process.pid}`, log: app.log });
   // The server's own updates: GitHub's public releases are asked for every 6 hours unless the owner turned that off (see update/check.ts).
-  try { finishHostAtStart(deps, app.log); } catch (e) { app.log.warn({ reason: reasonOf(e) }, "Could not ask the updater to finish setting up the host."); }
+  try { finishHost(deps, app.log); } catch (e) { app.log.warn({ reason: reasonOf(e) }, "Could not ask the updater to finish setting up the host."); }
   const updates = startUpdateScheduler({ db, config: deps.config, clock: deps.clock, holder: `${hostname()}-${process.pid}`, log: app.log });
 
   let stopping = false;

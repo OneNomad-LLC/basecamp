@@ -28,13 +28,18 @@ export function hostFinish(f: HostFacts): HostFinish {
   return { behind, finishing, command: behind && stuck ? upgradeCommand(f.version) : null, request: finishing && !active };
 }
 
-/** At start: asks the updater for one more run of the running version when the host is behind. */
-export function finishHostAtStart(deps: Pick<Deps, "config" | "clock">, log: Logger): void {
+let warned = false; // the tick runs every minute: say it once
+
+/**
+ * At start and on every housekeeping tick: asks the updater for one more run of the running version when the host is behind. The tick matters:
+ * this server starts while the older installer's run is still going, and the request can only be written once that run has ended.
+ */
+export function finishHost(deps: Pick<Deps, "config" | "clock">, log: Logger): void {
   const { config } = deps;
   const now = deps.clock();
   const host = readHost(config.dataDir, now);
   const decision = hostFinish({ hostLevel: config.hostLevel, version: config.version, canUpdate: host.canUpdate, run: host.run, askedVersion: finishAsked(config.dataDir) });
-  if (decision.command) log.warn({ command: decision.command }, "The host was set up by an older installer and this server cannot finish that by itself: a person runs the command.");
+  if (decision.command && !warned) { warned = true; log.warn({ command: decision.command }, "The host was set up by an older installer and this server cannot finish that by itself: a person runs the command."); }
   if (!decision.request) return;
   writeFinishRequest(config.dataDir, config.version, now);
   log.warn({ version: config.version }, "The host was set up by an older installer: asked the updater for one more run of this version to finish the update.");
