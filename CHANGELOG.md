@@ -7,18 +7,30 @@ All notable changes to Nomad Basecamp. The server image and the npm packages (`@
 
 Security fixes from an audit, and limits that keep a server's disk from filling up. Update every server running 0.1.0-beta.1.
 
+### Breaking changes
+
+- **One command after the update.** An update is carried out by the installer the server already has, so updating from 0.1.0-beta.1
+  leaves the old updater in place. After the update, run this once on the server; it replaces the server container again and installs
+  the fixed updater:
+  ```sh
+  sudo camp-admin upgrade --version 0.1.0-beta.2
+  ```
+  A server installed fresh with 0.1.0-beta.2 needs nothing.
+- App containers no longer have the `NET_RAW` capability. An app that sends raw packets (`ping`, for example) cannot do so any more;
+  ordinary network connections are not affected.
+
 ### Security
 
 - The updater that installs a release asked for from the dashboard runs as root on the host. It no longer writes through a symbolic link
   in the folder it shares with the server container, so a compromised server can no longer use it to change files on the host. It now
-  keeps its working files in `<data dir>/updater`. A server gets this fix from the first update installed by this release's installer.
+  keeps its working files in `<data dir>/updater`. See Breaking changes for the one command that installs it on an existing server.
 - Connecting a database or bucket to an app of another project now needs the right to read its secrets on a project it is already
   connected to. Before, any member of such a project, a viewer included, could connect it and read its credentials through their own app.
 - A token limited to some projects, with the `tokens:manage` scope, now lists and revokes only tokens limited to some of those projects.
 - The password page of Deployment Protection counts an attempt before it checks the password, so parallel guesses can no longer pass its
   limit of ten. Visitors on one IPv6 network share one limit there and in the analytics intake.
 - The GitHub webhook has a rate limit, checked before the body is read.
-- App containers no longer have the `NET_RAW` capability. An app that sends raw packets (`ping`, for example) cannot do so any more.
+- App containers no longer have the `NET_RAW` capability (see Breaking changes).
 - With private notification and log drain targets allowed, link-local addresses (the cloud metadata address) and the server's internal
   admin network stay refused.
 - The automatic builder can no longer reach `100.64.0.0/10`.
