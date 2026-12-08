@@ -1017,6 +1017,7 @@ rule DOCKER-USER -i "\$BR" -d 169.254.0.0/16 -j DROP
 rule DOCKER-USER -i "\$BR" -d 192.168.0.0/16 -j DROP
 rule DOCKER-USER -i "\$BR" -d 172.16.0.0/12 -j DROP
 rule DOCKER-USER -i "\$BR" -d 10.0.0.0/8 -j DROP
+rule DOCKER-USER -i "\$BR" -d 100.64.0.0/10 -j DROP
 # This server's own web entrance, as anyone on the internet reaches it: a connection a build made to ports 80 or 443 that Docker
 # forwarded to a published port (Caddy). Without it a build cannot fetch from another app on the same server (its content API, say).
 rule DOCKER-USER -i "\$BR" -p tcp -m conntrack --ctstate DNAT -m multiport --dports 80,443 -j RETURN
@@ -1966,7 +1967,7 @@ main() {
       plan "write $ENV_FILE (mode 600, with a new random database password that is never printed) and $INSTALL_DIR/compose.yml"
     fi
     plan "create the Docker network ${APPS_NET} (Caddy, the server and the app containers join it; private networks and volumes are created by compose)"
-    plan "confine the automatic builder: create the Docker network ${BUILD_NET} (interface ${BUILD_BR}) for it alone; add iptables rules for that interface only (drop its traffic to the cloud metadata range 169.254.0.0/16, to private addresses 10.0.0.0/8, 172.16.0.0/12 and 192.168.0.0/16 other than its own subnet, and to this server's own ports), and two for the apps on ${APPS_NET} (drop their traffic to 169.254.0.0/16, DNS excepted), from ${INSTALL_DIR}/builder-firewall.sh, run again at boot by the systemd unit ${NAME}-builder-firewall.service; where AppArmor is active, load the profile ${NAME}-builder (Docker's default with mount and pivot_root allowed) in /etc/apparmor.d"
+    plan "confine the automatic builder: create the Docker network ${BUILD_NET} (interface ${BUILD_BR}) for it alone; add iptables rules for that interface only (drop its traffic to the cloud metadata range 169.254.0.0/16, to private addresses 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 and 100.64.0.0/10 other than its own subnet, and to this server's own ports), and two for the apps on ${APPS_NET} (drop their traffic to 169.254.0.0/16, DNS excepted), from ${INSTALL_DIR}/builder-firewall.sh, run again at boot by the systemd unit ${NAME}-builder-firewall.service; where AppArmor is active, load the profile ${NAME}-builder (Docker's default with mount and pivot_root allowed) in /etc/apparmor.d"
     case "$IMAGE_MODE" in
       build) plan "build the server image $IMAGE from $BUILD_FROM/apps/server/Dockerfile" ;;
       pull) plan "pull the server image $IMAGE" ;;
