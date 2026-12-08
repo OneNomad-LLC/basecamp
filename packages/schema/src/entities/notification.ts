@@ -7,8 +7,8 @@ import { idSchema, timestamp } from "./common.ts";
 // A project's admins manage the project's channels; the owner manages the server's channels (platform events such as a platform backup
 // failure) and the SMTP settings that email channels send through. A webhook's address carries a token, so it is write-only: shown masked.
 
-/** `app.down` also covers its recovery, and `domain.misconfigured` its own (`domain.recovered`): one switch, two messages. `update.waiting` is the server's: a newer release that Update Automatically did not install because it has breaking changes. */
-export const notificationEvents = ["deploy.failed", "app.down", "cron.failed", "backup.failed", "domain.misconfigured", "update.waiting"] as const;
+/** `app.down` also covers its recovery, and `domain.misconfigured` its own (`domain.recovered`): one switch, two messages. `update.waiting` is the server's: a newer release that Update Automatically did not install because it has breaking changes. `disk.high` is the server's too: the disk is 85% full (sent again only after it has been below 80%). */
+export const notificationEvents = ["deploy.failed", "app.down", "cron.failed", "backup.failed", "domain.misconfigured", "update.waiting", "disk.high"] as const;
 export const notificationKinds = ["webhook", "email"] as const;
 export const webhookFormats = ["slack", "discord", "json"] as const;
 export const smtpTlsModes = ["none", "starttls", "tls"] as const;

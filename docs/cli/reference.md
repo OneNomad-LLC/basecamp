@@ -3545,7 +3545,7 @@ Examples:
   printf '%s' "$URL" | camp notify channels add chat --webhook-stdin --format discord --events deploy.failed,app.down
   camp notify channels add team --email dev@example.com,ops@example.com
 
-Events: deploy.failed, app.down, cron.failed, backup.failed, domain.misconfigured, update.waiting. `app.down` also sends the recovery message. Each channel hears about every event unless --events says otherwise.
+Events: deploy.failed, app.down, cron.failed, backup.failed, domain.misconfigured, update.waiting, disk.high. `app.down` also sends the recovery message. Each channel hears about every event unless --events says otherwise.
 At most 20 channels per project. Email is refused (exit 11) until the owner has saved SMTP settings.
 The project comes from --project, then CAMP_PROJECT; with --platform it is the server's own channels (owner only). Needs a project admin (or the owner) and, for a token, the `deploy` scope.
 
@@ -3584,7 +3584,7 @@ Examples:
   camp notify channels update ops --events ""
   camp notify channels update ops --rename pager
 
-Events: deploy.failed, app.down, cron.failed, backup.failed, domain.misconfigured, update.waiting. `app.down` also sends the recovery message. Each channel hears about every event unless --events says otherwise.
+Events: deploy.failed, app.down, cron.failed, backup.failed, domain.misconfigured, update.waiting, disk.high. `app.down` also sends the recovery message. Each channel hears about every event unless --events says otherwise.
 The project comes from --project, then CAMP_PROJECT; with --platform it is the server's own channels (owner only). Needs a project admin (or the owner) and, for a token, the `deploy` scope.
 
 Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:

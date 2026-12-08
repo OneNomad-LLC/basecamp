@@ -1043,7 +1043,7 @@ Calls: `POST /v1/flags/evaluate`.
 
 ### list_notification_channels
 
-List a project's notification channels (webhooks and email): what each is, where it goes (a webhook's address is masked, never shown) and which of `deploy.failed`, `app.down` (also sends the recovery), `cron.failed`, `backup.failed`, `domain.misconfigured` (also sends the recovery) and `update.waiting` (the server's channels only) it hears about. Needs the `deploy` scope and a project admin (or the owner) behind the token. Returns `{ items }`.
+List a project's notification channels (webhooks and email): what each is, where it goes (a webhook's address is masked, never shown) and which of `deploy.failed`, `app.down` (also sends the recovery), `cron.failed`, `backup.failed`, `domain.misconfigured` (also sends the recovery) `update.waiting` and `disk.high` (the server's channels only) it hears about. Needs the `deploy` scope and a project admin (or the owner) behind the token. Returns `{ items }`.
 
 Kind: reads.
 
@@ -1067,7 +1067,7 @@ Inputs:
 - `url` (string): A webhook's address (it carries a token and is never shown again). Required for `webhook`.
 - `format` ("slack" | "discord" | "json"): A webhook's message format. Default `json`.
 - `to` (array of string): An email channel's recipients. Required for `email`; the owner must have saved SMTP settings.
-- `events` (array of "deploy.failed" | "app.down" | "cron.failed" | "backup.failed" | "domain.misconfigured" | "update.waiting"): The events it hears about. Default: all of them.
+- `events` (array of "deploy.failed" | "app.down" | "cron.failed" | "backup.failed" | "domain.misconfigured" | "update.waiting" | "disk.high"): The events it hears about. Default: all of them.
 - `dry_run` (boolean): Say what would happen and change nothing. The answer has `dryRun: true` and a `plan`.
 
 Calls: `POST /v1/projects/{project}/notifications/channels`.
@@ -1626,7 +1626,7 @@ Inputs:
 - `url` (string): A webhook's address (it carries a token and is never shown again).
 - `format` ("slack" | "discord" | "json"): A webhook's message format.
 - `to` (array of string): An email channel's recipients; the owner must have saved SMTP settings.
-- `events` (array of "deploy.failed" | "app.down" | "cron.failed" | "backup.failed" | "domain.misconfigured" | "update.waiting"): The events it hears about: `deploy.failed`, `app.down` (also sends the recovery), `cron.failed`, `backup.failed`, `domain.misconfigured` (also sends the recovery), `update.waiting` (a server channel only: a newer release with breaking changes that automatic updates did not install).
+- `events` (array of "deploy.failed" | "app.down" | "cron.failed" | "backup.failed" | "domain.misconfigured" | "update.waiting" | "disk.high"): The events it hears about: `deploy.failed`, `app.down` (also sends the recovery), `cron.failed`, `backup.failed`, `domain.misconfigured` (also sends the recovery), `update.waiting` (a server channel only: a newer release with breaking changes that automatic updates did not install), `disk.high` (a server channel only: the disk is 85% full).
 - `dry_run` (boolean): Say what would happen and change nothing. The answer has `dryRun: true` and a `plan`.
 
 Calls: `PATCH /v1/projects/{project}/notifications/channels/{channel}`.
@@ -1668,7 +1668,7 @@ Inputs:
 - `url` (string): A webhook's address (it carries a token and is never shown again).
 - `format` ("slack" | "discord" | "json"): A webhook's message format.
 - `to` (array of string): An email channel's recipients; the owner must have saved SMTP settings.
-- `events` (array of "deploy.failed" | "app.down" | "cron.failed" | "backup.failed" | "domain.misconfigured" | "update.waiting"): The events it hears about: `deploy.failed`, `app.down` (also sends the recovery), `cron.failed`, `backup.failed`, `domain.misconfigured` (also sends the recovery), `update.waiting` (a server channel only: a newer release with breaking changes that automatic updates did not install).
+- `events` (array of "deploy.failed" | "app.down" | "cron.failed" | "backup.failed" | "domain.misconfigured" | "update.waiting" | "disk.high"): The events it hears about: `deploy.failed`, `app.down` (also sends the recovery), `cron.failed`, `backup.failed`, `domain.misconfigured` (also sends the recovery), `update.waiting` (a server channel only: a newer release with breaking changes that automatic updates did not install), `disk.high` (a server channel only: the disk is 85% full).
 - `dry_run` (boolean): Say what would happen and change nothing. The answer has `dryRun: true` and a `plan`.
 
 Calls: `POST /v1/notifications/channels`.
@@ -1686,7 +1686,7 @@ Inputs:
 - `url` (string): A webhook's address (it carries a token and is never shown again).
 - `format` ("slack" | "discord" | "json"): A webhook's message format.
 - `to` (array of string): An email channel's recipients; the owner must have saved SMTP settings.
-- `events` (array of "deploy.failed" | "app.down" | "cron.failed" | "backup.failed" | "domain.misconfigured" | "update.waiting"): The events it hears about: `deploy.failed`, `app.down` (also sends the recovery), `cron.failed`, `backup.failed`, `domain.misconfigured` (also sends the recovery), `update.waiting` (a server channel only: a newer release with breaking changes that automatic updates did not install).
+- `events` (array of "deploy.failed" | "app.down" | "cron.failed" | "backup.failed" | "domain.misconfigured" | "update.waiting" | "disk.high"): The events it hears about: `deploy.failed`, `app.down` (also sends the recovery), `cron.failed`, `backup.failed`, `domain.misconfigured` (also sends the recovery), `update.waiting` (a server channel only: a newer release with breaking changes that automatic updates did not install), `disk.high` (a server channel only: the disk is 85% full).
 - `dry_run` (boolean): Say what would happen and change nothing. The answer has `dryRun: true` and a `plan`.
 
 Calls: `PATCH /v1/notifications/channels/{channel}`.

@@ -1,5 +1,4 @@
 import { cpus, freemem, totalmem } from "node:os";
-import { statfs } from "node:fs/promises";
 import { inArray } from "drizzle-orm";
 import type { Db } from "../db/client.ts";
 import { deployment, hostSample, usageSample } from "../db/schema.ts";
@@ -9,6 +8,7 @@ import { getStats, type ContainerStats, type CpuReading } from "../docker/stats.
 import { listVolumes, NEXT_CACHE_KIND, runVolumeHelper } from "../docker/volumes.ts";
 import { containerName } from "../deploy/names.ts";
 import { logError, type Logger } from "../logger.ts";
+import { checkDiskAlert, diskSpace } from "./disk.ts";
 import { counterDelta, hostCpuPercent, mapLimit, minuteOf } from "./maths.ts";
 
 // One round of sampling: what every running app container is using right now, and the host. Cheap on purpose:
@@ -34,9 +34,11 @@ export interface SamplerState {
   disk: Map<string, number>;
   diskAt: number;
   diskRunning: Promise<void> | null;
+  /** Whether the host disk alert (usage/disk.ts) has been sent for the disk being above 85%. */
+  diskAlerted: boolean;
   cpu: { idle: number; total: number } | undefined;
 }
-export const newSamplerState = (): SamplerState => ({ totals: new Map(), cpuReadings: new Map(), disk: new Map(), diskAt: 0, diskRunning: null, cpu: undefined });
+export const newSamplerState = (): SamplerState => ({ totals: new Map(), cpuReadings: new Map(), disk: new Map(), diskAt: 0, diskRunning: null, diskAlerted: false, cpu: undefined });
 
 export interface SampleDeps { db: Db; clock: () => Date; dataDir: string; log?: Logger | undefined }
 
@@ -90,8 +92,8 @@ async function hostRow(deps: SampleDeps, state: SamplerState, at: Date): Promise
   const times = cpus().reduce((a, c) => ({ idle: a.idle + c.times.idle, total: a.total + c.times.user + c.times.nice + c.times.sys + c.times.idle + c.times.irq }), { idle: 0, total: 0 });
   const cpu = hostCpuPercent(state.cpu, times);
   state.cpu = times;
-  const fs = await statfs(deps.dataDir);
-  return { at, cpu, memUsed: Math.max(0, totalmem() - freemem()), memTotal: totalmem(), diskFree: fs.bavail * fs.bsize, diskTotal: fs.blocks * fs.bsize };
+  const disk = await diskSpace(deps.dataDir);
+  return { at, cpu, memUsed: Math.max(0, totalmem() - freemem()), memTotal: totalmem(), diskFree: disk.freeBytes, diskTotal: disk.totalBytes };
 }
 
 /** One round, for the minute the clock is in. Returns how many containers were read. A second row for the same container and minute is ignored. */
@@ -120,6 +122,8 @@ export async function sampleRound(deps: SampleDeps, state: SamplerState): Promis
   });
   for (const id of [...state.totals.keys()]) if (!seen.has(id)) { state.totals.delete(id); state.cpuReadings.delete(id); state.disk.delete(id); }
   if (rows.length) await deps.db.insert(usageSample).values(rows).onConflictDoNothing();
-  await deps.db.insert(hostSample).values(await hostRow(deps, state, at)).onConflictDoNothing();
+  const host = await hostRow(deps, state, at);
+  await deps.db.insert(hostSample).values(host).onConflictDoNothing();
+  await checkDiskAlert(deps.db, state, { freeBytes: host.diskFree, totalBytes: host.diskTotal }, at);
   return rows.length;
 }
