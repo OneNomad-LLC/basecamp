@@ -33,6 +33,7 @@ MIN_DOCKER_MAJOR=24
 READY_WAIT_SECONDS=180
 CERT_WAIT_SECONDS=120  # domain mode: how long the dashboard's certificate may take (one issuance, and Caddy's first retry)
 IP_CERT_WAIT_SECONDS=60  # IP mode with HTTPS: how long the address's certificate may take (about a second when Let's Encrypt can reach this server) before falling back to http
+KEEP_UPGRADE_BACKUPS=3  # database dumps kept in <data dir>/backups after a successful upgrade, newest first
 KEEP_DUMPS=5           # database dumps kept in <data dir>/backups, newest first
 
 # Deployment-time names and paths. The CAMP_INSTALL_* variables exist so the script can be tested; an
@@ -1910,6 +1911,13 @@ upgrade_main() {
   fi
   # The new version is up: nothing from here on is a reason to go back, so the way back is put away.
   UP_SWITCHING=0; rm -f "$UP_MARK" "$INSTALL_DIR/compose.yml.pre-upgrade"
+  # Upgrade backups were never removed: keep the newest KEEP_UPGRADE_BACKUPS (the names sort by date, so the glob lists the oldest first).
+  total=0
+  for f in "$DATA_DIR"/backups/nomad-*.dump; do [ -e "$f" ] && total=$((total + 1)); done
+  for f in "$DATA_DIR"/backups/nomad-*.dump; do
+    [ "$total" -gt "$KEEP_UPGRADE_BACKUPS" ] || break
+    rm -f "$f"; total=$((total - 1))
+  done
 
   if [ -f "${SRC_ADMIN:-}" ] && ! cmp -s "$SRC_ADMIN" "$BIN_DIR/camp-admin" 2>/dev/null; then
     mkdir -p "$BIN_DIR"; { cp "$SRC_ADMIN" "$BIN_DIR/camp-admin" && chmod 755 "$BIN_DIR/camp-admin"; } || warn "could not update camp-admin in $BIN_DIR."
