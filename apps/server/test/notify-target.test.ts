@@ -69,3 +69,16 @@ describe("postJson", () => {
     expect(r.requests).toHaveLength(1);
   });
 });
+
+describe("neverAllowed on an install with another admin network", () => {
+  it("blocks the /29 around Caddy's admin address, not the default range", () => {
+    const before = process.env.CAMP_CADDY_ADMIN_URL;
+    process.env.CAMP_CADDY_ADMIN_URL = "http://172.29.5.10:2019";
+    try {
+      for (const ip of ["172.29.5.8", "172.29.5.10", "172.29.5.15"]) expect(neverAllowed(ip), ip).toBe(true);
+      for (const ip of ["172.29.5.7", "172.29.5.16", "10.255.77.2"]) expect(neverAllowed(ip), ip).toBe(false);
+    } finally {
+      if (before === undefined) delete process.env.CAMP_CADDY_ADMIN_URL; else process.env.CAMP_CADDY_ADMIN_URL = before;
+    }
+  });
+});

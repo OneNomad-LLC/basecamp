@@ -15,7 +15,7 @@ export const list = defineRoute({
   method: "GET",
   path: base,
   summary: "List an app's variables for one environment kind, by name (a preview list can hold a general variable and a branch's variable of the same name; `branch` tells them apart). Needs at least the developer role. A plain value is shown to anyone who may list. A secret's `value` is null unless the caller is an owner, a project admin, or holds `secrets:read`.",
-  access: access.authenticated,
+  access: access.scope("deploy"),
   params: envParams,
   response: envVarListSchema,
 });

@@ -409,6 +409,17 @@ describe("calls", () => {
     expect(seen[7]).toMatchObject({ method: "POST", path: "/v1/storage/services", body: { kind: "postgres", name: "vectors", extensions: ["vector"] } });
   });
 
+  it("list_databases and list_buckets answer in the shape their output schema declares", async () => {
+    const svc = { id: newId(idPrefixes.service), projects: [], kind: "postgres", name: "main", slug: "main", version: "18", status: "running", statusReason: null, memoryMb: 256, extensions: [], publicAccess: false, attachments: [], createdAt: T, updatedAt: T, updatedBy: { type: "user", userId: user, label: "o@example.com" } };
+    const { client } = stub(() => [200, { services: [svc], buckets: [] }]);
+    const mcp = await connect(client);
+    for (const name of ["list_databases", "list_buckets"]) {
+      const r = await mcp.callTool({ name, arguments: {} });
+      expect(r.isError, name).toBeFalsy();
+    }
+    expect((await mcp.callTool({ name: "list_databases", arguments: {} })).structuredContent).toMatchObject({ items: [{ slug: "main" }] });
+  });
+
   it("the bucket tools send the API's bodies and queries, and list_objects pages by folder", async () => {
     const listing = { prefix: "photos/", folders: ["photos/2026/"], items: [{ key: "photos/a.png", size: 12, lastModified: T }], nextCursor: "photos/a.png" };
     const { client, seen } = stub((s) => (s.path.endsWith("/objects") ? [200, listing] : [200, { id: newId(idPrefixes.bucket), deleted: true }]));
