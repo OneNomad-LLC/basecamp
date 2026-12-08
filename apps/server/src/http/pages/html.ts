@@ -183,8 +183,10 @@ export const cliLoginPage = () => doc({
 <dl>
 <dt>Signed in as</dt><dd id="who">...</dd>
 <dt>The program says it is</dt><dd id="client">...</dd>
+<dt>Requested from</dt><dd id="requested">...</dd>
 <dt>The code works until</dt><dd id="expires">...</dd>
 </dl>
+<p class="notice info">Approve only if you just ran camp login yourself in a terminal.</p>
 <p class="hint">The name above is whatever the program told the server. Nothing checks it, so rely on the code, not the name.</p>
 <form id="approve-form" novalidate>
 <h2>It will be able to</h2>

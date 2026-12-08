@@ -336,6 +336,8 @@ Query:
 Answer (status 200):
 
 - `clientName` (string, required): What the program calls itself. Unverified.
+- `requestedFrom` (string, required): The network address the login was started from, as the server saw it.
+- `requestedAt` (string (date-time), required): A moment in UTC with milliseconds, for example 2026-12-03T10:00:00.123Z. Fixed width, so two of them compare as strings.
 - `expiresAt` (string (date-time), required): A moment in UTC with milliseconds, for example 2026-12-03T10:00:00.123Z. Fixed width, so two of them compare as strings.
 
 Errors, each with the HTTP status it comes with:

@@ -181,7 +181,7 @@ export default (handle: Registrar) => {
     if (ctx.dryRun) {
       return ctx.plan({ summary: "Start a CLI login.", wouldDo: [{ action: "create pending login", target: ctx.body.clientName }] });
     }
-    const started = cliLogins.start(ctx.body.clientName, ctx.deps.clock());
+    const started = cliLogins.start(ctx.body.clientName, ctx.deps.clock(), ctx.ip);
     const url = new URL("/cli-login", ctx.deps.config.publicBaseUrl);
     url.searchParams.set("code", started.userCode);
     return {
@@ -197,7 +197,7 @@ export default (handle: Registrar) => {
     ctx.rateLimit({ key: `${ctx.ip}:cli_login.lookup`, ...limits.cliApproveIp });
     const found = cliLogins.peek(ctx.query.code, ctx.deps.clock());
     if (!found) throw noLoginWaiting();
-    return { clientName: found.clientName, expiresAt: found.expiresAt.toISOString() };
+    return { clientName: found.clientName, requestedFrom: found.requestedFrom, requestedAt: found.requestedAt.toISOString(), expiresAt: found.expiresAt.toISOString() };
   });
 
   handle(routes.cliLoginApprove, async (ctx) => {
