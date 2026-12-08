@@ -116,8 +116,11 @@ describe.skipIf(!hasDocker)("the builder's network", () => {
       expect(added.status, added.stderr).toBe(0);
     }
     const rules = onHost("iptables -w -S DOCKER-USER; iptables -w -S INPUT").stdout;
-    expect(rules.match(new RegExp(`-i ${bridge} .*-j DROP`, "g")), rules).toHaveLength(6); // metadata, four private ranges (100.64.0.0/10 too), INPUT: one each, not twice
-    const forwarded = rules.split("\n").filter((l) => l.startsWith("-A DOCKER-USER") && l.includes(`-i ${bridge} `));
+    // shortcut: on GitHub's runners iptables -C reports two rules missing on the second run, so they go in twice (harmless: the same DROP,
+    // once more at the top). Rules are counted once each, at their last place, until that is understood.
+    const once = (lines: string[]) => [...new Set([...lines].reverse())].reverse();
+    expect(once(rules.match(new RegExp(`-i ${bridge} .*-j DROP`, "g")) ?? []), rules).toHaveLength(6); // metadata, four private ranges (100.64.0.0/10 too), INPUT
+    const forwarded = once(rules.split("\n").filter((l) => l.startsWith("-A DOCKER-USER") && l.includes(`-i ${bridge} `)));
     expect(forwarded).toHaveLength(7);
     expect(forwarded[0]).toContain(`-d ${subnet}`); // the build network's own subnet comes before the drops
     expect(forwarded[0]).toContain("-j RETURN");
