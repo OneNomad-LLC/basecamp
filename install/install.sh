@@ -614,7 +614,7 @@ install_docker() {
     apt_update &&
     apt_get install -y ca-certificates curl &&
     install -m 0755 -d /etc/apt/keyrings &&
-    curl -fsSL --connect-timeout 20 --max-time 120 --retry 3 --retry-delay 2 "https://download.docker.com/linux/${OS_ID}/gpg" -o /etc/apt/keyrings/docker.asc </dev/null &&
+    curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 120 --retry 3 --retry-delay 2 "https://download.docker.com/linux/${OS_ID}/gpg" -o /etc/apt/keyrings/docker.asc </dev/null &&
     chmod a+r /etc/apt/keyrings/docker.asc &&
     printf 'deb [arch=%s signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/%s %s stable\n' \
       "$(dpkg --print-architecture)" "$OS_ID" "$OS_CODENAME" > /etc/apt/sources.list.d/docker.list &&
@@ -648,14 +648,21 @@ fetch_release_files() {
   fetch_url="$RAW_BASE/v$VERSION_FLAG/install"
   have curl || { check_fail files_missing $EX_FILES "curl is not installed, so compose.yml and camp-admin for version $VERSION_FLAG cannot be downloaded." "Install curl (apt-get install -y curl), then run this again."; return 0; }
   for f in compose.yml camp-admin install.sh; do
-    curl -fsSL --connect-timeout 20 --max-time 60 --retry 3 --retry-delay 2 -o "$FETCH_DIR/$f" "$fetch_url/$f" </dev/null ||
+    curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 60 --retry 3 --retry-delay 2 -o "$FETCH_DIR/$f" "$fetch_url/$f" </dev/null ||
       { check_fail files_missing $EX_FILES "Could not download $fetch_url/$f." "Check the version (a release v$VERSION_FLAG must exist in the repository) and that this server can reach raw.githubusercontent.com, then run this again."; return 0; }
   done
   sums_url="$RELEASE_BASE/v$VERSION_FLAG/SHA256SUMS"
-  curl -fsSL --connect-timeout 20 --max-time 60 --retry 3 --retry-delay 2 -o "$FETCH_DIR/SHA256SUMS" "$sums_url" </dev/null ||
+  curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 60 --retry 3 --retry-delay 2 -o "$FETCH_DIR/SHA256SUMS" "$sums_url" </dev/null ||
     { check_fail files_missing $EX_FILES "Could not download $sums_url, the checksums of the install files." "Check the version (the release v$VERSION_FLAG must have a SHA256SUMS attached) and that this server can reach github.com, then run this again."; return 0; }
   have sha256sum || { check_fail files_missing $EX_FILES "sha256sum is not installed, so the downloaded files cannot be checked." "Install coreutils (it is part of every Ubuntu and Debian), then run this again."; return 0; }
-  for f in compose.yml camp-admin install.sh; do
+  # A release made with an image-digest file lists it in SHA256SUMS: then it is required and checked like the rest. An older release does not.
+  sum_files="compose.yml camp-admin install.sh"; FETCH_IMAGE=""
+  if awk '{ n = $2; sub(/^\*/, "", n); if (n == "image-digest") found = 1 } END { exit !found }' "$FETCH_DIR/SHA256SUMS"; then
+    sum_files="$sum_files image-digest"
+    curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 60 --retry 3 --retry-delay 2 -o "$FETCH_DIR/image-digest" "$RELEASE_BASE/v$VERSION_FLAG/image-digest" </dev/null ||
+      { check_fail files_missing $EX_FILES "Could not download $RELEASE_BASE/v$VERSION_FLAG/image-digest, which the release's SHA256SUMS lists." "Check that this server can reach github.com, then run this again."; return 0; }
+  fi
+  for f in $sum_files; do
     want="$(awk -v f="$f" '{ n = $2; sub(/^\*/, "", n); if (n == f) print $1 }' "$FETCH_DIR/SHA256SUMS")"
     got="$(sha256sum "$FETCH_DIR/$f" | awk '{ print $1 }')"
     [ -n "$want" ] && [ "$want" = "$got" ] ||
@@ -663,6 +670,17 @@ fetch_release_files() {
   done
   SRC_COMPOSE="$FETCH_DIR/compose.yml"; SRC_ADMIN="$FETCH_DIR/camp-admin"
   ok "downloaded compose.yml, camp-admin and install.sh for version $VERSION_FLAG from $fetch_url and checked them against $sums_url"
+  if [ -f "$FETCH_DIR/image-digest" ]; then
+    FETCH_IMAGE="$(sed -n 1p "$FETCH_DIR/image-digest")"; hex="${FETCH_IMAGE#"$PUBLISHED_IMAGE"@sha256:}"
+    case "$hex" in
+      *[!0-9a-f]*|'') hex="" ;;
+    esac
+    { [ "$FETCH_IMAGE" = "$PUBLISHED_IMAGE@sha256:$hex" ] && [ "${#hex}" -eq 64 ]; } ||
+      { FETCH_IMAGE=""; check_fail files_checksum $EX_FILES "The release's image-digest file does not hold $PUBLISHED_IMAGE@sha256:<64 hex digits>." "Nothing was changed. Do not use this release's files; tell the maintainers."; return 0; }
+    ok "the server image is pinned by digest: $FETCH_IMAGE (listed in the release's SHA256SUMS)"
+  else
+    warn "release v$VERSION_FLAG has no image-digest file (it was made before releases pinned the image), so the image is pulled by its tag, $PUBLISHED_IMAGE:$VERSION_FLAG, which is not checked against anything."
+  fi
 }
 
 resolve_sources() {
@@ -690,7 +708,7 @@ resolve_sources() {
     if [ ! -f "$BUILD_FROM/apps/server/Dockerfile" ]; then
       check_fail files_missing $EX_FILES "$BUILD_FROM/apps/server/Dockerfile does not exist." "--build-from must point at a checkout of the Nomad Basecamp source."
     fi
-  elif [ -n "$VERSION_FLAG" ]; then IMAGE="$PUBLISHED_IMAGE:$VERSION_FLAG"; IMAGE_MODE="pull"
+  elif [ -n "$VERSION_FLAG" ]; then IMAGE="${FETCH_IMAGE:-$PUBLISHED_IMAGE:$VERSION_FLAG}"; IMAGE_MODE="pull"
   elif [ -z "$IMAGE" ] && [ -n "$DEFAULT_IMAGE" ]; then IMAGE="$DEFAULT_IMAGE"; IMAGE_MODE="pull"
   fi
   if [ -z "$IMAGE" ]; then
@@ -1247,6 +1265,14 @@ install_updater() {
   ok "updates from the dashboard are on: ${NAME}-updater.path watches for $up_dir/request"
 }
 
+# The server container mounts this folder on its own (compose.yml), so its root can write in it but cannot rename or replace it: the host-root
+# updater checks and writes there. It must exist before the container starts (docker would otherwise create it as root with mode 755).
+ensure_update_dir() {
+  [ ! -L "$DATA_DIR/data" ] && [ ! -L "$DATA_DIR/data/update" ] ||
+    fail_now files_missing $EX_FILES "$DATA_DIR/data/update (or $DATA_DIR/data) is a symbolic link, so the server cannot be started with it mounted." "Nothing was changed. Remove the link (this installer does not make it), then run this again."
+  mkdir -p "$DATA_DIR/data/update" && chmod 700 "$DATA_DIR/data/update"
+}
+
 write_files() {
   step "Writing the install files in $INSTALL_DIR"
   mkdir -p "$INSTALL_DIR" "$DATA_DIR/data"
@@ -1254,6 +1280,7 @@ write_files() {
   mkdir -p "$DATA_DIR/secrets"
   chmod 700 "$DATA_DIR" "$DATA_DIR/data" "$DATA_DIR/secrets"
   chmod 755 "$INSTALL_DIR"
+  ensure_update_dir
 
   install_builder_apparmor
   PASSWORD="$(env_get CAMP_POSTGRES_PASSWORD)"
@@ -1745,8 +1772,10 @@ upgrade_main() {
   UP_OLD_REF="$(env_get CAMP_IMAGE)"
   container_running "$SERVER" || check_fail not_ready $EX_NOT_READY "The server container ${SERVER} is not running, so its version and its health are unknown." \
     "Start it first (docker compose -p ${NAME} --env-file ${ENV_FILE} -f ${INSTALL_DIR}/compose.yml up -d), look at 'docker logs ${SERVER}', then run this again."
-  UP_FROM="$(server_version)"
-  [ -n "$UP_FROM" ] || UP_FROM="$(docker inspect -f '{{index .Config.Labels "com.nomad-deploy.version"}}' "$SERVER" 2>/dev/null || true)"
+  # The version Docker recorded for the container (its image's label) first: a compromised server could report any version about itself and so
+  # pass the downgrade guard below. The server's own answer is only for an image from before the label.
+  UP_FROM="$(docker inspect -f '{{index .Config.Labels "com.nomad-deploy.version"}}' "$SERVER" 2>/dev/null || true)"
+  version_ok "$UP_FROM" || UP_FROM="$(server_version)"
   # An upgrade that was killed outright after it began replacing things (no handler ran), or whose rollback failed, left the way back it had
   # saved written down in $UP_MARK. While the server is not healthy that is still the only good way back, so this run uses it and makes no new
   # one: by now the container may hold the broken image and the database may be half migrated. A healthy server means that upgrade got through
@@ -1784,7 +1813,7 @@ upgrade_main() {
 
   # A published version brings its own compose.yml (a new volume or setting, such as the access log's): fetch and check it now, before anything is changed (a dry run too), so it can be applied below.
   # A build takes it from the checkout; an --image of the caller's own has no release to fetch it from, and then compose.yml stays as it is.
-  if [ "$UP_MODE" = pull ] && [ -z "${IMAGE_FLAG:-}" ]; then fetch_release_files; fi
+  if [ "$UP_MODE" = pull ] && [ -z "${IMAGE_FLAG:-}" ]; then fetch_release_files; UP_IMAGE="${FETCH_IMAGE:-$UP_IMAGE}"; fi
 
   # What the new compose.yml changes in the containers that are not the server's. Postgres on another major is refused here, before anything is touched.
   check_postgres_major
@@ -1804,6 +1833,7 @@ upgrade_main() {
     [ "$UP_RESUME" = 0 ] || plan "a rollback puts back $up_kept all the same, the copy the upgrade that did not finish saved: the one made now is of the half-upgraded state"
     plan "put the new version's compose.yml in place when it differs (downloaded for a published version, taken from the checkout for a build; the old one is kept for a rollback)"
     in_list postgres "$UP_DRIFT" && plan "recreate Postgres (${POSTGRES}) first, same major, and wait until it is healthy: its definition changed. The database volume is kept; the server and every app that uses it lose their connection for those seconds"
+    plan "make sure $DATA_DIR/data/update exists (mode 700): the server container mounts it on its own, so it cannot be swapped for a link"
     plan "recreate the server container (${SERVER}) with the new image"
     in_list caddy "$UP_DRIFT" && plan "recreate Caddy (${CADDY}) last, after the new server is healthy: its definition changed. Its saved config and certificates are kept (volumes); the apps' ports stop answering for the seconds it takes to restart, and it must come back with the same routes"
     in_list caddy "$UP_DRIFT" || plan "${CADDY} is not touched, so apps keep answering"
@@ -1861,6 +1891,7 @@ upgrade_main() {
 
   # The backup is the last of the preparation, immediately before the first thing that is replaced: the old server has been serving all the
   # while the image was built or pulled, and a rollback puts the database back to this copy.
+  ensure_update_dir
   step "Saving the database"
   take_backup
   if [ "$UP_RESUME" = 1 ]; then ROLLBACK_FILE="$up_kept"; ok "a rollback would put back $ROLLBACK_FILE, the copy the upgrade that did not finish saved"; fi
@@ -1970,7 +2001,7 @@ main() {
       plan "keep the existing database password and encryption key, the name ${NAME}, ports ${HTTP_PORT} and ${HTTPS_PORT} and the private admin network ${ADMIN_NET}.0/29; only change what differs, with docker compose up -d"
       plan "when the server container runs a different image from the one to be used (an update): save the database first to $DATA_DIR/backups (mode 600, the newest ${KEEP_DUMPS} kept), then replace it; a change of Postgres's major version is refused"
     else
-      plan "create the directories $DATA_DIR/data and $DATA_DIR/secrets (mode 700) and $INSTALL_DIR"
+      plan "create the directories $DATA_DIR/data, $DATA_DIR/data/update and $DATA_DIR/secrets (mode 700) and $INSTALL_DIR"
       plan "write $ENV_FILE (mode 600, with a new random database password that is never printed) and $INSTALL_DIR/compose.yml"
     fi
     plan "create the Docker network ${APPS_NET} (Caddy, the server and the app containers join it; private networks and volumes are created by compose)"

@@ -39,8 +39,12 @@ tag `next` instead of `latest`, and its GitHub release is marked as a pre-releas
    git push origin v<version>
    ```
    The workflow pushes the image first, then publishes the packages, then creates the release with `install.sh`, `compose.yml`,
-   `camp-admin` and `SHA256SUMS` attached. `install.sh --version` downloads the three files from the tag and the sums from the release, and
-   stops with exit 20 (`files_checksum`) before changing anything if a file does not match.
+   `camp-admin`, `SHA256SUMS` and `image-digest` attached. `image-digest` is one line, `ghcr.io/onenomad-llc/basecamp-server@sha256:<digest>`,
+   the multi-platform image the workflow just pushed, and `SHA256SUMS` lists it with the three install files. `install.sh --version` downloads
+   the three files from the tag and the sums and the digest from the release, and stops with exit 20 (`files_checksum`) before changing anything
+   if one does not match. It then pulls the image by that digest, so pushing the tag again later cannot change what the release installs
+   (`CAMP_IMAGE` in the server's env file holds the `@sha256:` reference). A release made before this (or a private one, which has no image)
+   has no `image-digest`: the installer says so with a warning and pulls the image by its tag.
 
 ## Verify as a user would
 
@@ -52,8 +56,8 @@ tag `next` instead of `latest`, and its GitHub release is marked as a pre-releas
    Open the setup link it prints. Then `camp-admin status` (the new version) and `camp-admin doctor`.
 2. On your own machine: `npm install -g @onenomad/cli` (`@onenomad/cli@next` for a pre-release), then `camp --version` and `camp agent-guide`.
 3. `docker pull ghcr.io/onenomad-llc/basecamp-server:<version>` from a machine that is not signed in to GitHub.
-4. The GitHub release page: the notes and the four attached files. `sha256sum -c SHA256SUMS` in a folder with the three downloads prints
-   three `OK`.
+4. The GitHub release page: the notes and the five attached files. `sha256sum -c SHA256SUMS` in a folder with the four downloads (the three install files and
+   `image-digest`) prints four `OK`, and `cat image-digest` names the digest that `docker buildx imagetools inspect ghcr.io/onenomad-llc/basecamp-server:<version>` reports.
 5. An existing server: `sudo camp-admin upgrade --version <version> --dry-run`, then without `--dry-run`.
 
 ## If something goes wrong

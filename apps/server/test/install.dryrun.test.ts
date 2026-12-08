@@ -296,6 +296,11 @@ function composeConfig(base: NodeJS.ProcessEnv = process.env): { services: Recor
 }
 
 describe("install/compose.yml", () => {
+  it("mounts the updater's folder on its own, so the server's root cannot replace it with a link", () => {
+    const vols = composeConfig().services.server!.volumes as { source: string; target: string }[];
+    expect(vols.find((v) => v.target === "/var/lib/nomad/update")?.source).toBe("/var/lib/nomad/data/update");
+  });
+
   it("rotates the log of all three platform containers (D7)", () => {
     const { services } = composeConfig();
     for (const name of ["postgres", "server", "caddy"]) {
@@ -480,10 +485,11 @@ describe("install.sh, rules for the real server that a container cannot show", (
     expect(source.split("\n").filter((l) => /^\s*apt-get\s/.test(l))).toEqual([]);
   });
 
-  it("gives every download a connect time-out, a total time-out and retries", () => {
+  it("gives every download https only, TLS 1.2 or newer, a connect time-out, a total time-out and retries", () => {
     const curls = source.split("\n").filter((l) => /^\s*(?:[a-z_]+ &&\s*)?curl /.test(l));
     expect(curls.length).toBeGreaterThan(0);
     for (const l of curls) {
+      expect(l).toContain("--proto '=https' --tlsv1.2");
       expect(l).toContain("--connect-timeout");
       expect(l).toContain("--max-time");
       expect(l).toContain("--retry");
@@ -742,15 +748,20 @@ describe("install.sh in domain mode (--public-url https://<domain>)", () => {
 // so nothing sits next to it; --version makes it download compose.yml, camp-admin and a copy of itself from the tag. `curl` here is a stub that
 // answers from the mounted install folder and logs the addresses it was asked for, so the test needs no network and no release.
 describe("install.sh piped from curl", () => {
+  const digestRef = `ghcr.io/onenomad-llc/basecamp-server@sha256:${"ab".repeat(32)}`;
   // The stub also answers the release's SHA256SUMS from the mounted files (CURL_SUMS=wrong: a hash that matches nothing; incomplete: no entry for camp-admin).
   const stub = `cat > /usr/local/bin/curl <<'STUB'
 #!/bin/sh
+IMG=ghcr.io/onenomad-llc/basecamp-server@sha256:abababababababababababababababababababababababababababababababab
 while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift ;; http*) url="$1" ;; esac; shift; done
 echo "$url" >> /tmp/curl.log
 [ -z "$CURL_FAIL" ] || exit 22
 case "$url" in
+  */image-digest) echo "$IMG" > "$out"; [ "$CURL_DIGEST" != tampered ] || echo "$IMG-x" > "$out" ;;
   */SHA256SUMS)
     (cd /install && sha256sum compose.yml camp-admin install.sh) > "$out"
+    # CURL_DIGEST=none: a release from before the image-digest file existed.
+    [ "$CURL_DIGEST" = none ] || { echo "$IMG" > /tmp/image-digest; (cd /tmp && sha256sum image-digest) >> "$out"; }
     [ "$CURL_SUMS" != wrong ] || sed -i 's/^[0-9a-f]\\{64\\}/0000000000000000000000000000000000000000000000000000000000000000/' "$out"
     [ "$CURL_SUMS" != incomplete ] || sed -i '/camp-admin/d' "$out" ;;
   *) cp "/install/$(basename "$url")" "$out" ;;
@@ -769,8 +780,26 @@ chmod +x /usr/local/bin/curl`;
     }
     expect(r.err).toContain("downloaded compose.yml, camp-admin and install.sh for version 0.1.0");
     expect(r.err).toContain("https://github.com/OneNomad-LLC/basecamp/releases/download/v0.1.0/SHA256SUMS");
-    expect((r.json.plan as string[]).join("\n")).toContain("pull the server image ghcr.io/onenomad-llc/basecamp-server:0.1.0");
+    expect((r.json.plan as string[]).join("\n")).toContain(`pull the server image ${digestRef}`);
     expect(r.json).toMatchObject({ ok: true, dryRun: true });
+  });
+
+  it("checks the release's image-digest against SHA256SUMS and pulls the image by that digest", () => {
+    const r = piped([...flags, "--version", "0.1.0"]);
+    expect(r.code, r.err).toBe(0);
+    expect(r.err).toContain("https://github.com/OneNomad-LLC/basecamp/releases/download/v0.1.0/image-digest");
+    expect(r.err).toContain(`the server image is pinned by digest: ${digestRef}`);
+    const tampered = piped([...flags, "--version", "0.1.0"], { CURL_DIGEST: "tampered" });
+    expect(tampered.code, tampered.err).toBe(20);
+    expect(tampered.err).toContain("FAIL  files_checksum");
+  });
+
+  it("falls back to the version's tag, with a warning, for a release that has no image-digest file", () => {
+    const r = piped([...flags, "--version", "0.1.0"], { CURL_DIGEST: "none" });
+    expect(r.code, r.err).toBe(0);
+    expect(r.err).toContain("warning: release v0.1.0 has no image-digest file");
+    expect(r.err).not.toContain("releases/download/v0.1.0/image-digest");
+    expect((r.json.plan as string[]).join("\n")).toContain("pull the server image ghcr.io/onenomad-llc/basecamp-server:0.1.0");
   });
 
   it("an explicit --image still wins over the version's image", () => {
