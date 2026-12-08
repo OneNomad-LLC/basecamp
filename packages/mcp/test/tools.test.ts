@@ -691,7 +691,7 @@ describe("project settings, people, the server and GitHub", () => {
     const idle = { state: "none", version: null, requestedAt: null, startedAt: null, finishedAt: null, exitCode: null, code: null, message: null, notPickedUp: false, log: [] };
     const state = {
       version: "0.2.0", checkAutomatically: true, updateAutomatically: false, checkedAt: T, checkError: null, breaking: true, canUpdate: false, command: "sudo camp-admin upgrade --version 0.3.1",
-      releases: [release("0.3.1", "Fixes.", false), release("0.3.0", "## Breaking changes\n- The config file moved.", true)], update: idle,
+      releases: [release("0.3.1", "Fixes.", false), release("0.3.0", "## Breaking changes\n- The config file moved.", true)], update: idle, host: { behind: false, finishing: false, command: null },
     };
     const refusal = { code: "conflict", message: "This server has no updater, so an update cannot be started from here.", hint: "Run it on the server: `sudo camp-admin upgrade --version 0.3.1`.", docsUrl: "https://example.test/errors#conflict", requestId: "req_1", detail: { reason: "update_no_updater" } };
     const { client } = stub((s) => (s.path.endsWith("/start") ? [409, refusal] : s.method === "PATCH" ? [200, { ...state, updateAutomatically: true }] : [200, state]));

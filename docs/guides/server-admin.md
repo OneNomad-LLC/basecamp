@@ -102,6 +102,8 @@ The server looks for newer releases itself, and the owner can install one withou
 
 **What an update does.** The server only asks for it: it writes the version into the `update` folder of its data folder, and the updater on the host does the upgrade (the next section says what an upgrade does and what is put back when it fails) and writes back how it went. The server only ever asks for a release from its own check that is newer than the running version. While it runs, the dashboard and the API are down for a moment; the card keeps asking and shows the new version when the server is back. A failed update shows why, with the last lines of the update's log; so does `camp server update`.
 
+**The update finishes itself.** The installer that runs a dashboard update is the old one already on the host, so host steps of a new release (such as the firewall rules for project networks) wait for a second run with the new installer. The server asks for that run itself, once, for its own version, and restarts again; the card says "finishing the update on the host" meanwhile. Apps move to their project networks only after it. If the run fails or the host has no updater, the card and `camp server doctor` show `sudo camp-admin upgrade --version <running version>`.
+
 - **No updater on the host.** The card, the CLI and the MCP tools show the command to run on the server instead: `sudo camp-admin upgrade --version <version>`.
 - **An update that stays `requested` for 10 minutes** was not picked up: check that the updater is running on the server. You can start it again.
 - Only one update runs at a time: a second start is refused while one is `requested` or `running`.

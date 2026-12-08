@@ -9,6 +9,7 @@ import type { ServerUpdate } from "@onenomad/schema/entities/update";
 //   request   written here: `id`, `version`, `requested_at`. The updater takes it away (as `request.taken`, while its run lasts)
 //   status    written by the updater: `id`, `version`, `state` (running, succeeded, failed), `started_at`, then `finished_at`, `exit_code`, `code`, `message`
 //   log       the installer's output of the last run
+//   finish    written here: the version the server asked a finishing run for (see finish.ts)
 
 export const NOT_PICKED_UP_AFTER_MS = 10 * 60_000;
 const LOG_LINES = 100;
@@ -80,6 +81,9 @@ export function readHost(dataDir: string, now: Date): { canUpdate: boolean; run:
   };
 }
 
+/** The version the server last asked the updater to finish the host for (`finish`): once per version, so a run that does not fix the level is never repeated. */
+export const finishAsked = (dataDir: string): string | null => read(join(folder(dataDir), "finish"))?.trim() || null;
+
 /** Asks the updater for `version`: the three lines, written beside the file and renamed over it so the updater never reads half of them. */
 export function writeRequest(dataDir: string, version: string, now: Date): string {
   const id = randomUUID();
@@ -88,4 +92,12 @@ export function writeRequest(dataDir: string, version: string, now: Date): strin
   writeFileSync(temp, `id=${id}\nversion=${version}\nrequested_at=${now.toISOString()}\n`);
   renameSync(temp, join(folder(dataDir), "request"));
   return id;
+}
+
+/** The updater's rerun of the running version, remembered first so that a crash between the two writes cannot make it a loop. */
+export function writeFinishRequest(dataDir: string, version: string, now: Date): string {
+  mkdirSync(folder(dataDir), { recursive: true });
+  writeFileSync(join(folder(dataDir), "finish"), `${version}
+`);
+  return writeRequest(dataDir, version, now);
 }

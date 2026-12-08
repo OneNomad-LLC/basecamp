@@ -6966,6 +6966,10 @@ Answer (status 200):
   - `update.message` (string or null, required): What the updater said, or that the request was not picked up.
   - `update.notPickedUp` (boolean, required): True when the request has waited 10 minutes without the updater starting: check the updater on the server.
   - `update.log` (array of string, required): The last lines of the installer's output of the last run.
+- `host` (object, required)
+  - `host.behind` (boolean, required): The host was set up by an older installer than this server needs, so some of its features wait (apps on their own project networks).
+  - `host.finishing` (boolean, required): The server has asked the updater for one more run of its own version to bring the host up to date; nothing to do.
+  - `host.command` (string or null, required): Set when the host is behind and the dashboard cannot finish it (no updater, or the finishing run failed): the command to run on the server.
 
 Errors, each with the HTTP status it comes with:
 
@@ -7018,6 +7022,10 @@ Answer (status 200):
   - `update.message` (string or null, required): What the updater said, or that the request was not picked up.
   - `update.notPickedUp` (boolean, required): True when the request has waited 10 minutes without the updater starting: check the updater on the server.
   - `update.log` (array of string, required): The last lines of the installer's output of the last run.
+- `host` (object, required)
+  - `host.behind` (boolean, required): The host was set up by an older installer than this server needs, so some of its features wait (apps on their own project networks).
+  - `host.finishing` (boolean, required): The server has asked the updater for one more run of its own version to bring the host up to date; nothing to do.
+  - `host.command` (string or null, required): Set when the host is behind and the dashboard cannot finish it (no updater, or the finishing run failed): the command to run on the server.
 
 Errors, each with the HTTP status it comes with:
 
@@ -7075,6 +7083,10 @@ Answer (status 200):
   - `update.message` (string or null, required): What the updater said, or that the request was not picked up.
   - `update.notPickedUp` (boolean, required): True when the request has waited 10 minutes without the updater starting: check the updater on the server.
   - `update.log` (array of string, required): The last lines of the installer's output of the last run.
+- `host` (object, required)
+  - `host.behind` (boolean, required): The host was set up by an older installer than this server needs, so some of its features wait (apps on their own project networks).
+  - `host.finishing` (boolean, required): The server has asked the updater for one more run of its own version to bring the host up to date; nothing to do.
+  - `host.command` (string or null, required): Set when the host is behind and the dashboard cannot finish it (no updater, or the finishing run failed): the command to run on the server.
 
 Errors, each with the HTTP status it comes with:
 
@@ -7134,6 +7146,10 @@ Answer (status 202):
   - `update.message` (string or null, required): What the updater said, or that the request was not picked up.
   - `update.notPickedUp` (boolean, required): True when the request has waited 10 minutes without the updater starting: check the updater on the server.
   - `update.log` (array of string, required): The last lines of the installer's output of the last run.
+- `host` (object, required)
+  - `host.behind` (boolean, required): The host was set up by an older installer than this server needs, so some of its features wait (apps on their own project networks).
+  - `host.finishing` (boolean, required): The server has asked the updater for one more run of its own version to bring the host up to date; nothing to do.
+  - `host.command` (string or null, required): Set when the host is behind and the dashboard cannot finish it (no updater, or the finishing run failed): the command to run on the server.
 
 Errors, each with the HTTP status it comes with:
 

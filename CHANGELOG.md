@@ -5,6 +5,16 @@ All notable changes to Nomad Basecamp. The server image and the npm packages (`@
 
 ## Unreleased
 
+### Changed
+
+- An update from the dashboard now finishes itself. The installer that carries it out is the one already on the server, so host steps of the
+  new release used to wait for a manual `sudo camp-admin upgrade --version <same version>`. The installer now records how far it set the
+  host up (`CAMP_HOST_LEVEL`), and a server that finds the host set up by an older installer asks the updater for one more run of its own
+  version, once. If that cannot be done (no updater, or the run failed) the Updates card, `camp server update` and `camp server doctor` show
+  the command to run.
+- Project networks start once the host is ready: while the host is behind, apps stay on the shared apps network, so they are never on a
+  project network without the metadata firewall rules for it.
+
 ### Security
 
 - Apps of different projects can no longer reach each other. Every project now has a network of its own, and its apps (production and

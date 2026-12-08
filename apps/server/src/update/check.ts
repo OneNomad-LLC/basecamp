@@ -9,7 +9,8 @@ import { githubUrls } from "../github/client.ts";
 import type { Deps } from "../http/deps.ts";
 import { logError, type Logger } from "../logger.ts";
 import { sleep } from "../sleep.ts";
-import { readHost, writeRequest } from "./host.ts";
+import { hostFinish } from "./finish.ts";
+import { finishAsked, readHost, writeRequest } from "./host.ts";
 import { newerThan, onOffer, parseReleases, type StoredRelease } from "./releases.ts";
 
 // The server's own updates: what GitHub's public releases hold that is newer than the running version, kept in `server_update`, and the
@@ -32,10 +33,11 @@ export async function updateState(deps: UpdateDeps, organisationId: string): Pro
   const row = await settingsOf(deps.db, organisationId);
   const releases = onOffer(row?.releases ?? [], config.version);
   const host = readHost(config.dataDir, deps.clock());
+  const { behind, finishing, command: hostCommand } = hostFinish({ hostLevel: config.hostLevel, version: config.version, canUpdate: host.canUpdate, run: host.run, askedVersion: finishAsked(config.dataDir) });
   return {
     version: config.version, checkAutomatically: row?.checkAutomatically ?? true, updateAutomatically: row?.updateAutomatically ?? false,
     checkedAt: row?.checkedAt?.toISOString() ?? null, checkError: row?.checkError ?? null,
-    releases, breaking: releases.some((r) => r.breaking), canUpdate: host.canUpdate, command: releases[0] ? upgradeCommand(releases[0].version) : null, update: host.run,
+    releases, breaking: releases.some((r) => r.breaking), canUpdate: host.canUpdate, command: releases[0] ? upgradeCommand(releases[0].version) : null, update: host.run, host: { behind, finishing, command: hostCommand },
   };
 }
 
