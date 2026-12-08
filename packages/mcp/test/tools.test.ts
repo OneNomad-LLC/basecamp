@@ -61,7 +61,7 @@ describe("tool list", () => {
     expect(by.rollback!.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: true, idempotentHint: false });
     expect(by.set_env_vars!.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: false, idempotentHint: true });
     expect(by.redeploy!.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: false, idempotentHint: false });
-    for (const name of ["rollback", "cancel_deployment", "remove_domain", "remove_preview", "delete_env_var", "delete_cron_job", "delete_database", "restore_database", "delete_bucket", "archive_flag", "remove_notification_channel", "remove_member", "revoke_invite", "remove_user", "delete_backup", "remove_server_notification_channel", "remove_smtp_settings", "start_server_update"]) {
+    for (const name of ["rollback", "cancel_deployment", "remove_domain", "remove_preview", "delete_env_var", "delete_cron_job", "delete_database", "restore_database", "delete_bucket", "archive_flag", "remove_notification_channel", "remove_member", "revoke_invite", "remove_user", "delete_backup", "remove_server_notification_channel", "remove_smtp_settings", "start_server_update", "detach_database", "detach_bucket"]) {
       expect(by[name]!.annotations?.destructiveHint, name).toBe(true);
       expect(by[name]!.description, name).toContain("dry_run: true");
     }

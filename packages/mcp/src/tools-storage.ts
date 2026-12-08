@@ -46,9 +46,9 @@ export const storageTools: ToolDef[] = [
         (r) => `Connected ${r.service.slug} to ${r.attachment.project}/${r.attachment.app} as ${r.attachment.variable}. ${r.note}`),
     }),
     tool({
-      name: "detach_database", title: "Disconnect a database from an app", ops: ["storageServicesDetach"], idempotent: true,
+      name: "detach_database", title: "Disconnect a database from an app", ops: ["storageServicesDetach"], destructive: true, idempotent: true,
       input: z.object({ database: z.string().min(1).describe("The database's slug or id."), app: storageApp, project: appProject }),
-      description: "Take the connection string away from an app, from its next deploy. The data stays in the database. Needs the developer role on the app's project and the `deploy` scope.",
+      description: "Take the connection string away from an app, from its next deploy. The data stays in the database. Call with `dry_run: true` first. Needs the developer role on the app's project and the `deploy` scope.",
       run: async (a, { client, signal }) => written(await client.storageServicesDetach({ params: { service: a.database, app: a.app }, ...(a.project && { query: { project: a.project } }), dryRun: dry(a), signal }), (r) => `Detached from ${a.app}. ${r.note}`),
     }),
     tool({
@@ -112,9 +112,9 @@ export const storageTools: ToolDef[] = [
         (r) => `Connected ${r.bucket.name} to ${r.attachment.project}/${r.attachment.app}: ${r.variables.join(", ")}. ${r.note}`),
     }),
     tool({
-      name: "detach_bucket", title: "Disconnect a bucket from an app", ops: ["storageBucketsDetach"], idempotent: true,
+      name: "detach_bucket", title: "Disconnect a bucket from an app", ops: ["storageBucketsDetach"], destructive: true, idempotent: true,
       input: z.object({ bucket: z.string().min(1).describe("The bucket's name or id."), app: storageApp, project: appProject }),
-      description: "Delete the app's access key for the bucket (the running app loses access at once) and remove its variables from the next deploy. The objects stay. Needs the developer role on the app's project and the `deploy` scope.",
+      description: "Delete the app's access key for the bucket (the running app loses access at once) and remove its variables from the next deploy. The objects stay. Call with `dry_run: true` first. Needs the developer role on the app's project and the `deploy` scope.",
       run: async (a, { client, signal }) => written(await client.storageBucketsDetach({ params: { bucket: a.bucket, app: a.app }, ...(a.project && { query: { project: a.project } }), dryRun: dry(a), signal }), (r) => `Detached from ${a.app}. ${r.note}`),
     }),
     tool({

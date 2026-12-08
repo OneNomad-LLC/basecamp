@@ -1160,9 +1160,9 @@ Calls: `POST /v1/storage/services/{service}/attachments`.
 
 ### detach_database
 
-Take the connection string away from an app, from its next deploy. The data stays in the database. Needs the developer role on the app's project and the `deploy` scope.
+Take the connection string away from an app, from its next deploy. The data stays in the database. Call with `dry_run: true` first. Needs the developer role on the app's project and the `deploy` scope.
 
-Kind: changes state.
+Kind: changes state, destructive (dry-run it first).
 
 Inputs:
 
@@ -1289,9 +1289,9 @@ Calls: `POST /v1/storage/buckets/{bucket}/attachments`.
 
 ### detach_bucket
 
-Delete the app's access key for the bucket (the running app loses access at once) and remove its variables from the next deploy. The objects stay. Needs the developer role on the app's project and the `deploy` scope.
+Delete the app's access key for the bucket (the running app loses access at once) and remove its variables from the next deploy. The objects stay. Call with `dry_run: true` first. Needs the developer role on the app's project and the `deploy` scope.
 
-Kind: changes state.
+Kind: changes state, destructive (dry-run it first).
 
 Inputs:
 
