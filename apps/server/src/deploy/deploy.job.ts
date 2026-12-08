@@ -11,9 +11,9 @@ import type { Db, DbOrTx } from "../db/client.ts";
 import { app, deployment, environment, job } from "../db/schema.ts";
 import { inspectContainer, listContainers, removeContainer, runContainer, setRestartPolicy, stopContainer } from "../docker/containers.ts";
 import { DockerError } from "../docker/errors.ts";
-import { ensureNetwork } from "../docker/networks.ts";
+import { ensureProjectNetwork, platformContainers } from "../docker/project-networks.ts";
 import type { Deps } from "../http/deps.ts";
-import { DEFAULT_APPS_NETWORK } from "../http/env.ts";
+import { DEFAULT_PROJECT_NETWORK_POOL } from "../docker/subnets.ts";
 import { enqueue, failStaleJobs, registerHandler, type JobInfo } from "../jobs/queue.ts";
 import { appendLog, closeLog, lastLines, readRuntimeLogs, type LogStep, type LogTarget } from "../logs/store.ts";
 import { logError, reasonOf, type Logger } from "../logger.ts";
@@ -85,7 +85,7 @@ const PROXY_PROBE_MS = 10_000;
 /** IP mode with HTTPS: how long a deploy waits, after the app answers over http, for its https name to get a certificate. It is never a failure: http answers meanwhile and the address is reported as http until the certificate is in. */
 const IP_CERTIFICATE_WAIT_MS = 30_000;
 
-type DeployConfig = Pick<Deps["config"], "dataDir" | "caddyAdminUrl" | "caddyHttpUrl" | "appsNetwork" | "appsDomain" | "ipTls" | "caddyHttpsUrl" | "tlsIssuer">;
+type DeployConfig = Pick<Deps["config"], "dataDir" | "caddyAdminUrl" | "caddyHttpUrl" | "projectNetworkPool" | "caddyContainer" | "appsDomain" | "ipTls" | "caddyHttpsUrl" | "tlsIssuer">;
 /** Reading what a failed container and its log say may take this long before the deployment is failed without it. */
 const EVIDENCE_TIMEOUT_MS = 20_000;
 
@@ -102,8 +102,10 @@ export interface DeployContext {
   /** The install key: reads the variables a deployment holds (`deployment.envSnapshot`). Only a deployment that holds some needs it. */
   encryptionKey?: Buffer;
   caddyAdminUrl: string;
-  /** The Docker network app containers join; Caddy (and the server, unless it runs on the host) must be on it too. */
-  appsNetwork: string;
+  /** The range each project's app network is carved from. Default `DEFAULT_PROJECT_NETWORK_POOL`. */
+  projectNetworkPool?: string;
+  /** The proxy's container, put on every project network (the server is too, when it runs in a container). Default `nomad-caddy`. */
+  caddyContainer?: string;
   /**
    * Where Caddy's HTTP listener is reached from this process. With it, the switch sends one request through the proxy
    * (Host header and health path of the app) and only commits if the new container answers. Without it, no request
@@ -128,8 +130,8 @@ export interface DeployContext {
   stopTimeoutSeconds?: number;
   health?: Pick<HealthOptions, "intervalMs" | "requestTimeoutMs" | "startupMs">;
   /**
-   * How the server reaches a new container for the health check. "internal": the container's address on the apps
-   * network (the server runs on Linux, or inside Docker on that network). "published": a random port on 127.0.0.1
+   * How the server reaches a new container for the health check. "internal": the container's address on its project
+   * network (the server runs on Linux, or inside Docker, which puts it on the project's network). "published": a random port on 127.0.0.1
    * (Docker Desktop on Windows or macOS, where container addresses are not reachable from the host).
    */
   reach?: "internal" | "published";
@@ -164,7 +166,7 @@ export function deployContextFor(deps: Pick<Deps, "db" | "log"> & Partial<Pick<D
   return {
     db: deps.db, dataDir: deps.config.dataDir, caddyAdminUrl: deps.config.caddyAdminUrl, caddyHttpUrl: deps.config.caddyHttpUrl ?? null,
     appsDomain: deps.config.appsDomain ?? null, ipTls: deps.config.ipTls ?? false, caddyHttpsUrl: deps.config.caddyHttpsUrl ?? null, tlsIssuer: deps.config.tlsIssuer ?? "acme",
-    appsNetwork: deps.config.appsNetwork ?? DEFAULT_APPS_NETWORK, reach: defaultReach(),
+    projectNetworkPool: deps.config.projectNetworkPool ?? DEFAULT_PROJECT_NETWORK_POOL, caddyContainer: deps.config.caddyContainer ?? "nomad-caddy", reach: defaultReach(),
     ...(deps.log ? { log: deps.log } : {}), ...(deps.key ? { encryptionKey: deps.key } : {}),
     ...deps.deployTuning,
   };
@@ -662,11 +664,11 @@ export async function runDeploy(ctx: DeployContext, jobInfo: Pick<JobInfo, "payl
       steps = steps.map((s) => (s.name === "build" ? s : { ...s, status: "pending" as const, startedAt: null, finishedAt: null }));
       await save([["start_container", "running"]], { status: "starting" });
       await log("start_container", "system", `Starting the new version from ${image}.`);
-      await ensureNetwork(ctx.appsNetwork);
+      const projectNetwork = (await ensureProjectNetwork(theApp.projectId, { pool: ctx.projectNetworkPool ?? DEFAULT_PROJECT_NETWORK_POOL, platform: platformContainers(ctx.caddyContainer) })).name;
       // A Next.js app keeps its data and image caches in a volume shared by every version (and by the old one while this one starts).
       const nextCache = frameworkOf(dep) === "nextjs" ? await nextCacheMount(image, theApp.id) : undefined;
       await runContainer({
-        image, name, owner: { appId: theApp.id, deploymentId }, network: ctx.appsNetwork, port: settings.port,
+        image, name, owner: { appId: theApp.id, deploymentId }, network: projectNetwork, port: settings.port,
         extraNetworks: await serviceNetworksFor(db, theApp.id), // the private networks of its attached data services
         ...(nextCache ? { volumes: [nextCache] } : {}),
         publishPort: reach === "published", cpus: settings.cpuLimit, memoryBytes: settings.memoryLimitMb * 1024 * 1024,

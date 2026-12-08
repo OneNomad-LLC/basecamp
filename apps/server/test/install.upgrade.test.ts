@@ -278,7 +278,7 @@ ${installer}; code=$?`);
     for (const p of ["tcp", "udp"]) expect(r.iptables).toContain(`-w -I DOCKER-USER 1 -s 172.31.0.0/16 -d 169.254.0.0/16 -p ${p} ! --dport 53 -j DROP`);
     expect(r.iptables).toContain("-w -I DOCKER-USER 1 -i bb-nomad-build -d 169.254.0.0/16 -j DROP"); // the builder's own rules too
     expect(r.iptables.filter((l) => l.includes("172.31.0.0/16") && l.includes(" -I ")), "only the link-local range is closed to apps").toHaveLength(2);
-    expect(r.err).toContain("apps on nomad-apps cannot reach the cloud metadata address");
+    expect(r.err).toContain("apps cannot reach the cloud metadata address");
   });
 
   // What every rollback below must have done, in this order, and left behind.

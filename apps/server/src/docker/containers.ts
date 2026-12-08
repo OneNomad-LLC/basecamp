@@ -1,5 +1,6 @@
 import { docker } from "./client.ts";
 import { DockerError, isNotFound, mapDockerError } from "./errors.ts";
+import { PROJECT_NETWORK_PREFIX } from "./project-networks.ts";
 import { LABEL_PORT, type Owner, isManaged, testRunLabels, ownerFilter, ownerFromLabels, ownerLabels } from "./labels.ts";
 
 export interface RunContainerOptions {
@@ -69,7 +70,7 @@ export async function runContainer(options: RunContainerOptions): Promise<string
       HostConfig: {
         NetworkMode: network,
         Privileged: false,
-        CapDrop: ["NET_RAW"], // no ARP spoofing or raw sockets on the apps bridge shared with other apps
+        CapDrop: ["NET_RAW"], // no ARP spoofing or raw sockets on the project's bridge
         ReadonlyRootfs: false,
         SecurityOpt: ["no-new-privileges"],
         PidsLimit: options.pidsLimit ?? DEFAULT_PIDS_LIMIT,
@@ -160,7 +161,9 @@ export interface ContainerInfo {
   restartCount: number;
   health: ContainerHealth;
   owner: Owner | undefined;
-  /** Reachable from other containers on the same network. */
+  /** The names of the networks it is on. */
+  networks: string[];
+  /** Reachable from other containers on the same network: its address on its project network, else on the first network it has. */
   internalAddress: Endpoint | undefined;
   /** Reachable from the host (127.0.0.1), when the container was run with publishPort. */
   publishedAddress: Endpoint | undefined;
@@ -177,8 +180,9 @@ export async function inspectContainer(idOrName: string): Promise<ContainerInfo 
     const i = await docker().getContainer(idOrName).inspect();
     const labels = i.Config.Labels ?? {};
     const port = Number(labels[LABEL_PORT]) || Number(Object.keys(i.Config.ExposedPorts ?? {})[0]?.split("/")[0]) || undefined;
-    const networks = Object.values(i.NetworkSettings.Networks ?? {});
-    const ip = networks.map((n) => n.IPAddress).find(Boolean);
+    const nets = Object.entries(i.NetworkSettings.Networks ?? {});
+    // A data service's network can come first in the list, and the server is not on every one of those: ask for the project network's address.
+    const ip = (nets.find(([n]) => n.startsWith(PROJECT_NETWORK_PREFIX)) ?? nets.find(([, n]) => n.IPAddress))?.[1].IPAddress || undefined;
     const bound = port ? i.NetworkSettings.Ports?.[`${port}/tcp`]?.[0] : undefined;
     return {
       id: i.Id,
@@ -194,6 +198,7 @@ export async function inspectContainer(idOrName: string): Promise<ContainerInfo 
       restartCount: i.RestartCount,
       health: ((i.State as { Health?: { Status?: string } }).Health?.Status ?? "none") as ContainerHealth,
       owner: ownerFromLabels(labels),
+      networks: nets.map(([n]) => n),
       internalAddress: ip && port ? { host: ip, port } : undefined,
       publishedAddress: bound?.HostPort ? { host: "127.0.0.1", port: Number(bound.HostPort) } : undefined,
     };

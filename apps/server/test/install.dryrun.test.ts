@@ -43,7 +43,7 @@ describe("install.sh --dry-run", () => {
       expect(r.json).toMatchObject({ ok: true, dryRun: true, publicUrl: "http://203.0.113.7", setupUrl: null, keyFile: "/var/lib/nomad/secrets/secret.key", dataDir: "/var/lib/nomad" });
       const plan = (r.json.plan as string[]).join("\n");
       expect(plan).toContain(`${codename}, stable`);
-      expect(plan).toContain("nomad-apps (Caddy, the server and the app containers join it");
+      expect(plan).toContain("nomad-apps (Caddy, the server and the storage join it");
       expect(plan).toContain("over the private admin network, which is the only address the server trusts forwarded headers from");
       expect(r.out.split("\n")).toHaveLength(1); // exactly one JSON object on stdout
       expect(r.err).not.toMatch(/[0-9a-f]{40}/); // no generated secret is printed
