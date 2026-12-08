@@ -34,6 +34,9 @@ READY_WAIT_SECONDS=180
 CERT_WAIT_SECONDS=120  # domain mode: how long the dashboard's certificate may take (one issuance, and Caddy's first retry)
 IP_CERT_WAIT_SECONDS=60  # IP mode with HTTPS: how long the address's certificate may take (about a second when Let's Encrypt can reach this server) before falling back to http
 KEEP_DUMPS=5           # database dumps kept in <data dir>/backups, newest first
+# How far this installer sets up the host (the firewall rules, the updater), written to the env file as CAMP_HOST_LEVEL. Raise it when a release
+# adds a host-side step the server depends on: a server started by an older installer sees a lower number and waits for this one to run (REQUIRED_HOST_LEVEL in the server).
+HOST_LEVEL=2
 
 # Deployment-time names and paths. The CAMP_INSTALL_* variables exist so the script can be tested; an
 # operator does not need them.
@@ -1313,6 +1316,7 @@ CAMP_IP_PLAIN=$IP_PLAIN
 CAMP_SERVER_IP=$SERVER_IP
 CAMP_ACME_EMAIL=$ACME_EMAIL
 CAMP_BUILDER_APPARMOR=$BUILDER_APPARMOR
+CAMP_HOST_LEVEL=$HOST_LEVEL
 EOF
   )
   if [ -f "$ENV_FILE" ] && cmp -s "$new" "$ENV_FILE"; then rm -f "$new"; ok "env file unchanged"
@@ -1869,6 +1873,7 @@ upgrade_main() {
   # server that is already installed. They only add drops, they are the same for the old version and the new, and nothing is replaced yet.
   create_builder_network
   install_builder_firewall
+  env_set CAMP_HOST_LEVEL "$HOST_LEVEL" # after the firewall, before the server is recreated: it reads the level at start
 
   UP_OLD_ID="$(docker inspect -f '{{.Image}}' "$SERVER" </dev/null 2>/dev/null || true)"
   [ -n "$UP_OLD_ID" ] || fail_now not_ready $EX_NOT_READY "Cannot tell which image the server runs." "Look at 'docker inspect ${SERVER}', then run this again."

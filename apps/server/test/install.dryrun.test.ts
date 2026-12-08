@@ -314,6 +314,12 @@ describe("install/compose.yml", () => {
     expect(prune(undefined)).toBe("true"); // spawnSync leaves out an undefined variable
     expect(prune("false")).toBe("false");
   });
+
+  it("passes CAMP_HOST_LEVEL to the server, 1 when an older installer's env file has none", () => {
+    const level = (value: string | undefined) => (composeConfig({ ...process.env, CAMP_HOST_LEVEL: value }).services.server!.environment as Record<string, string>).CAMP_HOST_LEVEL;
+    expect(level(undefined)).toBe("1");
+    expect(level("2")).toBe("2");
+  });
 });
 
 describe("install.sh, pulling the platform images (D14)", () => {

@@ -32,7 +32,7 @@ function installerFirewallScript(subnet: string, appsSubnet: string): string {
   const body = /cat > "\$fw\.new" <<EOF\n([\s\S]*?)\nEOF\n/.exec(text)?.[1];
   if (!body) throw new Error("the firewall script was not found in install.sh");
   // The container that runs it has no docker: the subnets the script reads from `docker network inspect` are handed in.
-  return body.replaceAll("${BUILD_BR}", bridge).replaceAll("${NAME}", id).replaceAll("${BUILD_NET}", net).replaceAll("${APPS_NET}", appsNet).replaceAll("\\$", "$")
+  return body.replaceAll("${BUILD_BR}", bridge).replaceAll("${NAME}", id).replaceAll("${BUILD_NET}", net).replaceAll("${APPS_NET}", appsNet).replaceAll("${PROJECT_POOL}", "10.201.0.0/16").replaceAll("\\$", "$")
     .replace(/docker network inspect (\S+) -f '[^']*'/g, (_all, name: string) => `echo ${name === appsNet ? appsSubnet : subnet}`);
 }
 

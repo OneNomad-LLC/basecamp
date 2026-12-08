@@ -275,6 +275,7 @@ ${installer}; code=$?`);
     expect(at("pg_dump")).toBeLessThan(at("up -d --no-deps server"));
     expect(r.docker.slice(at("pg_dump") + 1, at("up -d --no-deps server")), "nothing between the backup and the switch").toEqual([]);
     expect(r.env).toContain("CAMP_IMAGE=nomad-server:0.3.0");
+    expect(r.env, "the host level is written before the server is recreated, so it starts at it").toContain("CAMP_HOST_LEVEL=2");
     expect(r.files, "nothing of the way back is left after a finished upgrade").not.toContain(".upgrading");
     // realRun sets CAMP_INSTALL_BUILDER_HOST_RULES=skip: no firewall script, no iptables, and a warning that says so.
     expect(r.err).toContain("CAMP_INSTALL_BUILDER_HOST_RULES=skip");

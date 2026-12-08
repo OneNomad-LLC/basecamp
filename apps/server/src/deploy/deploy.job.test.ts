@@ -185,7 +185,7 @@ async function seedDeployment(s: Seeded, image: string, over: { status?: "starti
 const row = async (id: string) => (await t.db.select().from(deployment).where(eq(deployment.id, id)))[0]!;
 const liveIds = async (envId: string) => (await t.db.select({ id: deployment.id }).from(deployment).where(sql`${deployment.environmentId} = ${envId} and ${deployment.status} = 'live'`)).map((r) => r.id);
 const ctxFor = (s: Seeded, over: Partial<DeployContext> = {}): DeployContext => ({
-  db: t.db, dataDir: s.dataDir, caddyAdminUrl: adminUrl, caddyContainer: caddyName, graceMs: 300, stopTimeoutSeconds: 2,
+  db: t.db, dataDir: s.dataDir, caddyAdminUrl: adminUrl, appsNetwork: net, caddyContainer: caddyName, graceMs: 300, stopTimeoutSeconds: 2,
   health: { intervalMs: 250, requestTimeoutMs: 2000, startupMs: 4000 }, retention: false,
   // The switch sends a request through the proxy (Host header and all) before it commits; Caddy's listener is on a published port here.
   caddyHttpUrl: `http://127.0.0.1:${httpPort}`, ...over,
@@ -879,9 +879,9 @@ describe("a deploy that fails before the switch leaves the old version serving",
 
   it("B9: a version the proxy cannot reach is not switched to: the route is put back, the failure says so, the old version keeps serving", async () => {
     const { s, first, host } = await liveA();
-    const apart = `${caddyName}-absent`; // a proxy that is not on the project's network: the test reaches the container directly, Caddy cannot
+    const apart = `${caddyName}-absent`; // project networks (host level 2) and a proxy that is not on the project's network: the test reaches the container directly, Caddy cannot
     const bad = await seedDeployment(s, images.b);
-    await expect(run(s, bad, { caddyContainer: apart, probe: { intervalMs: 200, requestTimeoutMs: 1500, startupMs: 1500 } })).rejects.toBeInstanceOf(DeployFailedError);
+    await expect(run(s, bad, { hostLevel: 2, caddyContainer: apart, probe: { intervalMs: 200, requestTimeoutMs: 1500, startupMs: 1500 } })).rejects.toBeInstanceOf(DeployFailedError);
     const r = await row(bad);
     expect(r.status).toBe("failed");
     expect(r.failure).toMatchObject({ step: "switch_traffic", kind: "route_not_serving", servingDeploymentId: first });

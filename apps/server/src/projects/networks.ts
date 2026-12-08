@@ -6,10 +6,11 @@ import { connectToNetwork, disconnectFromNetwork, ensureProjectNetwork, listProj
 import { DEFAULT_PROJECT_NETWORK_POOL } from "../docker/subnets.ts";
 import { reasonOf, type Logger } from "../logger.ts";
 import type { Deps } from "../http/deps.ts";
+import { useProjectNetworks } from "./host-level.ts";
 
 // Keeps the per-project networks right on a server that already has apps (the migration) and on every server afterwards (the reconcile).
 
-type NetConfig = Pick<Deps["config"], "appsNetwork" | "projectNetworkPool" | "caddyContainer">;
+type NetConfig = Pick<Deps["config"], "appsNetwork" | "projectNetworkPool" | "hostLevel" | "caddyContainer">;
 
 /** What to do to a container that is on `networks`, to move it from the shared apps network to its project's. */
 export function migrationPlan(networks: readonly string[], projectNetwork: string, appsNetwork: string): { connect: boolean; leave: boolean } {
@@ -24,6 +25,7 @@ export function migrationPlan(networks: readonly string[], projectNetwork: strin
  * project's, so a request through the proxy never loses its way; a container whose move fails keeps the network it has and a warning says so.
  */
 export async function migrateAppContainers(db: Db, config: NetConfig, log: Logger): Promise<void> {
+  if (!useProjectNetworks(config.hostLevel)) return;
   const appsNetwork = config.appsNetwork ?? "nomad-apps";
   const containers = (await listContainers()).filter((c) => c.owner && c.networks.includes(appsNetwork));
   if (containers.length === 0) return;
@@ -59,14 +61,15 @@ export async function migrateAppContainers(db: Db, config: NetConfig, log: Logge
  */
 export async function reconcileProjectNetworks(db: Db, config: NetConfig, log: Logger): Promise<void> {
   const platform = platformContainers(config.caddyContainer);
+  const ready = useProjectNetworks(config.hostLevel);
   const names = await listProjectNetworks();
   if (names.length === 0) return;
   const ids = names.map((n) => n.slice(PROJECT_NETWORK_PREFIX.length));
   const live = new Set((await db.select({ id: project.id }).from(project).where(inArray(project.id, ids))).map((r) => r.id));
   for (const id of ids) {
     try {
-      if (live.has(id)) { for (const c of platform) await connectToNetwork(projectNetworkName(id), c); }
-      else await removeProjectNetwork(id, platform);
+      if (!live.has(id)) await removeProjectNetwork(id, platform);
+      else if (ready) for (const c of platform) await connectToNetwork(projectNetworkName(id), c);
     } catch (e) {
       log.warn({ network: projectNetworkName(id), reason: reasonOf(e) }, "Could not check a project network; the next check tries again.");
     }

@@ -82,6 +82,8 @@ services:
       # The automatic builder's own network and AppArmor profile, both made by install.sh (see docs/builder-confinement.md).
       CAMP_BUILDER_NETWORK: ${CAMP_NAME:?}-build
       CAMP_BUILDER_APPARMOR: ${CAMP_BUILDER_APPARMOR:-}
+      # How far the installer set up the host; the server holds back what needs the newer steps (project networks) until it is 2. An env file from an older installer has none.
+      CAMP_HOST_LEVEL: ${CAMP_HOST_LEVEL:-1}
       CAMP_PRUNE_IMAGE_LAYERS: ${CAMP_PRUNE_IMAGE_LAYERS:-true}
       CAMP_BUILD_CACHE_GB: ${CAMP_BUILD_CACHE_GB:-3}
       # Domain mode (an https CAMP_PUBLIC_BASE_URL at a name): the server's IPv4 address, where certificates come from (acme is

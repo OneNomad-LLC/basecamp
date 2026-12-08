@@ -27,6 +27,7 @@ import { startUsageScheduler } from "./usage/scheduler.ts";
 import { startNotifyScheduler } from "./notify/scheduler.ts";
 import { startDomainChecker } from "./domains/checker.ts";
 import { startUpdateScheduler } from "./update/check.ts";
+import { finishHostAtStart } from "./update/finish.ts";
 import { runWorker } from "./jobs/queue.ts";
 import { logError, reasonOf, serverLoggerOptions, type Logger } from "./logger.ts";
 import { createProxyReadiness } from "./proxy/readiness.ts";
@@ -84,7 +85,7 @@ async function main() {
   const deps: Deps = {
     db, key, clock: () => new Date(),
     config: {
-      dataDir: s.dataDir, databaseUrl: s.databaseUrl, publicBaseUrl: s.publicBaseUrl, caddyAdminUrl: s.caddyAdminUrl, caddyHttpUrl: s.caddyHttpUrl, appsNetwork: s.appsNetwork, projectNetworkPool: s.projectNetworkPool, caddyContainer: s.caddyContainer,
+      dataDir: s.dataDir, databaseUrl: s.databaseUrl, publicBaseUrl: s.publicBaseUrl, caddyAdminUrl: s.caddyAdminUrl, caddyHttpUrl: s.caddyHttpUrl, appsNetwork: s.appsNetwork, projectNetworkPool: s.projectNetworkPool, hostLevel: s.hostLevel, caddyContainer: s.caddyContainer,
       appsDomain: s.appsDomain, ipTls: s.ipTls, serverIp: s.serverIp, caddyHttpsUrl: s.caddyHttpsUrl, tlsIssuer: s.tlsIssuer,
       cookie: cookieSettings(s.publicBaseUrl), maxUploadBytes: s.maxUploadBytes, trustProxy: s.trustProxy,
       sseHeartbeatMs: SSE_HEARTBEAT_MS, dashboardDir: s.dashboardDir,
@@ -167,6 +168,7 @@ async function main() {
   // Custom domains (11.3): pending ones are checked every minute at first and verify themselves; verified ones hourly, flagged when their DNS moves (see domains/checker.ts).
   const domainChecker = startDomainChecker({ db, config: deps.config, clock: deps.clock, holder: `${hostname()}-${process.pid}`, log: app.log });
   // The server's own updates: GitHub's public releases are asked for every 6 hours unless the owner turned that off (see update/check.ts).
+  try { finishHostAtStart(deps, app.log); } catch (e) { app.log.warn({ reason: reasonOf(e) }, "Could not ask the updater to finish setting up the host."); }
   const updates = startUpdateScheduler({ db, config: deps.config, clock: deps.clock, holder: `${hostname()}-${process.pid}`, log: app.log });
 
   let stopping = false;
