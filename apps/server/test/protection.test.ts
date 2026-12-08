@@ -302,6 +302,14 @@ describe("the shared password", () => {
     expect((await post(x.preview, "password=open+sesame+now")).statusCode).toBe(429);
   });
 
+  it("lets only ten of many parallel wrong guesses reach the password check, and one IPv6 /64 is one visitor", async () => {
+    const x = await seed();
+    await protectedByPassword(x);
+    const codes = (await Promise.all(Array.from({ length: 30 }, (_, i) => post(x.preview, "password=wrong", `2001:db8:1:2:${i}::1`)))).map((r) => r.statusCode);
+    expect(codes.filter((c) => c === 401)).toHaveLength(10);
+    expect(codes.filter((c) => c === 429)).toHaveLength(20);
+  });
+
   it("does not open for an address protected by sign-in, or an unprotected one", async () => {
     const x = await seed();
     await t.db.update(project).set({ protectionMode: "previews", protectionMethod: "signin" });

@@ -27,6 +27,8 @@ const cases: [string, EventView, { title: string; says: string[]; link: string; 
     { title: "Backup failed: platform", says: ["The server", "pg_dump failed"], link: "https://basecamp.example.test/settings", tone: "bad" }],
   ["update.waiting", view("update.waiting", { version: "0.3.1", running: "0.2.0", breaking: ["0.3.0"] }, { app: null, project: null }),
     { title: "Update waiting: version 0.3.1", says: ["The server", "breaking changes (in 0.3.0)", "not installed automatically"], link: "https://basecamp.example.test/settings", tone: "info" }],
+  ["disk.high", view("disk.high", { usedPercent: 86, freeBytes: 21 * 1024 ** 3, totalBytes: 154 * 1024 ** 3 }, { app: null, project: null }),
+    { title: "Disk 86% full", says: ["The server", "21.0 GB free of 154 GB"], link: "https://basecamp.example.test/settings", tone: "bad" }],
   ["test", view("test", {}, { app: null }),
     { title: "Test message", says: ["test message from Nomad Basecamp"], link: "https://basecamp.example.test/projects/shop/settings", tone: "info" }],
 ];

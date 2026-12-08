@@ -33,6 +33,9 @@ interface Entry {
   deviceHash: string;
   userCode: string;
   clientName: string;
+  /** Who asked, so the person approving can tell their own terminal from someone else's. */
+  requestedFrom: string;
+  requestedAt: number;
   expiresAt: number;
   lastPolledAt: number;
   state:
@@ -54,7 +57,7 @@ export function createCliLoginStore() {
   const sweep = (now: number) => { for (const e of byDevice.values()) if (e.expiresAt <= now) drop(e); };
 
   return {
-    start(clientName: string, now: Date) {
+    start(clientName: string, now: Date, requestedFrom: string) {
       const t = now.getTime();
       sweep(t);
       if (byDevice.size >= CLI_LOGIN_MAX_PENDING) {
@@ -68,7 +71,7 @@ export function createCliLoginStore() {
       while (byUserCode.has(userCode));
       const deviceCode = randomBytes(32).toString("base64url");
       const entry: Entry = {
-        requestId: `clilogin_${randomBytes(6).toString("hex")}`, deviceHash: hashSecret(deviceCode), userCode, clientName,
+        requestId: `clilogin_${randomBytes(6).toString("hex")}`, deviceHash: hashSecret(deviceCode), userCode, clientName, requestedFrom, requestedAt: t,
         expiresAt: t + CLI_LOGIN_LIFETIME_MS, lastPolledAt: 0, state: { kind: "pending" },
       };
       byDevice.set(entry.deviceHash, entry);
@@ -77,11 +80,11 @@ export function createCliLoginStore() {
     },
 
     /** What a pending request says about itself, or null when no pending request has this code. Changes nothing. */
-    peek(text: string, now: Date): { clientName: string; expiresAt: Date } | null {
+    peek(text: string, now: Date): { clientName: string; requestedFrom: string; requestedAt: Date; expiresAt: Date } | null {
       sweep(now.getTime());
       const code = normaliseUserCode(text);
       const e = code ? byUserCode.get(code) : undefined;
-      return e && e.state.kind === "pending" ? { clientName: e.clientName, expiresAt: new Date(e.expiresAt) } : null;
+      return e && e.state.kind === "pending" ? { clientName: e.clientName, requestedFrom: e.requestedFrom, requestedAt: new Date(e.requestedAt), expiresAt: new Date(e.expiresAt) } : null;
     },
 
     /** Null when no pending request has this code (unknown, expired, or already decided). */

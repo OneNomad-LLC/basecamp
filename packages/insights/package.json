@@ -1,6 +1,6 @@
 {
   "name": "@onenomad/insights",
-  "version": "0.1.0-beta.1",
+  "version": "0.1.0-beta.2",
   "description": "Speed Insights for apps deployed with Basecamp: the script tag and a React component for Next.js. Measures Core Web Vitals in the visitor's browser and reports them to your own server. No cookies, no third party.",
   "license": "MIT",
   "repository": { "type": "git", "url": "git+https://github.com/OneNomad-LLC/basecamp.git", "directory": "packages/insights" },

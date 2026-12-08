@@ -121,6 +121,7 @@ export const app = pgTable("app", {
   previewBranches: jsonb("preview_branches").$type<PreviewBranches>().notNull().default({ enabled: true, patterns: [] }),
   // Next.js skew protection (task 5.3): minutes the previous version keeps running after a switch. 0: off.
   skewProtectionMinutes: integer("skew_protection_minutes").notNull().default(60),
+  rollbackVersionsKept: integer("rollback_versions_kept").notNull().default(10),
   // Speed Insights (task 9.3): on, the app's Caddy routes send /_basecamp/insights/* to the server, and the intake takes reports for the app.
   insightsEnabled: boolean("insights_enabled").notNull().default(false),
   // Rolling releases (task 10.5): on, a production deploy goes out in these stages instead of switching all traffic at once. Off by default.

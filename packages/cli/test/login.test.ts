@@ -4,7 +4,7 @@ import { afterAll, describe, expect, it, vi } from "vitest";
 import { apiError } from "@onenomad/schema/errors";
 import { brand } from "@onenomad/schema/brand";
 import { idPrefixes, newId } from "@onenomad/schema/ids";
-import { canOpenBrowser } from "../src/commands/login.ts";
+import { canOpenBrowser, sameOrigin } from "../src/commands/login.ts";
 import { createConfigStore } from "../src/config.ts";
 import { parseServerInput, sendsTokenInClear } from "../src/server-url.ts";
 import { cleanTempDirs, makeTempDir, runCli, sendJson, startFakeServer, type Result } from "../src/testing.ts";
@@ -33,7 +33,7 @@ const tokenRow = {
 type Step = "pending" | "approved" | "denied" | "expired" | { limited: number };
 
 /** A fake of the parts of the server the CLI login touches. `polls` records when each poll arrived. */
-async function fakeServer(script: Step[] = [], options: { expiresInSeconds?: number; intervalSeconds?: number; validTokens?: string[] } = {}) {
+async function fakeServer(script: Step[] = [], options: { verificationOrigin?: string; expiresInSeconds?: number; intervalSeconds?: number; validTokens?: string[] } = {}) {
   const polls: number[] = [];
   const meAuth: Array<string | undefined> = [];
   const state = { starts: 0, clientName: "" };
@@ -46,7 +46,7 @@ async function fakeServer(script: Step[] = [], options: { expiresInSeconds?: num
       state.starts++;
       state.clientName = (JSON.parse(body) as { clientName: string }).clientName;
       return sendJson(res, 201, {
-        deviceCode: "device-code-secret", userCode: "ABCD-EFGH", verificationUrl: `${s.url}/cli-login?code=ABCD-EFGH`,
+        deviceCode: "device-code-secret", userCode: "ABCD-EFGH", verificationUrl: `${options.verificationOrigin ?? s.url}/cli-login?code=ABCD-EFGH`,
         expiresInSeconds: options.expiresInSeconds ?? 600, intervalSeconds: options.intervalSeconds ?? 1,
       });
     }
@@ -97,6 +97,21 @@ describe("browser login", () => {
     expect(s.state.clientName).toMatch(/\(camp CLI\)$/);
     expect(opened).toContain(`${s.url}/cli-login?code=ABCD-EFGH`);
     noSecrets(r);
+  });
+
+  it.concurrent("does not open a link that is on another origin than the server, but still prints it", async () => {
+    const s = await fakeServer(["approved"], { verificationOrigin: "https://evil.example" });
+    const r = await runCli(["login", s.url], { env: { CAMP_CONFIG_DIR: configDir(), DISPLAY: ":0" }, tty: true });
+    expect(r.stdout + r.stderr).toContain("https://evil.example/cli-login?code=ABCD-EFGH");
+    expect(r.stderr).toContain("Not opening the link");
+    expect(opened).not.toContain("https://evil.example/cli-login?code=ABCD-EFGH");
+  });
+
+  it("sameOrigin compares scheme, host and port", () => {
+    expect(sameOrigin("https://camp.example.com/cli-login?code=A", "https://camp.example.com")).toBe(true);
+    expect(sameOrigin("https://camp.example.com.evil.test/x", "https://camp.example.com")).toBe(false);
+    expect(sameOrigin("http://camp.example.com/x", "https://camp.example.com")).toBe(false);
+    expect(sameOrigin("not a url", "https://camp.example.com")).toBe(false);
   });
 
   it.concurrent("--no-browser prints the link and the code and never calls the opener", async () => {

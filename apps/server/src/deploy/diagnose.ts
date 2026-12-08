@@ -56,6 +56,8 @@ export interface DiagnoseFacts {
   cancelledBy?: string | null;
   /** The code could not be fetched from GitHub (a deployment from a repository): what went wrong, and where. */
   source?: { problem: "gone" | "access" | "unavailable" | "unsafe" | "too_large"; repository: string; detail?: string };
+  /** The build was refused because the server's disk is nearly full: what was free. */
+  diskLow?: { freeBytes: number; totalBytes: number } | null;
   /** The server stopped while this deployment was in progress, so nothing finished it. */
   interrupted?: boolean;
   /** The app's address could not be worked out (the server's address is not an IP, or a row is gone): what went wrong, in a sentence. */
@@ -191,6 +193,22 @@ const matchBuildTimeout: Matcher = {
       reason: `The build ran for ${lengthOf(t.ranSeconds)} and was stopped at its time limit of ${lengthOf(t.limitSeconds)}.`,
       nextAction: `Two causes are likely. Most often the build is short of memory and is thrashing instead of failing: read the end of the log with \`${logs}\`, and if it stops in the middle of a compile or bundle step, raise the build memory limit (now ${mb} MB) with \`${raise}\`. Otherwise it is waiting for input or for the network (a prompt, a download that never ends): fix that in the build. If the build is only slow, allow more time with \`${longer}\`, then deploy again.`,
       command: logs,
+    };
+  },
+};
+
+// Nothing was built: the disk had less room than a build needs. Nothing is wrong with the app.
+const matchDiskFull: Matcher = {
+  kind: "disk_full",
+  match: (c) => {
+    const d = c.facts.diskLow;
+    if (!d || !isBuildFailure(c)) return null;
+    const gb = (n: number) => (n / 1024 ** 3).toFixed(1);
+    const fewer = c.cmd("apps", "set", c.facts.appSlug, "--rollback-versions", "3");
+    return {
+      reason: `The build was not started: only ${gb(d.freeBytes)} GB of the server's ${gb(d.totalBytes)} GB disk is free, and a build needs room for the image and its cache. Nothing is wrong with the app.`,
+      nextAction: `Free disk space: delete apps and old deployments you no longer need, keep fewer old versions per app (for example \`${fewer}\`, which applies from the next deploy), or add disk space to the server. Then run \`${c.redeploy}\`.`,
+      command: c.redeploy,
     };
   },
 };
@@ -738,6 +756,7 @@ const unrecognised: Matcher = {
 
 /** In precedence order: specific beats generic, and a visible cause beats an inferred one. */
 export const matchers: readonly Matcher[] = [
+  matchDiskFull,
   matchBuildTimeout,
   matchCancelled,
   matchServerRestarted,

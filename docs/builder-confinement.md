@@ -76,3 +76,7 @@ sudo systemctl is-enabled nomad-builder-firewall.service
 ```
 
 If AppArmor denies something the profile does not allow, the line in `dmesg` names the operation; add the narrowest rule for it to the profile in `install/install.sh` (`install_builder_apparmor`). If `kernel.apparmor_restrict_unprivileged_userns=1` blocks the user namespace for the builder, the profile needs `userns,` and `abi <abi/4.0>,`.
+
+## Build cache size
+
+Each app's BuildKit cache lives in its own volume, `nomad-buildcache-<appId>`. BuildKit starts with `--oci-worker-gc-keepstorage=<N>,0,<N>` (reserved, free, maximum, in MB), so the cache keeps at most `CAMP_BUILD_CACHE_GB` gigabytes (default 3) and BuildKit's own collector trims the oldest entries beyond that. The server also removes the volume of an app that has not built for 14 days.

@@ -20,11 +20,18 @@ export type LogSource = "build" | "runtime";
 
 export type LogEvent = StreamEvent<typeof routes.deploymentsLogsStream>;
 
+// Escape sequences (CSI, OSC and the like) and the other C0/C1 control characters, but not \n and \t.
+// eslint-disable-next-line no-control-regex -- matching control characters is the point
+const TERMINAL_CONTROLS = /\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)?|\u001b\[[0-?]*[ -/]*[@-~]?|\u001b[\s\S]?|[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g;
+
+/** App output is untrusted: without this an app could rewrite the terminal, set its title or hide earlier lines. */
+export const stripTerminalControls = (text: string): string => text.replace(TERMINAL_CONTROLS, "");
+
 /** The text for one line. `stderr` lines are tagged so a person can tell them apart; JSON carries the raw `stream`. */
 export function formatLogLine(line: LogLine, source: LogSource, raw: boolean): string {
-  if (raw) return line.line;
+  if (raw) return stripTerminalControls(line.line);
   const tag = line.stream === "system" ? "system" : line.stream === "stderr" ? `${source}:err` : source;
-  return `${line.timestamp} ${tag.padEnd(11)} ${line.line}`;
+  return `${line.timestamp} ${tag.padEnd(11)} ${stripTerminalControls(line.line)}`;
 }
 
 export function printLog(stream: StreamWriter, line: LogLine, source: LogSource, raw: boolean): void {

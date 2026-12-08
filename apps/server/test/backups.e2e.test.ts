@@ -95,6 +95,14 @@ async function runBackup(target: string) {
   expect(res.statusCode, res.body).toBe(202);
   return wait(res.json<{ items: { id: string }[] }>().items[0]!.id);
 }
+/** With an off-server target: the copy is made after the row says succeeded, so its outcome is waited for too. */
+async function runBackupAndCopy(target: string) {
+  const { id } = await runBackup(target);
+  return until(async () => {
+    const b = backupSchema.parse((await t.call(routes.backupsGet, { as: owner, params: { backup: id } })).json());
+    return (b.status === "failed" || b.remote.status !== "none") && b;
+  }, `the off-server copy of backup ${id}`, 180_000);
+}
 const fileOf = (b: { location: string | null }) => join(t.deps.config.dataDir, b.location!);
 
 beforeAll(async () => {
@@ -253,7 +261,7 @@ describe("the off-server copy, to a real S3 (Garage)", () => {
     const test = await until(async () => { const r = (await t.call(routes.backupsTestTarget, { as: owner })).json<{ ok: boolean; error: string | null }>(); return r.ok ? r : (await sleep(1000), false); }, "the bucket to accept a write", 60_000);
     expect(test).toEqual({ ok: true, error: null });
 
-    const b = await runBackup("platform");
+    const b = await runBackupAndCopy("platform");
     expect(b, JSON.stringify(b)).toMatchObject({ status: "succeeded", remote: { status: "uploaded", key: `server-one/platform/${b.id}.dump`, error: null } });
     for (const [key, size] of [[b.remote.key!, b.sizeBytes!], [`server-one/platform/${b.id}.json`, (await stat(fileOf(b).replace(/\.dump$/, ".json"))).size]] as const) {
       let got = 0;
@@ -270,7 +278,7 @@ describe("the off-server copy, to a real S3 (Garage)", () => {
     expect(test.ok).toBe(false);
     expect(test.error).toBeTruthy();
 
-    const b = await runBackup("platform");
+    const b = await runBackupAndCopy("platform");
     expect(b.status).toBe("succeeded");
     expect(b.remote.status).toBe("failed");
     expect(b.remote.error).toBeTruthy();

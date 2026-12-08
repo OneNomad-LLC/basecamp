@@ -6,6 +6,8 @@ import { ApiException, apiError } from "@onenomad/schema/errors";
 import { decrypt } from "../crypto.ts";
 import { gitConnection, gitInstallation, githubDelivery } from "../db/schema.ts";
 import type { Deps } from "../http/deps.ts";
+import { visitorKey } from "../firewall/address.ts";
+import { createRateLimiter } from "../http/ratelimit.ts";
 import { enqueue } from "../jobs/queue.ts";
 import { webhookPath } from "./connect.ts";
 import { WEBHOOK_JOB_TYPE } from "./webhook.job.ts";
@@ -58,7 +60,10 @@ const bad = (message: string) => new ApiException(apiError("validation_failed", 
 
 export function registerGithubWebhook(app: FastifyInstance, deps: Deps): void {
   // Its own scope: the raw bytes are this route's, and every other route keeps Fastify's own JSON parser.
+  const limit = createRateLimiter(() => deps.clock());
   void app.register(async (scope) => {
+    // Before the body is read: an unsigned flood must not cost 5 MiB of memory each. GitHub sends from a few addresses, so this is generous.
+    scope.addHook("onRequest", async (request) => { limit({ key: visitorKey(request.ip), max: 300, windowMs: 60_000 }); });
     scope.addContentTypeParser("application/json", { parseAs: "buffer", bodyLimit: MAX_BODY_BYTES }, (_request, body, done) => done(null, body));
 
     scope.post(webhookPath, async (request, reply) => {

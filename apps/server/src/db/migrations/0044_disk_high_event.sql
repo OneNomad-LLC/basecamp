@@ -1,0 +1,2 @@
+-- A server channel that hears about the server's failed backups also hears about the disk filling up (a channel that had that switched off does not get it, and a project channel never does: the event belongs to the server).
+UPDATE "notification_channel" SET "events" = array_append("events", 'disk.high') WHERE "project_id" IS NULL AND 'backup.failed' = ANY("events") AND NOT ('disk.high' = ANY("events"));

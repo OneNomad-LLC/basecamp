@@ -36,6 +36,7 @@ function changesOf(row: AppRow, input: UpdateAppInput): { set: Partial<typeof ap
   if (input.cpuLimit !== undefined) note("cpuLimit", row.cpuLimit, input.cpuLimit);
   if (input.memoryLimitMb !== undefined) note("memoryLimitMb", row.memoryLimitMb, input.memoryLimitMb);
   if (input.skewProtectionMinutes !== undefined) note("skewProtectionMinutes", row.skewProtectionMinutes, input.skewProtectionMinutes);
+  if (input.rollbackVersionsKept !== undefined) note("rollbackVersionsKept", row.rollbackVersionsKept, input.rollbackVersionsKept);
   if (input.previewsFromForks !== undefined) note("previewsFromForks", row.previewsFromForks, input.previewsFromForks);
   if (input.previewBranches !== undefined) note("previewBranches", row.previewBranches, { ...row.previewBranches, ...Object.fromEntries(Object.entries(input.previewBranches).filter(([, v]) => v !== undefined)) });
   if (input.deployOnPush !== undefined) {

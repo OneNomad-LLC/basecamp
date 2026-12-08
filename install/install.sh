@@ -1017,6 +1017,7 @@ rule DOCKER-USER -i "\$BR" -d 169.254.0.0/16 -j DROP
 rule DOCKER-USER -i "\$BR" -d 192.168.0.0/16 -j DROP
 rule DOCKER-USER -i "\$BR" -d 172.16.0.0/12 -j DROP
 rule DOCKER-USER -i "\$BR" -d 10.0.0.0/8 -j DROP
+rule DOCKER-USER -i "\$BR" -d 100.64.0.0/10 -j DROP
 # This server's own web entrance, as anyone on the internet reaches it: a connection a build made to ports 80 or 443 that Docker
 # forwarded to a published port (Caddy). Without it a build cannot fetch from another app on the same server (its content API, say).
 rule DOCKER-USER -i "\$BR" -p tcp -m conntrack --ctstate DNAT -m multiport --dports 80,443 -j RETURN
@@ -1066,18 +1067,28 @@ EOF
 #   status   the runner's: id, version, state (running, succeeded or failed), started_at; when finished also finished_at, exit_code (the
 #            installer's), code (the installer's JSON error code, when failed) and message (one line for a person).
 #   log      the installer's output of the last run.
-# (request.taken and result are the runner's own, there only while a run lasts.) A run that never finished, because the runner was killed
+# (request.taken, result and the working copies of status and log are the runner's own: they live in <data dir>/updater, which is root's
+# and outside the shared folder, because the server's root could plant a symlink in the shared one. The runner publishes status and log into
+# the shared folder only as a temp file renamed over the name.) A run that never finished, because the runner was killed
 # outright or the server lost power, is marked failed with code=interrupted when the runner next starts, which the path unit sees to.
-# The folder is root's alone, like the data folder it is in: the server runs as root in its container, so it reads and writes there.
+# The shared folder is root's alone on the host, but the server runs as root in its container, so nothing the runner does with it trusts it.
 # Every install and upgrade writes all of it again, which is how a server installed before this gets it: from the first upgrade run by an
 # installer that has it. Nothing here stops a run: each problem is a warning, and camp-admin upgrade works without any of it.
 write_updater_script() { # file
   {
     printf '#!/bin/sh\n# Written by install.sh, run by %s-updater.service when the dashboard asks for an update. See install_updater in install.sh.\n' "$NAME"
-    printf "INSTALLER='%s'\nDIR='%s'\n" "$INSTALL_DIR/install.sh" "$DATA_DIR/data/update"
+    printf "INSTALLER='%s'\nDIR='%s'\nWORK='%s'\n" "$INSTALL_DIR/install.sh" "$DATA_DIR/data/update" "$DATA_DIR/updater"
     cat <<'EOF'
 set -eu
-taken="$DIR/request.taken"
+# DIR is shared with the server container, whose root can put a symlink anywhere in it (and in place of DIR itself). So this root script
+# never opens a name in DIR for writing: it works in $WORK (root's, outside the shared folder) and publishes a finished file into DIR as a
+# temp file renamed over the name, which replaces a symlink instead of following it.
+if [ -L "$WORK" ] || { [ -e "$WORK" ] && { [ ! -d "$WORK" ] || [ "$(stat -c %u "$WORK")" != 0 ]; }; }; then
+  echo "updater: $WORK is a link or not root's; nothing was run" >&2
+  exit 1
+fi
+mkdir -p "$WORK" && chmod 700 "$WORK"
+taken="$WORK/request.taken"
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 version_ok() { # the installer's own rule: version_ok in install.sh
   case "$1" in ''|*[!0-9A-Za-z.-]*) return 1 ;; esac
@@ -1085,20 +1096,25 @@ version_ok() { # the installer's own rule: version_ok in install.sh
   case "$v_core" in *[!0-9.]*|.*|*.|*..*) return 1 ;; esac
   [ "$(printf '%s' "$v_core" | tr -cd . | wc -c | tr -d ' ')" = 2 ]
 }
+publish() { # name: stdin becomes $DIR/name
+  [ -d "$DIR" ] && [ ! -L "$DIR" ] || return 1
+  p_tmp="$(mktemp "$DIR/.$1.XXXXXX")" || return 1
+  cat > "$p_tmp" && mv -fT "$p_tmp" "$DIR/$1" || { rm -f "$p_tmp"; return 1; }
+}
 status() { # state [exit-code error-code message]
   ( umask 077
     { printf 'id=%s\nversion=%s\nstate=%s\nstarted_at=%s\n' "$id" "$version" "$1" "$started"
       [ "$1" = running ] || printf 'finished_at=%s\nexit_code=%s\n' "$(now)" "$2"
       [ -z "${3:-}" ] || printf 'code=%s\n' "$3"
       [ -z "${4:-}" ] || printf 'message=%s\n' "$4"
-    } > "$DIR/status.new" ) && mv -f "$DIR/status.new" "$DIR/status"
+    } > "$WORK/status.new" ) && publish status < "$WORK/status.new"
 }
 
 # A status that still says "running" when this starts is from a run that never finished (killed outright, or the server lost power). Nothing
 # else would ever correct it, and the dashboard would wait for good. $taken is kept for as long as a run lasts, and the path unit watches
 # for it too: so this is started again after such a run, and at the next boot. What that run left goes first, so this cannot repeat.
-rm -rf "$taken" "$DIR/result"
-if grep -q '^state=running$' "$DIR/status" 2>/dev/null; then
+rm -rf "$taken" "$WORK/result" "$WORK/log"
+if [ ! -L "$DIR/status" ] && grep -q '^state=running$' "$DIR/status" 2>/dev/null; then
   was() { sed -n "s/^$1=//p" "$DIR/status" | head -n 1; }
   id="$(was id)"; version="$(was version)"; started="$(was started_at)"
   status failed 1 interrupted "The update to version $version was interrupted before it finished: the updater was killed, or the server restarted. Check the server with camp-admin doctor, then run the update again."
@@ -1107,9 +1123,11 @@ fi
 
 # The request is taken (renamed) before anything else, so the path unit does not start this again for it and a bad request is never tried twice.
 # Its values are data: each is checked against a fixed set of characters, and then only printed or passed on as one quoted argument.
-[ -e "$DIR/request" ] || exit 0
-mv -f "$DIR/request" "$taken"
-trap 'rm -rf "$taken" "$DIR/result"' EXIT
+[ -e "$DIR/request" ] || [ -L "$DIR/request" ] || exit 0
+[ -d "$DIR" ] && [ ! -L "$DIR" ] || { echo "updater: $DIR is a link; nothing was run" >&2; exit 1; }
+mv -fT "$DIR/request" "$taken"
+tick=""
+trap '[ -z "$tick" ] || kill "$tick" 2>/dev/null; rm -rf "$taken" "$WORK/result"' EXIT
 
 # Exactly three lines, one each of id, version and requested_at, and nothing else.
 id=""; version=""; at=""; lines=0; good=1; started="$(now)"
@@ -1143,15 +1161,21 @@ fi
 }
 
 status running
-( umask 077; : > "$DIR/log"; : > "$DIR/result" )
+( umask 077; : > "$WORK/log"; : > "$WORK/result" )
+publish log < "$WORK/log" || true
+# The dashboard reads the log while the run lasts: a copy is published every few seconds.
+( while sleep 2; do publish log < "$WORK/log" || true; done ) &
+tick=$!
 echo "update $id: upgrading to version $version; the output is in $DIR/log" >&2
 # A stop (systemctl stop, a shutdown) reaches the installer too, and it puts the old version back before it exits. This script must outlive
 # it to write how it ended. A handler, not '': an ignored signal would be passed on, and the installer could not catch it.
 trap : INT TERM HUP
 rc=0
-sh "$INSTALLER" --json --version "$version" </dev/null >>"$DIR/result" 2>>"$DIR/log" || rc=$?
-result="$(tail -n 1 "$DIR/result")"
-cat "$DIR/result" >> "$DIR/log"
+sh "$INSTALLER" --json --version "$version" </dev/null >>"$WORK/result" 2>>"$WORK/log" || rc=$?
+kill "$tick" 2>/dev/null || true; tick=""
+result="$(tail -n 1 "$WORK/result")"
+cat "$WORK/result" >> "$WORK/log"
+publish log < "$WORK/log" || true
 if [ "$rc" = 0 ]; then
   status succeeded 0 "" "The server is now version $version."
 else
@@ -1174,7 +1198,7 @@ Description=Watches for an update of the ${NAME} server asked for from its dashb
 
 [Path]
 PathExists=$DATA_DIR/data/update/request
-PathExists=$DATA_DIR/data/update/request.taken
+PathExists=$DATA_DIR/updater/request.taken
 
 [Install]
 WantedBy=multi-user.target
@@ -1206,6 +1230,11 @@ install_updater() {
   up_off=0
   if [ -f "/etc/systemd/system/${NAME}-updater.path" ] && ! systemctl is-enabled --quiet "${NAME}-updater.path" </dev/null >/dev/null 2>&1; then up_off=1; fi
   # The script is moved into place, never written over: it may be the one running this upgrade.
+  # The server container can put a link where the update folder goes: nothing is written through one.
+  if [ -L "$DATA_DIR/data" ] || [ -L "$up_dir" ]; then
+    warn "$up_dir (or $DATA_DIR/data) is a symbolic link, so the updater was not installed: the dashboard cannot update this server. Remove the link, then run this again. camp-admin upgrade still works."
+    return 0
+  fi
   mkdir -p "$up_dir" && chmod 700 "$up_dir" && write_updater_script "$up.new" && chmod 755 "$up.new" && mv "$up.new" "$up" && write_updater_units && run systemctl daemon-reload ||
     { rm -f "$up_dir/updater"; warn "could not install the updater ($up and the units ${NAME}-updater.path and ${NAME}-updater.service): the dashboard cannot update this server. camp-admin upgrade still works."; return 0; }
   if [ "$up_off" = 1 ]; then
@@ -1213,8 +1242,8 @@ install_updater() {
     ok "updates from the dashboard are turned off on this server (${NAME}-updater.path is disabled) and stay off. To turn them on again: systemctl enable --now ${NAME}-updater.path, and put the line format=1 in $up_dir/updater (the next upgrade writes it too)"
     return 0
   fi
-  run systemctl enable --now "${NAME}-updater.path" && printf 'format=1\n' > "$up_dir/updater" ||
-    { rm -f "$up_dir/updater"; warn "could not enable ${NAME}-updater.path: the dashboard cannot update this server. camp-admin upgrade still works."; return 0; }
+  run systemctl enable --now "${NAME}-updater.path" && up_mk="$(mktemp "$up_dir/.updater.XXXXXX")" && printf 'format=1\n' > "$up_mk" && mv -fT "$up_mk" "$up_dir/updater" ||
+    { rm -f "$up_dir/updater" "${up_mk:-}"; warn "could not enable ${NAME}-updater.path: the dashboard cannot update this server. camp-admin upgrade still works."; return 0; }
   ok "updates from the dashboard are on: ${NAME}-updater.path watches for $up_dir/request"
 }
 
@@ -1881,6 +1910,13 @@ upgrade_main() {
   fi
   # The new version is up: nothing from here on is a reason to go back, so the way back is put away.
   UP_SWITCHING=0; rm -f "$UP_MARK" "$INSTALL_DIR/compose.yml.pre-upgrade"
+  # The copy this upgrade saved joins the install's dumps: keep the newest KEEP_DUMPS, as an install does (the names sort by date, so the glob lists the oldest first).
+  total=0
+  for f in "$DATA_DIR"/backups/nomad-*.dump; do [ -e "$f" ] && total=$((total + 1)); done
+  for f in "$DATA_DIR"/backups/nomad-*.dump; do
+    [ "$total" -gt "$KEEP_DUMPS" ] || break
+    rm -f "$f"; total=$((total - 1))
+  done
 
   if [ -f "${SRC_ADMIN:-}" ] && ! cmp -s "$SRC_ADMIN" "$BIN_DIR/camp-admin" 2>/dev/null; then
     mkdir -p "$BIN_DIR"; { cp "$SRC_ADMIN" "$BIN_DIR/camp-admin" && chmod 755 "$BIN_DIR/camp-admin"; } || warn "could not update camp-admin in $BIN_DIR."
@@ -1938,7 +1974,7 @@ main() {
       plan "write $ENV_FILE (mode 600, with a new random database password that is never printed) and $INSTALL_DIR/compose.yml"
     fi
     plan "create the Docker network ${APPS_NET} (Caddy, the server and the app containers join it; private networks and volumes are created by compose)"
-    plan "confine the automatic builder: create the Docker network ${BUILD_NET} (interface ${BUILD_BR}) for it alone; add iptables rules for that interface only (drop its traffic to the cloud metadata range 169.254.0.0/16, to private addresses 10.0.0.0/8, 172.16.0.0/12 and 192.168.0.0/16 other than its own subnet, and to this server's own ports), and two for the apps on ${APPS_NET} (drop their traffic to 169.254.0.0/16, DNS excepted), from ${INSTALL_DIR}/builder-firewall.sh, run again at boot by the systemd unit ${NAME}-builder-firewall.service; where AppArmor is active, load the profile ${NAME}-builder (Docker's default with mount and pivot_root allowed) in /etc/apparmor.d"
+    plan "confine the automatic builder: create the Docker network ${BUILD_NET} (interface ${BUILD_BR}) for it alone; add iptables rules for that interface only (drop its traffic to the cloud metadata range 169.254.0.0/16, to private addresses 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 and 100.64.0.0/10 other than its own subnet, and to this server's own ports), and two for the apps on ${APPS_NET} (drop their traffic to 169.254.0.0/16, DNS excepted), from ${INSTALL_DIR}/builder-firewall.sh, run again at boot by the systemd unit ${NAME}-builder-firewall.service; where AppArmor is active, load the profile ${NAME}-builder (Docker's default with mount and pivot_root allowed) in /etc/apparmor.d"
     case "$IMAGE_MODE" in
       build) plan "build the server image $IMAGE from $BUILD_FROM/apps/server/Dockerfile" ;;
       pull) plan "pull the server image $IMAGE" ;;

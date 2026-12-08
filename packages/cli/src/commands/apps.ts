@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { redeployCommand } from "@onenomad/schema/brand";
 import {
-  appLimits, defaultSkewProtectionMinutes, buildMemoryLimitBounds, buildTimeoutBounds, defaultBuildMemoryLimitMb, defaultBuildTimeoutMinutes, healthCheckPathProblem, rootDirectoryProblem,
+  appLimits, defaultRollbackVersionsKept, defaultSkewProtectionMinutes, buildMemoryLimitBounds, buildTimeoutBounds, defaultBuildMemoryLimitMb, defaultBuildTimeoutMinutes, healthCheckPathProblem, rootDirectoryProblem,
   type App, type UpdateAppInput,
 } from "@onenomad/schema/entities/app";
 import { envVarInputSchema, envVarLimits } from "@onenomad/schema/entities/env-var";
@@ -124,6 +124,7 @@ const describe = (a: App): string =>
     `  build memory: ${a.buildSettings.buildMemoryLimitMb ?? defaultBuildMemoryLimitMb} MB${a.buildSettings.buildMemoryLimitMb === null ? " (default)" : ""}`,
     `  build limit:  ${a.buildSettings.buildTimeoutMinutes ?? defaultBuildTimeoutMinutes} minutes${a.buildSettings.buildTimeoutMinutes === null ? " (default)" : ""}`,
     `  skew window:  ${a.skewProtectionMinutes} minutes (Next.js: how long the previous version is kept)`,
+    `  rollbacks:    ${a.rollbackVersionsKept} earlier versions kept`,
     ...(a.source.type === "github" ? [
       `  deploy on push: ${a.deployOnPush ? "on" : `off (deploy with \`${nd} apps sync\`)`}`,
       `  previews:     ${a.previewBranches.enabled ? `on, ${a.previewBranches.patterns.join(", ") || "every branch"}` : "off (only branches with a domain)"}`,
@@ -241,15 +242,17 @@ export default function register(program: Command, ctx: Context): void {
       .argument("<app>", "app slug or id")
       .option("--name <name>", "rename the app (its slug does not change)")
       .option("--skew-window <minutes>", `Next.js apps: keep the previous version running this long after a deploy so open browser tabs keep working (${appLimits.skewProtectionMinutes.min} to ${appLimits.skewProtectionMinutes.max}, default ${defaultSkewProtectionMinutes}; 0 turns it off)`)
+      .option("--rollback-versions <count>", `how many earlier versions that were live keep their image so you can roll back to them (${appLimits.rollbackVersions.min} to ${appLimits.rollbackVersions.max}, default ${defaultRollbackVersionsKept}). Older ones are removed to save disk space`)
       .option("--fork-previews <on|off>", "whether a pull request from a fork gets a preview (default off: a fork's code is built with the preview variables, so only a project admin can turn it on). Applies at once")
       .option("--deploy-on-push <on|off>", "GitHub apps: whether a push to the production branch deploys it (default on). Off: deploy with `apps sync`. Owner or project admin; applies at once")
       .option("--production-branch <branch>", "GitHub apps: the branch that deploys to production. Deploys nothing now: the next push to it, or `apps sync`, does. Owner or project admin")
       .option("--previews <on|off>", "whether a push to another branch, or a pull request, deploys a preview (default on). Off: only a branch with a domain gets one. Owner or project admin; applies at once")
       .option("--preview-branches <patterns>", "which branches get a preview, comma-separated: * matches anything, including /; !pattern leaves branches out, for example \"*,!dependabot/*\". \"\" means every branch"),
-  ).action(async (appRef: string, opts: SettingFlags & { name?: string; forkPreviews?: string; skewWindow?: string; productionBranch?: string; deployOnPush?: string; previews?: string; previewBranches?: string }) => {
+  ).action(async (appRef: string, opts: SettingFlags & { name?: string; forkPreviews?: string; skewWindow?: string; rollbackVersions?: string; productionBranch?: string; deployOnPush?: string; previews?: string; previewBranches?: string }) => {
     const body = settingsBody(opts);
     if (opts.name !== undefined) body.name = opts.name;
     if (opts.skewWindow !== undefined) body.skewProtectionMinutes = whole("--skew-window", opts.skewWindow, appLimits.skewProtectionMinutes.min, appLimits.skewProtectionMinutes.max, " (minutes)");
+    if (opts.rollbackVersions !== undefined) body.rollbackVersionsKept = whole("--rollback-versions", opts.rollbackVersions, appLimits.rollbackVersions.min, appLimits.rollbackVersions.max);
     if (opts.forkPreviews !== undefined) {
       if (opts.forkPreviews !== "on" && opts.forkPreviews !== "off") throw usageError(`--fork-previews must be on or off, not "${opts.forkPreviews}".`, "For example --fork-previews off.");
       body.previewsFromForks = opts.forkPreviews === "on";

@@ -302,6 +302,20 @@
       "when": 1796667873788,
       "tag": "0042_server_update",
       "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1796754160352,
+      "tag": "0043_rollback_versions",
+      "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1796754374428,
+      "tag": "0044_disk_high_event",
+      "breakpoints": true
     }
   ]
 }
