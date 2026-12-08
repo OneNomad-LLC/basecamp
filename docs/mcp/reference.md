@@ -505,7 +505,7 @@ Calls: `PATCH /v1/projects/{project}/apps/{app}/analytics`.
 
 ### update_app
 
-Change an app's name, port, health check path, cpu and memory limits, skew protection (how long the previous version keeps running), build settings, production branch, whether a push to the production branch deploys it (deploy_on_push), which branches get previews, or whether previews are built from forks. Fields left out are kept. Port, health path, limits and build settings only reach the running app with the next deploy: call redeploy afterwards (the answer's `appliesOnNextDeploy` says so). The production branch and previews apply at once. Needs the `deploy` scope.
+Change an app's name, port, health check path, cpu and memory limits, skew protection (how long the previous version keeps running), how many earlier versions are kept for rollback, build settings, production branch, whether a push to the production branch deploys it (deploy_on_push), which branches get previews, or whether previews are built from forks. Fields left out are kept. Port, health path, limits and build settings only reach the running app with the next deploy: call redeploy afterwards (the answer's `appliesOnNextDeploy` says so). The production branch and previews apply at once. Needs the `deploy` scope.
 
 Kind: changes state.
 
@@ -519,6 +519,7 @@ Inputs:
 - `cpu_limit` (number): CPU cores.
 - `memory_limit_mb` (integer)
 - `skew_protection_minutes` (integer): Next.js apps: how many minutes the previous version keeps running after a deploy, so browser tabs opened on it keep working (skew protection). 0 turns it off. Applies from the next deploy.
+- `rollback_versions_kept` (integer): How many earlier versions that were live keep their image so a rollback can reach them (default 10). Older ones are removed to save disk space. Applies from the next deploy.
 - `previews_from_forks` (boolean): Whether a pull request from a fork gets a preview. A fork's code is built with the preview variables, so this needs a project admin.
 - `deploy_on_push` (boolean): GitHub apps: whether a push to the production branch deploys it (default true). False: a push builds nothing for production; deploy with sync_from_git. Needs the owner or a project admin. Applies at once.
 - `production_branch` (string): GitHub apps: the branch that deploys to production. Deploys nothing by itself: the next push to it, or sync_from_git, does. Needs the owner or a project admin.

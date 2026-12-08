@@ -133,6 +133,15 @@ describe("what is kept", () => {
     expect(again).toEqual({ removedImages: [], clearedDeployments: [], failures: [], inUse: [] });
   }, 90_000);
 
+  it("keeps as many earlier versions as the app's own setting says", async () => {
+    const s = await seedEnv();
+    await t.db.update(app).set({ rollbackVersionsKept: 2 }).where(eq(app.id, s.appId));
+    const old = [await seedRow(s, "superseded"), await seedRow(s, "superseded"), await seedRow(s, "superseded")];
+    await seedRow(s, "live");
+    const r = await applyRetention(t.db, { environmentId: s.envId }, quiet());
+    expect(r.removedImages).toEqual([old[0]!.image]);
+  }, 60_000);
+
   it("keeps the image of a deployment still starting or checking", async () => {
     const s = await seedEnv();
     const starting = await seedRow(s, "starting");

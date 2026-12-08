@@ -188,6 +188,8 @@ export function createTools(opts: McpOptions = {}): ToolDef[] {
         memory_limit_mb: z.number().int().min(64).optional(),
         skew_protection_minutes: z.number().int().min(appLimits.skewProtectionMinutes.min).max(appLimits.skewProtectionMinutes.max).optional()
           .describe("Next.js apps: how many minutes the previous version keeps running after a deploy, so browser tabs opened on it keep working (skew protection). 0 turns it off. Applies from the next deploy."),
+        rollback_versions_kept: z.number().int().min(appLimits.rollbackVersions.min).max(appLimits.rollbackVersions.max).optional()
+          .describe("How many earlier versions that were live keep their image so a rollback can reach them (default 10). Older ones are removed to save disk space. Applies from the next deploy."),
         previews_from_forks: z.boolean().optional().describe("Whether a pull request from a fork gets a preview. A fork's code is built with the preview variables, so this needs a project admin."),
         deploy_on_push: z.boolean().optional().describe("GitHub apps: whether a push to the production branch deploys it (default true). False: a push builds nothing for production; deploy with sync_from_git. Needs the owner or a project admin. Applies at once."),
         production_branch: z.string().min(1).optional().describe("GitHub apps: the branch that deploys to production. Deploys nothing by itself: the next push to it, or sync_from_git, does. Needs the owner or a project admin."),
@@ -197,10 +199,10 @@ export function createTools(opts: McpOptions = {}): ToolDef[] {
         }).optional().describe("Which branches get a preview. Fields left out are kept. Needs the owner or a project admin. Applies at once."),
         build_settings: buildSettings.optional(),
       }),
-      description: "Change an app's name, port, health check path, cpu and memory limits, skew protection (how long the previous version keeps running), build settings, production branch, whether a push to the production branch deploys it (deploy_on_push), which branches get previews, or whether previews are built from forks. Fields left out are kept. Port, health path, limits and build settings only reach the running app with the next deploy: call redeploy afterwards (the answer's `appliesOnNextDeploy` says so). The production branch and previews apply at once. Needs the `deploy` scope.",
+      description: "Change an app's name, port, health check path, cpu and memory limits, skew protection (how long the previous version keeps running), how many earlier versions are kept for rollback, build settings, production branch, whether a push to the production branch deploys it (deploy_on_push), which branches get previews, or whether previews are built from forks. Fields left out are kept. Port, health path, limits and build settings only reach the running app with the next deploy: call redeploy afterwards (the answer's `appliesOnNextDeploy` says so). The production branch and previews apply at once. Needs the `deploy` scope.",
       run: async (a, { client, signal }) => {
         const body = dropUndefined({
-          name: a.name, port: a.port, healthCheckPath: a.health_check_path, cpuLimit: a.cpu_limit, memoryLimitMb: a.memory_limit_mb, skewProtectionMinutes: a.skew_protection_minutes,
+          name: a.name, port: a.port, healthCheckPath: a.health_check_path, cpuLimit: a.cpu_limit, memoryLimitMb: a.memory_limit_mb, skewProtectionMinutes: a.skew_protection_minutes, rollbackVersionsKept: a.rollback_versions_kept,
           previewsFromForks: a.previews_from_forks, productionBranch: a.production_branch, deployOnPush: a.deploy_on_push, previewBranches: a.preview_branches,
           buildSettings: a.build_settings && camelBuildSettings(a.build_settings),
         });

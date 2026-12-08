@@ -696,7 +696,7 @@ Answer (status 201):
     - `app.previewBranches.patterns` (array of string, required): Which branches get a preview. Empty means every branch. `*` matches any characters, including `/`. A pattern that starts with `!` leaves branches out, for example `["*", "!dependabot/*"]`. Default: `[]`.
   - `app.previewsFromForks` (boolean, required): Whether a pull request from a fork gets a preview. Off by default: a fork's code is built with the preview variables, which can hold secrets. Only a project admin turns it on. Default: `false`.
   - `app.skewProtectionMinutes` (integer, required): Next.js apps only: how many minutes the previous version keeps running after a deploy so tabs opened on it keep working (0 turns it off, at most 1440). Default 60. Only the immediately previous version is kept. Default: `60`.
-  - `app.rollbackVersionsKept` (integer, required): How many earlier versions that went live are kept so a rollback can reach them, besides the one serving now. Older ones lose their image, log and source.
+  - `app.rollbackVersionsKept` (integer, required): How many earlier versions that went live are kept so a rollback can reach them, besides the one serving now (1 to 50). Default 10. Older ones lose their image, log and source. Default: `10`.
   - `app.createdAt` (string (date-time), required): A moment in UTC with milliseconds, for example 2026-12-03T10:00:00.123Z. Fixed width, so two of them compare as strings.
 - `deployment` (object, required): The production deployment of the branch's latest commit, just queued.
   - `deployment.id` (string, required)
@@ -969,7 +969,7 @@ Answer (status 201):
   - `previewBranches.patterns` (array of string, required): Which branches get a preview. Empty means every branch. `*` matches any characters, including `/`. A pattern that starts with `!` leaves branches out, for example `["*", "!dependabot/*"]`. Default: `[]`.
 - `previewsFromForks` (boolean, required): Whether a pull request from a fork gets a preview. Off by default: a fork's code is built with the preview variables, which can hold secrets. Only a project admin turns it on. Default: `false`.
 - `skewProtectionMinutes` (integer, required): Next.js apps only: how many minutes the previous version keeps running after a deploy so tabs opened on it keep working (0 turns it off, at most 1440). Default 60. Only the immediately previous version is kept. Default: `60`.
-- `rollbackVersionsKept` (integer, required): How many earlier versions that went live are kept so a rollback can reach them, besides the one serving now. Older ones lose their image, log and source.
+- `rollbackVersionsKept` (integer, required): How many earlier versions that went live are kept so a rollback can reach them, besides the one serving now (1 to 50). Default 10. Older ones lose their image, log and source. Default: `10`.
 - `createdAt` (string (date-time), required): A moment in UTC with milliseconds, for example 2026-12-03T10:00:00.123Z. Fixed width, so two of them compare as strings.
 
 Errors, each with the HTTP status it comes with:
@@ -1034,7 +1034,7 @@ Answer (status 200):
     - `items[].previewBranches.patterns` (array of string, required): Which branches get a preview. Empty means every branch. `*` matches any characters, including `/`. A pattern that starts with `!` leaves branches out, for example `["*", "!dependabot/*"]`. Default: `[]`.
   - `items[].previewsFromForks` (boolean, required): Whether a pull request from a fork gets a preview. Off by default: a fork's code is built with the preview variables, which can hold secrets. Only a project admin turns it on. Default: `false`.
   - `items[].skewProtectionMinutes` (integer, required): Next.js apps only: how many minutes the previous version keeps running after a deploy so tabs opened on it keep working (0 turns it off, at most 1440). Default 60. Only the immediately previous version is kept. Default: `60`.
-  - `items[].rollbackVersionsKept` (integer, required): How many earlier versions that went live are kept so a rollback can reach them, besides the one serving now. Older ones lose their image, log and source.
+  - `items[].rollbackVersionsKept` (integer, required): How many earlier versions that went live are kept so a rollback can reach them, besides the one serving now (1 to 50). Default 10. Older ones lose their image, log and source. Default: `10`.
   - `items[].createdAt` (string (date-time), required): A moment in UTC with milliseconds, for example 2026-12-03T10:00:00.123Z. Fixed width, so two of them compare as strings.
 - `nextCursor` (string or null, required): Pass it as `cursor` to get the next page; null means this was the last.
 
@@ -1093,7 +1093,7 @@ Answer (status 200):
   - `previewBranches.patterns` (array of string, required): Which branches get a preview. Empty means every branch. `*` matches any characters, including `/`. A pattern that starts with `!` leaves branches out, for example `["*", "!dependabot/*"]`. Default: `[]`.
 - `previewsFromForks` (boolean, required): Whether a pull request from a fork gets a preview. Off by default: a fork's code is built with the preview variables, which can hold secrets. Only a project admin turns it on. Default: `false`.
 - `skewProtectionMinutes` (integer, required): Next.js apps only: how many minutes the previous version keeps running after a deploy so tabs opened on it keep working (0 turns it off, at most 1440). Default 60. Only the immediately previous version is kept. Default: `60`.
-- `rollbackVersionsKept` (integer, required): How many earlier versions that went live are kept so a rollback can reach them, besides the one serving now. Older ones lose their image, log and source.
+- `rollbackVersionsKept` (integer, required): How many earlier versions that went live are kept so a rollback can reach them, besides the one serving now (1 to 50). Default 10. Older ones lose their image, log and source. Default: `10`.
 - `createdAt` (string (date-time), required): A moment in UTC with milliseconds, for example 2026-12-03T10:00:00.123Z. Fixed width, so two of them compare as strings.
 
 Errors, each with the HTTP status it comes with:
@@ -1140,6 +1140,7 @@ Body (JSON):
 - `cpuLimit` (number)
 - `memoryLimitMb` (integer)
 - `skewProtectionMinutes` (integer)
+- `rollbackVersionsKept` (integer)
 - `previewsFromForks` (boolean): Turning it on needs the project admin role (a fork's build can read the preview variables).
 - `previewBranches` (object): Which branches get a preview: send `enabled`, `patterns` or both; what is left out stays. Needs the owner or a project admin. Applies at once.
   - `previewBranches.enabled` (boolean): Whether a push to a branch, or a pull request, makes a preview. Off: only a branch with a domain of its own is deployed.
@@ -1176,7 +1177,7 @@ Answer (status 200):
   - `previewBranches.patterns` (array of string, required): Which branches get a preview. Empty means every branch. `*` matches any characters, including `/`. A pattern that starts with `!` leaves branches out, for example `["*", "!dependabot/*"]`. Default: `[]`.
 - `previewsFromForks` (boolean, required): Whether a pull request from a fork gets a preview. Off by default: a fork's code is built with the preview variables, which can hold secrets. Only a project admin turns it on. Default: `false`.
 - `skewProtectionMinutes` (integer, required): Next.js apps only: how many minutes the previous version keeps running after a deploy so tabs opened on it keep working (0 turns it off, at most 1440). Default 60. Only the immediately previous version is kept. Default: `60`.
-- `rollbackVersionsKept` (integer, required): How many earlier versions that went live are kept so a rollback can reach them, besides the one serving now. Older ones lose their image, log and source.
+- `rollbackVersionsKept` (integer, required): How many earlier versions that went live are kept so a rollback can reach them, besides the one serving now (1 to 50). Default 10. Older ones lose their image, log and source. Default: `10`.
 - `createdAt` (string (date-time), required): A moment in UTC with milliseconds, for example 2026-12-03T10:00:00.123Z. Fixed width, so two of them compare as strings.
 - `appliesOnNextDeploy` (boolean, required)
 - `note` (string or null, required)
@@ -1297,7 +1298,7 @@ Answer (status 201):
     - `app.previewBranches.patterns` (array of string, required): Which branches get a preview. Empty means every branch. `*` matches any characters, including `/`. A pattern that starts with `!` leaves branches out, for example `["*", "!dependabot/*"]`. Default: `[]`.
   - `app.previewsFromForks` (boolean, required): Whether a pull request from a fork gets a preview. Off by default: a fork's code is built with the preview variables, which can hold secrets. Only a project admin turns it on. Default: `false`.
   - `app.skewProtectionMinutes` (integer, required): Next.js apps only: how many minutes the previous version keeps running after a deploy so tabs opened on it keep working (0 turns it off, at most 1440). Default 60. Only the immediately previous version is kept. Default: `60`.
-  - `app.rollbackVersionsKept` (integer, required): How many earlier versions that went live are kept so a rollback can reach them, besides the one serving now. Older ones lose their image, log and source.
+  - `app.rollbackVersionsKept` (integer, required): How many earlier versions that went live are kept so a rollback can reach them, besides the one serving now (1 to 50). Default 10. Older ones lose their image, log and source. Default: `10`.
   - `app.createdAt` (string (date-time), required): A moment in UTC with milliseconds, for example 2026-12-03T10:00:00.123Z. Fixed width, so two of them compare as strings.
 - `deployment` (object, required): The production deployment of the branch's latest commit, just queued.
   - `deployment.id` (string, required)

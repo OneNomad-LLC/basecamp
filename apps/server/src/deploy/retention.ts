@@ -2,7 +2,7 @@ import { and, eq, inArray, isNotNull } from "drizzle-orm";
 import { deleteUpload } from "../build/upload.ts";
 import type { StoredStep } from "@onenomad/schema/entities/deployment";
 import type { Db, DbOrTx } from "../db/client.ts";
-import { deployment, environment } from "../db/schema.ts";
+import { app, deployment, environment } from "../db/schema.ts";
 import { expireLog } from "../logs/store.ts";
 import { BUILDING, isInProgress, KEEP_PREVIOUS_LIVE_DEPLOYMENTS, RETIRED } from "./statuses.ts";
 import { containerImages } from "../docker/containers.ts";
@@ -132,9 +132,10 @@ const readRows = (db: DbOrTx, environmentId: string) =>
 
 const lock = (tx: DbOrTx, environmentId: string) => tx.select({ id: environment.id }).from(environment).where(eq(environment.id, environmentId)).for("update");
 
-/** Applies the rules to one environment. Never throws. */
-export async function applyRetention(db: Db, scope: { environmentId: string }, options: RetentionOptions = {}): Promise<RetentionResult> {
-  const warn = warnOf(options);
+/** Applies the rules to one environment, keeping as many earlier versions as its app says. Never throws. */
+export async function applyRetention(db: Db, scope: { environmentId: string }, opts: RetentionOptions = {}): Promise<RetentionResult> {
+  const warn = warnOf(opts);
+  const options = opts.keep !== undefined ? opts : { ...opts, keep: await db.select({ keep: app.rollbackVersionsKept }).from(environment).innerJoin(app, eq(app.id, environment.appId)).where(eq(environment.id, scope.environmentId)).then((r) => r[0]?.keep, () => undefined) };
   const remove = options.removeImage ?? ((ref: string) => removeImage(ref));
   const result: RetentionResult = { removedImages: [], clearedDeployments: [], failures: [], inUse: [] };
   try {

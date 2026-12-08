@@ -752,6 +752,7 @@ Options:
 
 - `--name <name>`: rename the app (its slug does not change)
 - `--skew-window <minutes>`: Next.js apps: keep the previous version running this long after a deploy so open browser tabs keep working (0 to 1440, default 60; 0 turns it off)
+- `--rollback-versions <count>`: how many earlier versions that were live keep their image so you can roll back to them (1 to 50, default 10). Older ones are removed to save disk space
 - `--fork-previews <on|off>`: whether a pull request from a fork gets a preview (default off: a fork's code is built with the preview variables, so only a project admin can turn it on). Applies at once
 - `--deploy-on-push <on|off>`: GitHub apps: whether a push to the production branch deploys it (default on). Off: deploy with `apps sync`. Owner or project admin; applies at once
 - `--production-branch <branch>`: GitHub apps: the branch that deploys to production. Deploys nothing now: the next push to it, or `apps sync`, does. Owner or project admin

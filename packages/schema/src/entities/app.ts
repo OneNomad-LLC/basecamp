@@ -37,6 +37,8 @@ export const appLimits = {
   commandMaxLength: 4096,
   /** How long a Next.js app's previous version keeps running after a deploy, for tabs opened on it (0 turns it off). */
   skewProtectionMinutes: { min: 0, max: 1440 },
+  /** How many earlier versions that went live keep their image, log and source for a rollback. */
+  rollbackVersions: { min: 1, max: 50 },
   rootDirectoryMaxLength: 255,
 } as const;
 
@@ -115,6 +117,8 @@ const healthCheckPath = z.string().superRefine((value, ctx) => {
 const cpuLimit = z.number().min(appLimits.cpuLimit.min).max(appLimits.cpuLimit.max); // cores
 export const defaultSkewProtectionMinutes = 60;
 const skewProtectionMinutes = z.number().int().min(appLimits.skewProtectionMinutes.min).max(appLimits.skewProtectionMinutes.max);
+export const defaultRollbackVersionsKept = 10;
+const rollbackVersionsKept = z.number().int().min(appLimits.rollbackVersions.min).max(appLimits.rollbackVersions.max);
 const memoryLimitMb = z.number().int().min(appLimits.memoryLimitMb.min).max(appLimits.memoryLimitMb.max);
 
 const previewEnabled = z.boolean().describe("Whether a push to a branch, or a pull request, makes a preview. Off: only a branch with a domain of its own is deployed.");
@@ -172,7 +176,7 @@ export const appSchema = z.object({
   previewBranches: previewBranchesSchema.prefault({}).describe("Which branches other than the production branch get a preview deployment. Default: every branch."),
   previewsFromForks: z.boolean().default(false).describe("Whether a pull request from a fork gets a preview. Off by default: a fork's code is built with the preview variables, which can hold secrets. Only a project admin turns it on."),
   skewProtectionMinutes: skewProtectionMinutes.default(defaultSkewProtectionMinutes).describe("Next.js apps only: how many minutes the previous version keeps running after a deploy so tabs opened on it keep working (0 turns it off, at most 1440). Default 60. Only the immediately previous version is kept."),
-  rollbackVersionsKept: z.number().int().positive().describe("How many earlier versions that went live are kept so a rollback can reach them, besides the one serving now. Older ones lose their image, log and source."),
+  rollbackVersionsKept: rollbackVersionsKept.default(defaultRollbackVersionsKept).describe("How many earlier versions that went live are kept so a rollback can reach them, besides the one serving now (1 to 50). Default 10. Older ones lose their image, log and source."),
   createdAt: timestamp,
 }).meta({ id: "App" });
 export type App = z.infer<typeof appSchema>;
@@ -199,6 +203,7 @@ export const updateAppInputSchema = z.object({
   cpuLimit: cpuLimit.optional(),
   memoryLimitMb: memoryLimitMb.optional(),
   skewProtectionMinutes: skewProtectionMinutes.optional(),
+  rollbackVersionsKept: rollbackVersionsKept.optional(),
   previewsFromForks: z.boolean().optional().describe("Turning it on needs the project admin role (a fork's build can read the preview variables)."),
   previewBranches: z.object({ enabled: previewEnabled.optional(), patterns: previewPatterns.optional() }).optional()
     .describe("Which branches get a preview: send `enabled`, `patterns` or both; what is left out stays. Needs the owner or a project admin. Applies at once."),

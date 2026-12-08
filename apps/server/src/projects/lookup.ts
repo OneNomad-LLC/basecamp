@@ -4,7 +4,6 @@ import { buildSettingsSchema, type App } from "@onenomad/schema/entities/app";
 import type { Project } from "@onenomad/schema/entities/project";
 import type { DbOrTx } from "../db/client.ts";
 import { app, project } from "../db/schema.ts";
-import { KEEP_PREVIOUS_LIVE_DEPLOYMENTS } from "../deploy/statuses.ts";
 
 // Shared by the project, app, upload, deployment, log and rollback endpoints. This is not under src/api/
 // because every .ts file there is loaded as an api file.
@@ -49,7 +48,7 @@ export const toApp = (r: AppRow, url: string | null = null): App => ({
   id: r.id as App["id"], organisationId: r.organisationId as App["organisationId"],
   projectId: r.projectId as App["projectId"], serverId: r.serverId as App["serverId"],
   name: r.name, slug: r.slug, source: r.source, buildSettings: buildSettingsSchema.parse(r.buildSettings), port: r.port,
-  healthCheckPath: r.healthCheckPath, cpuLimit: r.cpuLimit, memoryLimitMb: r.memoryLimitMb, deployOnPush: r.deployOnPush, previewBranches: r.previewBranches, previewsFromForks: r.previewsFromForks, skewProtectionMinutes: r.skewProtectionMinutes, url, rollbackVersionsKept: KEEP_PREVIOUS_LIVE_DEPLOYMENTS,
+  healthCheckPath: r.healthCheckPath, cpuLimit: r.cpuLimit, memoryLimitMb: r.memoryLimitMb, deployOnPush: r.deployOnPush, previewBranches: r.previewBranches, previewsFromForks: r.previewsFromForks, skewProtectionMinutes: r.skewProtectionMinutes, url, rollbackVersionsKept: r.rollbackVersionsKept,
   createdAt: r.createdAt.toISOString(),
 });
 
