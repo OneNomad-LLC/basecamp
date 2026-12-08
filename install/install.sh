@@ -614,7 +614,7 @@ install_docker() {
     apt_update &&
     apt_get install -y ca-certificates curl &&
     install -m 0755 -d /etc/apt/keyrings &&
-    curl -fsSL --connect-timeout 20 --max-time 120 --retry 3 --retry-delay 2 "https://download.docker.com/linux/${OS_ID}/gpg" -o /etc/apt/keyrings/docker.asc </dev/null &&
+    curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 120 --retry 3 --retry-delay 2 "https://download.docker.com/linux/${OS_ID}/gpg" -o /etc/apt/keyrings/docker.asc </dev/null &&
     chmod a+r /etc/apt/keyrings/docker.asc &&
     printf 'deb [arch=%s signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/%s %s stable\n' \
       "$(dpkg --print-architecture)" "$OS_ID" "$OS_CODENAME" > /etc/apt/sources.list.d/docker.list &&
@@ -648,11 +648,11 @@ fetch_release_files() {
   fetch_url="$RAW_BASE/v$VERSION_FLAG/install"
   have curl || { check_fail files_missing $EX_FILES "curl is not installed, so compose.yml and camp-admin for version $VERSION_FLAG cannot be downloaded." "Install curl (apt-get install -y curl), then run this again."; return 0; }
   for f in compose.yml camp-admin install.sh; do
-    curl -fsSL --connect-timeout 20 --max-time 60 --retry 3 --retry-delay 2 -o "$FETCH_DIR/$f" "$fetch_url/$f" </dev/null ||
+    curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 60 --retry 3 --retry-delay 2 -o "$FETCH_DIR/$f" "$fetch_url/$f" </dev/null ||
       { check_fail files_missing $EX_FILES "Could not download $fetch_url/$f." "Check the version (a release v$VERSION_FLAG must exist in the repository) and that this server can reach raw.githubusercontent.com, then run this again."; return 0; }
   done
   sums_url="$RELEASE_BASE/v$VERSION_FLAG/SHA256SUMS"
-  curl -fsSL --connect-timeout 20 --max-time 60 --retry 3 --retry-delay 2 -o "$FETCH_DIR/SHA256SUMS" "$sums_url" </dev/null ||
+  curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 60 --retry 3 --retry-delay 2 -o "$FETCH_DIR/SHA256SUMS" "$sums_url" </dev/null ||
     { check_fail files_missing $EX_FILES "Could not download $sums_url, the checksums of the install files." "Check the version (the release v$VERSION_FLAG must have a SHA256SUMS attached) and that this server can reach github.com, then run this again."; return 0; }
   have sha256sum || { check_fail files_missing $EX_FILES "sha256sum is not installed, so the downloaded files cannot be checked." "Install coreutils (it is part of every Ubuntu and Debian), then run this again."; return 0; }
   for f in compose.yml camp-admin install.sh; do

@@ -485,10 +485,11 @@ describe("install.sh, rules for the real server that a container cannot show", (
     expect(source.split("\n").filter((l) => /^\s*apt-get\s/.test(l))).toEqual([]);
   });
 
-  it("gives every download a connect time-out, a total time-out and retries", () => {
+  it("gives every download https only, TLS 1.2 or newer, a connect time-out, a total time-out and retries", () => {
     const curls = source.split("\n").filter((l) => /^\s*(?:[a-z_]+ &&\s*)?curl /.test(l));
     expect(curls.length).toBeGreaterThan(0);
     for (const l of curls) {
+      expect(l).toContain("--proto '=https' --tlsv1.2");
       expect(l).toContain("--connect-timeout");
       expect(l).toContain("--max-time");
       expect(l).toContain("--retry");
