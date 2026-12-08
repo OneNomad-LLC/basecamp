@@ -2604,7 +2604,7 @@ Inputs:
 
 - `project` (string, required): Project slug or id.
 - `app` (string, required): App slug or id, within the project.
-- `path` (string, required): The folder to deploy, absolute or relative to where this server runs.
+- `path` (string, required): The folder to deploy: the folder this server was started in, or one below it.
 - `preview_branch` (string): Deploy to this branch's preview environment instead of production.
 - `dry_run` (boolean): Say what would happen and change nothing. The answer has `dryRun: true` and a `plan`.
 

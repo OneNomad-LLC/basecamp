@@ -499,7 +499,7 @@ ${r.startedAt} ${r.outcome}${r.statusCode ? ` ${r.statusCode}` : ""}${r.duration
   if (local) {
     tools.push(tool({
       name: "deploy_folder", title: "Deploy a folder from this machine", ops: ["deploymentsCreate"],
-      input: z.object({ project, app, path: z.string().min(1).describe("The folder to deploy, absolute or relative to where this server runs."), preview_branch: z.string().min(1).optional().describe("Deploy to this branch's preview environment instead of production.") }),
+      input: z.object({ project, app, path: z.string().min(1).describe("The folder to deploy: the folder this server was started in, or one below it."), preview_branch: z.string().min(1).optional().describe("Deploy to this branch's preview environment instead of production.") }),
       description: "Pack a folder of this machine (respecting its .gitignore and .campignore, as `camp deploy` does), upload it and deploy it. Production unless `preview_branch` is given. Returns at once with status `queued`; poll get_deployment. Only available when this server runs on your own machine.",
       run: async (a, ctx) => written(await local.deployFolder(a, ctx), (d) => `Queued ${describeDeployment(d)}`),
     }));

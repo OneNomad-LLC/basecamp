@@ -3467,7 +3467,7 @@ LOGIN
 
 OUTPUT
   stdout is the protocol and nothing else. Logs go to stderr, never the token. deploy_folder's `path` is relative to the folder the client started
-  this command in; its `dry_run` packs nothing and uploads nothing: it lists the files that would be sent and what the server would do (.camp is never sent).
+  this command in, and must stay inside it (nothing outside can be sent); its `dry_run` packs nothing and uploads nothing: it lists the files that would be sent and what the server would do (.camp is never sent).
 
 CLIENT CONFIGURATION (command `camp`, args ["mcp"]; the env block is optional when you are logged in)
   Claude Code:     claude mcp add basecamp -- camp mcp
