@@ -2015,7 +2015,7 @@ List an app's variables for one environment kind, by name (a preview list can ho
 
 Operation id: `envList`.
 
-Access: A session or any valid token. Role: `developer` on the project or higher (the owner may always).
+Access: A session, or a token with the `deploy` scope. Role: `developer` on the project or higher (the owner may always).
 
 Path parameters:
 
@@ -2042,7 +2042,7 @@ Answer (status 200):
 
 Errors, each with the HTTP status it comes with:
 
-`auth_required` (401), `session_expired` (401), `token_invalid` (401), `forbidden` (403), `not_found` (404), `validation_failed` (400), `internal` (500)
+`auth_required` (401), `session_expired` (401), `token_invalid` (401), `missing_scope` (403), `forbidden` (403), `not_found` (404), `validation_failed` (400), `internal` (500)
 
 Example:
 
@@ -2523,7 +2523,7 @@ The repositories the connection can see, across every installation, newest push 
 
 Operation id: `githubRepositories`.
 
-Access: A session or any valid token. Role: `admin` on the project or higher (the owner may always).
+Access: A session, or a token with the `deploy` scope. Role: `admin` on the project or higher (the owner may always).
 
 Query:
 
@@ -2551,7 +2551,7 @@ Answer (status 200):
 
 Errors, each with the HTTP status it comes with:
 
-`auth_required` (401), `session_expired` (401), `token_invalid` (401), `forbidden` (403), `not_found` (404), `validation_failed` (400), `github_error` (502), `internal` (500)
+`auth_required` (401), `session_expired` (401), `token_invalid` (401), `missing_scope` (403), `forbidden` (403), `not_found` (404), `validation_failed` (400), `github_error` (502), `internal` (500)
 
 Example:
 
@@ -2568,7 +2568,7 @@ The branches of a repository the connection can see: the default branch first, t
 
 Operation id: `githubBranches`.
 
-Access: A session or any valid token. Role: `admin` on the project or higher (the owner may always).
+Access: A session, or a token with the `deploy` scope. Role: `admin` on the project or higher (the owner may always).
 
 Query:
 
@@ -2586,7 +2586,7 @@ Answer (status 200):
 
 Errors, each with the HTTP status it comes with:
 
-`auth_required` (401), `session_expired` (401), `token_invalid` (401), `forbidden` (403), `not_found` (404), `validation_failed` (400), `github_error` (502), `internal` (500)
+`auth_required` (401), `session_expired` (401), `token_invalid` (401), `missing_scope` (403), `forbidden` (403), `not_found` (404), `validation_failed` (400), `github_error` (502), `internal` (500)
 
 Example:
 
@@ -2603,7 +2603,7 @@ Read a repository (a branch or commit, and a root directory in it) without cloni
 
 Operation id: `githubInspect`.
 
-Access: A session or any valid token. Role: `admin` on the project or higher (the owner may always).
+Access: A session, or a token with the `deploy` scope. Role: `admin` on the project or higher (the owner may always).
 
 Query:
 
@@ -2645,7 +2645,7 @@ Answer (status 200):
 
 Errors, each with the HTTP status it comes with:
 
-`auth_required` (401), `session_expired` (401), `token_invalid` (401), `forbidden` (403), `not_found` (404), `validation_failed` (400), `github_error` (502), `internal` (500)
+`auth_required` (401), `session_expired` (401), `token_invalid` (401), `missing_scope` (403), `forbidden` (403), `not_found` (404), `validation_failed` (400), `github_error` (502), `internal` (500)
 
 Example:
 
@@ -5366,7 +5366,7 @@ List what a bucket holds one folder at a time: the `folders` and the `items` dir
 
 Operation id: `bucketsObjectsList`.
 
-Access: A session or any valid token. Role: `viewer` on the project or higher (the owner may always).
+Access: A session, or a token with the `deploy` scope. Role: `viewer` on the project or higher (the owner may always).
 
 Path parameters:
 
@@ -5391,7 +5391,7 @@ Answer (status 200):
 
 Errors, each with the HTTP status it comes with:
 
-`auth_required` (401), `session_expired` (401), `token_invalid` (401), `forbidden` (403), `not_found` (404), `validation_failed` (400), `conflict` (409), `internal` (500)
+`auth_required` (401), `session_expired` (401), `token_invalid` (401), `missing_scope` (403), `forbidden` (403), `not_found` (404), `validation_failed` (400), `conflict` (409), `internal` (500)
 
 Example:
 
@@ -5408,7 +5408,7 @@ A signed address that downloads one object, valid for 15 minutes. It reads the f
 
 Operation id: `bucketsObjectsDownload`.
 
-Access: A session or any valid token. Role: `viewer` on the project or higher (the owner may always).
+Access: A session, or a token with the `deploy` scope. Role: `viewer` on the project or higher (the owner may always).
 
 Path parameters:
 
@@ -5428,7 +5428,7 @@ Answer (status 200):
 
 Errors, each with the HTTP status it comes with:
 
-`auth_required` (401), `session_expired` (401), `token_invalid` (401), `forbidden` (403), `not_found` (404), `validation_failed` (400), `conflict` (409), `internal` (500)
+`auth_required` (401), `session_expired` (401), `token_invalid` (401), `missing_scope` (403), `forbidden` (403), `not_found` (404), `validation_failed` (400), `conflict` (409), `internal` (500)
 
 Example:
 
@@ -6455,7 +6455,7 @@ List what a bucket holds one folder at a time (`prefix`, `cursor`). Needs the bu
 
 Operation id: `storageBucketsObjectsList`.
 
-Access: A session or any valid token. Role: no project role is needed (or the handler decides what you may see).
+Access: A session, or a token with the `deploy` scope. Role: no project role is needed (or the handler decides what you may see).
 
 Path parameters:
 
@@ -6479,7 +6479,7 @@ Answer (status 200):
 
 Errors, each with the HTTP status it comes with:
 
-`auth_required` (401), `session_expired` (401), `token_invalid` (401), `forbidden` (403), `not_found` (404), `validation_failed` (400), `conflict` (409), `internal` (500)
+`auth_required` (401), `session_expired` (401), `token_invalid` (401), `missing_scope` (403), `forbidden` (403), `not_found` (404), `validation_failed` (400), `conflict` (409), `internal` (500)
 
 Example:
 
@@ -6496,7 +6496,7 @@ A signed address that downloads one object, valid for 15 minutes, straight from 
 
 Operation id: `storageBucketsObjectsDownload`.
 
-Access: A session or any valid token. Role: no project role is needed (or the handler decides what you may see).
+Access: A session, or a token with the `deploy` scope. Role: no project role is needed (or the handler decides what you may see).
 
 Path parameters:
 
@@ -6515,7 +6515,7 @@ Answer (status 200):
 
 Errors, each with the HTTP status it comes with:
 
-`auth_required` (401), `session_expired` (401), `token_invalid` (401), `forbidden` (403), `not_found` (404), `validation_failed` (400), `conflict` (409), `internal` (500)
+`auth_required` (401), `session_expired` (401), `token_invalid` (401), `missing_scope` (403), `forbidden` (403), `not_found` (404), `validation_failed` (400), `conflict` (409), `internal` (500)
 
 Example:
 
@@ -6966,6 +6966,10 @@ Answer (status 200):
   - `update.message` (string or null, required): What the updater said, or that the request was not picked up.
   - `update.notPickedUp` (boolean, required): True when the request has waited 10 minutes without the updater starting: check the updater on the server.
   - `update.log` (array of string, required): The last lines of the installer's output of the last run.
+- `host` (object, required)
+  - `host.behind` (boolean, required): The host was set up by an older installer than this server needs, so some of its features wait (apps on their own project networks).
+  - `host.finishing` (boolean, required): The server has asked the updater for one more run of its own version to bring the host up to date; nothing to do.
+  - `host.command` (string or null, required): Set when the host is behind and the dashboard cannot finish it (no updater, or the finishing run failed): the command to run on the server.
 
 Errors, each with the HTTP status it comes with:
 
@@ -7018,6 +7022,10 @@ Answer (status 200):
   - `update.message` (string or null, required): What the updater said, or that the request was not picked up.
   - `update.notPickedUp` (boolean, required): True when the request has waited 10 minutes without the updater starting: check the updater on the server.
   - `update.log` (array of string, required): The last lines of the installer's output of the last run.
+- `host` (object, required)
+  - `host.behind` (boolean, required): The host was set up by an older installer than this server needs, so some of its features wait (apps on their own project networks).
+  - `host.finishing` (boolean, required): The server has asked the updater for one more run of its own version to bring the host up to date; nothing to do.
+  - `host.command` (string or null, required): Set when the host is behind and the dashboard cannot finish it (no updater, or the finishing run failed): the command to run on the server.
 
 Errors, each with the HTTP status it comes with:
 
@@ -7075,6 +7083,10 @@ Answer (status 200):
   - `update.message` (string or null, required): What the updater said, or that the request was not picked up.
   - `update.notPickedUp` (boolean, required): True when the request has waited 10 minutes without the updater starting: check the updater on the server.
   - `update.log` (array of string, required): The last lines of the installer's output of the last run.
+- `host` (object, required)
+  - `host.behind` (boolean, required): The host was set up by an older installer than this server needs, so some of its features wait (apps on their own project networks).
+  - `host.finishing` (boolean, required): The server has asked the updater for one more run of its own version to bring the host up to date; nothing to do.
+  - `host.command` (string or null, required): Set when the host is behind and the dashboard cannot finish it (no updater, or the finishing run failed): the command to run on the server.
 
 Errors, each with the HTTP status it comes with:
 
@@ -7134,6 +7146,10 @@ Answer (status 202):
   - `update.message` (string or null, required): What the updater said, or that the request was not picked up.
   - `update.notPickedUp` (boolean, required): True when the request has waited 10 minutes without the updater starting: check the updater on the server.
   - `update.log` (array of string, required): The last lines of the installer's output of the last run.
+- `host` (object, required)
+  - `host.behind` (boolean, required): The host was set up by an older installer than this server needs, so some of its features wait (apps on their own project networks).
+  - `host.finishing` (boolean, required): The server has asked the updater for one more run of its own version to bring the host up to date; nothing to do.
+  - `host.command` (string or null, required): Set when the host is behind and the dashboard cannot finish it (no updater, or the finishing run failed): the command to run on the server.
 
 Errors, each with the HTTP status it comes with:
 

@@ -11,6 +11,7 @@ import { appUrls } from "../projects/address.ts";
 import { findProject, toProject } from "../projects/lookup.ts";
 import { newProjectProtection } from "../protection/refresh.ts";
 import { freeSlug, isUniqueViolation, slugConflict, slugify } from "../projects/slug.ts";
+import { platformContainers, removeProjectNetwork } from "../docker/project-networks.ts";
 import { removeAppOutsideDatabase } from "../projects/teardown.ts";
 import { peekGarage } from "../buckets/garage.ts";
 import { bucketsOfApp, releaseDeletedApp } from "../buckets/view.ts";
@@ -134,6 +135,8 @@ export default (handle: Registrar) => {
     // Each app is removed the same way as `appsDelete`, outside the database first, then the rows in one transaction.
     // Databases and buckets belong to the account and stay; the apps' connections go with the apps, and so must the apps' bucket keys.
     for (const a of apps) await removeAppOutsideDatabase(db, config, a.id);
+    // The project's own network; one that cannot go now is removed by the next minute's check (projects/networks.ts).
+    await removeProjectNetwork(row.id, platformContainers(config.caddyContainer)).catch(() => undefined);
     const keys = (await Promise.all(apps.map((a) => bucketsOfApp(db, a.id)))).flat();
     await db.transaction(async (tx) => {
       await tx.delete(project).where(eq(project.id, row.id)); // apps, environments, deployments, uploads and members cascade

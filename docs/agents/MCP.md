@@ -48,21 +48,21 @@ Every tool, with its inputs and the routes it calls, is in the [tool reference](
 | `list_deployments` | none | an app's deployments, newest first |
 | `get_deployment` | none | one deployment: status, the four steps, and when it failed `failure` with the step, a stable `kind` (for example `wrong_port`), the reason, `nextAction` and one fixing command. Without the `logs:read` scope the last log lines are hidden |
 | `list_environments` | none | production and the previews of an app, with their addresses |
-| `list_env_vars` | none | an app's variables by name. A secret's value is `null` unless the token has `secrets:read` (or the person behind it is the owner or a project admin) |
+| `list_env_vars` | `deploy` | an app's variables by name. A secret's value is `null` unless the token has `secrets:read` (or the person behind it is the owner or a project admin) |
 | `list_domains` | none | an app's custom domains |
 | `list_all_domains` | none | the custom domains of every project the caller can see, or of one project: project, app, DNS status, certificate |
 | `list_cron_jobs` | none | an app's cron jobs with their next run and latest run |
 | `list_cron_runs` | none | one cron job's runs, newest first, with outcome, status and duration |
 | `list_members` | none | the people in a project with their role (`admin`, `developer`, `viewer`) |
 | `github_status` | none | whether the server's GitHub App is connected and the accounts it is installed on |
-| `list_github_repositories` | none | the repositories the GitHub connection can see, newest push first. Owner or a project admin |
-| `list_github_branches` | none | a repository's branches, the default first. Owner or a project admin |
-| `inspect_github_repository` | none | what a repository is without cloning it: framework, monorepo folders, Dockerfile, package manager, install, build and start commands, port. Owner or a project admin |
+| `list_github_repositories` | `deploy` | the repositories the GitHub connection can see, newest push first. Owner or a project admin |
+| `list_github_branches` | `deploy` | a repository's branches, the default first. Owner or a project admin |
+| `inspect_github_repository` | `deploy` | what a repository is without cloning it: framework, monorepo folders, Dockerfile, package manager, install, build and start commands, port. Owner or a project admin |
 | `list_databases` | none | the account's databases (Postgres, Redis) with status, memory and the projects and apps they are connected to; `project` narrows it |
 | `get_database` | none | one database. Its `connection` (host, port, user, password, connection string) is null unless the token may read secrets (`secrets:read`, or the owner or a project admin behind it) |
 | `list_buckets` | none | the account's buckets (S3-compatible storage), public or private, with the projects and apps they are connected to; `project` narrows it |
 | `get_bucket` | none | one bucket: status, limit, endpoint, public address, what it holds and the apps connected. The apps' access keys are in `credentials` (structured result only, never the text) when the token may read secrets |
-| `list_objects` | none | one folder of a bucket: its folders and objects, a page at a time |
+| `list_objects` | `deploy` | one folder of a bucket: its folders and objects, a page at a time |
 | `redeploy` | `deploy` | build and deploy again from an earlier deployment's source, with the app's current settings and variables |
 | `sync_from_git` | `deploy` | deploy the latest commit of a GitHub app |
 | `cancel_deployment` | `deploy` | stop a deployment that is queued or building |

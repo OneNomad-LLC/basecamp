@@ -78,6 +78,9 @@ export function UpdateCard() {
             )}
             {u.checkError && <ProblemNote problem={{ message: `The last check for updates failed: ${u.checkError}`, hint: "What is shown here is from the last check that worked." }} />}
 
+            {u.host.finishing && !(run && under(run.state)) && <div className="well-note well-note-solo" role="status"><Icon name="loader-circle" className="icon-sm" /><span>The server is finishing the update on the host. This takes a minute and the server restarts once more.</span></div>}
+            {u.host.command && <ProblemNote problem={{ message: "The host still needs one more step from this update.", hint: "Run this on the server:" }} />}
+            {u.host.command && <Cmd text={u.host.command} prompt />}
             {run && under(run.state) && !run.notPickedUp && (
               <div className="well-note well-note-solo" role="status"><Icon name="loader-circle" className="icon-sm" />
                 {away ? `Updating to ${run.version}. The server is restarting and does not answer right now; this page keeps trying.`

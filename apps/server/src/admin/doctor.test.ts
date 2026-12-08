@@ -21,6 +21,7 @@ const fine = (over: Partial<DoctorProbes> = {}): DoctorProbes => ({
   services: async () => [],
   storage: async () => "none",
   composeDrift: () => [],
+  hostLevel: 2,
   ...over,
 });
 const statusOf = (r: Awaited<ReturnType<typeof runChecks>>, name: string) => r.checks.find((c) => c.name === name)!;
@@ -32,6 +33,15 @@ describe("doctor: a healthy server", () => {
     expect(r.checks.every((c) => c.status === "ok" && c.fix === null)).toBe(true);
     expect(r).toMatchObject({ ok: true, version: "0.1.0", checkedAt: NOW.toISOString() });
     expect(doctorText(r)).toContain("Everything is fine.");
+  });
+});
+
+describe("doctor: the host's level", () => {
+  it("warns with the upgrade command when the host is behind", async () => {
+    const c = statusOf(await runChecks(fine({ hostLevel: 1 })), "host");
+    expect(c.status).toBe("warn");
+    expect(c.fix).toContain("sudo camp-admin upgrade --version");
+    expect(statusOf(await runChecks(fine()), "host").status).toBe("ok");
   });
 });
 

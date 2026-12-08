@@ -2,6 +2,7 @@ import { lookup as dnsLookup } from "node:dns/promises";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import net from "node:net";
+import { defaultAdminUrl } from "../proxy/caddy.ts";
 
 // Where a webhook may go. The server sends to an address a project admin typed, so by default it refuses any that is not on the public internet:
 // loopback, private (RFC 1918, fc00::/7), link-local, CGNAT (100.64/10), the unspecified address, multicast and reserved ranges. The Docker networks
@@ -43,7 +44,14 @@ export function isBlockedAddress(ip: string): boolean {
 }
 
 // Never reachable, even with allowPrivate: link-local (the cloud metadata address) and the server's own admin network (install/compose.yml, nomad_admin), where Caddy's admin API answers without a login.
-const ADMIN_NET = [10, 255, 77];
+// The range is the /29 around Caddy's admin address (install.sh may pick another subnet than 10.255.77); loopback or a name falls back to the default.
+function adminNet(): number[] {
+  try {
+    const host = new URL(defaultAdminUrl()).hostname;
+    if (net.isIPv4(host) && !host.startsWith("127.")) { const o = host.split(".").map(Number); return [o[0]!, o[1]!, o[2]!, o[3]! & ~7]; }
+  } catch { /* the default applies */ }
+  return [10, 255, 77, 0];
+}
 export function neverAllowed(ip: string): boolean {
   const bare = ip.replace(/^\[|\]$/g, "");
   const kind = net.isIP(bare);
@@ -58,7 +66,8 @@ export function neverAllowed(ip: string): boolean {
     if (!mapped) return false;
     o = [g[6]! >> 8, g[6]! & 255, g[7]! >> 8, g[7]! & 255];
   }
-  return o[0] === 0 || (o[0] === 169 && o[1] === 254) || (o[0] === ADMIN_NET[0] && o[1] === ADMIN_NET[1] && o[2] === ADMIN_NET[2] && o[3]! < 8);
+  const a = adminNet();
+  return o[0] === 0 || (o[0] === 169 && o[1] === 254) || (o[0] === a[0] && o[1] === a[1] && o[2] === a[2] && (o[3]! & ~7) === a[3]);
 }
 
 export type Lookup = (host: string) => Promise<{ address: string; family: number }[]>;

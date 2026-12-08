@@ -83,7 +83,7 @@ describe("server update", () => {
   const idle = { state: "none", version: null, requestedAt: null, startedAt: null, finishedAt: null, exitCode: null, code: null, message: null, notPickedUp: false, log: [] };
   const state = (over: Record<string, unknown> = {}) => ({
     version: "0.2.0", checkAutomatically: true, updateAutomatically: false, checkedAt: T, checkError: null, releases: [release("0.2.1", "Fixes.")], breaking: false,
-    canUpdate: true, command: "sudo camp-admin upgrade --version 0.2.1", update: idle, ...over,
+    canUpdate: true, command: "sudo camp-admin upgrade --version 0.2.1", update: idle, host: { behind: false, finishing: false, command: null }, ...over,
   });
   const plan = { dryRun: true, summary: "Would update the server from 0.2.0 to 0.2.1.", wouldDo: [{ action: "update the server", target: "0.2.1" }], warnings: [] };
 

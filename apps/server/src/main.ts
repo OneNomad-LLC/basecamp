@@ -12,6 +12,7 @@ import { caddyRolloutOps } from "./rollout/ops.ts";
 import { throttledDiskUpkeep } from "./deploy/disk-upkeep.ts";
 import { throttledNextCacheUpkeep } from "./deploy/next-cache.ts";
 import { startScheduler } from "./cron/scheduler.ts";
+import { migrateAppContainers, reconcileProjectNetworks } from "./projects/networks.ts";
 import { reconcileBuckets } from "./buckets/provision.job.ts";
 import { BACKUP_GROUP } from "./backups/run.ts";
 import { WEBHOOK_JOB_TYPE } from "./github/webhook.job.ts";
@@ -26,6 +27,7 @@ import { startUsageScheduler } from "./usage/scheduler.ts";
 import { startNotifyScheduler } from "./notify/scheduler.ts";
 import { startDomainChecker } from "./domains/checker.ts";
 import { startUpdateScheduler } from "./update/check.ts";
+import { finishHost } from "./update/finish.ts";
 import { runWorker } from "./jobs/queue.ts";
 import { logError, reasonOf, serverLoggerOptions, type Logger } from "./logger.ts";
 import { createProxyReadiness } from "./proxy/readiness.ts";
@@ -83,7 +85,7 @@ async function main() {
   const deps: Deps = {
     db, key, clock: () => new Date(),
     config: {
-      dataDir: s.dataDir, databaseUrl: s.databaseUrl, publicBaseUrl: s.publicBaseUrl, caddyAdminUrl: s.caddyAdminUrl, caddyHttpUrl: s.caddyHttpUrl, appsNetwork: s.appsNetwork,
+      dataDir: s.dataDir, databaseUrl: s.databaseUrl, publicBaseUrl: s.publicBaseUrl, caddyAdminUrl: s.caddyAdminUrl, caddyHttpUrl: s.caddyHttpUrl, appsNetwork: s.appsNetwork, projectNetworkPool: s.projectNetworkPool, hostLevel: s.hostLevel, caddyContainer: s.caddyContainer,
       appsDomain: s.appsDomain, ipTls: s.ipTls, serverIp: s.serverIp, caddyHttpsUrl: s.caddyHttpsUrl, tlsIssuer: s.tlsIssuer,
       cookie: cookieSettings(s.publicBaseUrl), maxUploadBytes: s.maxUploadBytes, trustProxy: s.trustProxy,
       sseHeartbeatMs: SSE_HEARTBEAT_MS, dashboardDir: s.dashboardDir,
@@ -122,10 +124,12 @@ async function main() {
   const nextCacheUpkeep = throttledNextCacheUpkeep(db, { log: app.log });
   // Hourly, and only while no build is queued or running: untagged image layers, and the build cache of an app idle for two weeks.
   const diskUpkeep = throttledDiskUpkeep(db, { log: app.log, pruneLayers: s.pruneImageLayers });
+  // Per-project app networks: an app from before them is moved off the shared network without a restart; in the background, and it never takes an app down.
+  void migrateAppContainers(db, deps.config, app.log).catch((e: unknown) => app.log.warn({ reason: reasonOf(e) }, "Could not move the apps to their project networks; the next start tries again."));
   const stopWorker = new AbortController();
   const worker = runWorker({
     db, workerId: `${hostname()}-${process.pid}`, pollIntervalMs: JOB_POLL_INTERVAL_MS, concurrency: MAX_JOBS_AT_ONCE, groupLimits: { [BUILD_GROUP]: MAX_BUILDS_AT_ONCE, [BACKUP_GROUP]: 1, [WEBHOOK_JOB_TYPE]: 1 }, signal: stopWorker.signal, log: app.log, paused: () => isRestoring(s.dataDir),
-    housekeeping: async () => { await pruneAuthRows(db, deps.clock()); await nextCacheUpkeep(); await diskUpkeep(); },
+    housekeeping: async () => { await pruneAuthRows(db, deps.clock()); await nextCacheUpkeep(); await diskUpkeep(); await reconcileProjectNetworks(db, deps.config, app.log); try { finishHost(deps, app.log); } catch (e) { app.log.warn({ reason: reasonOf(e) }, "Could not ask the updater to finish setting up the host."); } },
   });
 
   // Object storage (F16): if the server has buckets, Garage must be running and its name in Caddy. In the background: a server that cannot reach Docker still serves its API.
@@ -164,6 +168,7 @@ async function main() {
   // Custom domains (11.3): pending ones are checked every minute at first and verify themselves; verified ones hourly, flagged when their DNS moves (see domains/checker.ts).
   const domainChecker = startDomainChecker({ db, config: deps.config, clock: deps.clock, holder: `${hostname()}-${process.pid}`, log: app.log });
   // The server's own updates: GitHub's public releases are asked for every 6 hours unless the owner turned that off (see update/check.ts).
+  try { finishHost(deps, app.log); } catch (e) { app.log.warn({ reason: reasonOf(e) }, "Could not ask the updater to finish setting up the host."); }
   const updates = startUpdateScheduler({ db, config: deps.config, clock: deps.clock, holder: `${hostname()}-${process.pid}`, log: app.log });
 
   let stopping = false;

@@ -10,7 +10,7 @@ import { withTestApp } from "./app.ts";
 const t = withTestApp();
 beforeEach(() => t.reset());
 
-const names = ["disk", "memory", "docker", "builder_image", "certificates", "backup", "off_server", "version", "migrations", "services", "storage", "compose"];
+const names = ["disk", "memory", "docker", "builder_image", "certificates", "backup", "off_server", "version", "migrations", "services", "storage", "compose", "host"];
 
 describe("the server doctor route", () => {
   it("gives the owner every check, in the shape the contract says, on a server that was just made", async () => {
