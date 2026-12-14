@@ -78,3 +78,42 @@ export const metricsOverviewSchema = z.object({
   projects: z.array(projectMetricsSchema).max(50).describe("The projects with requests, busiest first (at most 50)."),
 }).meta({ id: "MetricsOverview" });
 export type MetricsOverview = z.infer<typeof metricsOverviewSchema>;
+
+/**
+ * Uptime: what the app-down monitor recorded. It asks every app with a live production version for its health path once a minute; an outage begins at
+ * the third failed check in a row and ends when the app answers. Time the server itself was not running is not in the figures.
+ */
+export const uptimeAppSchema = z.object({
+  projectId: idSchema(idPrefixes.project),
+  projectSlug: z.string(),
+  projectName: z.string(),
+  appId: idSchema(idPrefixes.app),
+  appSlug: z.string(),
+  appName: z.string(),
+  since: timestamp.describe("From when the figures count, UTC with milliseconds: the start of the range, or when the app was made if that is later."),
+  downSince: timestamp.nullable().describe("Since when the app has not answered, UTC with milliseconds; null while it answers."),
+  uptime: z.number().min(0).max(1).describe("Share of the time since `since` that was not in an outage, 0 to 1."),
+  incidents: count.describe("Outages that touch the range, the one going on now included."),
+  downSeconds: count.describe("Seconds in an outage since `since`."),
+}).meta({ id: "UptimeApp" });
+
+export const uptimeIncidentSchema = z.object({
+  projectSlug: z.string(),
+  projectName: z.string(),
+  appId: idSchema(idPrefixes.app),
+  appSlug: z.string(),
+  appName: z.string(),
+  startedAt: timestamp.describe("When the third health check in a row failed, UTC with milliseconds."),
+  endedAt: timestamp.nullable().describe("When the app answered again, UTC with milliseconds; null while the outage goes on."),
+  seconds: count.describe("How long it lasted, or has lasted so far."),
+  restarted: z.boolean().describe("Whether the server restarted the container when the outage began (it does for a container that is running but not answering)."),
+}).meta({ id: "UptimeIncident" });
+
+export const uptimeSchema = z.object({
+  range: metricsRangeSchema,
+  from: timestamp,
+  to: timestamp,
+  apps: z.array(uptimeAppSchema).describe("Every app you can see that has a live production version, least uptime first."),
+  incidents: z.array(uptimeIncidentSchema).max(100).describe("The outages that touch the range, newest first (at most 100)."),
+}).meta({ id: "Uptime" });
+export type Uptime = z.infer<typeof uptimeSchema>;

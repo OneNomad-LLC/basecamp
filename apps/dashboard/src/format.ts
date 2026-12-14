@@ -25,16 +25,19 @@ export function agoInline(iso: string, now = Date.now()): string {
   return s === "Just now" ? "just now" : s;
 }
 
-/** "Under 1s", "41s", "1m 17s", "1h 2m". Null without a start. A missing end means "so far". */
-export function duration(startIso: string | null, endIso: string | null, now = Date.now()): string | null {
-  if (!startIso) return null;
-  const ms = (endIso ? Date.parse(endIso) : now) - Date.parse(startIso);
+/** A length of time in milliseconds: "Under 1s", "41s", "1m 17s", "1h 2m". */
+export function span(ms: number): string {
   if (ms < 1000) return "Under 1s";
   const s = Math.floor(ms / 1000);
   if (s < 60) return `${s}s`;
   const m = Math.floor(s / 60);
   if (m < 60) return `${m}m ${String(s % 60).padStart(2, "0")}s`;
   return `${Math.floor(m / 60)}h ${m % 60}m`;
+}
+
+/** `span` between two moments. Null without a start. A missing end means "so far". */
+export function duration(startIso: string | null, endIso: string | null, now = Date.now()): string | null {
+  return startIso ? span((endIso ? Date.parse(endIso) : now) - Date.parse(startIso)) : null;
 }
 
 /** 14:03:27.104, local time, for log lines. */
@@ -100,7 +103,7 @@ export function statusTone(status: string): string {
   if (status === "down") return "failed";
   if (status === "building" || status === "starting" || status === "checking" || status === "running") return "building";
   // A cron run's outcomes borrow the deployment dots; `skipped` and `missed` stay grey.
-  if (status === "succeeded") return "live";
+  if (status === "succeeded" || status === "up") return "live";
   if (status === "timed_out") return "failed";
   return status;
 }

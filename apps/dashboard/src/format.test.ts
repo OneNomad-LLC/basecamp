@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assignableRoles, canManageMember, cronPreview, inZone, auditGroups, auditPhrase, ago, agoInline, duration, failureTitle, roleLabel, safeNext, scopeLabel, statusLabel, statusTone, stepLabel } from "./format.ts";
+import { assignableRoles, canManageMember, cronPreview, inZone, auditGroups, auditPhrase, ago, agoInline, duration, failureTitle, roleLabel, safeNext, scopeLabel, span, statusLabel, statusTone, stepLabel } from "./format.ts";
 
 const now = Date.parse("2026-12-03T12:00:00.000Z");
 
@@ -23,6 +23,7 @@ describe("format", () => {
     expect(duration("2026-12-03T12:00:00.000Z", "2026-12-03T12:00:00.400Z")).toBe("Under 1s");
     expect(duration("2026-12-03T12:00:00.000Z", "2026-12-03T12:01:17.000Z")).toBe("1m 17s");
     expect(duration("2026-12-03T11:59:19.000Z", null, now)).toBe("41s");
+    expect([400, 41_000, 49_685_115].map(span)).toEqual(["Under 1s", "41s", "13h 48m"]);
   });
 
   it("shows unknown enum values as they are", () => {

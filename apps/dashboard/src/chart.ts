@@ -126,6 +126,8 @@ export function summarise(spec: ChartSpec, rangeLabel: string): string {
 
 export const formatCount = (n: number): string => (n >= 1e6 ? `${Math.round(n / 1e5) / 10}M` : n >= 1e4 ? `${Math.round(n / 100) / 10}k` : String(Math.round(n)));
 export const formatMs = (n: number): string => (n >= 1000 ? `${Math.round(n / 100) / 10} s` : `${Math.round(n)} ms`);
+/** A share of time up, 0 to 1: "100%" only when nothing was down; otherwise two decimals, rounded down, so an outage never shows as 100%. */
+export const formatUptime = (share: number): string => (share >= 1 ? "100%" : `${Math.floor(share * 10_000) / 100}%`);
 export const formatRate = (n: number): string => `${n > 0 && n < 0.01 ? "<0.01" : Math.round(n * 100) / 100}%`;
 
 /** The server leaves out a step with no request: every step of the range, with zero requests where there was none and no latency. */

@@ -212,6 +212,7 @@ export const routeList = [
   usage.host,
   metrics.app,
   metrics.overview,
+  metrics.uptime,
   insights.app,
   insights.overview,
   insights.set,

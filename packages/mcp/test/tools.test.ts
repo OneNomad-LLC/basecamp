@@ -190,6 +190,21 @@ describe("calls", () => {
     expect((await mcp.callTool({ name: "get_app_metrics", arguments: { project: "p", app: "a", range: "90d" } })).isError).toBe(true);
   });
 
+  it("get_uptime asks for 30 days unless told otherwise, and says each app's uptime and how many outages there were", async () => {
+    const web = { projectSlug: "shop", projectName: "Shop", appId: newId(idPrefixes.app), appSlug: "web", appName: "Web" };
+    const { client, seen } = stub(() => [200, {
+      range: "30d", from: T, to: T,
+      apps: [{ ...web, projectId: newId(idPrefixes.project), since: T, downSince: T, uptime: 0.928387, incidents: 1, downSeconds: 49685 }],
+      incidents: [{ ...web, startedAt: T, endedAt: null, seconds: 49685, restarted: true }],
+    }]);
+    const mcp = await connect(client);
+    const got = await mcp.callTool({ name: "get_uptime", arguments: {} });
+    expect(seen[0]).toMatchObject({ method: "GET", path: "/v1/metrics/uptime" });
+    expect(Object.fromEntries(seen[0]!.query)).toEqual({ range: "30d" });
+    expect(text(got)).toContain(`Over 30d: 1 outage. shop/web 92.83% (down since ${T}).`);
+    expect((await mcp.callTool({ name: "get_uptime", arguments: { range: "90d" } })).isError).toBe(true);
+  });
+
   it("get_app_insights passes the range, environment and device and says the score and the slowest routes; set_app_insights switches it and plans with dry_run", async () => {
     const figs = { samples: 120, score: 87, rating: "needs-improvement", lcp: 2100, inp: 180, cls: 0.08, fcp: 1400, ttfb: 420 };
     const tag = '<script defer src="/_basecamp/insights/script.js"></script>';

@@ -99,7 +99,7 @@ export async function prune(db: Db, now: Date): Promise<void> {
 
 // ---- Reading
 
-const rangeMs: Record<MetricsRange, number> = { "1h": HOUR_MS, "6h": 6 * HOUR_MS, "24h": DAY_MS, "7d": 7 * DAY_MS, "30d": 30 * DAY_MS };
+export const rangeMs: Record<MetricsRange, number> = { "1h": HOUR_MS, "6h": 6 * HOUR_MS, "24h": DAY_MS, "7d": 7 * DAY_MS, "30d": 30 * DAY_MS };
 const byMinute = (r: MetricsRange): boolean => r === "1h" || r === "6h";
 
 /** Which environments: production's (the default), every preview, all, or one. */
