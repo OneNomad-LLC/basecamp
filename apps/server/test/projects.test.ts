@@ -112,8 +112,8 @@ describe("projectsList and projectsGet", () => {
     const alpha = items.find((p) => p.slug === "alpha")!;
     const beta = items.find((p) => p.slug === "beta")!;
     // The older one still serves, so there is an address, while the newest deployment is still building.
-    expect(alpha.apps).toEqual([{ id: one.app.id, slug: "web", name: "Web", url: expect.stringMatching(/^http:\/\/web-alpha\./), latestDeploymentStatus: "building" }]);
-    expect(beta.apps).toEqual([{ id: two.app.id, slug: "api", name: "Web", url: null, latestDeploymentStatus: null }]);
+    expect(alpha.apps).toEqual([{ id: one.app.id, slug: "web", name: "Web", url: expect.stringMatching(/^http:\/\/web-alpha\./), downSince: null, latestDeploymentStatus: "building" }]);
+    expect(beta.apps).toEqual([{ id: two.app.id, slug: "api", name: "Web", url: null, downSince: null, latestDeploymentStatus: null }]);
   });
 
   it("takes the newest status from production only, so a failed preview does not mark the app failed", async () => {
