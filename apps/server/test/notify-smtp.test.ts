@@ -74,5 +74,18 @@ describe("the SMTP client", () => {
     closers.push(() => new Promise<void>((r) => { silent.close(() => r()); sockets.forEach((s) => s.destroy()); }));
     const port = (silent.address() as net.AddressInfo).port;
     await expect(sendMail(cfg(port), mail, { timeoutMs: 300 })).rejects.toThrow("did not answer");
+    // The limit covers the connection too: this server accepts and never finishes the TLS handshake, as a dropped port never finishes connecting.
+    await expect(sendMail(cfg(port, { tls: "tls" }), mail, { timeoutMs: 300 })).rejects.toThrow("could not be reached");
+  });
+
+  it("marks an urgent message high priority, and no other", async () => {
+    const s = await server();
+    await sendMail(cfg(s.port), { ...mail, urgent: true });
+    await sendMail(cfg(s.port), mail);
+    for (const header of ["X-Priority: 1 (Highest)", "Importance: high", "Priority: urgent"]) {
+      expect(s.mails[0]!.data).toContain(`\r\n${header}\r\n`);
+      expect(s.mails[1]!.data).not.toContain(header);
+    }
+    expect(bodyOf(s.mails[0]!)).toBe(mail.text);
   });
 });

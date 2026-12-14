@@ -110,6 +110,16 @@ export async function stopContainer(idOrName: string, options: { timeoutSeconds?
   }
 }
 
+/** Restart a container we own: Docker stops it (SIGTERM, then SIGKILL after its 10 seconds) and starts it again under the same name and settings. */
+export async function restartContainer(idOrName: string): Promise<void> {
+  try {
+    await assertManaged(idOrName);
+    await docker().getContainer(idOrName).restart();
+  } catch (err) {
+    throw mapDockerError(err, `container "${idOrName}"`);
+  }
+}
+
 /** Change the restart policy of a container we own, running or not. */
 export async function setRestartPolicy(idOrName: string, policy: NonNullable<RunContainerOptions["restart"]>): Promise<void> {
   try {

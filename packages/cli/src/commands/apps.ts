@@ -28,6 +28,7 @@ const columns = [
   { header: "ID", value: (a: App) => a.id },
   { header: "PORT", value: (a: App) => String(a.port) },
   { header: "URL", value: (a: App) => a.url ?? "-" },
+  { header: "DOWN SINCE", value: (a: App) => a.downSince ?? "-" },
 ];
 
 interface SettingFlags {
@@ -112,6 +113,7 @@ const describe = (a: App): string =>
     `  slug:         ${a.slug}`,
     `  id:           ${a.id}`,
     `  url:          ${a.url ?? "(not live)"}`,
+    ...(a.downSince ? [`  DOWN since:   ${a.downSince} (the live version does not answer its health check)`] : []),
     `  port:         ${a.port}`,
     `  health check: ${a.healthCheckPath}`,
     `  cpu:          ${a.cpuLimit} core${a.cpuLimit === 1 ? "" : "s"}`,

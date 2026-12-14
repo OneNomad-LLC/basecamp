@@ -8,10 +8,10 @@ import { formatCount, formatMs, formatRate } from "../chart.ts";
 import { ago, inProgress, agoInline } from "../format.ts";
 import { Link } from "../router.tsx";
 import { appPath, projectPath, Shell } from "../shell.tsx";
-import { Actor, Cmd, Icon, Learn, ProblemNote, Skeleton, Status } from "../ui.tsx";
+import { Actor, Cmd, Icon, Learn, ProblemNote, Skeleton } from "../ui.tsx";
 import { DataStatus, useWhile } from "./data-parts.tsx";
 import { Stat } from "./Observability.tsx";
-import { DepRow, deploymentPath, RedeployDialog, RollbackDialog, Source } from "./parts.tsx";
+import { DepRow, deploymentPath, LiveStatus, RedeployDialog, RollbackDialog, Source } from "./parts.tsx";
 import { storePath, typeLabel } from "./storage-parts.tsx";
 
 // The project's landing page, as on Vercel: the production deployment, the last day's traffic and speed, recent deployments, and what is connected.
@@ -70,7 +70,7 @@ function AppSection({ project, app, heading }: { project: Project; app: App; hea
                     <dt className="fact-label">Domains</dt>
                     <dd className="fact-value">{hosts.length ? hosts.map((h) => <a key={h} className="ulink actor" href={`https://${h}`} target="_blank" rel="noreferrer">{h}<Icon name="arrow-up-right" className="icon-sm" /></a>) : <span className="fg-2">None yet</span>}</dd>
                   </div>
-                  <div><dt className="fact-label">Status</dt><dd className="fact-value"><Status status={live.status} /></dd></div>
+                  <div><dt className="fact-label">Status</dt><dd className="fact-value"><LiveStatus app={app} live={live} /></dd></div>
                   <div><dt className="fact-label">Created</dt><dd className="fact-value"><span className="fg-2">{ago(live.createdAt)} by</span><Actor actor={live.createdBy} /></dd></div>
                   <div className="fact-span-2">
                     <dt className="fact-label">Source</dt>

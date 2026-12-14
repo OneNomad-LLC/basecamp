@@ -1,6 +1,6 @@
 # Notifications
 
-Basecamp tells you when something breaks, so you do not have to be looking. A **channel** is a place a message goes: a Slack, Discord or plain JSON **webhook**, or an **email** list. Each channel says which **events** it wants. A project has its own channels, and the server has its own for the things that belong to no project.
+Basecamp tells you when something breaks, so you do not have to be looking. A **channel** is a place a message goes: a Slack, Discord or plain JSON **webhook**, or an **email** list. Each channel says which **events** it wants. A project has its own channels. The server has its own too: they hear the things that belong to no project, and every project's events as well, so one server channel covers every app on the server.
 
 Open the project's **Settings** in the dashboard and find the **Notifications** card, or, for the server's own channels and the email settings, **Settings** and the **Server Notifications** and **Email (SMTP)** cards (owner only). Or use the `notify` commands of `camp`. The API is under `/v1/projects/{project}/notifications` and `/v1/notifications`, and the MCP tools are `list_notification_channels`, `add_notification_channel`, `update_notification_channel`, `remove_notification_channel`, `test_notification_channel`, `list_notification_deliveries`, the same six with `server` in the name for the server's channels, `get_smtp_settings`, `update_smtp_settings`, `test_smtp_settings`, `remove_smtp_settings`, `get_notification_settings` and `update_notification_settings`.
 
@@ -13,10 +13,10 @@ Who may do what:
 
 | Event | Sent when | Goes to |
 |---|---|---|
-| `deploy.failed` | a deployment (production or a preview) ends `failed`. The message has the diagnosis's first sentence and the kind (for example `wrong_port`), and links to the deployment | the project's channels |
-| `app.down` | a live production app's health path has failed three checks in a row. The server checks every live production app once a minute, so this is about three minutes after it stopped answering. One message per outage, not one a minute. **When the app answers again, one recovery message follows** on the same switch | the project's channels |
-| `cron.failed` | a cron job's run ends `failed` (any answer that is not a 2xx, or the app could not be reached) or `timed_out`. A run `skipped` because the last one was still going is not an alert | the project's channels |
-| `domain.misconfigured` | a verified domain's DNS no longer points at this server. **`domain.recovered` follows on the same switch** when it is right again. See [Custom domains](domains.md#the-automatic-checks) | the project's channels |
+| `deploy.failed` | a deployment (production or a preview) ends `failed`. The message has the diagnosis's first sentence and the kind (for example `wrong_port`), and links to the deployment | the project's channels and the server's |
+| `app.down` | a live production app's health path has failed three checks in a row. The server checks every live production app once a minute, so this is about three minutes after it stopped answering. One message per outage, not one a minute. If the app's container is still running, the server restarts it at that moment, once, and the message says so. **When the app answers again, one recovery message follows** on the same switch. By email, `app.down` is marked high priority | the project's channels and the server's |
+| `cron.failed` | a cron job's run ends `failed` (any answer that is not a 2xx, or the app could not be reached) or `timed_out`. A run `skipped` because the last one was still going is not an alert | the project's channels and the server's |
+| `domain.misconfigured` | a verified domain's DNS no longer points at this server. **`domain.recovered` follows on the same switch** when it is right again. See [Custom domains](domains.md#the-automatic-checks) | the project's channels and the server's |
 | `backup.failed` | a backup's dump or its copy off the server failed. See [Backups](backups.md) | the **server's** channels only |
 | `update.waiting` | **Update Automatically** is on and a check found a newer release of Basecamp that has breaking changes, so it was not installed. One message per release. See [Updating from the dashboard](server-admin.md#updating-from-the-dashboard) | the **server's** channels only |
 | `disk.high` | the server's disk is 85% full. One message per crossing: it is sent again only after the disk has been below 80%. New builds are refused while less than 10 GB (or a tenth of a smaller disk) is free; the deployment then fails with kind `disk_full` | the **server's** channels only |
@@ -25,6 +25,10 @@ Notes:
 
 - A channel hears all seven unless you say otherwise (`--events`). Turning an event off for a channel turns off its recovery message too.
 - An app in the middle of a deploy is not checked, so a deploy does not raise `app.down`.
+- **To hear about every app with one setting, add a server channel** (`--platform`, or the **Server Notifications** card) with `app.down` on. It covers every project, and the ones you add later. A project channel is for people who should hear about that project only.
+- **A deployment stays `live` while its app is down.** `live` says which version serves, not that it answers. The dashboard shows **Down** on the project and the app while the health check fails, and `camp apps list`, `camp apps get`, the API (`downSince` on an app) and the MCP tools say since when.
+- **The restart.** Docker restarts a container whose process exits, but a process that hangs never exits. So when an app is found down and its container is still running, the server restarts that container, once per outage. It does not restart it again if that did not help: the message has gone out, and the app needs a look.
+- **High priority email.** The `app.down` email carries the headers mail programs use for high priority (`X-Priority`, `Importance`, `Priority`). Outlook, Apple Mail and Thunderbird show it. Gmail ignores them: there, make a filter on the subject `[Basecamp] App down` that marks the message important.
 - `backup.failed` belongs to no project (a database belongs to the account), so only a **server** channel hears it. A project channel that has `backup.failed` switched on never receives one. The same goes for `update.waiting` and `disk.high`.
 - A message names the project and the app, says what happened and when, and links to the dashboard page about it. Nothing secret is put in a message.
 
@@ -89,6 +93,7 @@ camp notify smtp rm
 
 - `--tls` is `tls` (encrypted from the start, usually port 465), `starttls` (usually 587) or `none` (plain text, usually 25: only on a trusted network). With `tls` or `starttls` the server's certificate is checked like a browser would; there is no way to accept a bad one.
 - The password is read from standard input (`--password-stdin`), saved encrypted and **never shown again**. Leave the flag out to keep the saved one. `--no-user` means no sign-in.
+- **If the test says the mail server could not be reached**, the server's network probably blocks the port: many hosts (DigitalOcean among them) block outgoing 25, 465 and 587. Use another port your mail provider offers. Resend, for example, also listens on 2465 (`--tls tls`) and 2587 (`--tls starttls`).
 - With no flags, `camp notify smtp` shows what is saved. `test` sends one email (to you, or to `--to`) and says whether it worked. `rm` removes the settings: email channels stay but cannot send, and say so in their deliveries.
 - A message is one connection and one message, over a relay or provider. Do not use it to deliver mail to the world directly.
 

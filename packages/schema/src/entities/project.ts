@@ -20,6 +20,7 @@ export const projectAppSchema = z.object({
   slug: appSchema.shape.slug,
   name: appSchema.shape.name,
   url: appSchema.shape.url,
+  downSince: appSchema.shape.downSince,
   latestDeploymentStatus: openEnum(deploymentStatuses).nullable().describe("The status of the app's newest deployment: `live` while it serves, `building` or `failed` when a newer one is in progress or went wrong (`url` is still set while an older one serves). Null when the app was never deployed."),
 }).meta({ id: "ProjectApp" });
 export type ProjectApp = z.infer<typeof projectAppSchema>;

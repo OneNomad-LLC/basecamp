@@ -4,23 +4,27 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { appEvent, appHealth, notificationSetting } from "../src/db/schema.ts";
 import { containerName } from "../src/deploy/names.ts";
 import { docker } from "../src/docker/client.ts";
-import { removeContainer, runContainer } from "../src/docker/containers.ts";
+import { inspectContainer, removeContainer, runContainer } from "../src/docker/containers.ts";
 import { ensureImagePulled } from "../src/docker/images.ts";
 import { ensureNetwork, removeNetwork } from "../src/docker/networks.ts";
 import { deliverPending } from "../src/notify/deliver.ts";
 import { DOWN_AFTER, probeApps } from "../src/notify/monitor.ts";
 import { startNotifyScheduler } from "../src/notify/scheduler.ts";
+import { appSchema } from "@onenomad/schema/entities/app";
+import { projectListItemSchema } from "@onenomad/schema/entities/project";
 import { routes } from "@onenomad/schema/routes/registry";
 import { seedDeployable, seedDeployment } from "./deploy-seed.ts";
 import { withTestApp } from "./app.ts";
 import { startReceiver } from "./receivers.ts";
 
 // The app-down monitor against a real container that stops and starts (task 7.3): three failed probes in a row raise one app.down, however long the app stays
-// down; the first answer afterwards raises one app.recovered; an app in the middle of a deploy is left alone.
+// down; the first answer afterwards raises one app.recovered; an app in the middle of a deploy is left alone; a container that runs but no longer answers is
+// restarted once; and the API says an app is down for as long as it is, whatever its deployment's status.
 const IMAGE = "node:24-bookworm-slim";
 const t = withTestApp();
 const network = `nd-test-notify-${randomBytes(4).toString("hex")}`;
-const FIXTURE = `require("http").createServer((req, res) => { res.statusCode = req.url === "/health" ? 200 : 404; res.end("ok"); }).listen(3000);`;
+// `/hang` never returns: the process stays up and Docker calls the container running, but nothing is answered any more (what a render loop does).
+const FIXTURE = `require("http").createServer((req, res) => { if (req.url === "/hang") for (;;) {} res.statusCode = req.url === "/health" ? 200 : 404; res.end("ok"); }).listen(3000);`;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 const containers: string[] = [];
@@ -50,6 +54,14 @@ async function seedLive(healthCheckPath = "/health") {
   return { owner, s, dep, name };
 }
 
+/** What the API says about the app's outage, in the three places that carry it: the app, the project's apps and the projects overview. */
+async function downSinceInApi(x: Awaited<ReturnType<typeof seedLive>>): Promise<(string | null)[]> {
+  const one = appSchema.parse((await t.call(routes.appsGet, { as: x.owner, params: { project: "shop", app: "web" } })).json());
+  const list = (await t.call(routes.appsList, { as: x.owner, params: { project: "shop" } })).json() as { items: unknown[] };
+  const projects = (await t.call(routes.projectsList, { as: x.owner })).json() as { items: unknown[] };
+  return [one.downSince, appSchema.parse(list.items[0]).downSince, projectListItemSchema.parse(projects.items[0]).apps[0]!.downSince];
+}
+
 /** Probes until the app answers (it takes node a moment to listen after a start). */
 async function untilAnswering(): Promise<void> {
   for (let i = 0; i < 100; i++) {
@@ -70,12 +82,18 @@ describe("the app-down monitor", () => {
     for (let i = 1; i < DOWN_AFTER; i++) { minute(); await probeApps(monitor()); }
     expect(await events()).toEqual([]); // two failures are not an outage
     expect((await t.db.select().from(appHealth))[0]).toMatchObject({ failures: DOWN_AFTER - 1, downSince: null });
+    expect(await downSinceInApi(x)).toEqual([null, null, null]);
     minute(); await probeApps(monitor());
+    const since = now.toISOString();
     for (let i = 0; i < 5; i++) { minute(); await probeApps(monitor()); } // still down: no more events
     const down = await t.db.select().from(appEvent);
     expect(down).toHaveLength(1);
     expect(down[0]).toMatchObject({ type: "app.down", projectId: x.s.project.id, appId: x.s.app.id, handledAt: null });
-    expect(down[0]!.detail).toMatchObject({ deploymentId: x.dep.id, failures: DOWN_AFTER, path: "/health" });
+    // The container is stopped, not hung: there is nothing running to restart.
+    expect(down[0]!.detail).toMatchObject({ deploymentId: x.dep.id, failures: DOWN_AFTER, path: "/health", restarted: false });
+    expect((await inspectContainer(x.name))!.running).toBe(false);
+    // The deployment is still `live`; the app says it is down, and since when.
+    expect(await downSinceInApi(x)).toEqual([since, since, since]);
 
     await docker().getContainer(x.name).start();
     await untilAnswering();
@@ -85,7 +103,33 @@ describe("the app-down monitor", () => {
     expect(Number((recovered!.detail as { downMs: number }).downMs)).toBeGreaterThanOrEqual(5 * 60_000);
     for (let i = 0; i < 3; i++) { minute(); await probeApps(monitor()); } // up for good: nothing more
     expect(await events()).toEqual(["app.down", "app.recovered"]);
+    expect(await downSinceInApi(x)).toEqual([null, null, null]);
   }, 120_000);
+
+  it("restarts a container that is running but has stopped answering, once, and says so in the outage", async () => {
+    const x = await seedLive();
+    await untilAnswering();
+    const before = (await inspectContainer(x.name))!;
+    await fetch(`http://${before.publishedAddress!.host}:${before.publishedAddress!.port}/hang`, { signal: AbortSignal.timeout(1000) }).catch(() => undefined);
+    for (let i = 1; i < DOWN_AFTER; i++) { minute(); await probeApps(monitor()); }
+    expect((await inspectContainer(x.name))!.startedAt).toEqual(before.startedAt); // not before it is an outage
+    minute(); await probeApps(monitor());
+    const [down] = await t.db.select().from(appEvent);
+    expect(down).toMatchObject({ type: "app.down", detail: { deploymentId: x.dep.id, failures: DOWN_AFTER, restarted: true } });
+    const after = (await inspectContainer(x.name))!;
+    expect(after.running).toBe(true);
+    expect(after.startedAt!.getTime()).toBeGreaterThan(before.startedAt!.getTime());
+
+    await untilAnswering();
+    expect(await events()).toEqual(["app.down", "app.recovered"]);
+
+    // Hung again while the first outage is over: a new outage, a new restart. Within one outage there is only ever one.
+    const again = (await inspectContainer(x.name))!;
+    await fetch(`http://${again.publishedAddress!.host}:${again.publishedAddress!.port}/hang`, { signal: AbortSignal.timeout(1000) }).catch(() => undefined);
+    for (let i = 0; i < DOWN_AFTER; i++) { minute(); await probeApps(monitor()); }
+    expect((await inspectContainer(x.name))!.startedAt!.getTime()).toBeGreaterThan(again.startedAt!.getTime());
+    expect(await events()).toEqual(["app.down", "app.recovered", "app.down"]);
+  }, 180_000);
 
   it("a wrong health path counts as down, and an app in the middle of a deploy is not counted at all", async () => {
     const x = await seedLive("/nope");

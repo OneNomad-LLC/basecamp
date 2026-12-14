@@ -7,7 +7,7 @@ import type { Db } from "../db/client.ts";
 import { app, deployment, environment, project, projectMember } from "../db/schema.ts";
 import type { Registrar } from "../http/handle.ts";
 import { afterCursor, pageOfRows } from "../db/paging.ts";
-import { appUrls } from "../projects/address.ts";
+import { appsDownSince, appUrls } from "../projects/address.ts";
 import { findProject, toProject } from "../projects/lookup.ts";
 import { newProjectProtection } from "../protection/refresh.ts";
 import { freeSlug, isUniqueViolation, slugConflict, slugify } from "../projects/slug.ts";
@@ -66,10 +66,11 @@ export default (handle: Registrar) => {
     const rows = await db.select().from(project)
       .where(and(eq(project.organisationId, orgId), inArray(project.id, visible), afterCursor(project.createdAt, project.id, ctx.query.cursor)))
       .orderBy(desc(project.createdAt), desc(project.id)).limit(ctx.query.limit + 1);
-    // The apps of the whole page: three queries however many projects and apps there are (apps, their live addresses, their newest deployments).
+    // The apps of the whole page: four queries however many projects and apps there are (apps, their live addresses, which are down, their newest deployments).
     const page = rows.slice(0, ctx.query.limit);
     const apps = page.length ? await db.select().from(app).where(inArray(app.projectId, page.map((p) => p.id))).orderBy(app.createdAt, app.id) : [];
     const urls = await appUrls(db, ctx.deps.config, apps.map((a) => a.id));
+    const down = await appsDownSince(db, apps.map((a) => a.id));
     const newest = apps.length
       // Production only: a failed preview must not paint the app's card red.
       ? await db.selectDistinctOn([deployment.appId], { appId: deployment.appId, status: deployment.status }).from(deployment)
@@ -79,7 +80,7 @@ export default (handle: Registrar) => {
     const statusOf = new Map(newest.map((d) => [d.appId, d.status]));
     return pageOfRows(rows, ctx.query.limit, (r) => ({
       ...toProject(r),
-      apps: apps.filter((a) => a.projectId === r.id).map((a) => ({ id: a.id as Id<typeof idPrefixes.app>, slug: a.slug, name: a.name, url: urls.get(a.id) ?? null, latestDeploymentStatus: statusOf.get(a.id) ?? null })),
+      apps: apps.filter((a) => a.projectId === r.id).map((a) => ({ id: a.id as Id<typeof idPrefixes.app>, slug: a.slug, name: a.name, url: urls.get(a.id) ?? null, downSince: down.get(a.id) ?? null, latestDeploymentStatus: statusOf.get(a.id) ?? null })),
     }));
   });
 

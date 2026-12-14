@@ -39,7 +39,7 @@ function AddChannelDialog({ project, onClose, onAdded }: { project: string | nul
   };
   return (
     <Dialog title="Add Channel" onClose={onClose} onSubmit={() => { if (!busy && ready) void add(); }}
-      lede={project ? "Messages about this project go here." : "Messages about the server itself go here, such as a failed backup of the platform's database."}
+      lede={project ? "Messages about this project go here." : "Messages about the server itself and about every project go here: one channel with App down covers every app."}
       foot={<><button className="btn" type="button" onClick={onClose}>Cancel</button><button className="btn btn-primary" type="submit" disabled={busy || !ready}>{busy ? "Adding…" : "Add Channel"}</button></>}>
       <div className="field"><label className="label" htmlFor="ch-name">Name</label><input className="input" id="ch-name" maxLength={60} autoComplete="off" placeholder="team-chat" value={name} onChange={(e) => setName(e.target.value)} /></div>
       <div className="field"><label className="label" htmlFor="ch-kind">Kind</label>
@@ -104,7 +104,7 @@ export function ChannelsCard({ project, title = "Notifications" }: { project: st
         <div className="card-actions"><button className="btn" type="button" onClick={() => setAdding(true)} disabled={!channels.data}><Icon name="plus" />Add Channel</button></div>
       </div>
       <div className="card-body stack-4">
-        <p className="help">{project ? "Deploy failures, apps going down and coming back, failed cron jobs and failed backups of this project, sent to a Slack, Discord or JSON webhook, or by email. Each event can be turned off per channel." : "Events that belong to no project, such as a failed backup of the platform's database."} <Learn topic="notifications" /></p>
+        <p className="help">{project ? "Deploy failures, apps going down and coming back, failed cron jobs and failed backups of this project, sent to a Slack, Discord or JSON webhook, or by email. Each event can be turned off per channel." : "The server's own events, such as a failed backup of the platform's database, and every project's: a channel here with App down tells you when any app on the server stops answering, with nothing to add per project."} <Learn topic="notifications" /></p>
         {(channels.error ?? problem) && <ProblemNote problem={(channels.error ?? problem)!} />}
         {!channels.data ? channels.loading && <Skeleton rows={2} /> : channels.data.items.length === 0 ? <div className="empty">No channels yet.</div> : (
           <div className="stack-4">

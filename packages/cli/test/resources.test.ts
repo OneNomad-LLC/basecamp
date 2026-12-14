@@ -28,7 +28,7 @@ const listed = (p: Record<string, unknown>) => ({ ...p, apps: [] });
 const appOf = (projectId: string, over: Record<string, unknown> = {}) => ({
   id: newId(idPrefixes.app), organisationId: org, projectId, serverId: newId(idPrefixes.server), name: "Web", slug: "web",
   source: { type: "upload" }, buildSettings: { builder: "auto", rootDirectory: ".", installCommand: null, buildCommand: null, startCommand: null, buildMemoryLimitMb: null, buildTimeoutMinutes: null },
-  port: 3000, healthCheckPath: "/", cpuLimit: 1, memoryLimitMb: 512, url: null, rollbackVersionsKept: 10, deployOnPush: true, previewBranches: { enabled: true, patterns: [] }, previewsFromForks: false, skewProtectionMinutes: 60, createdAt: stamp, ...over,
+  port: 3000, healthCheckPath: "/", cpuLimit: 1, memoryLimitMb: 512, url: null, downSince: null, rollbackVersionsKept: 10, deployOnPush: true, previewBranches: { enabled: true, patterns: [] }, previewsFromForks: false, skewProtectionMinutes: 60, createdAt: stamp, ...over,
 });
 const tokenOf = (over: Record<string, unknown> = {}) => ({
   id: newId(idPrefixes.token), organisationId: org, userId: newId(idPrefixes.user), name: "ci", scopes: ["deploy", "logs:read", "rollback"],
@@ -236,14 +236,14 @@ describe("apps and which project", () => {
     expect(json.json<{ error: { code: string; detail: { projects: string[] } } }>().error).toMatchObject({ code: "usage_error", detail: { projects: ["my-site", "blog"] } });
   });
 
-  it("lists with name, slug, id and port, and follows pages with --all", async () => {
+  it("lists with name, slug, id, port and since when an app is down, and follows pages with --all", async () => {
     const s = await fake({
-      "GET /v1/projects/my-site/apps": ({ query }) => (query.get("cursor") ? page([appOf(site.id, { slug: "two", name: "Two", port: 8080, url: "http://two.example.test" })]) : page([web], "c1")),
+      "GET /v1/projects/my-site/apps": ({ query }) => (query.get("cursor") ? page([appOf(site.id, { slug: "two", name: "Two", port: 8080, url: "http://two.example.test", downSince: "2026-12-14T01:49:28.000Z" })]) : page([web], "c1")),
     });
     const r = await s.cli(["apps", "list", "--project", "my-site", "--all"]);
-    expect(r.stdout.split("\n")[0]).toMatch(/^NAME\s+SLUG\s+ID\s+PORT\s+URL$/);
-    expect(r.stdout).toMatch(/Two\s+two\s+app_\S+\s+8080\s+http:\/\/two\.example\.test/);
-    expect(r.stdout).toMatch(/Web\s+web\s+app_\S+\s+3000\s+-$/m);
+    expect(r.stdout.split("\n")[0]).toMatch(/^NAME\s+SLUG\s+ID\s+PORT\s+URL\s+DOWN SINCE$/);
+    expect(r.stdout).toMatch(/Two\s+two\s+app_\S+\s+8080\s+http:\/\/two\.example\.test\s+2026-12-14T01:49:28\.000Z$/m);
+    expect(r.stdout).toMatch(/Web\s+web\s+app_\S+\s+3000\s+-\s+-$/m);
     expect(s.calls).toHaveLength(2);
   });
 
@@ -274,7 +274,10 @@ describe("apps and which project", () => {
     expect(text).toContain("build memory: 2048 MB (default)");
     expect(text).toContain("build limit:  30 minutes (default)");
     expect(text).toContain("url:          (not live)");
+    expect(text).not.toContain("DOWN");
     expect((await s.cli(["apps", "get", web.id, "--project", "my-site", "--json"])).json()).toEqual(web);
+    const down = await fake({ ...base(), [`GET /v1/projects/my-site/apps/${web.id}`]: () => [200, { ...web, url: "http://web.example.test", downSince: "2026-12-14T01:49:28.000Z" }] });
+    expect((await down.cli(["apps", "get", web.id, "--project", "my-site"])).stdout).toContain("DOWN since:   2026-12-14T01:49:28.000Z");
   });
 
   describe("set", () => {

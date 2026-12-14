@@ -4,7 +4,7 @@ import type { App } from "@onenomad/schema/entities/app";
 import type { Deployment } from "@onenomad/schema/entities/deployment";
 import type { Project, ProjectListItem } from "@onenomad/schema/entities/project";
 import { api, useLoad } from "../api.ts";
-import { inProgress, statusLabel, statusTone } from "../format.ts";
+import { inProgress, liveStatus, statusLabel, statusTone } from "../format.ts";
 import { Link } from "../router.tsx";
 import { useSession } from "../session.tsx";
 import { appPath, projectPath, Shell } from "../shell.tsx";
@@ -26,9 +26,10 @@ export async function loadApps(project: Project, signal: AbortSignal): Promise<A
   }));
 }
 
-/** The state that matters most across a project's apps: a failure, then work in progress, then live. */
+/** The state that matters most across a project's apps: an app that is down, then a failure, then work in progress, then live. */
 export function headline(statuses: (string | null | undefined)[]): string | null {
   const s = statuses.filter((x): x is string => !!x);
+  if (s.includes("down")) return "down";
   if (s.includes("failed")) return "failed";
   if (s.some((x) => inProgress.has(x))) return "building";
   if (s.length) return "live";
@@ -55,12 +56,12 @@ function ProjectCard({ p }: { p: ProjectListItem }) {
           <Link className="proj-name truncate stretched" to={projectPath(p)}>{p.name}</Link>
           <span className="fg-2 truncate text-sm">{host ?? p.slug}</span>
         </div>
-        <Ring status={headline(p.apps.map((a) => a.latestDeploymentStatus))} />
+        <Ring status={headline(p.apps.map((a) => liveStatus(a, a.latestDeploymentStatus)))} />
       </div>
       <div className="proj-meta">
         <div className="proj-line"><Icon name="box" className="icon-sm" /><span className="truncate medium">{p.apps.length === 0 ? "No apps yet" : `${p.apps.length} ${p.apps.length === 1 ? "app" : "apps"}`}</span></div>
         {deployed.length
-          ? <div className="proj-line fg-2"><Icon name="circle-arrow-up" className="icon-sm" /><span className="truncate">{deployed.map((a) => `${a.slug} ${statusLabel(a.latestDeploymentStatus!).toLowerCase()}`).join(", ")}</span></div>
+          ? <div className="proj-line fg-2"><Icon name="circle-arrow-up" className="icon-sm" /><span className="truncate">{deployed.map((a) => `${a.slug} ${statusLabel(liveStatus(a, a.latestDeploymentStatus)!).toLowerCase()}`).join(", ")}</span></div>
           : <div className="proj-line fg-2"><Icon name="terminal" className="icon-sm" /><span className="truncate">Not deployed yet</span></div>}
       </div>
     </div>

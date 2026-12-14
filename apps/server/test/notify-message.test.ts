@@ -65,11 +65,19 @@ describe.each(cases)("%s", (_name, e, want) => {
     expect(jsonBody(e, m)).toEqual({ event: e.type, id: "evt_1", at: at.toISOString(), title: m.title, summary: m.text, url: want.link, project: e.project, app: e.app, detail: e.detail });
   });
 
-  it("is an email with a subject and the link in the text", () => {
+  it("is an email with a subject and the link in the text, high priority only when an app is down", () => {
     const mail = emailMessage(m);
+    expect(mail.urgent).toBe(e.type === "app.down");
     expect(mail.subject).toBe(`[Basecamp] ${m.title}`);
     expect(mail.text).toContain(want.link);
     expect(mail.text).toContain(m.text);
+  });
+});
+
+describe("an app that was restarted", () => {
+  it("says so in the outage message, and only then", () => {
+    expect(describeEvent(view("app.down", { failures: 3, path: "/", restarted: true })).text).toContain("Basecamp restarted it");
+    expect(describeEvent(view("app.down", { failures: 3, path: "/", restarted: false })).text).not.toContain("restarted");
   });
 });
 
