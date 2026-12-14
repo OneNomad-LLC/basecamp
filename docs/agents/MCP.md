@@ -45,6 +45,7 @@ Every tool, with its inputs and the routes it calls, is in the [tool reference](
 | `get_account_analytics` | none | the same totals for every project the token can see, by day, and each project and its apps, busiest first |
 | `get_account_insights` | none | the same for every project the token can see: the score and vitals for all of them, and for each project and its apps, busiest first |
 | `get_account_metrics` | none | the same for every project the token can see: totals over time, and each project's requests, 5xx and 95th percentile, busiest first |
+| `get_uptime` | none | how much of the range each app with a live production version answered its health check, and each outage: when it began and ended, how long it lasted, whether the server restarted the container |
 | `list_deployments` | none | an app's deployments, newest first |
 | `get_deployment` | none | one deployment: status, the four steps, and when it failed `failure` with the step, a stable `kind` (for example `wrong_port`), the reason, `nextAction` and one fixing command. Without the `logs:read` scope the last log lines are hidden |
 | `list_environments` | none | production and the previews of an app, with their addresses |

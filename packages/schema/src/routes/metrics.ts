@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { metricsOverviewSchema, metricsRangeSchema, metricsSeriesSchema } from "../entities/metrics.ts";
+import { metricsOverviewSchema, metricsRangeSchema, metricsSeriesSchema, uptimeSchema } from "../entities/metrics.ts";
 import { access, defineRoute } from "./define.ts";
 import { appParams } from "./apps.ts";
 
@@ -25,4 +25,14 @@ export const overview = defineRoute({
   access: access.authenticated,
   query: z.object({ range, environment }),
   response: metricsOverviewSchema,
+});
+
+export const uptime = defineRoute({
+  operationId: "metricsUptime",
+  method: "GET",
+  path: "/v1/metrics/uptime",
+  summary: "Uptime of every app you can see that has a live production version: the share of the range it answered its health check, and each outage with when it began and ended. Read from what the app-down monitor recorded (one check a minute; an outage begins at the third failed check in a row), which is kept for as long as the app exists.",
+  access: access.authenticated,
+  query: z.object({ range: metricsRangeSchema.default("30d").describe("How far back: `1h`, `6h`, `24h`, `7d` or `30d`.") }),
+  response: uptimeSchema,
 });

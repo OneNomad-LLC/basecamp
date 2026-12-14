@@ -3,6 +3,22 @@
 All notable changes to Nomad Basecamp. The server image and the npm packages (`@onenomad/schema`, `@onenomad/sdk`,
 `@onenomad/flags`, `@onenomad/insights`, `@onenomad/mcp`, `@onenomad/cli`) share one version number. Releases are named `v<version>`.
 
+## 0.1.0-beta.5
+
+The Observability page shows each app's uptime and its incidents.
+
+### Uptime
+
+- **Uptime and incidents in the dashboard.** The account's Observability page lists every app that has a live production version:
+  whether it answers now, the share of the chosen range it was up, how many incidents there were and the time down. Below it is each
+  incident, with when it began and ended, how long it lasted and whether the server restarted the container.
+- It is read from what the app-down monitor has recorded since each app was made, so the history is there from the first day and
+  nothing new is stored.
+- The same figures are `GET /v1/metrics/uptime` in the API and the MCP tool `get_uptime`.
+- An incident begins at the third failed health check in a row, so an outage shorter than about three minutes is not counted. Time
+  when the server itself was down is not counted either. The [observability guide](docs/guides/observability.md#uptime) says what
+  the figures count.
+
 ## 0.1.0-beta.4
 
 An app that stops answering is shown as Down and restarted, and one server channel hears about it for every project.

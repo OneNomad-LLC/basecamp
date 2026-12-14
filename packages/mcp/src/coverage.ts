@@ -116,6 +116,7 @@ export const coverage: Record<OperationId, Coverage> = {
   membersSet: by("set_member_role"),
   metricsApp: by("get_app_metrics"),
   metricsOverview: by("get_account_metrics"),
+  metricsUptime: by("get_uptime"),
   notificationsCreate: by("add_notification_channel"),
   notificationsDelete: by("remove_notification_channel"),
   notificationsDeliveries: by("list_notification_deliveries"),

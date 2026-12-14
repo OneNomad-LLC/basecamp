@@ -219,6 +219,7 @@ export const routeAuditAction = {
   usageHost: null,
   metricsApp: null,
   metricsOverview: null,
+  metricsUptime: null,
   protectionGet: null,
   protectionSet: "protection.update",
   drainsList: null,

@@ -57,4 +57,14 @@ ${x.appSlug}: ${x.latest ? `CPU ${x.latest.cpuPercent}%, memory ${x.latest.memor
         return read(o, o.totals.requests ? `Over ${a.range} (${o.environment}): ${totalsText(o.totals)}. By project: ${rows}.` : `No requests in the last ${a.range} (${o.environment}).`);
       },
     }),
+    tool({
+      name: "get_uptime", title: "Get the uptime and outages of every app", ops: ["metricsUptime"],
+      input: z.object({ range: z.enum(metricsRanges).default("30d").describe("How far back: `1h`, `6h`, `24h`, `7d` or `30d`.") }),
+      description: "How much of the range each app with a live production version answered its health check, and each outage: when it began and ended (`endedAt` null: it is still down), how long it lasted and whether the server restarted the container. Read from the app-down monitor, which checks once a minute and counts an outage from the third failed check in a row. Use it to answer how reliable a site has been, or what happened and when. Returns `{ apps, incidents, ... }`: `apps` least uptime first (`uptime` is 0 to 1), `incidents` newest first.",
+      run: async (a, { client, signal }) => {
+        const u = await client.metricsUptime({ query: { range: a.range }, signal });
+        const rows = u.apps.slice(0, 20).map((x) => `${x.projectSlug}/${x.appSlug} ${Math.floor(x.uptime * 10_000) / 100}%${x.downSince ? ` (down since ${x.downSince})` : ""}`).join("; ");
+        return read(u, u.apps.length ? `Over ${a.range}: ${plural(u.incidents.length, "outage")}. ${rows}.` : "No app has a live production version, so nothing is watched.");
+      },
+    }),
 ];
