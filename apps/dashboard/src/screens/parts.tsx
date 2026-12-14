@@ -8,7 +8,7 @@ import type { DryRunPlan } from "@onenomad/schema/routes/define";
 import type { LogLine } from "@onenomad/schema/routes/logs";
 import { isNomadApiError } from "@onenomad/sdk/errors";
 import { api, problemOf, useLoad, type Problem } from "../api.ts";
-import { ago, clock, duration, failureTitle, inProgress, stepLabel } from "../format.ts";
+import { ago, agoInline, clock, duration, failureTitle, inProgress, stepLabel } from "../format.ts";
 import { Link, navigate } from "../router.tsx";
 import { appPath } from "../shell.tsx";
 import { ActorMark, Cmd, Dialog, EnvPill, Icon, Menu, ProblemNote, Prose, Status, toast, type MenuItem } from "../ui.tsx";
@@ -34,6 +34,12 @@ export const branchOf = (envs: EnvironmentView[] | undefined, d: Deployment): st
   d.environmentKind === "production" ? null : envs?.find((e) => e.id === d.environmentId)?.branch ?? null;
 
 export const deploymentPath = (p: Project, a: App, id: string) => `${appPath(p, a)}/deployments/${id}`;
+
+/** The live deployment's status, or Down and since when: a deployment stays `live` while the app has stopped answering its health check. */
+export function LiveStatus({ app, live }: { app: App; live: Deployment }) {
+  if (!app.downSince) return <Status status={live.status} />;
+  return <><Status status="down" /><span className="fg-2" title={new Date(app.downSince).toLocaleString()}>Stopped answering its health check {agoInline(app.downSince)}</span></>;
+}
 
 /** Where a deployment's code came from: a folder (ref is the upload's id), or a commit of the GitHub repository. */
 export function Source({ d }: { d: Deployment }) {

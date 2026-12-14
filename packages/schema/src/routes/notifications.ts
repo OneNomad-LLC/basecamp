@@ -36,14 +36,14 @@ export const deliveries = defineRoute({
   summary: "The project's most recent notification deliveries: which event went to which channel, whether it arrived, how many tries it took and why it failed. Needs a project admin.",
 });
 
-// The server's channels: the owner's, for events that belong to no project (a platform backup failure).
+// The server's channels: the owner's, for the server's own events (a platform backup failure) and every project's.
 export const serverList = defineRoute({
   operationId: "notificationsServerList", method: "GET", path: `${server}/channels`, access: access.scope("deploy"), response: channelListSchema,
-  summary: "List the server's notification channels (for events that belong to no project, such as a platform backup failure). Owner only.",
+  summary: "List the server's notification channels. They hear the server's own events (such as a platform backup failure) and every project's. Owner only.",
 });
 export const serverCreate = defineRoute({
   operationId: "notificationsServerCreate", method: "POST", path: `${server}/channels`, access: access.scope("deploy"), body: createChannelInputSchema, successStatus: 201, response: channelSchema, errors: ["conflict"],
-  summary: "Add a server channel: a webhook or an email list, for events that belong to no project. Owner only.",
+  summary: "Add a server channel: a webhook or an email list that hears the server's own events and every project's (one channel with `app.down` covers every app, present and future). Owner only.",
 });
 export const serverUpdate = defineRoute({
   operationId: "notificationsServerUpdate", method: "PATCH", path: `${server}/channels/{channel}`, access: access.scope("deploy"), params: channelParams, body: updateChannelInputSchema, response: channelSchema, errors: ["conflict"],

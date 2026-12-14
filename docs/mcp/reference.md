@@ -182,7 +182,7 @@ Calls: `GET /v1/auth/me`.
 
 ### list_projects
 
-List the projects you can reach, each with its apps (slug, name, url, and the status of the newest deployment: live, building, failed, or null if never deployed). One call gives an overview of everything. Returns `{ items, nextCursor }`.
+List the projects you can reach, each with its apps (slug, name, url, `downSince`, and the status of the newest deployment: live, building, failed, or null if never deployed). `downSince` is set while an app's live version does not answer its health check: a deployment stays `live` through an outage, so read it to know whether a site is up. One call gives an overview of everything. Returns `{ items, nextCursor }`.
 
 Kind: reads.
 
@@ -195,7 +195,7 @@ Calls: `GET /v1/projects`.
 
 ### list_apps
 
-List the apps in a project with their settings, source and live url (null when nothing is live). Returns `{ items, nextCursor }`.
+List the apps in a project with their settings, source, live url (null when nothing is live) and `downSince` (set while the live version does not answer its health check). Returns `{ items, nextCursor }`.
 
 Kind: reads.
 
@@ -209,7 +209,7 @@ Calls: `GET /v1/projects/{project}/apps`.
 
 ### get_app
 
-Get one app: its live url (null when nothing is live), source (an upload, or a GitHub repository and its production branch), port, health check path, cpu and memory limits, build settings, which branches get previews (`previewBranches`) and whether previews from forks are on.
+Get one app: its live url (null when nothing is live), `downSince` (set while the live version does not answer its health check; null when it does), source (an upload, or a GitHub repository and its production branch), port, health check path, cpu and memory limits, build settings, which branches get previews (`previewBranches`) and whether previews from forks are on.
 
 Kind: reads.
 
@@ -1645,7 +1645,7 @@ Calls: `GET /v1/projects/{project}/notifications/deliveries`.
 
 ### list_server_notification_channels
 
-List the server's own notification channels, for events that belong to no project (such as a platform backup failure). A webhook's address is masked. Owner only; needs the `deploy` scope. Returns `{ items }`.
+List the server's own notification channels. They hear the server's own events (such as a platform backup failure) and every project's. A webhook's address is masked. Owner only; needs the `deploy` scope. Returns `{ items }`.
 
 Kind: reads.
 
@@ -1657,7 +1657,7 @@ Calls: `GET /v1/notifications/channels`.
 
 ### add_server_notification_channel
 
-Add a server channel (a Slack, Discord or JSON webhook, or an email list) for events that belong to no project. A webhook needs `url`, an email channel needs `to` and the SMTP settings (otherwise `conflict`, reason `smtp_not_configured`). Run test_server_notification_channel afterwards. Owner only; needs the `deploy` scope.
+Add a server channel (a Slack, Discord or JSON webhook, or an email list). It hears the server's own events and every project's: one channel with `app.down` tells you when any app on the server stops answering, with no channel to add per project. A webhook needs `url`, an email channel needs `to` and the SMTP settings (otherwise `conflict`, reason `smtp_not_configured`). Run test_server_notification_channel afterwards. Owner only; needs the `deploy` scope.
 
 Kind: changes state.
 

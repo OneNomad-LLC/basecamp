@@ -59,29 +59,29 @@ export function createTools(opts: McpOptions = {}): ToolDef[] {
     }),
     tool({
       name: "list_projects", title: "List projects", ops: ["projectsList"], input: z.object({ limit, cursor }),
-      description: "List the projects you can reach, each with its apps (slug, name, url, and the status of the newest deployment: live, building, failed, or null if never deployed). One call gives an overview of everything. Returns `{ items, nextCursor }`.",
+      description: "List the projects you can reach, each with its apps (slug, name, url, `downSince`, and the status of the newest deployment: live, building, failed, or null if never deployed). `downSince` is set while an app's live version does not answer its health check: a deployment stays `live` through an outage, so read it to know whether a site is up. One call gives an overview of everything. Returns `{ items, nextCursor }`.",
       run: async (a, { client, signal }) => {
         const p = await client.projectsList({ query: { limit: a.limit, cursor: a.cursor }, signal });
-        const rows = p.items.map((pr) => `${pr.slug}: ${pr.apps.map((x) => `${x.slug} (${x.latestDeploymentStatus ?? "never deployed"})`).join(", ") || "no apps"}`);
+        const rows = p.items.map((pr) => `${pr.slug}: ${pr.apps.map((x) => `${x.slug} (${x.downSince ? `DOWN since ${x.downSince}` : x.latestDeploymentStatus ?? "never deployed"})`).join(", ") || "no apps"}`);
         return read(p, `${plural(p.items.length, "project")}.${rows.length ? `\n${rows.join("\n")}` : ""}${more(p)}`);
       },
     }),
     tool({
       name: "list_apps", title: "List apps", ops: ["appsList"], input: z.object({ project, limit, cursor }),
-      description: "List the apps in a project with their settings, source and live url (null when nothing is live). Returns `{ items, nextCursor }`.",
+      description: "List the apps in a project with their settings, source, live url (null when nothing is live) and `downSince` (set while the live version does not answer its health check). Returns `{ items, nextCursor }`.",
       run: async (a, { client, signal }) => {
         const p = await client.appsList({ params: { project: a.project }, query: { limit: a.limit, cursor: a.cursor }, signal });
-        return read(p, `${plural(p.items.length, "app")} in ${a.project}: ${p.items.map((x) => `${x.slug} (${x.url ?? "not live"})`).join(", ") || "none"}.${more(p)}`);
+        return read(p, `${plural(p.items.length, "app")} in ${a.project}: ${p.items.map((x) => `${x.slug} (${x.url ?? "not live"}${x.downSince ? `, DOWN since ${x.downSince}` : ""})`).join(", ") || "none"}.${more(p)}`);
       },
     }),
     tool({
       name: "get_app", title: "Get an app", ops: ["appsGet"], input: z.object({ project, app }),
-      description: "Get one app: its live url (null when nothing is live), source (an upload, or a GitHub repository and its production branch), port, health check path, cpu and memory limits, build settings, which branches get previews (`previewBranches`) and whether previews from forks are on.",
+      description: "Get one app: its live url (null when nothing is live), `downSince` (set while the live version does not answer its health check; null when it does), source (an upload, or a GitHub repository and its production branch), port, health check path, cpu and memory limits, build settings, which branches get previews (`previewBranches`) and whether previews from forks are on.",
       run: async (a, { client, signal }) => {
         const x = await client.appsGet({ params: { project: a.project, app: a.app }, signal });
         const source = x.source.type === "github" ? `GitHub ${x.source.repo}@${x.source.branch}` : "uploaded folder";
         const previews = x.source.type !== "github" ? "" : ` Deploy on push: ${x.deployOnPush ? "on" : "off"}. Previews: ${x.previewBranches.enabled ? x.previewBranches.patterns.join(", ") || "every branch" : "off"}.`;
-        return read(x, `${x.name} (${x.slug}): ${x.url ?? "not live"}. Source: ${source}. Port ${x.port}, health ${x.healthCheckPath}, ${x.cpuLimit} cpu, ${x.memoryLimitMb} MB.${previews}`);
+        return read(x, `${x.name} (${x.slug}): ${x.url ?? "not live"}.${x.downSince ? ` DOWN since ${x.downSince}: the live version does not answer its health check.` : ""} Source: ${source}. Port ${x.port}, health ${x.healthCheckPath}, ${x.cpuLimit} cpu, ${x.memoryLimitMb} MB.${previews}`);
       },
     }),
     tool({

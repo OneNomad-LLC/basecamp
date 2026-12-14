@@ -138,13 +138,13 @@ export const serverTools: ToolDef[] = [
   }),
   tool({
     name: "list_server_notification_channels", title: "List the server's notification channels", ops: ["notificationsServerList"], input: z.object({}),
-    description: "List the server's own notification channels, for events that belong to no project (such as a platform backup failure). A webhook's address is masked. Owner only; needs the `deploy` scope. Returns `{ items }`.",
+    description: "List the server's own notification channels. They hear the server's own events (such as a platform backup failure) and every project's. A webhook's address is masked. Owner only; needs the `deploy` scope. Returns `{ items }`.",
     run: async (_a, { client, signal }) => { const l = await client.notificationsServerList({ signal }); return read(l, `${plural(l.items.length, "channel")}${l.items.map((c) => `\n${channelLine(c)}`).join("")}`); },
   }),
   tool({
     name: "add_server_notification_channel", title: "Add a server notification channel", ops: ["notificationsServerCreate"],
     input: z.object({ name: z.string().min(1).max(60).describe("A name for the channel, unique among the server's."), kind: z.enum(["webhook", "email"]), ...channelFields }),
-    description: "Add a server channel (a Slack, Discord or JSON webhook, or an email list) for events that belong to no project. A webhook needs `url`, an email channel needs `to` and the SMTP settings (otherwise `conflict`, reason `smtp_not_configured`). Run test_server_notification_channel afterwards. Owner only; needs the `deploy` scope.",
+    description: "Add a server channel (a Slack, Discord or JSON webhook, or an email list). It hears the server's own events and every project's: one channel with `app.down` tells you when any app on the server stops answering, with no channel to add per project. A webhook needs `url`, an email channel needs `to` and the SMTP settings (otherwise `conflict`, reason `smtp_not_configured`). Run test_server_notification_channel afterwards. Owner only; needs the `deploy` scope.",
     run: async (a, { client, signal }) => written(await client.notificationsServerCreate({ body: { ...channelBody(a), kind: a.kind, name: a.name }, dryRun: dry(a), signal }), (c) => `Added ${c.name} (${c.kind}), for ${c.events.join(", ") || "no events"}.`),
   }),
   tool({

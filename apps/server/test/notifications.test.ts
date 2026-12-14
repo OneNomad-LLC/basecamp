@@ -265,22 +265,29 @@ describe("delivery", () => {
     expect(await handled(queued.id)).toBe(true);
   });
 
-  it("sends a recovery on the same switch as the outage, and a server channel only hears events with no project", async () => {
+  it("sends a recovery on the same switch as the outage, and a server channel hears every project's events as well as the server's own", async () => {
     const x = await seed();
     const mine = await receiver();
     const server = await receiver();
+    const downOnly = await receiver();
+    const heard = (r: typeof mine) => r.requests.map((q) => JSON.parse(q.body).event);
     await addChannel(x, mine.url, { events: ["app.down"] });
     const sc = await t.call(routes.notificationsServerCreate, { as: x.owner, body: webhook(server.url, { name: "platform" }) as never });
     expect(sc.statusCode, sc.body).toBe(201);
     expect(channelSchema.parse(sc.json()).projectId).toBeNull();
+    // The one setting that covers every app: a server channel with only app.down on. It hears no other event, from a project or the server.
+    const one = await t.call(routes.notificationsServerCreate, { as: x.owner, body: webhook(downOnly.url, { name: "sites-down", events: ["app.down"] }) as never });
+    expect(one.statusCode, one.body).toBe(201);
     await addEvent(x, "app.recovered", { downMs: 60_000 });
     await addEvent(x, "backup.failed", { target: "platform", stage: "dump", error: "x" }, { projectId: null, appId: null });
     await addEvent(x, "deploy.failed", failedDeploy);
     await deliverPending(deps());
-    expect(mine.requests.map((q) => JSON.parse(q.body).event)).toEqual(["app.recovered"]);
-    expect(server.requests.map((q) => JSON.parse(q.body).event)).toEqual(["backup.failed"]);
+    expect(heard(mine)).toEqual(["app.recovered"]); // a project channel never hears the server's own events
+    expect(heard(server)).toEqual(["app.recovered", "backup.failed", "deploy.failed"]);
+    expect(heard(downOnly)).toEqual(["app.recovered"]);
     const serverList = deliveryListSchema.parse((await t.call(routes.notificationsServerDeliveries, { as: x.owner })).json());
-    expect(serverList.items).toMatchObject([{ channelName: "platform", event: "backup.failed", status: "sent" }]);
+    expect(serverList.items.every((i) => i.status === "sent")).toBe(true);
+    expect(serverList.items.map((i) => `${i.channelName} ${i.event}`).sort()).toEqual(["platform app.recovered", "platform backup.failed", "platform deploy.failed", "sites-down app.recovered"]);
   });
 
   it("answers a channel test from the route, and says why when the receiver fails", async () => {

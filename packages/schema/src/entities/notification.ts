@@ -4,8 +4,8 @@ import { openEnum } from "../open-enum.ts";
 import { idSchema, timestamp } from "./common.ts";
 
 // Notifications (F24): channels that hear about deploy failures, apps going down and coming back, cron failures and backup failures.
-// A project's admins manage the project's channels; the owner manages the server's channels (platform events such as a platform backup
-// failure) and the SMTP settings that email channels send through. A webhook's address carries a token, so it is write-only: shown masked.
+// A project's admins manage the project's channels; the owner manages the server's channels (the server's own events, such as a platform
+// backup failure, and every project's events) and the SMTP settings that email channels send through. A webhook's address carries a token, so it is write-only: shown masked.
 
 /** `app.down` also covers its recovery, and `domain.misconfigured` its own (`domain.recovered`): one switch, two messages. `update.waiting` is the server's: a newer release that Update Automatically did not install because it has breaking changes. `disk.high` is the server's too: the disk is 85% full (sent again only after it has been below 80%). */
 export const notificationEvents = ["deploy.failed", "app.down", "cron.failed", "backup.failed", "domain.misconfigured", "update.waiting", "disk.high"] as const;
@@ -19,7 +19,7 @@ const eventList = z.array(z.enum(notificationEvents)).max(notificationEvents.len
 
 export const channelSchema = z.object({
   id: idSchema(idPrefixes.notificationTarget),
-  projectId: idSchema(idPrefixes.project).nullable().describe("The project it belongs to; null for a server channel (the owner's, for platform events)."),
+  projectId: idSchema(idPrefixes.project).nullable().describe("The project it belongs to; null for a server channel (the owner's: it hears the server's own events and every project's)."),
   name: z.string(),
   kind: openEnum(notificationKinds),
   format: openEnum(webhookFormats).nullable().describe("A webhook's message format; null for email."),

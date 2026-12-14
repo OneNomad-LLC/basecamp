@@ -3505,7 +3505,7 @@ Usage: `camp notify channels list [options]`
 
 Options:
 
-- `--platform`: the server's own channels (for events that belong to no project, such as a platform backup failure; owner only)
+- `--platform`: the server's own channels, which hear the server's events (such as a platform backup failure) and every project's (owner only)
 
 ````text
 Examples:
@@ -3532,7 +3532,7 @@ Arguments:
 
 Options:
 
-- `--platform`: the server's own channels (for events that belong to no project, such as a platform backup failure; owner only)
+- `--platform`: the server's own channels, which hear the server's events (such as a platform backup failure) and every project's (owner only)
 - `--webhook <url>`: the webhook's address (it carries a token: prefer --webhook-stdin)
 - `--webhook-stdin`: read the webhook's address from standard input, so it stays out of shell history
 - `--format <format>`: slack, discord or json (default json)
@@ -3570,7 +3570,7 @@ Arguments:
 
 Options:
 
-- `--platform`: the server's own channels (for events that belong to no project, such as a platform backup failure; owner only)
+- `--platform`: the server's own channels, which hear the server's events (such as a platform backup failure) and every project's (owner only)
 - `--rename <name>`: a new name
 - `--webhook <url>`: a new webhook address
 - `--webhook-stdin`: read the new address from standard input
@@ -3608,7 +3608,7 @@ Arguments:
 
 Options:
 
-- `--platform`: the server's own channels (for events that belong to no project, such as a platform backup failure; owner only)
+- `--platform`: the server's own channels, which hear the server's events (such as a platform backup failure) and every project's (owner only)
 - `--yes`: do not ask first (with no terminal it never asks)
 
 ````text
@@ -3637,7 +3637,7 @@ Arguments:
 
 Options:
 
-- `--platform`: the server's own channels (for events that belong to no project, such as a platform backup failure; owner only)
+- `--platform`: the server's own channels, which hear the server's events (such as a platform backup failure) and every project's (owner only)
 
 ````text
 Examples:
@@ -3660,7 +3660,7 @@ Usage: `camp notify deliveries [options]`
 
 Options:
 
-- `--platform`: the server's own channels (for events that belong to no project, such as a platform backup failure; owner only)
+- `--platform`: the server's own channels, which hear the server's events (such as a platform backup failure) and every project's (owner only)
 
 ````text
 Examples:

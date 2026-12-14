@@ -1,6 +1,6 @@
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull } from "drizzle-orm";
 import type { DbOrTx } from "../db/client.ts";
-import { app, deployment, environment, project, server } from "../db/schema.ts";
+import { app, appHealth, deployment, environment, project, server } from "../db/schema.ts";
 import type { Deps } from "../http/deps.ts";
 import { httpsReady } from "../proxy/certs.ts";
 import { AddressNotFoundError, ServerAddressError, hostnameColumns, hostnameOf, routeHostname } from "../proxy/address.ts";
@@ -51,4 +51,14 @@ export async function appUrls(db: DbOrTx, config: UrlConfig, appIds: string[]): 
     }
   }
   return found;
+}
+
+/** Since when each app's live production version has failed its health check (notify/monitor.ts), by app id. An app that answers, or has nothing live, is not in the map. */
+export async function appsDownSince(db: DbOrTx, appIds: string[]): Promise<Map<string, string>> {
+  if (appIds.length === 0) return new Map();
+  const down = await db.selectDistinct({ appId: appHealth.appId, downSince: appHealth.downSince }).from(appHealth)
+    .innerJoin(deployment, eq(deployment.appId, appHealth.appId))
+    .innerJoin(environment, eq(environment.id, deployment.environmentId))
+    .where(and(inArray(appHealth.appId, appIds), isNotNull(appHealth.downSince), eq(deployment.status, "live"), eq(environment.kind, "production")));
+  return new Map(down.map((r) => [r.appId, r.downSince!.toISOString()]));
 }

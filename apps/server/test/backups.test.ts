@@ -352,7 +352,8 @@ describe("the daily job", () => {
 
   it("ends a backup a stopped server left running", async () => {
     const x = await seed();
-    const old = await seedBackup(x, { status: "running", file: false, localPath: null, daysAgo: 1 });
+    // A day before the scheduler's clock, not before today: measured from today, this row was newer than the clock from 11 Dec 2026 on and was left running.
+    const old = await seedBackup(x, { status: "running", file: false, localPath: null, base: at(10, 1, 0), daysAgo: 1 });
     await scheduler({ now: at(10, 1, 0) }).tick();
     const [row] = await t.db.select().from(backup).where(eq(backup.id, old.id));
     expect(row).toMatchObject({ status: "failed", error: "The server stopped before this backup finished." });

@@ -692,6 +692,7 @@ Answer (status 201):
   - `app.cpuLimit` (number, required): Default: `1`.
   - `app.memoryLimitMb` (integer, required): Default: `512`.
   - `app.url` (string (uri) or null, required)
+  - `app.downSince` (string (date-time) or null, required): Since when the live production version has not answered its health check, UTC with milliseconds; null while it answers, and when nothing is live. The server asks once a minute and sets this after three failures in a row, when it also sends `app.down`. A deployment's `live` status says which version serves, not that it answers: read this for that. Default: `null`.
   - `app.deployOnPush` (boolean, required): GitHub apps: whether a push to the production branch deploys it at once. On by default. Off: a push builds nothing for production; deploy with a sync. Previews have their own switch, `previewBranches.enabled`. Default: `true`.
   - `app.previewBranches` (object, required): Which branches other than the production branch get a preview deployment. Default: every branch.
     - `app.previewBranches.enabled` (boolean, required): Whether a push to a branch, or a pull request, makes a preview. Off: only a branch with a domain of its own is deployed. Default: `true`.
@@ -786,6 +787,7 @@ Answer (status 200):
     - `items[].apps[].slug` (string, required)
     - `items[].apps[].name` (string, required)
     - `items[].apps[].url` (string (uri) or null, required)
+    - `items[].apps[].downSince` (string (date-time) or null, required): Since when the live production version has not answered its health check, UTC with milliseconds; null while it answers, and when nothing is live. The server asks once a minute and sets this after three failures in a row, when it also sends `app.down`. A deployment's `live` status says which version serves, not that it answers: read this for that. Default: `null`.
     - `items[].apps[].latestDeploymentStatus` (string or null, required): The status of the app's newest deployment: `live` while it serves, `building` or `failed` when a newer one is in progress or went wrong (`url` is still set while an older one serves). Null when the app was never deployed.
 - `nextCursor` (string or null, required): Pass it as `cursor` to get the next page; null means this was the last.
 
@@ -965,6 +967,7 @@ Answer (status 201):
 - `cpuLimit` (number, required): Default: `1`.
 - `memoryLimitMb` (integer, required): Default: `512`.
 - `url` (string (uri) or null, required)
+- `downSince` (string (date-time) or null, required): Since when the live production version has not answered its health check, UTC with milliseconds; null while it answers, and when nothing is live. The server asks once a minute and sets this after three failures in a row, when it also sends `app.down`. A deployment's `live` status says which version serves, not that it answers: read this for that. Default: `null`.
 - `deployOnPush` (boolean, required): GitHub apps: whether a push to the production branch deploys it at once. On by default. Off: a push builds nothing for production; deploy with a sync. Previews have their own switch, `previewBranches.enabled`. Default: `true`.
 - `previewBranches` (object, required): Which branches other than the production branch get a preview deployment. Default: every branch.
   - `previewBranches.enabled` (boolean, required): Whether a push to a branch, or a pull request, makes a preview. Off: only a branch with a domain of its own is deployed. Default: `true`.
@@ -1030,6 +1033,7 @@ Answer (status 200):
   - `items[].cpuLimit` (number, required): Default: `1`.
   - `items[].memoryLimitMb` (integer, required): Default: `512`.
   - `items[].url` (string (uri) or null, required)
+  - `items[].downSince` (string (date-time) or null, required): Since when the live production version has not answered its health check, UTC with milliseconds; null while it answers, and when nothing is live. The server asks once a minute and sets this after three failures in a row, when it also sends `app.down`. A deployment's `live` status says which version serves, not that it answers: read this for that. Default: `null`.
   - `items[].deployOnPush` (boolean, required): GitHub apps: whether a push to the production branch deploys it at once. On by default. Off: a push builds nothing for production; deploy with a sync. Previews have their own switch, `previewBranches.enabled`. Default: `true`.
   - `items[].previewBranches` (object, required): Which branches other than the production branch get a preview deployment. Default: every branch.
     - `items[].previewBranches.enabled` (boolean, required): Whether a push to a branch, or a pull request, makes a preview. Off: only a branch with a domain of its own is deployed. Default: `true`.
@@ -1089,6 +1093,7 @@ Answer (status 200):
 - `cpuLimit` (number, required): Default: `1`.
 - `memoryLimitMb` (integer, required): Default: `512`.
 - `url` (string (uri) or null, required)
+- `downSince` (string (date-time) or null, required): Since when the live production version has not answered its health check, UTC with milliseconds; null while it answers, and when nothing is live. The server asks once a minute and sets this after three failures in a row, when it also sends `app.down`. A deployment's `live` status says which version serves, not that it answers: read this for that. Default: `null`.
 - `deployOnPush` (boolean, required): GitHub apps: whether a push to the production branch deploys it at once. On by default. Off: a push builds nothing for production; deploy with a sync. Previews have their own switch, `previewBranches.enabled`. Default: `true`.
 - `previewBranches` (object, required): Which branches other than the production branch get a preview deployment. Default: every branch.
   - `previewBranches.enabled` (boolean, required): Whether a push to a branch, or a pull request, makes a preview. Off: only a branch with a domain of its own is deployed. Default: `true`.
@@ -1173,6 +1178,7 @@ Answer (status 200):
 - `cpuLimit` (number, required): Default: `1`.
 - `memoryLimitMb` (integer, required): Default: `512`.
 - `url` (string (uri) or null, required)
+- `downSince` (string (date-time) or null, required): Since when the live production version has not answered its health check, UTC with milliseconds; null while it answers, and when nothing is live. The server asks once a minute and sets this after three failures in a row, when it also sends `app.down`. A deployment's `live` status says which version serves, not that it answers: read this for that. Default: `null`.
 - `deployOnPush` (boolean, required): GitHub apps: whether a push to the production branch deploys it at once. On by default. Off: a push builds nothing for production; deploy with a sync. Previews have their own switch, `previewBranches.enabled`. Default: `true`.
 - `previewBranches` (object, required): Which branches other than the production branch get a preview deployment. Default: every branch.
   - `previewBranches.enabled` (boolean, required): Whether a push to a branch, or a pull request, makes a preview. Off: only a branch with a domain of its own is deployed. Default: `true`.
@@ -1294,6 +1300,7 @@ Answer (status 201):
   - `app.cpuLimit` (number, required): Default: `1`.
   - `app.memoryLimitMb` (integer, required): Default: `512`.
   - `app.url` (string (uri) or null, required)
+  - `app.downSince` (string (date-time) or null, required): Since when the live production version has not answered its health check, UTC with milliseconds; null while it answers, and when nothing is live. The server asks once a minute and sets this after three failures in a row, when it also sends `app.down`. A deployment's `live` status says which version serves, not that it answers: read this for that. Default: `null`.
   - `app.deployOnPush` (boolean, required): GitHub apps: whether a push to the production branch deploys it at once. On by default. Off: a push builds nothing for production; deploy with a sync. Previews have their own switch, `previewBranches.enabled`. Default: `true`.
   - `app.previewBranches` (object, required): Which branches other than the production branch get a preview deployment. Default: every branch.
     - `app.previewBranches.enabled` (boolean, required): Whether a push to a branch, or a pull request, makes a preview. Off: only a branch with a domain of its own is deployed. Default: `true`.
@@ -7184,7 +7191,7 @@ Answer (status 200):
 
 - `items` (array of object, required)
   - `items[].id` (string, required)
-  - `items[].projectId` (string or null, required): The project it belongs to; null for a server channel (the owner's, for platform events).
+  - `items[].projectId` (string or null, required): The project it belongs to; null for a server channel (the owner's: it hears the server's own events and every project's).
   - `items[].name` (string, required)
   - `items[].kind` (string, required): One of the known values (webhook, email). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
   - `items[].format` (string or null, required): A webhook's message format; null for email.
@@ -7233,7 +7240,7 @@ Body (JSON):
 Answer (status 201):
 
 - `id` (string, required)
-- `projectId` (string or null, required): The project it belongs to; null for a server channel (the owner's, for platform events).
+- `projectId` (string or null, required): The project it belongs to; null for a server channel (the owner's: it hears the server's own events and every project's).
 - `name` (string, required)
 - `kind` (string, required): One of the known values (webhook, email). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
 - `format` (string or null, required): A webhook's message format; null for email.
@@ -7284,7 +7291,7 @@ Body (JSON):
 Answer (status 200):
 
 - `id` (string, required)
-- `projectId` (string or null, required): The project it belongs to; null for a server channel (the owner's, for platform events).
+- `projectId` (string or null, required): The project it belongs to; null for a server channel (the owner's: it hears the server's own events and every project's).
 - `name` (string, required)
 - `kind` (string, required): One of the known values (webhook, email). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
 - `format` (string or null, required): A webhook's message format; null for email.
@@ -7416,7 +7423,7 @@ CLI: `camp notify deliveries`. MCP: `list_notification_deliveries`.
 
 #### `GET /v1/notifications/channels`
 
-List the server's notification channels (for events that belong to no project, such as a platform backup failure). Owner only.
+List the server's notification channels. They hear the server's own events (such as a platform backup failure) and every project's. Owner only.
 
 Operation id: `notificationsServerList`.
 
@@ -7426,7 +7433,7 @@ Answer (status 200):
 
 - `items` (array of object, required)
   - `items[].id` (string, required)
-  - `items[].projectId` (string or null, required): The project it belongs to; null for a server channel (the owner's, for platform events).
+  - `items[].projectId` (string or null, required): The project it belongs to; null for a server channel (the owner's: it hears the server's own events and every project's).
   - `items[].name` (string, required)
   - `items[].kind` (string, required): One of the known values (webhook, email). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
   - `items[].format` (string or null, required): A webhook's message format; null for email.
@@ -7451,7 +7458,7 @@ CLI: `camp notify channels list`. MCP: `list_server_notification_channels`.
 
 #### `POST /v1/notifications/channels`
 
-Add a server channel: a webhook or an email list, for events that belong to no project. Owner only.
+Add a server channel: a webhook or an email list that hears the server's own events and every project's (one channel with `app.down` covers every app, present and future). Owner only.
 
 Operation id: `notificationsServerCreate`.
 
@@ -7471,7 +7478,7 @@ Body (JSON):
 Answer (status 201):
 
 - `id` (string, required)
-- `projectId` (string or null, required): The project it belongs to; null for a server channel (the owner's, for platform events).
+- `projectId` (string or null, required): The project it belongs to; null for a server channel (the owner's: it hears the server's own events and every project's).
 - `name` (string, required)
 - `kind` (string, required): One of the known values (webhook, email). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
 - `format` (string or null, required): A webhook's message format; null for email.
@@ -7521,7 +7528,7 @@ Body (JSON):
 Answer (status 200):
 
 - `id` (string, required)
-- `projectId` (string or null, required): The project it belongs to; null for a server channel (the owner's, for platform events).
+- `projectId` (string or null, required): The project it belongs to; null for a server channel (the owner's: it hears the server's own events and every project's).
 - `name` (string, required)
 - `kind` (string, required): One of the known values (webhook, email). A newer server may send others: treat an unknown value as a new kind of the nearest known one, never as an error.
 - `format` (string or null, required): A webhook's message format; null for email.

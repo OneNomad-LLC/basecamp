@@ -172,6 +172,7 @@ export const appSchema = z.object({
   ...appConfigShape,
   // Where the app answers now: a full URL, null when no deployment is live. Fetch it as it is.
   url: z.url().nullable(),
+  downSince: timestamp.nullable().default(null).describe("Since when the live production version has not answered its health check, UTC with milliseconds; null while it answers, and when nothing is live. The server asks once a minute and sets this after three failures in a row, when it also sends `app.down`. A deployment's `live` status says which version serves, not that it answers: read this for that."),
   deployOnPush: z.boolean().default(true).describe("GitHub apps: whether a push to the production branch deploys it at once. On by default. Off: a push builds nothing for production; deploy with a sync. Previews have their own switch, `previewBranches.enabled`."),
   previewBranches: previewBranchesSchema.prefault({}).describe("Which branches other than the production branch get a preview deployment. Default: every branch."),
   previewsFromForks: z.boolean().default(false).describe("Whether a pull request from a fork gets a preview. Off by default: a fork's code is built with the preview variables, which can hold secrets. Only a project admin turns it on."),

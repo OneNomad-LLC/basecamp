@@ -3,6 +3,34 @@
 All notable changes to Nomad Basecamp. The server image and the npm packages (`@onenomad/schema`, `@onenomad/sdk`,
 `@onenomad/flags`, `@onenomad/insights`, `@onenomad/mcp`, `@onenomad/cli`) share one version number. Releases are named `v<version>`.
 
+## 0.1.0-beta.4
+
+An app that stops answering is shown as Down and restarted, and one server channel hears about it for every project.
+
+### Apps that stop answering
+
+- **The dashboard shows an app that is down.** A deployment stays `live` while its app has stopped answering, so the projects list, a
+  project's apps and both overview cards showed nothing wrong. They now show **Down**, and since when, for as long as the health check
+  fails. The API has it as `downSince` on an app and on the apps of the projects list, `camp apps list` and `camp apps get` print it,
+  and the MCP tools `list_projects`, `list_apps` and `get_app` say it.
+- **A hung app is restarted.** Docker restarts a container whose process exits, and a process that hangs never exits. When an app has
+  failed three health checks in a row and its container is still running, the server restarts that container, once per outage, and the
+  `app.down` message says so.
+
+### Notifications
+
+- **A server channel now hears every project's events**, as well as the server's own. One server channel with `app.down` on covers
+  every app, and the projects you add later. Before, a server channel could have **App down** switched on and never receive one. A
+  server channel that has every event on starts to receive each project's deploy, cron and domain messages after this update: turn
+  off the ones you do not want.
+- The `app.down` email is marked high priority (`X-Priority`, `Importance`, `Priority`). Gmail ignores those headers; the
+  [notifications guide](docs/guides/notifications.md) says what to do there.
+
+### Fixes
+
+- Email to a port the server's network blocks failed only after two minutes, and held up the other notifications while it waited.
+  It now fails within 20 seconds, and the message names the port and says what to try (many hosts block 25, 465 and 587).
+
 ## 0.1.0-beta.3
 
 Apps of different projects are kept apart on the network, dashboard updates finish themselves, and the installer installs a release's
