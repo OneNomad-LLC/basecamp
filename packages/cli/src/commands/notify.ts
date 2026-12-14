@@ -8,7 +8,7 @@ import { renderTable } from "../output.ts";
 import { resolveProject } from "../resolve.ts";
 
 // Notifications (F24): channels that hear about deploy failures, apps going down and recovering, cron failures and backup failures.
-// A project's channels need a project admin; `--platform` is the server's own channels (platform events), and `smtp` is what email sends through: the owner's.
+// A project's channels need a project admin; `--platform` is the server's own channels (the server's events and every project's), and `smtp` is what email sends through: the owner's.
 
 interface Flags {
   platform?: boolean; webhook?: string; webhookStdin?: boolean; format?: string; email?: string; events?: string; name?: string; yes?: boolean;
@@ -38,7 +38,7 @@ const where = (c: Channel): string => (c.kind === "email" ? c.to.join(", ") : `$
 export default function register(program: Command, ctx: Context): void {
   const notify = program.command("notify").description("Notifications: where deploy failures, apps going down, failed cron jobs and failed backups are sent (webhooks and email)");
   const channels = notify.command("channels").description("The channels of a project (or of the server): list, add, change, remove, test");
-  const scoped = (cmd: Command): Command => cmd.option("--platform", "the server's own channels (for events that belong to no project, such as a platform backup failure; owner only)");
+  const scoped = (cmd: Command): Command => cmd.option("--platform", "the server's own channels, which hear the server's events (such as a platform backup failure) and every project's (owner only)");
 
   /** The project's route or the server's, whichever --platform picks. */
   const api = async (opts: Flags) => {

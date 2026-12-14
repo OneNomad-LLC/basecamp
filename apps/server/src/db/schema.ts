@@ -901,7 +901,7 @@ export const analyticsSalt = pgTable("analytics_salt", {
   salt: text("salt").notNull(),
 });
 
-// A place that hears about events (task 7.3, F24). `project_id` null: a server channel, for events that belong to no project. `config` is encrypted with the
+// A place that hears about events (task 7.3, F24). `project_id` null: a server channel, which hears the events that belong to no project and every project's. `config` is encrypted with the
 // install key: JSON `{ "url": ... }` for a webhook (the address carries a token) or `{ "to": [...] }` for email. `events` are the ones it is switched on for.
 export const notificationChannel = pgTable("notification_channel", {
   id: text("id").primaryKey(),

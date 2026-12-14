@@ -26,6 +26,8 @@ export interface Message {
   /** `bad`, `good` or `info`: a red, green or grey accent. */
   tone: "bad" | "good" | "info";
   fields: { label: string; value: string }[];
+  /** Production is not serving: an email is marked high priority. */
+  urgent?: boolean;
 }
 
 const str = (v: unknown): string => (typeof v === "string" ? v : typeof v === "number" ? String(v) : "");
@@ -62,7 +64,7 @@ export function describe(e: EventView): Message {
         fields: [...base.fields, ...(d.kind ? [{ label: "Why", value: str(d.kind) }] : [])] };
     }
     case "app.down":
-      return { ...base, tone: "bad", title: `App down: ${appName}`, text: `${where} has not answered its health check for ${str(d.failures) || "several"} checks in a row. The live version is not serving.` };
+      return { ...base, tone: "bad", urgent: true, title: `App down: ${appName}`, text: `${where} has not answered its health check for ${str(d.failures) || "several"} checks in a row. The live version is not serving.${d.restarted ? " Its container was running, so Basecamp restarted it. A recovery message follows if that brings it back." : ""}` };
     case "app.recovered":
       return { ...base, tone: "good", title: `App recovered: ${appName}`, text: `${where} answers its health check again${d.downMs ? ` after ${duration(Number(d.downMs))} down` : ""}.` };
     case "domain.misconfigured":
@@ -108,7 +110,8 @@ export const jsonBody = (e: EventView, m: Message) => ({
   project: e.project, app: e.app, detail: e.detail,
 });
 
-export const emailMessage = (m: Message): { subject: string; text: string } => ({
+export const emailMessage = (m: Message): { subject: string; text: string; urgent: boolean } => ({
+  urgent: m.urgent === true,
   subject: `[Basecamp] ${m.title}`,
   text: `${m.text}\n\n${m.fields.map((f) => `${f.label}: ${f.value}`).join("\n")}\n\nOpen in Basecamp: ${m.url}\n`,
 });

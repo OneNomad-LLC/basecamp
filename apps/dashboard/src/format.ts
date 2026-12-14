@@ -92,8 +92,12 @@ export const auditGroups: { label: string; prefix: string }[] = [
 
 export const inProgress = new Set(["queued", "building", "starting", "checking"]);
 
+/** What an app's production is doing: `down` while its live version fails its health check, else its deployment's status. A deployment stays `live` through an outage. */
+export const liveStatus = (app: { downSince: string | null }, status: string | null | undefined): string | null => (app.downSince ? "down" : status ?? null);
+
 /** Which dot a status gets: the prototype styles live, failed, building, queued and superseded; anything else is grey. */
 export function statusTone(status: string): string {
+  if (status === "down") return "failed";
   if (status === "building" || status === "starting" || status === "checking" || status === "running") return "building";
   // A cron run's outcomes borrow the deployment dots; `skipped` and `missed` stay grey.
   if (status === "succeeded") return "live";

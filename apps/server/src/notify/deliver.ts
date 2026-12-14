@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNull, lte, notExists, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, lte, notExists, or, sql } from "drizzle-orm";
 import { notificationEvents, notificationLimits } from "@onenomad/schema/entities/notification";
 import { idPrefixes, newId } from "@onenomad/schema/ids";
 import { decrypt } from "../crypto.ts";
@@ -10,7 +10,7 @@ import { sendMail, type SmtpConfig, type SmtpOptions } from "./smtp.ts";
 import { postJson, PRIVATE_TARGET_MESSAGE, resolveTarget, type Lookup } from "./target.ts";
 
 // Delivery (F24): reads the `app_event` rows nobody has handled, oldest first, and for each makes one `notification_delivery` row per channel that is on for
-// it, then sends the ones that are due. A failed send is tried again after 30 seconds and again after 5 minutes (three tries); the event is handled when no
+// it (the event's project's channels, and the server's channels, which hear every project), then sends the ones that are due. A failed send is tried again after 30 seconds and again after 5 minutes (three tries); the event is handled when no
 // delivery of it is still waiting. Nothing here is on the path of a deploy: it runs from its own timer (scheduler.ts) and the deploy only writes a row.
 
 export type ChannelRow = typeof notificationChannel.$inferSelect;
@@ -104,7 +104,7 @@ export async function deliverPending(d: NotifyDeps): Promise<void> {
     if (!KNOWN.includes(e.type)) { touched.push(e.id); continue; }
     const channels = await db.select().from(notificationChannel).where(and(
       eq(notificationChannel.organisationId, e.organisationId),
-      e.projectId ? eq(notificationChannel.projectId, e.projectId) : isNull(notificationChannel.projectId),
+      e.projectId ? or(eq(notificationChannel.projectId, e.projectId), isNull(notificationChannel.projectId)) : isNull(notificationChannel.projectId),
       sql`${switchOf(e.type)} = any(${notificationChannel.events})`,
     ));
     for (const c of channels) {

@@ -5,10 +5,10 @@ import { api, useLoad } from "../api.ts";
 import { ago, failureTitle, agoInline } from "../format.ts";
 import { Link } from "../router.tsx";
 import { appPath, projectPath, Shell } from "../shell.tsx";
-import { Actor, Cmd, Icon, ProblemNote, Skeleton, Status } from "../ui.tsx";
+import { Actor, Cmd, Icon, ProblemNote, Skeleton } from "../ui.tsx";
 import { SyncDialog } from "./github.tsx";
 import { UsageSection } from "./UsageCharts.tsx";
-import { branchOf, DepRow, RedeployDialog, deploymentPath, RollbackDialog, Source, useAppScope, useEnvironments } from "./parts.tsx";
+import { branchOf, DepRow, LiveStatus, RedeployDialog, deploymentPath, RollbackDialog, Source, useAppScope, useEnvironments } from "./parts.tsx";
 
 // S6. Is it live, which version, and the way back. The live deployment is the one with status live (one per environment).
 
@@ -62,7 +62,7 @@ export function AppOverview({ projectRef, appRef }: { projectRef: string; appRef
                   </div>
                   <div>
                     <dt className="fact-label">Status</dt>
-                    <dd className="fact-value"><Status status={live.status} /></dd>
+                    <dd className="fact-value"><LiveStatus app={app} live={live} /></dd>
                   </div>
                   <div>
                     <dt className="fact-label">Created</dt>

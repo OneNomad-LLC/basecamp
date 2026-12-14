@@ -2,7 +2,7 @@ import { useState } from "react";
 import { brand } from "@onenomad/schema/brand";
 import { api, useLoad } from "../api.ts";
 import { formatBytes, formatPercent } from "../chart.ts";
-import { ago, statusLabel, agoInline } from "../format.ts";
+import { ago, liveStatus, statusLabel, agoInline } from "../format.ts";
 import { Link } from "../router.tsx";
 import { appPath, Shell } from "../shell.tsx";
 import { ActorMark, Cmd, Icon, Learn, ProblemNote, Skeleton } from "../ui.tsx";
@@ -54,13 +54,13 @@ export function ProjectApps({ projectRef }: { projectRef: string }) {
                       <Link className="proj-name truncate stretched" to={appPath(data.data!.project, app)}>{app.name}</Link>
                       <span className="fg-2 truncate text-sm">{app.url ? new URL(app.url).host : "No address until it is live"}</span>
                     </div>
-                    <Ring status={latest?.status ?? null} />
+                    <Ring status={liveStatus(app, latest?.status)} />
                   </div>
                   <div className="proj-meta">
                     <div className="proj-line"><Icon name="settings" className="icon-sm" /><span className="truncate">Port <span className="num">{app.port}</span> · {app.memoryLimitMb} MB · health {app.healthCheckPath}</span></div>
                     {data.data!.usage.get(app.id) && <div className="proj-line fg-2"><Icon name="activity" className="icon-sm" /><span className="truncate">CPU {formatPercent(data.data!.usage.get(app.id)!.cpuPercent)} · memory {formatBytes(data.data!.usage.get(app.id)!.memoryBytes)}</span></div>}
                     {latest
-                      ? <div className="proj-line fg-2"><ActorMark actor={latest.createdBy} /><span className="truncate">{statusLabel(latest.status)} · {ago(latest.createdAt)}</span></div>
+                      ? <div className="proj-line fg-2"><ActorMark actor={latest.createdBy} /><span className="truncate">{app.downSince ? `Down · ${ago(app.downSince)}` : `${statusLabel(latest.status)} · ${ago(latest.createdAt)}`}</span></div>
                       : <div className="proj-line fg-2"><Icon name="terminal" className="icon-sm" /><span className="truncate">Not deployed yet</span></div>}
                   </div>
                 </div>

@@ -13,7 +13,7 @@ import { afterCursor, findApp, findProject, pageOfRows, toApp, type AppRow } fro
 import { freeSlug, isUniqueViolation, slugConflict, slugify } from "../projects/slug.ts";
 import { refreshProtection } from "../protection/refresh.ts";
 import { removeAppOutsideDatabase } from "../projects/teardown.ts";
-import { appUrls } from "../projects/address.ts";
+import { appsDownSince, appUrls } from "../projects/address.ts";
 import { peekGarage } from "../buckets/garage.ts";
 import { bucketsOfApp, releaseDeletedApp } from "../buckets/view.ts";
 
@@ -129,8 +129,9 @@ export default (handle: Registrar) => {
     const rows = await db.select().from(app)
       .where(and(eq(app.projectId, proj.id), afterCursor(app.createdAt, app.id, ctx.query.cursor)))
       .orderBy(desc(app.createdAt), desc(app.id)).limit(ctx.query.limit + 1);
-    const urls = await appUrls(db, ctx.deps.config, rows.map((r) => r.id));
-    return pageOfRows(rows, ctx.query.limit, (r) => toApp(r, urls.get(r.id) ?? null));
+    const ids = rows.map((r) => r.id);
+    const [urls, down] = await Promise.all([appUrls(db, ctx.deps.config, ids), appsDownSince(db, ids)]);
+    return pageOfRows(rows, ctx.query.limit, (r) => toApp(r, urls.get(r.id) ?? null, down.get(r.id) ?? null));
   });
 
   handle(routes.appsGet, async (ctx) => {
@@ -138,7 +139,8 @@ export default (handle: Registrar) => {
     const proj = await findProject(db, ctx.principal!.organisationId, ctx.params.project);
     const row = await findApp(db, proj, ctx.params.app);
     await ctx.authorize({ organisationId: row.organisationId, projectId: proj.id });
-    return toApp(row, (await appUrls(db, ctx.deps.config, [row.id])).get(row.id) ?? null);
+    const [urls, down] = await Promise.all([appUrls(db, ctx.deps.config, [row.id]), appsDownSince(db, [row.id])]);
+    return toApp(row, urls.get(row.id) ?? null, down.get(row.id) ?? null);
   });
 
   handle(routes.appsUpdate, async (ctx) => {
@@ -159,8 +161,8 @@ export default (handle: Registrar) => {
     }
     // Only a new deployment picks up settings; a rename, the fork switch, the preview branches and the production branch are immediate.
     const later = changed.some((k) => !["name", "previewsFromForks", "previewBranches", "productionBranch", "deployOnPush"].includes(k));
-    const answer = (r: AppRow, url: string | null) => ({
-      ...toApp(r, url), appliesOnNextDeploy: later,
+    const answer = (r: AppRow, url: string | null, downSince: string | null) => ({
+      ...toApp(r, url, downSince), appliesOnNextDeploy: later,
       note: later ? NEXT_DEPLOY : changes.productionBranch ? "The production branch is changed. Nothing is deployed now: the next push to it, or a sync, deploys it to production." : null,
     });
 
@@ -172,14 +174,15 @@ export default (handle: Registrar) => {
       });
     }
     const url = (await appUrls(db, ctx.deps.config, [row.id])).get(row.id) ?? null;
-    if (!changed.length) return answer(row, url);
+    const downSince = (await appsDownSince(db, [row.id])).get(row.id) ?? null;
+    if (!changed.length) return answer(row, url, downSince);
     // The slug is never in `set`: it does not change.
     return answer(await db.transaction(async (tx) => {
       const [updated] = await tx.update(app).set(set).where(eq(app.id, row.id)).returning();
       if (changes.productionBranch) await tx.update(environment).set({ branch: changes.productionBranch.to as string }).where(and(eq(environment.appId, row.id), eq(environment.kind, "production")));
       await recordAudit(tx, { by: principal, action: routeAuditAction.appsUpdate!, target: { type: "app", id: row.id }, organisationId: row.organisationId, projectId: proj.id, detail: { changes: JSON.parse(JSON.stringify(changes)) as Record<string, unknown> }, ip: ctx.ip });
       return updated!;
-    }), url);
+    }), url, downSince);
   });
 
   handle(routes.appsDelete, async (ctx) => {

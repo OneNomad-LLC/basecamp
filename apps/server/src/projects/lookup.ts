@@ -43,12 +43,12 @@ export const toProject = (r: ProjectRow): Project => ({
   name: r.name, slug: r.slug, createdAt: r.createdAt.toISOString(),
 });
 
-/** `url` is the app's live address (see projects/address.ts); null when nothing is live. */
-export const toApp = (r: AppRow, url: string | null = null): App => ({
+/** `url` is the app's live address and `downSince` since when it has not answered (see projects/address.ts); both null when nothing is live. */
+export const toApp = (r: AppRow, url: string | null = null, downSince: string | null = null): App => ({
   id: r.id as App["id"], organisationId: r.organisationId as App["organisationId"],
   projectId: r.projectId as App["projectId"], serverId: r.serverId as App["serverId"],
   name: r.name, slug: r.slug, source: r.source, buildSettings: buildSettingsSchema.parse(r.buildSettings), port: r.port,
-  healthCheckPath: r.healthCheckPath, cpuLimit: r.cpuLimit, memoryLimitMb: r.memoryLimitMb, deployOnPush: r.deployOnPush, previewBranches: r.previewBranches, previewsFromForks: r.previewsFromForks, skewProtectionMinutes: r.skewProtectionMinutes, url, rollbackVersionsKept: r.rollbackVersionsKept,
+  healthCheckPath: r.healthCheckPath, cpuLimit: r.cpuLimit, memoryLimitMb: r.memoryLimitMb, deployOnPush: r.deployOnPush, previewBranches: r.previewBranches, previewsFromForks: r.previewsFromForks, skewProtectionMinutes: r.skewProtectionMinutes, url, downSince, rollbackVersionsKept: r.rollbackVersionsKept,
   createdAt: r.createdAt.toISOString(),
 });
 

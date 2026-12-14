@@ -17,7 +17,13 @@ export interface SmtpConfig {
   from: string;
 }
 
-export interface Mail { to: string[]; subject: string; text: string }
+export interface Mail {
+  to: string[];
+  subject: string;
+  text: string;
+  /** Marked high priority, for the mail programs that show it (Outlook, Apple Mail, Thunderbird; Gmail ignores it). */
+  urgent?: boolean;
+}
 
 export interface SmtpOptions {
   /** The whole exchange may take this long. Default 20 s. */
@@ -67,6 +73,7 @@ function render(cfg: SmtpConfig, mail: Mail, now: Date): string {
   const body = (b64(mail.text).match(/.{1,76}/g) ?? []).join("\r\n");
   return [
     `From: ${oneLine(cfg.from)}`, `To: ${mail.to.map(oneLine).join(", ")}`, `Subject: ${encodeHeader(mail.subject)}`, `Date: ${now.toUTCString()}`,
+    ...(mail.urgent ? ["X-Priority: 1 (Highest)", "Importance: high", "Priority: urgent"] : []),
     `Message-ID: <${randomBytes(12).toString("hex")}@${domain}>`, "MIME-Version: 1.0", "Content-Type: text/plain; charset=utf-8", "Content-Transfer-Encoding: base64", "", body,
   ].join("\r\n");
 }
@@ -74,15 +81,22 @@ function render(cfg: SmtpConfig, mail: Mail, now: Date): string {
 /** Sends one message. Rejects with a short reason (the server's reply, or what failed) that never contains the password. */
 export async function sendMail(cfg: SmtpConfig, mail: Mail, opts: SmtpOptions = {}, now: Date = new Date()): Promise<void> {
   const timeoutMs = opts.timeoutMs ?? 20_000;
-  let socket: net.Socket = await new Promise<net.Socket>((resolve, reject) => {
-    const s = cfg.tls === "tls"
-      ? tls.connect({ host: cfg.host, port: cfg.port, servername: net.isIP(cfg.host) ? undefined : cfg.host, ...opts.tlsOptions })
-      : net.connect({ host: cfg.host, port: cfg.port });
-    s.once(cfg.tls === "tls" ? "secureConnect" : "connect", () => resolve(s));
-    s.once("error", reject);
-  });
-  const timer = setTimeout(() => socket.destroy(new Error(`The mail server did not answer within ${Math.round(timeoutMs / 1000)} seconds.`)), timeoutMs);
+  let socket: net.Socket = cfg.tls === "tls"
+    ? tls.connect({ host: cfg.host, port: cfg.port, servername: net.isIP(cfg.host) ? undefined : cfg.host, ...opts.tlsOptions })
+    : net.connect({ host: cfg.host, port: cfg.port });
+  // Set before the connection is made: a port the host's network drops (many hosts block 25, 465 and 587) otherwise hangs for the system's two minutes.
+  let connected = false;
+  const seconds = Math.round(timeoutMs / 1000);
+  const timer = setTimeout(() => socket.destroy(new Error(connected
+    ? `The mail server did not answer within ${seconds} seconds.`
+    : `The mail server could not be reached within ${seconds} seconds. If this server's network blocks port ${cfg.port} (many hosts block 25, 465 and 587), use another port the mail provider offers, such as 2465 or 2587.`)), timeoutMs);
   try {
+    const connecting = socket;
+    await new Promise<void>((resolve, reject) => {
+      connecting.once(cfg.tls === "tls" ? "secureConnect" : "connect", () => resolve());
+      connecting.once("error", reject);
+    });
+    connected = true;
     let read = reader(socket);
     const say = async (line: string, ok: number[]): Promise<Reply> => {
       socket.write(`${line}\r\n`);
