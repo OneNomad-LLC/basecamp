@@ -202,6 +202,7 @@ export const coverage: Record<OperationId, Coverage> = {
   usageHost: on("screens/UsageCharts.tsx"),
   metricsApp: on("screens/Observability.tsx", "screens/ProjectOverview.tsx"),
   metricsOverview: on("screens/Observability.tsx"),
+  metricsUptime: on("screens/Observability.tsx"),
   analyticsApp: on("screens/Analytics.tsx"),
   analyticsOverview: on("screens/Analytics.tsx"),
   analyticsSet: on("screens/Analytics.tsx"),

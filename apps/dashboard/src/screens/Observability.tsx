@@ -1,11 +1,12 @@
 import { useState, type ReactNode } from "react";
-import { metricsRanges, type MetricsRange, type MetricsTotals } from "@onenomad/schema/entities/metrics";
+import { metricsRanges, type MetricsRange, type MetricsTotals, type Uptime } from "@onenomad/schema/entities/metrics";
 import { api, useLoad } from "../api.ts";
-import { formatCount, formatMs, formatRate, metricsCharts, overviewCharts } from "../chart.ts";
+import { formatCount, formatMs, formatRate, formatUptime, metricsCharts, overviewCharts } from "../chart.ts";
 import { bytes } from "../data.ts";
+import { span } from "../format.ts";
 import { Link } from "../router.tsx";
 import { appPath, projectPath, Shell } from "../shell.tsx";
-import { ProblemNote, Skeleton } from "../ui.tsx";
+import { ProblemNote, Skeleton, Status } from "../ui.tsx";
 import { useWhile } from "./data-parts.tsx";
 import { useAppScope } from "./parts.tsx";
 import { Charts } from "./UsageCharts.tsx";
@@ -62,6 +63,50 @@ function Empty({ env }: { env: Env }) {
   );
 }
 
+/** What the app-down monitor recorded (metricsUptime): each app with a live production version, and its outages. Production only, whatever the environment picker says. */
+function UptimeCards({ u, rangeText }: { u: Uptime; rangeText: string }) {
+  if (u.apps.length === 0) return null; // nothing is live, so nothing is watched
+  const name = (x: { projectSlug: string; projectName: string; appSlug: string; appName: string }) => <Link className="row-title" to={appPath({ slug: x.projectSlug }, { slug: x.appSlug })}>{x.projectName} / {x.appName}</Link>;
+  const when = (iso: string) => new Date(iso).toLocaleString();
+  return (
+    <>
+      <section className="card" aria-labelledby="obs-uptime">
+        <div className="card-head"><h2 className="card-title" id="obs-uptime">Uptime</h2><span className="fg-2">Production, {rangeText}</span></div>
+        <div className="obs-scroll"><table className="obs-table">
+          <thead><tr><th scope="col">App</th><th scope="col">Now</th><th scope="col">Uptime</th><th scope="col">Incidents</th><th scope="col">Time down</th></tr></thead>
+          <tbody>{u.apps.map((a) => (
+            <tr key={a.appId}>
+              <th scope="row">{name(a)}</th>
+              <td><Status status={a.downSince ? "down" : "up"} /></td>
+              <td className="num medium" title={`Since ${when(a.since)}`}>{formatUptime(a.uptime)}</td>
+              <td className="num">{a.incidents}</td>
+              <td className="num">{a.downSeconds ? span(a.downSeconds * 1000) : "–"}</td>
+            </tr>
+          ))}</tbody>
+        </table></div>
+        <div className="card-foot"><span>Each app's health path is checked once a minute. An incident begins at the third failed check in a row, so anything shorter is not counted.</span></div>
+      </section>
+      <section className="card" aria-labelledby="obs-incidents">
+        <div className="card-head"><h2 className="card-title" id="obs-incidents">Incidents</h2></div>
+        {u.incidents.length === 0 ? <div className="card-body fg-2">No incidents in the {rangeText}.</div> : (
+          <div className="obs-scroll"><table className="obs-table">
+            <thead><tr><th scope="col">App</th><th scope="col">Began</th><th scope="col">Ended</th><th scope="col">Lasted</th><th scope="col">Restarted</th></tr></thead>
+            <tbody>{u.incidents.map((i) => (
+              <tr key={`${i.appId} ${i.startedAt}`}>
+                <th scope="row">{name(i)}</th>
+                <td>{when(i.startedAt)}</td>
+                <td>{i.endedAt ? when(i.endedAt) : <Status status="down" />}</td>
+                <td className="num">{span(i.seconds * 1000)}{i.endedAt ? "" : " so far"}</td>
+                <td>{i.restarted ? "Yes" : "No"}</td>
+              </tr>
+            ))}</tbody>
+          </table></div>
+        )}
+      </section>
+    </>
+  );
+}
+
 const Rate = ({ n, errors }: { n: number; errors: number }) => <>{n ? formatRate((errors / n) * 100) : "–"}</>;
 
 export function Observability() {
@@ -69,16 +114,20 @@ export function Observability() {
   const [range, setRange] = useState<MetricsRange>("24h");
   const m = useLoad((signal) => api.metricsOverview({ query: { range, environment: env }, signal }), [range, env]);
   useWhile(true, m.reload, 60_000);
+  const up = useLoad((signal) => api.metricsUptime({ query: { range }, signal }), [range]);
+  useWhile(true, up.reload, 60_000);
   const d = m.data;
   return (
     <Shell nav="Observability" title="Observability">
       <div className="page-head">
-        <div><h1 className="h1">Observability</h1><p className="lede">Requests to your apps, as the proxy saw them.</p></div>
+        <div><h1 className="h1">Observability</h1><p className="lede">Whether your apps answered, and the requests to them as the proxy saw them.</p></div>
         <Pickers env={env} onEnv={setEnv} range={range} ranges={metricsRanges} onRange={setRange} />
       </div>
-      {m.error && <ProblemNote problem={m.error} className="mb-4" />}
-      {!d ? m.loading && <Skeleton rows={3} /> : d.totals.requests === 0 ? <Empty env={env} /> : (
-        <div className="stack-4">
+      {(m.error ?? up.error) && <ProblemNote problem={(m.error ?? up.error)!} className="mb-4" />}
+      <div className="stack-4">
+        {up.data && <UptimeCards u={up.data} rangeText={rangeLabel[range]} />}
+        {!d ? m.loading && <Skeleton rows={3} /> : d.totals.requests === 0 ? <Empty env={env} /> : (
+        <>
           <section className="card" aria-label="Requests over time"><div className="card-body">
             <Totals t={d.totals} withLatency={false} />
             <Charts specs={overviewCharts(d)} rangeText={rangeLabel[range]} withDay={range === "7d" || range === "30d"} resolution={resolutionOf(d.stepSeconds)} />
@@ -99,8 +148,9 @@ export function Observability() {
               ))}</tbody>
             </table></div>
           </section>
-        </div>
-      )}
+        </>
+        )}
+      </div>
     </Shell>
   );
 }

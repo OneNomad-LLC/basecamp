@@ -5,11 +5,11 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import { idPrefixes, newId } from "@onenomad/schema/ids";
 import { routes } from "@onenomad/schema/routes/registry";
-import { environment, project, projectMember, requestLogCursor, requestMetric, requestMetricHourly } from "../src/db/schema.ts";
+import { app, appEvent, appHealth, environment, project, projectMember, requestLogCursor, requestMetric, requestMetricHourly } from "../src/db/schema.ts";
 import { MAX_ROUTES_PER_HOUR, MAX_ROUTES_PER_MINUTE } from "../src/metrics/aggregate.ts";
 import { GRACE_MS, startMetricsScheduler, type HostResolver } from "../src/metrics/scheduler.ts";
 import { appMetrics, overviewMetrics, prune, rollUp } from "../src/metrics/store.ts";
-import { seedDeployable } from "./deploy-seed.ts";
+import { seedDeployable, seedDeployment, type Deployable } from "./deploy-seed.ts";
 import { withTestApp } from "./app.ts";
 
 // Task 9.1: Caddy's access log read, counted by the minute, kept and read back. The log is a file here that the test writes in Caddy's own format
@@ -289,6 +289,57 @@ describe("the routes", () => {
     expect(json(await t.call(routes.metricsOverview, { as: viewer, query: { environment: "preview" } as never })).totals.requests).toBe(7);
     expect((await t.call(routes.metricsOverview, {})).statusCode).toBe(401);
     expect(json(await t.call(routes.metricsOverview, { as: await t.signedIn({ organisationId: w.owner.organisationId, isOwner: false }) }))).toMatchObject({ projects: [], totals: { requests: 0 } });
+  });
+
+  it("gives the uptime of every app with a live production version, and its outages, for the projects the caller can see", async () => {
+    const w = await world();
+    const other = await seedDeployable(t.db, w.owner.organisationId, { projectSlug: "other", appSlug: "api" });
+    await seedDeployable(t.db, w.owner.organisationId, { projectSlug: "idle", appSlug: "idle" }); // nothing live: the monitor does not watch it, so it is not listed
+    await seedDeployment(t.db, w.s, w.owner.userId, { status: "live" });
+    await seedDeployment(t.db, other, w.owner.userId, { status: "live" });
+    const DAY = 24 * HOUR;
+    const now = Date.now();
+    const iso = (ms: number) => new Date(ms).toISOString();
+    await t.db.update(app).set({ createdAt: new Date(now - 10 * DAY) }).where(eq(app.organisationId, w.owner.organisationId)); // the apps are older than the ranges asked for below, bar 30d
+    const event = (s: Deployable, type: string, at: number, detail: Record<string, unknown>) =>
+      t.db.insert(appEvent).values({ id: newId(idPrefixes.event), organisationId: w.owner.organisationId, projectId: s.project.id, appId: s.app.id, type, createdAt: new Date(at), detail });
+    // web: an outage of 3 hours that ended 2 hours ago and began with a restart, and one going on for 30 minutes
+    await event(w.s, "app.down", now - 5 * HOUR, { restarted: true });
+    await event(w.s, "app.recovered", now - 2 * HOUR, { downSince: iso(now - 5 * HOUR), downMs: 3 * HOUR });
+    await event(w.s, "app.down", now - 30 * MIN, { restarted: false });
+    await t.db.insert(appHealth).values({ appId: w.s.app.id, organisationId: w.owner.organisationId, failures: 3, downSince: new Date(now - 30 * MIN), checkedAt: new Date(now) });
+    // api: an outage of an hour that ended 3 days ago, so it is in the last 7 days and not in the last 24 hours
+    await event(other, "app.down", now - 3 * DAY - HOUR, {});
+    await event(other, "app.recovered", now - 3 * DAY, { downSince: iso(now - 3 * DAY - HOUR), downMs: HOUR });
+
+    const day = json(await t.call(routes.metricsUptime, { as: w.owner, query: { range: "24h" } as never }));
+    expect(day.apps.map((a: { projectSlug: string; appSlug: string; incidents: number }) => [a.projectSlug, a.appSlug, a.incidents])).toEqual([["proj", "web", 2], ["other", "api", 0]]); // least uptime first
+    const [web, api] = day.apps;
+    expect(web.since).toBe(day.from);
+    expect(web.downSince).toBe(iso(now - 30 * MIN));
+    expect(web.downSeconds / 3600).toBeCloseTo(3.5, 1);
+    expect(web.uptime).toBeCloseTo(1 - 3.5 / 24, 3);
+    expect(api).toMatchObject({ uptime: 1, incidents: 0, downSeconds: 0, downSince: null });
+    expect(day.incidents).toMatchObject([
+      { projectSlug: "proj", appSlug: "web", startedAt: iso(now - 30 * MIN), endedAt: null, restarted: false },
+      { projectSlug: "proj", appSlug: "web", startedAt: iso(now - 5 * HOUR), endedAt: iso(now - 2 * HOUR), seconds: 3 * 3600, restarted: true },
+    ]);
+
+    const week = json(await t.call(routes.metricsUptime, { as: w.owner, query: { range: "7d" } as never }));
+    expect(week.incidents.map((i: { appSlug: string }) => i.appSlug)).toEqual(["web", "web", "api"]); // newest first
+    expect(week.apps.find((a: { appSlug: string }) => a.appSlug === "api")).toMatchObject({ incidents: 1, downSeconds: 3600 });
+    // the default range is 30 days, and an app younger than the range counts from when it was made
+    const month = json(await t.call(routes.metricsUptime, { as: w.owner }));
+    expect(month.range).toBe("30d");
+    expect(month.apps.map((a: { since: string }) => a.since)).toEqual([iso(now - 10 * DAY), iso(now - 10 * DAY)]);
+
+    // a viewer of one project sees that one only
+    const mine = json(await t.call(routes.metricsUptime, { as: await asMember(w, "viewer"), query: { range: "7d" } as never }));
+    expect(mine.apps.map((a: { appSlug: string }) => a.appSlug)).toEqual(["web"]);
+    expect(mine.incidents).toHaveLength(2);
+    expect(json(await t.call(routes.metricsUptime, { as: await t.signedIn({ organisationId: w.owner.organisationId, isOwner: false }) }))).toMatchObject({ apps: [], incidents: [] });
+    expect((await t.call(routes.metricsUptime, {})).statusCode).toBe(401);
+    expect((await t.call(routes.metricsUptime, { as: w.owner, query: { range: "90d" } as never })).statusCode).toBe(400);
   });
 
   it("reads from the library as the route does", async () => {

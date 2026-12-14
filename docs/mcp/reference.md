@@ -2,7 +2,7 @@
 
 <!-- Generated from the tool definitions by `pnpm --filter @onenomad/mcp reference`. Do not edit by hand: a test fails when this file is out of date. -->
 
-Every tool of the MCP server (161 in all, counting `deploy_folder`, which only `camp mcp` offers). Each is one or two calls of the API, so a token's scopes, project list and the person's role apply: a refused call answers `isError` with the code `missing_scope` or `forbidden`. Every tool that changes something also takes `dry_run: true`, which answers with a plan and changes nothing. How to connect a client is in [agents/MCP.md](../agents/MCP.md); the routes are in the [API reference](../api/reference.md).
+Every tool of the MCP server (162 in all, counting `deploy_folder`, which only `camp mcp` offers). Each is one or two calls of the API, so a token's scopes, project list and the person's role apply: a refused call answers `isError` with the code `missing_scope` or `forbidden`. Every tool that changes something also takes `dry_run: true`, which answers with a plan and changes nothing. How to connect a client is in [agents/MCP.md](../agents/MCP.md); the routes are in the [API reference](../api/reference.md).
 
 ## Tools
 
@@ -23,6 +23,7 @@ Every tool of the MCP server (161 in all, counting `deploy_folder`, which only `
 - [`get_project_usage`](#get_project_usage): Get the usage of a project's apps
 - [`get_app_metrics`](#get_app_metrics): Get an app's requests, errors and response times
 - [`get_account_metrics`](#get_account_metrics): Get requests and errors of every project
+- [`get_uptime`](#get_uptime): Get the uptime and outages of every app
 - [`get_app_insights`](#get_app_insights): Get an app's Speed Insights
 - [`get_account_insights`](#get_account_insights): Get Speed Insights of every project
 - [`set_app_insights`](#set_app_insights): Turn Speed Insights on or off for an app
@@ -404,6 +405,18 @@ Inputs:
 - `environment` (string): `production` (the default), `preview`, `all`, or an environment id.
 
 Calls: `GET /v1/metrics`.
+
+### get_uptime
+
+How much of the range each app with a live production version answered its health check, and each outage: when it began and ended (`endedAt` null: it is still down), how long it lasted and whether the server restarted the container. Read from the app-down monitor, which checks once a minute and counts an outage from the third failed check in a row. Use it to answer how reliable a site has been, or what happened and when. Returns `{ apps, incidents, ... }`: `apps` least uptime first (`uptime` is 0 to 1), `incidents` newest first.
+
+Kind: reads.
+
+Inputs:
+
+- `range` ("1h" | "6h" | "24h" | "7d" | "30d"): How far back: `1h`, `6h`, `24h`, `7d` or `30d`. Default: `"30d"`.
+
+Calls: `GET /v1/metrics/uptime`.
 
 ### get_app_insights
 

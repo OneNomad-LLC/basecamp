@@ -2,7 +2,7 @@
 
 <!-- Generated from the route registry by `pnpm --filter @onenomad/schema reference`. Do not edit by hand: a test fails when this file is out of date. -->
 
-Every route of the API (222 in all), grouped by area. The same facts, as an OpenAPI 3.1 document stamped with the server's version, are at `GET /v1/openapi.json` on every server, with no sign-in.
+Every route of the API (223 in all), grouped by area. The same facts, as an OpenAPI 3.1 document stamped with the server's version, are at `GET /v1/openapi.json` on every server, with no sign-in.
 
 ## Using the API
 
@@ -39,7 +39,7 @@ Every route of the API (222 in all), grouped by area. The same facts, as an Open
 - [Users](#users) (3)
 - [Your account](#your-account) (7)
 - [Usage](#usage) (3)
-- [Metrics](#metrics) (2)
+- [Metrics](#metrics) (3)
 - [Insights](#insights) (3)
 - [Analytics](#analytics) (3)
 - [Drains](#drains) (5)
@@ -8785,6 +8785,59 @@ curl "$SERVER_URL/v1/metrics" \
 ````
 
 CLI: `camp metrics`. MCP: `get_account_metrics`.
+
+#### `GET /v1/metrics/uptime`
+
+Uptime of every app you can see that has a live production version: the share of the range it answered its health check, and each outage with when it began and ended. Read from what the app-down monitor recorded (one check a minute; an outage begins at the third failed check in a row), which is kept for as long as the app exists.
+
+Operation id: `metricsUptime`.
+
+Access: A session or any valid token. Role: no project role is needed (or the handler decides what you may see).
+
+Query:
+
+- `range` ("1h" | "6h" | "24h" | "7d" | "30d"): How far back: `1h`, `6h`, `24h`, `7d` or `30d`. Default: `"30d"`.
+
+Answer (status 200):
+
+- `range` ("1h" | "6h" | "24h" | "7d" | "30d", required)
+- `from` (string (date-time), required): A moment in UTC with milliseconds, for example 2026-12-03T10:00:00.123Z. Fixed width, so two of them compare as strings.
+- `to` (string (date-time), required): A moment in UTC with milliseconds, for example 2026-12-03T10:00:00.123Z. Fixed width, so two of them compare as strings.
+- `apps` (array of object, required): Every app you can see that has a live production version, least uptime first.
+  - `apps[].projectId` (string, required)
+  - `apps[].projectSlug` (string, required)
+  - `apps[].projectName` (string, required)
+  - `apps[].appId` (string, required)
+  - `apps[].appSlug` (string, required)
+  - `apps[].appName` (string, required)
+  - `apps[].since` (string (date-time), required): From when the figures count, UTC with milliseconds: the start of the range, or when the app was made if that is later.
+  - `apps[].downSince` (string (date-time) or null, required): Since when the app has not answered, UTC with milliseconds; null while it answers.
+  - `apps[].uptime` (number, required): Share of the time since `since` that was not in an outage, 0 to 1.
+  - `apps[].incidents` (integer, required): Outages that touch the range, the one going on now included.
+  - `apps[].downSeconds` (integer, required): Seconds in an outage since `since`.
+- `incidents` (array of object, required): The outages that touch the range, newest first (at most 100).
+  - `incidents[].projectSlug` (string, required)
+  - `incidents[].projectName` (string, required)
+  - `incidents[].appId` (string, required)
+  - `incidents[].appSlug` (string, required)
+  - `incidents[].appName` (string, required)
+  - `incidents[].startedAt` (string (date-time), required): When the third health check in a row failed, UTC with milliseconds.
+  - `incidents[].endedAt` (string (date-time) or null, required): When the app answered again, UTC with milliseconds; null while the outage goes on.
+  - `incidents[].seconds` (integer, required): How long it lasted, or has lasted so far.
+  - `incidents[].restarted` (boolean, required): Whether the server restarted the container when the outage began (it does for a container that is running but not answering).
+
+Errors, each with the HTTP status it comes with:
+
+`auth_required` (401), `session_expired` (401), `token_invalid` (401), `forbidden` (403), `validation_failed` (400), `internal` (500)
+
+Example:
+
+````sh
+curl "$SERVER_URL/v1/metrics/uptime" \
+  -H "Authorization: Bearer $TOKEN"
+````
+
+CLI: none. MCP: `get_uptime`.
 
 ## Insights
 

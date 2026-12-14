@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { HostUsage, UsagePoint, UsageSeries } from "@onenomad/schema/entities/usage";
 import type { MetricsPoint } from "@onenomad/schema/entities/metrics";
-import { analyticsCharts, appCharts, fillDays, fillSteps, formatVital, insightsCharts, formatCount, formatMs, formatRate, metricsCharts, overviewCharts, formatPercent, geometry, hostCharts, niceBytes, niceMax, plot, summarise, tableOf, thin, type ChartSpec } from "./chart.ts";
+import { analyticsCharts, appCharts, fillDays, fillSteps, formatVital, insightsCharts, formatCount, formatMs, formatRate, formatUptime, metricsCharts, overviewCharts, formatPercent, geometry, hostCharts, niceBytes, niceMax, plot, summarise, tableOf, thin, type ChartSpec } from "./chart.ts";
 
 const MIN = 60_000;
 const T0 = Date.UTC(2026, 5, 10, 12, 0);
@@ -158,6 +158,7 @@ describe("request metrics", () => {
     expect([0, 999, 12_345, 2_500_000].map(formatCount)).toEqual(["0", "999", "12.3k", "2.5M"]);
     expect([12.4, 1500].map(formatMs)).toEqual(["12 ms", "1.5 s"]);
     expect([0, 0.004, 1.234].map(formatRate)).toEqual(["0%", "<0.01%", "1.23%"]);
+    expect([1, 0.999999, 0.928387, 0].map(formatUptime)).toEqual(["100%", "99.99%", "92.83%", "0%"]);
   });
 });
 

@@ -9,6 +9,7 @@ How to see what an app and the server are doing: **logs** (what they print), **u
 | Is an app short of CPU or memory | usage | `camp usage` | `get_app_usage`, `get_project_usage` |
 | Is the server itself short of CPU, memory or disk | the server's usage and the doctor | `camp server doctor` | `get_host_usage`, `server_doctor` |
 | How many requests, how many errors, how slow | metrics | `camp metrics` | `get_app_metrics`, `get_account_metrics` |
+| Whether a site has been down, when and for how long | uptime | | `get_uptime` |
 | How fast pages feel to real visitors | [Speed Insights](speed-insights.md) | `camp insights` | `get_app_insights` |
 | How many visitors | [Web Analytics](web-analytics.md) | `camp analytics` | `get_app_analytics` |
 | Who changed something | the audit log | `camp audit` | `list_audit_events` |
@@ -93,6 +94,23 @@ In the dashboard: the app's **Observability** page, and the account's **Observab
 ### The request log
 
 Individual requests are not listed in the dashboard, the CLI or by a tool: the figures above are made from the proxy's access log, one line per request, and only the totals are kept. To keep or search the requests themselves, a [log drain](log-drains.md) with the source `request` sends one line per request (method, path, status, time, bytes) to a service you choose. The [firewall](firewall.md) shows counts of what it denied, challenged or rate limited.
+
+## Uptime
+
+Basecamp asks the health path of every app that has a live production version once a minute. It is the same check that sends the `app.down` notification, and the account's **Observability** page shows what it recorded:
+
+- **Uptime**: for each app, whether it answers now, the share of the range it was up, how many incidents there were and the time down.
+- **Incidents**: each one with when it began and ended, how long it lasted, and whether Basecamp restarted the container.
+
+For an agent: `get_uptime`. From the API: `GET /v1/metrics/uptime`.
+
+What the figures count:
+
+- An incident begins at the third failed check in a row. An outage shorter than about three minutes is not counted, and the first two minutes of a longer one are not in its length.
+- An app in the middle of a deploy is not checked.
+- Time when the server itself was down is not counted: nothing was running to check.
+- An app counts from when it was made, if that is later than the start of the range.
+- The record is kept for as long as the app exists.
 
 ## Alerts
 

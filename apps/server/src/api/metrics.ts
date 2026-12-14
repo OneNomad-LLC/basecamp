@@ -3,6 +3,7 @@ import { visibleProjects } from "../auth/authorize.ts";
 import type { Registrar } from "../http/handle.ts";
 import { selectEnvironment } from "../metrics/select.ts";
 import { appMetrics, overviewMetrics } from "../metrics/store.ts";
+import { uptime } from "../metrics/uptime.ts";
 import { findProjectAndApp } from "../projects/lookup.ts";
 
 // Request metrics (task 9.1): what the metrics follower in src/metrics/ wrote. Members read their projects' apps.
@@ -19,5 +20,10 @@ export default (handle: Registrar) => {
   handle(routes.metricsOverview, async (ctx) => {
     const { db, clock } = ctx.deps;
     return overviewMetrics(db, await visibleProjects(db, ctx.principal!), await selectEnvironment(db, null, ctx.query.environment), ctx.query.range, clock());
+  });
+
+  handle(routes.metricsUptime, async (ctx) => {
+    const { db, clock } = ctx.deps;
+    return uptime(db, await visibleProjects(db, ctx.principal!), ctx.query.range, clock());
   });
 };

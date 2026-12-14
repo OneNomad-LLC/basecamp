@@ -427,8 +427,10 @@ describe("install.sh, one run at a time (D4)", () => {
   });
 
   it("releases the lock when it is stopped from outside", () => {
-    // Held up in the apt wait of a server that has apt but no network: a TERM must still clean up.
-    const r = run("ubuntu:24.04", [], { env, shell: `sh /install/install.sh ${real.join(" ")} >/dev/null 2>&1 & p=$!; i=0; while [ $i -lt 600 ] && ! test -d ${lock}; do sleep 0.1; i=$((i+1)); done; test -d ${lock} && echo lock-held >&2; kill -TERM $p; wait $p; echo "status:$?" >&2; test -e ${lock} && echo lock-left >&2 || echo lock-gone >&2` });
+    // Held up in apt: a TERM must still clean up. The shell acts on TERM once the command it is running returns, so the apt-get here is a stand-in that
+    // takes 3 seconds: with the real one the test waited on Ubuntu's package servers, and timed out on a day they were slow.
+    const slowApt = "mkdir /fake && printf '#!/bin/sh\\nsleep 3\\n' > /fake/apt-get && chmod +x /fake/apt-get;";
+    const r = run("ubuntu:24.04", [], { env, shell: `${slowApt} PATH=/fake:$PATH sh /install/install.sh ${real.join(" ")} >/dev/null 2>&1 & p=$!; i=0; while [ $i -lt 600 ] && ! test -d ${lock}; do sleep 0.1; i=$((i+1)); done; test -d ${lock} && echo lock-held >&2; kill -TERM $p; wait $p; echo "status:$?" >&2; test -e ${lock} && echo lock-left >&2 || echo lock-gone >&2` });
     expect(r.err).toContain("lock-held");
     expect(r.err).toContain("status:1"); // "unexpected failure", the documented 1
     expect(r.err).toContain("lock-gone");
