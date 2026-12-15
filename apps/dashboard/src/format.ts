@@ -40,11 +40,11 @@ export function duration(startIso: string | null, endIso: string | null, now = D
   return startIso ? span((endIso ? Date.parse(endIso) : now) - Date.parse(startIso)) : null;
 }
 
-/** 14:03:27.104, local time, for log lines. */
-export function clock(iso: string): string {
+/** 2026-12-05 14:03:27.104, local time, for log lines. */
+export function logTime(iso: string): string {
   const d = new Date(iso);
   const p = (n: number, w = 2) => String(n).padStart(w, "0");
-  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.${p(d.getMilliseconds(), 3)}`;
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.${p(d.getMilliseconds(), 3)}`;
 }
 
 const words = (s: string) => s.replace(/[_:]+/g, " ").replace(/^./, (c) => c.toUpperCase());

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assignableRoles, canManageMember, cronPreview, inZone, auditGroups, auditPhrase, ago, agoInline, duration, failureTitle, roleLabel, safeNext, scopeLabel, span, statusLabel, statusTone, stepLabel } from "./format.ts";
+import { assignableRoles, canManageMember, cronPreview, inZone, auditGroups, auditPhrase, ago, agoInline, duration, failureTitle, logTime, roleLabel, safeNext, scopeLabel, span, statusLabel, statusTone, stepLabel } from "./format.ts";
 
 const now = Date.parse("2026-12-03T12:00:00.000Z");
 
@@ -16,6 +16,10 @@ describe("format", () => {
     expect(agoInline("2026-12-03T11:59:30.000Z", now)).toBe("just now");
     expect(agoInline("2026-12-03T11:48:00.000Z", now)).toBe("12m ago");
     expect(agoInline("2026-12-01T09:00:00.000Z", now)).toBe("Dec 1");
+  });
+
+  it("gives a log line its local date and time, padded so the lines align", () => {
+    expect(logTime(new Date(2026, 0, 5, 4, 3, 7, 9).toISOString())).toBe("2026-01-05 04:03:07.009");
   });
 
   it("gives durations, and none without a start", () => {
