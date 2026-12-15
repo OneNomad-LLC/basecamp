@@ -3,6 +3,16 @@
 All notable changes to Nomad Basecamp. The server image and the npm packages (`@onenomad/schema`, `@onenomad/sdk`,
 `@onenomad/flags`, `@onenomad/insights`, `@onenomad/mcp`, `@onenomad/cli`) share one version number. Releases are named `v<version>`.
 
+## 0.1.0-beta.7
+
+Build caches stay within their cap, so they no longer fill the server's disk.
+
+### Builds
+
+- **An app's build cache is trimmed when its build ends.** The cap of 3 GB for each app (`CAMP_BUILD_CACHE_GB`) was only applied when
+  the app's next build started, so a cache could stay well over it until then. The builder now trims the cache before it exits, after a
+  failed build too. A cache that is over the cap now is trimmed by the app's next build.
+
 ## 0.1.0-beta.6
 
 Log lines in the dashboard show the date as well as the time.

@@ -81,12 +81,16 @@ done
 # ND_ENV_HASH is the variable set's keyed hash, never a plain hash of the values: this line can reach the build log.
 HASH=$(printf '%s|%s|%s|%s' "\${RAILPACK_INSTALL_CMD:-}" "\${RAILPACK_BUILD_CMD:-}" "\${RAILPACK_START_CMD:-}" "\${ND_ENV_HASH:-}" | sha256sum | cut -d' ' -f1)
 echo "==> build" >&2
+rc=0
 buildctl build --frontend gateway.v0 \\
   --opt source=${FRONTEND_IMAGE} \\
   --opt "build-arg:secrets-hash=$HASH" \\
   --local context=/src --local dockerfile=/tmp/plan --opt filename=railpack-plan.json \\
   --progress plain "$@" \\
-  --output type=docker,name=nomad-build:$OUT_TAG
+  --output type=docker,name=nomad-build:$OUT_TAG || rc=$?
+# BuildKit trims its cache a second after a build, and this container is gone by then: trim it here. Not on stdout, which is the image.
+buildctl prune --all --keep-storage "$ND_CACHE_KEEP_MB" >/dev/null 2>/tmp/prune.log || { echo "The build cache could not be trimmed; the next build tries again." >&2; tail -n 5 /tmp/prune.log >&2; }
+exit "$rc"
 `;
 
 /** BuildKit runs every build step as a process in this one container, and compilers start many. */
