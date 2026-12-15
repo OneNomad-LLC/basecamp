@@ -2,11 +2,12 @@ import { randomBytes } from "node:crypto";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { docker } from "../docker/client.ts";
 import { inspectContainer, removeContainer, runContainer } from "../docker/containers.ts";
 import { removeImage } from "../docker/images.ts";
 import { ensureNetwork, removeNetwork } from "../docker/networks.ts";
+import { buildCacheVolume, runVolumeHelper } from "../docker/volumes.ts";
 import { BUILDER_PIDS_LIMIT, builderHostConfig, ensureBuilderImage, RailpackFailure, runRailpack } from "./railpack.ts";
 import { type BuildPlan, BuildPlanError, BuildStepError, declaredArgs, executePlan, planBuild } from "./plan.ts";
 import { slowIt } from "../../test/slow.ts";
@@ -233,6 +234,21 @@ describe("executePlan (real Docker)", () => {
     expect((err as RailpackFailure).message).toMatch(/larger than/);
     const left = await docker().listContainers({ all: true, filters: { label: [`dev.nomad-deploy.app=app_${run}`] } });
     expect(left.filter((c) => c.Labels["dev.nomad-deploy.role"] === "builder")).toEqual([]);
+  }, 240_000);
+
+  it("trims the app's build cache to its cap before the builder exits", async () => {
+    const owner = { appId: `app_cap${run}`, deploymentId: `dep_${rand()}` };
+    const tag = `nd-test/cache-cap-${run}:1`;
+    vi.stubEnv("CAMP_BUILD_CACHE_GB", "0.05");
+    try {
+      await runRailpack({ contextDir: fx("static-site"), tag, owner, limits, commands: {} });
+      images.push(tag);
+      const mb = Number(await runVolumeHelper({ volume: buildCacheVolume(owner.appId), owner, script: "du -sm /v | cut -f1" }));
+      expect(mb).toBeLessThan(150); // the cap is 50 MB of layers; BuildKit's own databases come on top
+    } finally {
+      vi.unstubAllEnvs();
+      await docker().getVolume(buildCacheVolume(owner.appId)).remove().catch(() => undefined);
+    }
   }, 240_000);
 
   it("stops a running automatic build when the signal aborts, and leaves no builder container", async () => {
