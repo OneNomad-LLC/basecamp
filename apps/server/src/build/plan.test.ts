@@ -243,7 +243,7 @@ describe("executePlan (real Docker)", () => {
     try {
       await runRailpack({ contextDir: fx("static-site"), tag, owner, limits, commands: {} });
       images.push(tag);
-      const mb = Number(await runVolumeHelper({ volume: buildCacheVolume(owner.appId), owner, script: "du -sm /v | cut -f1" }));
+      const mb = Number((await runVolumeHelper({ volume: buildCacheVolume(owner.appId), owner, script: "du -sm /v" })).split(/\s/)[0]);
       expect(mb).toBeLessThan(150); // the cap is 50 MB of layers; BuildKit's own databases come on top
     } finally {
       vi.unstubAllEnvs();
