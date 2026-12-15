@@ -79,4 +79,4 @@ If AppArmor denies something the profile does not allow, the line in `dmesg` nam
 
 ## Build cache size
 
-Each app's BuildKit cache lives in its own volume, `nomad-buildcache-<appId>`. BuildKit starts with `--oci-worker-gc-keepstorage=<N>,0,<N>` (reserved, free, maximum, in MB), so the cache keeps at most `CAMP_BUILD_CACHE_GB` gigabytes (default 3) and BuildKit's own collector trims the oldest entries beyond that. The server also removes the volume of an app that has not built for 14 days.
+Each app's BuildKit cache lives in its own volume, `nomad-buildcache-<appId>`. BuildKit starts with `--oci-worker-gc-keepstorage=<N>,0,<N>` (reserved, free, maximum, in MB), so the cache keeps at most `CAMP_BUILD_CACHE_GB` gigabytes (default 3) and BuildKit's own collector trims the oldest entries beyond that. That collector runs a second after a build ends, when the builder container is already gone, so the build script also runs `buildctl prune` before it exits, after a failed build too. The server also removes the volume of an app that has not built for 14 days.
