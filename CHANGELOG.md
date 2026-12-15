@@ -3,6 +3,15 @@
 All notable changes to Nomad Basecamp. The server image and the npm packages (`@onenomad/schema`, `@onenomad/sdk`,
 `@onenomad/flags`, `@onenomad/insights`, `@onenomad/mcp`, `@onenomad/cli`) share one version number. Releases are named `v<version>`.
 
+## 0.1.0-beta.6
+
+Log lines in the dashboard show the date as well as the time.
+
+### Logs
+
+- **Every log line has its date.** An app's Logs page and a deployment's build and deploy log showed only the time, so lines from
+  different days looked alike. A line now starts with its date and time, such as `2026-12-15 14:03:27.104`, in your own time zone.
+
 ## 0.1.0-beta.5
 
 The Observability page shows each app's uptime and its incidents.

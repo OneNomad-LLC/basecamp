@@ -8,7 +8,7 @@ import type { DryRunPlan } from "@onenomad/schema/routes/define";
 import type { LogLine } from "@onenomad/schema/routes/logs";
 import { isNomadApiError } from "@onenomad/sdk/errors";
 import { api, problemOf, useLoad, type Problem } from "../api.ts";
-import { ago, agoInline, clock, duration, failureTitle, inProgress, stepLabel } from "../format.ts";
+import { ago, agoInline, duration, failureTitle, inProgress, logTime, stepLabel } from "../format.ts";
 import { Link, navigate } from "../router.tsx";
 import { appPath } from "../shell.tsx";
 import { ActorMark, Cmd, Dialog, EnvPill, Icon, Menu, ProblemNote, Prose, Status, toast, type MenuItem } from "../ui.tsx";
@@ -288,7 +288,7 @@ export function LogView({ lines, state, problem, label }: LogState & { label: st
       {problem && <div className="log-bar">{problem.message}</div>}
       <pre className="log log-scroll" ref={pre} onScroll={onScroll} tabIndex={0} aria-label={label}>
         {shown.length === 0 ? <span className="t">{state === "following" || state === "connecting" ? "Waiting for output…" : "No output."}</span> : shown.map((l, i) => (
-          <span key={i} className={l.stream === "stderr" ? "err" : l.stream === "system" ? "sys" : undefined}><span className="t">{clock(l.timestamp)}  </span>{l.line}{"\n"}</span>
+          <span key={i} className={l.stream === "stderr" ? "err" : l.stream === "system" ? "sys" : undefined}><span className="t">{logTime(l.timestamp)}  </span>{l.line}{"\n"}</span>
         ))}
       </pre>
     </>
