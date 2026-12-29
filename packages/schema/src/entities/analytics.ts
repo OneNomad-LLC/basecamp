@@ -1,16 +1,16 @@
 import { z } from "zod";
 import { idPrefixes } from "../ids.ts";
 import { idSchema } from "./common.ts";
-import { insightsRangeSchema } from "./insights.ts";
+import { insightsRanges } from "./insights.ts";
 
 /**
  * Web Analytics (task 10.6): page views and visitors, without a cookie. A view is kept as a row for 2 days (so the day's figures can be worked out again),
- * hourly totals and daily figures for 90 days. A visitor is a hash of a salt that changes every day, the app, the address and the user agent: the salt is
+ * hourly totals and daily figures for as long as the app exists. A visitor is a hash of a salt that changes every day, the app, the address and the user agent: the salt is
  * deleted after a day, and the address and the user agent are never stored. The intake takes at most `ratePerIpPerMinute` views from one address and
  * `ratePerAppPerMinute` for one app per minute; the rest are answered 429 and dropped.
  */
 export const analyticsLimits = {
-  keepRawDays: 2, keepDays: 90, ratePerIpPerMinute: 60, ratePerAppPerMinute: 3000, maxBodyBytes: 4096,
+  keepRawDays: 2, ratePerIpPerMinute: 60, ratePerAppPerMinute: 3000, maxBodyBytes: 4096,
   maxPathLength: 200, maxReferrerLength: 2048, maxSearchLength: 500, maxUtmLength: 100,
   /** Past this many distinct values for an app in one UTC day, the rest count as `other`, so a scanner inventing paths fills this many rows and no more. */
   maxPathsPerDay: 500, maxReferrersPerDay: 200, maxUtmPerDay: 200,
@@ -18,6 +18,11 @@ export const analyticsLimits = {
   maxCombinationsPerDay: 2000,
   maxTop: 50,
 } as const;
+
+/** How far back to read. `all` is everything kept: it starts at the first day with a view. */
+export const analyticsRanges = [...insightsRanges, "all"] as const;
+export const analyticsRangeSchema = z.enum(analyticsRanges);
+export type AnalyticsRange = z.infer<typeof analyticsRangeSchema>;
 
 /** What the script sends for one page view. The server keeps the path (no query), the referrer's host and the three UTM values of the query; the rest of it is dropped. */
 export const analyticsViewSchema = z.object({
@@ -48,7 +53,7 @@ export const analyticsFilterKeys = ["page", "referrer", "utmSource", "utmMedium"
 export type AnalyticsFilterKey = (typeof analyticsFilterKeys)[number];
 const filter = z.string().max(analyticsLimits.maxReferrerLength).optional();
 export const analyticsQuerySchema = z.object({
-  range: insightsRangeSchema.default("7d").describe("How many days back, today included. `1d` is today, by hour."),
+  range: analyticsRangeSchema.default("7d").describe("How many days back, today included. `1d` is today, by hour; `all` is everything since the first view."),
   environment: z.string().min(1).max(100).optional().describe("`production` (the default), `preview`, `all`, or an environment id (environmentsList)."),
   limit: z.coerce.number().int().min(1).max(analyticsLimits.maxTop).default(10).describe("How many entries in each top list."),
   page: filter.describe("Only views of this path."),
@@ -66,7 +71,7 @@ const top = z.array(analyticsTopSchema).max(analyticsLimits.maxTop);
 export const analyticsSchema = z.object({
   enabled: z.boolean().describe("Whether Web Analytics is on for the app. Off: nothing is collected."),
   scriptTag: z.string().describe("The tag to put in the app's HTML head (the same one as Speed Insights)."),
-  range: insightsRangeSchema,
+  range: analyticsRangeSchema,
   from: z.string().describe("The first UTC day counted."),
   to: z.string().describe("The last UTC day counted."),
   environment: z.string().describe("What was counted: `production`, `preview`, `all`, or an environment id."),
@@ -91,7 +96,7 @@ const analyticsProjectSchema = z.object({
 }).meta({ id: "AnalyticsProject" });
 
 export const analyticsOverviewSchema = z.object({
-  range: insightsRangeSchema, from: z.string(), to: z.string(), environment: z.string(),
+  range: analyticsRangeSchema, from: z.string(), to: z.string(), environment: z.string(),
   totals: analyticsFiguresSchema.describe("Every project you can see, together."),
   series: z.array(analyticsPointSchema).describe("By day, oldest first."),
   enabledApps: z.number().int().min(0).describe("How many apps you can see have Web Analytics switched on."),

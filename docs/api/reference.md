@@ -9052,7 +9052,7 @@ CLI: `camp insights`. MCP: `set_app_insights`.
 
 #### `GET /v1/projects/{project}/apps/{app}/analytics`
 
-An app's Web Analytics: visitors, page views and bounce rate over the range, and the top pages, referrers, UTM values, countries, devices, browsers and operating systems, each of which can be a filter for all the rest. Hourly and daily figures are kept 90 days. No cookie, address or user agent is kept. A viewer may read.
+An app's Web Analytics: visitors, page views and bounce rate over the range, and the top pages, referrers, UTM values, countries, devices, browsers and operating systems, each of which can be a filter for all the rest. Hourly and daily figures are kept for as long as the app exists. No cookie, address or user agent is kept. A viewer may read.
 
 Operation id: `analyticsApp`.
 
@@ -9065,7 +9065,7 @@ Path parameters:
 
 Query:
 
-- `range` ("1d" | "7d" | "30d" | "90d"): How many days back, today included. `1d` is today, by hour. Default: `"7d"`.
+- `range` ("1d" | "7d" | "30d" | "90d" | "all"): How many days back, today included. `1d` is today, by hour; `all` is everything since the first view. Default: `"7d"`.
 - `environment` (string): `production` (the default), `preview`, `all`, or an environment id (environmentsList).
 - `limit` (integer): How many entries in each top list. Default: `10`.
 - `page` (string): Only views of this path.
@@ -9082,7 +9082,7 @@ Answer (status 200):
 
 - `enabled` (boolean, required): Whether Web Analytics is on for the app. Off: nothing is collected.
 - `scriptTag` (string, required): The tag to put in the app's HTML head (the same one as Speed Insights).
-- `range` ("1d" | "7d" | "30d" | "90d", required)
+- `range` ("1d" | "7d" | "30d" | "90d" | "all", required)
 - `from` (string, required): The first UTC day counted.
 - `to` (string, required): The last UTC day counted.
 - `environment` (string, required): What was counted: `production`, `preview`, `all`, or an environment id.
@@ -9165,12 +9165,12 @@ Access: A session or any valid token. Role: no project role is needed (or the ha
 
 Query:
 
-- `range` ("1d" | "7d" | "30d" | "90d"): How many days back, today included. Default: `"7d"`.
+- `range` ("1d" | "7d" | "30d" | "90d" | "all"): How many days back, today included; `all` is everything since the first view. Default: `"7d"`.
 - `environment` (string): `production` (the default), `preview`, `all`, or an environment id.
 
 Answer (status 200):
 
-- `range` ("1d" | "7d" | "30d" | "90d", required)
+- `range` ("1d" | "7d" | "30d" | "90d" | "all", required)
 - `from` (string, required)
 - `to` (string, required)
 - `environment` (string, required)
@@ -9213,7 +9213,7 @@ CLI: `camp analytics`. MCP: `get_account_analytics`.
 
 #### `PATCH /v1/projects/{project}/apps/{app}/analytics`
 
-Turn Web Analytics on or off for an app. On: the server takes page views from the app's pages (the script tag is the one of Speed Insights, which can stay off). Off: page views are refused; what was kept stays until it expires. Needs the developer role and a token with the `deploy` scope.
+Turn Web Analytics on or off for an app. On: the server takes page views from the app's pages (the script tag is the one of Speed Insights, which can stay off). Off: page views are refused; what was kept stays. Needs the developer role and a token with the `deploy` scope.
 
 Operation id: `analyticsSet`.
 
