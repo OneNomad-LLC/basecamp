@@ -473,7 +473,7 @@ Inputs:
 
 - `project` (string, required): Project slug or id.
 - `app` (string, required): App slug or id, within the project.
-- `range` ("1d" | "7d" | "30d" | "90d"): How many days back, today included. `1d` is today, by hour. Default: `"7d"`.
+- `range` ("1d" | "7d" | "30d" | "90d" | "all"): How many days back, today included. `1d` is today, by hour; `all` is everything since the first view. Default: `"7d"`.
 - `environment` (string): `production` (the default), `preview`, `all`, or an environment id from list_environments.
 - `limit` (integer): How many entries in each top list. Default: `10`.
 - `page` (string): Keep only views of this path, in the totals and in every list.
@@ -496,14 +496,14 @@ Kind: reads.
 
 Inputs:
 
-- `range` ("1d" | "7d" | "30d" | "90d"): How many days back, today included. `1d` is today, by hour. Default: `"7d"`.
+- `range` ("1d" | "7d" | "30d" | "90d" | "all"): How many days back, today included. `1d` is today, by hour; `all` is everything since the first view. Default: `"7d"`.
 - `environment` (string): `production` (the default), `preview`, `all`, or an environment id from list_environments.
 
 Calls: `GET /v1/analytics`.
 
 ### set_app_analytics
 
-Turn Web Analytics on or off for an app. On: the server takes page views from the app's pages, and nothing is collected until the pages carry the script tag the answer gives (the same tag as Speed Insights, which stays off unless set_app_insights turns it on). Off: page views are refused; kept figures stay until they expire. Needs the `deploy` scope and the developer role. `dry_run` available.
+Turn Web Analytics on or off for an app. On: the server takes page views from the app's pages, and nothing is collected until the pages carry the script tag the answer gives (the same tag as Speed Insights, which stays off unless set_app_insights turns it on). Off: page views are refused; kept figures stay. Needs the `deploy` scope and the developer role. `dry_run` available.
 
 Kind: changes state.
 

@@ -1,8 +1,8 @@
 import { createHash, randomBytes } from "node:crypto";
-import { and, asc, desc, eq, inArray, lt, ne, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, lt, min, ne, sql, type SQL } from "drizzle-orm";
 import type { PgColumn } from "drizzle-orm/pg-core";
-import { analyticsLimits, type Analytics, type AnalyticsFigures, type AnalyticsFilterKey, type AnalyticsOverview } from "@onenomad/schema/entities/analytics";
-import { insightsRangeDays, type InsightsRange } from "@onenomad/schema/entities/insights";
+import { analyticsLimits, type Analytics, type AnalyticsFigures, type AnalyticsFilterKey, type AnalyticsOverview, type AnalyticsRange } from "@onenomad/schema/entities/analytics";
+import { insightsRangeDays } from "@onenomad/schema/entities/insights";
 import type { idPrefixes, Id } from "@onenomad/schema/ids";
 import { INSIGHTS_SCRIPT_PATH } from "@onenomad/schema/insights/collector";
 import type { Db } from "../db/client.ts";
@@ -12,7 +12,7 @@ import { envLabel, type EnvSelect } from "../metrics/store.ts";
 import { DAY_MS } from "../usage/maths.ts";
 
 // Web Analytics (task 10.6). Views are kept as rows for 2 days and rolled into hourly and daily totals (exact, one row per app, environment and hour or day) and daily
-// rows per combination of path, referrer, UTM values, country, device, browser and OS, which is what the top lists and the filters read. All of it is kept 90 days.
+// rows per combination of path, referrer, UTM values, country, device, browser and OS, which is what the top lists and the filters read. Those are never removed while the app exists.
 // A visitor is a hash of the day's salt, the app, the address and the user agent; the salt is deleted when its day is over and the other three are never stored.
 
 export const scriptTag = (): string => `<script defer src="${INSIGHTS_SCRIPT_PATH}"></script>`;
@@ -73,11 +73,9 @@ export async function rollUp(db: Db, since: Date): Promise<void> {
   }
 }
 
-/** Removes views after 2 days, the figures after 90, and the salt of every day that is over. */
+/** Removes views after 2 days and the salt of every day that is over. The hourly and daily figures stay. */
 export async function prune(db: Db, now: Date): Promise<void> {
   await db.delete(analyticsView).where(lt(analyticsView.at, new Date(now.getTime() - analyticsLimits.keepRawDays * DAY_MS)));
-  await db.delete(analyticsTotal).where(lt(analyticsTotal.at, new Date(now.getTime() - analyticsLimits.keepDays * DAY_MS)));
-  for (const t of [analyticsDaily, analyticsVisitorDaily]) await db.delete(t).where(lt(t.day, dayOf(now.getTime() - analyticsLimits.keepDays * DAY_MS)));
   await db.delete(analyticsSalt).where(lt(analyticsSalt.day, dayOf(now.getTime())));
 }
 
@@ -106,15 +104,18 @@ const column = (t: Daily, key: AnalyticsFilterKey): PgColumn => (t as unknown as
 /** The filters on things of the page view (a visitor sees several of them in a day) as against things of the visitor. */
 const viewKeys: readonly AnalyticsFilterKey[] = ["page", "referrer", "utmSource", "utmMedium", "utmCampaign"];
 
-const rangeOf = (range: InsightsRange, now: Date) => ({
-  to: dayOf(now.getTime()),
-  from: dayOf(startOfDay(now.getTime()) - (insightsRangeDays[range] - 1) * DAY_MS),
-});
+/** The first and last UTC day of a range. `all` starts at the first day any of the apps has a view (today when none has). */
+async function rangeOf(db: Db, range: AnalyticsRange, now: Date, appIds: string[], env: EnvSelect): Promise<{ from: string; to: string }> {
+  const to = dayOf(now.getTime());
+  if (range !== "all") return { from: dayOf(startOfDay(now.getTime()) - (insightsRangeDays[range] - 1) * DAY_MS), to };
+  const [first] = await db.select({ at: min(analyticsTotal.at) }).from(analyticsTotal).where(and(inArray(analyticsTotal.appId, appIds), envCondition(analyticsTotal.environmentId, env)));
+  return { from: first?.at ? dayOf(first.at.getTime()) : to, to };
+}
 
 export type AnalyticsFilters = Partial<Record<AnalyticsFilterKey, string>>;
 
-export async function appAnalytics(db: Db, a: { id: string; enabled: boolean }, env: EnvSelect, range: InsightsRange, filters: AnalyticsFilters, limit: number, now: Date): Promise<Analytics> {
-  const { from, to } = rangeOf(range, now);
+export async function appAnalytics(db: Db, a: { id: string; enabled: boolean }, env: EnvSelect, range: AnalyticsRange, filters: AnalyticsFilters, limit: number, now: Date): Promise<Analytics> {
+  const { from, to } = await rangeOf(db, range, now, [a.id], env);
   const set = (Object.entries(filters) as [AnalyticsFilterKey, string | undefined][]).filter((e): e is [AnalyticsFilterKey, string] => e[1] !== undefined);
   const where = (t: Daily) => and(eq(t.appId, a.id), sql`${t.day} >= ${from}`, sql`${t.day} <= ${to}`, envCondition(t.environmentId, env), ...set.map(([k, v]) => eq(column(t, k), v)));
 
@@ -150,12 +151,11 @@ export async function appAnalytics(db: Db, a: { id: string; enabled: boolean }, 
 }
 
 /** Every project's figures, as the sum of its apps': the projects given are the ones the caller may see, busiest first. */
-export async function overviewAnalytics(db: Db, projects: { id: Id<typeof idPrefixes.project>; slug: string; name: string }[], env: EnvSelect, range: InsightsRange, now: Date): Promise<AnalyticsOverview> {
-  const { from, to } = rangeOf(range, now);
-  const head = { range, from, to, environment: envLabel(env) };
-  if (projects.length === 0) return { ...head, totals: empty, series: [], enabledApps: 0, projects: [] };
-  const apps = await db.select({ id: appTable.id, projectId: appTable.projectId, slug: appTable.slug, name: appTable.name, enabled: appTable.analyticsEnabled })
+export async function overviewAnalytics(db: Db, projects: { id: Id<typeof idPrefixes.project>; slug: string; name: string }[], env: EnvSelect, range: AnalyticsRange, now: Date): Promise<AnalyticsOverview> {
+  const apps = projects.length === 0 ? [] : await db.select({ id: appTable.id, projectId: appTable.projectId, slug: appTable.slug, name: appTable.name, enabled: appTable.analyticsEnabled })
     .from(appTable).where(inArray(appTable.projectId, projects.map((p) => p.id)));
+  const { from, to } = await rangeOf(db, range, now, apps.map((x) => x.id), env);
+  const head = { range, from, to, environment: envLabel(env) };
   const rows = apps.length === 0 ? [] : await db.select({ appId: analyticsTotal.appId, at: analyticsTotal.at, ...totalCounts }).from(analyticsTotal)
     .where(and(inArray(analyticsTotal.appId, apps.map((x) => x.id)), eq(analyticsTotal.grain, "day"), sql`${analyticsTotal.at} >= ${new Date(Date.parse(`${from}T00:00:00Z`))}`,
       sql`${analyticsTotal.at} < ${new Date(Date.parse(`${to}T00:00:00Z`) + DAY_MS)}`, envCondition(analyticsTotal.environmentId, env)))

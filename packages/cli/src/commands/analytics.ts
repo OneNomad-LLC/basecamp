@@ -1,5 +1,4 @@
-import { analyticsFilterKeys, type Analytics, type AnalyticsFigures, type AnalyticsFilterKey } from "@onenomad/schema/entities/analytics";
-import { insightsRanges } from "@onenomad/schema/entities/insights";
+import { analyticsFilterKeys, analyticsRanges, type Analytics, type AnalyticsFigures, type AnalyticsFilterKey } from "@onenomad/schema/entities/analytics";
 import { GEO_CREDIT } from "@onenomad/schema/geo";
 import type { Command } from "commander";
 import { canPrompt } from "../confirm.ts";
@@ -27,19 +26,19 @@ export default function register(program: Command, ctx: Context): void {
   const cmd = program.command("analytics").description("An app's Web Analytics: visitors, page views, bounce rate and the top pages, referrers, countries, devices, browsers and systems; `on` and `off` switch it")
     .option("--app <app>", "app slug or id (default: the app linked to this folder)")
     .option("--account", "every project you can see, busiest first, instead of one app")
-    .option("--range <range>", `how far back: ${insightsRanges.join(", ")} (default 7d; 1d is today, by hour)`, "7d")
+    .option("--range <range>", `how far back: ${analyticsRanges.join(", ")} (default 7d; 1d is today, by hour; all is everything since the first view)`, "7d")
     .option("--environment <environment>", "production (the default), preview, all, or an environment id")
     .option("--limit <n>", "how many entries in each list (default 10)", "10");
   for (const k of analyticsFilterKeys) cmd.option(`--${flagName(k)} <value>`, FILTER_FLAGS[k]);
   cmd.action(async (opts: Flags) => {
-    const range = insightsRanges.find((r) => r === opts.range);
-    if (!range) throw usageError(`--range is ${insightsRanges.join(", ")}, not "${opts.range}".`, "Default: 7d.");
+    const range = analyticsRanges.find((r) => r === opts.range);
+    if (!range) throw usageError(`--range is ${analyticsRanges.join(", ")}, not "${opts.range}".`, "Default: 7d.");
     const limit = Number(opts.limit);
     if (!Number.isInteger(limit) || limit < 1 || limit > 50) throw usageError(`--limit is a number from 1 to 50, not "${opts.limit}".`);
     const environment = opts.environment ? { environment: opts.environment } : {};
     if (opts.account) {
       const o = await ctx.client().analyticsOverview({ query: { range, ...environment }, signal: ctx.signal });
-      if (o.totals.pageViews === 0) return ctx.out.result(o, `No page views in the last ${range}${opts.environment ? ` (${opts.environment})` : ""}. ${o.enabledApps} app${o.enabledApps === 1 ? " has" : "s have"} Web Analytics on.`);
+      if (o.totals.pageViews === 0) return ctx.out.result(o, `No page views ${range === "all" ? "yet" : `in the last ${range}`}${opts.environment ? ` (${opts.environment})` : ""}. ${o.enabledApps} app${o.enabledApps === 1 ? " has" : "s have"} Web Analytics on.`);
       return ctx.out.result(o, [
         renderTable(["PROJECT", "VISITORS", "VIEWS", "BOUNCE"], o.projects.map((p) => [p.projectSlug, String(p.visitors), String(p.pageViews), pct(p.bounceRate)]), ctx.out.style),
         `All projects, ${o.environment}, ${o.from} to ${o.to}: ${line(o.totals)}.`,
@@ -49,7 +48,7 @@ export default function register(program: Command, ctx: Context): void {
     const filters = Object.fromEntries(analyticsFilterKeys.filter((k) => opts[k] !== undefined).map((k) => [k, opts[k]!]));
     const a: Analytics = await ctx.client().analyticsApp({ params: { project, app }, query: { range, limit, ...environment, ...filters }, signal: ctx.signal });
     if (!a.enabled) return ctx.out.result(a, `Web Analytics is off for this app. Turn it on: \`${nd} analytics on\`, then add ${a.scriptTag} to the app's pages (or the SpeedInsights component of @onenomad/insights, which sends page views too).`);
-    if (a.totals.pageViews === 0) return ctx.out.result(a, `Web Analytics is on, and no page views match in ${a.range} (${a.environment}). Pages need ${a.scriptTag}; figures appear within a few minutes of the first visit.`);
+    if (a.totals.pageViews === 0) return ctx.out.result(a, `Web Analytics is on, and no page views match in the range ${a.range} (${a.environment}). Pages need ${a.scriptTag}; figures appear within a few minutes of the first visit.`);
     ctx.out.result(a, [
       `${a.environment}, ${a.from} to ${a.to}${Object.keys(filters).length ? `, ${Object.entries(filters).map(([k, v]) => `${k} = ${v || "none"}`).join(", ")}` : ""}: ${line(a.totals)}.`,
       list("PAGE", a.pages, "-", ctx), list("REFERRER", a.referrers, "(direct)", ctx),
@@ -59,7 +58,7 @@ export default function register(program: Command, ctx: Context): void {
     ].filter(Boolean).join("\n"));
   });
   helpAfter(cmd, [`${nd} analytics`, `${nd} analytics --range 30d --app web`, `${nd} analytics --country DE --page /pricing`, `${nd} analytics --account`, `${nd} analytics --json`], [exitCodes.forbidden, exitCodes.notFound, exitCodes.usage], [
-    "Visitors, page views and bounce rate over the range, and the top pages, referrers, UTM values, countries, devices, browsers and systems. No cookie is set and no address or user agent is kept: a visitor is a hash that changes every day, so over several days the visitors of each day add up. Bounce rate is the share of visitors who saw one page. Each --page, --referrer, --country ... option keeps only the views with that value, in the totals and in every list. Raw views are kept 2 days, hourly and daily figures 90. --json: the whole answer. Guide: docs/guides/web-analytics.md.",
+    "Visitors, page views and bounce rate over the range, and the top pages, referrers, UTM values, countries, devices, browsers and systems. No cookie is set and no address or user agent is kept: a visitor is a hash that changes every day, so over several days the visitors of each day add up. Bounce rate is the share of visitors who saw one page. Each --page, --referrer, --country ... option keeps only the views with that value, in the totals and in every list. Raw views are kept 2 days, hourly and daily figures for as long as the app exists. --json: the whole answer. Guide: docs/guides/web-analytics.md.",
     "Which app: --app <slug>, else the one linked to this folder by `deploy`; at a terminal, else the project's only app (it says so). The project comes from --project, then CAMP_PROJECT. --account covers every project you can see. A viewer may read.",
   ].join("\n"));
 
@@ -71,13 +70,13 @@ export default function register(program: Command, ctx: Context): void {
         const { project, app } = await resolveAppOrOnly(ctx, opts.app ?? cmd.opts<Flags>().app, { guess: canPrompt(ctx) });
         const res = await ctx.client().analyticsSet({ params: { project, app }, body: { enabled }, dryRun: ctx.dryRun, signal: ctx.signal });
         if ("dryRun" in res) return ctx.out.plan(res);
-        ctx.out.result(res, enabled ? `Web Analytics is on. Add this to the app's pages, or use the SpeedInsights component of @onenomad/insights (it sends page views too):\n  ${res.scriptTag}` : "Web Analytics is off. The figures kept so far stay until they expire (90 days).");
+        ctx.out.result(res, enabled ? `Web Analytics is on. Add this to the app's pages, or use the SpeedInsights component of @onenomad/insights (it sends page views too):\n  ${res.scriptTag}` : "Web Analytics is off. The figures kept so far stay.");
       });
     ctx.supportsDryRun(sub);
     helpAfter(sub, [`${nd} analytics ${enabled ? "on" : "off"}`, `${nd} analytics ${enabled ? "on" : "off"} --app web --dry-run`], [exitCodes.usage, exitCodes.forbidden, exitCodes.notFound, exitCodes.conflict], [
       enabled
         ? "The server takes page views on every address of the app (its own, previews, custom domains). Nothing is collected until the app's pages carry the script tag, which is the one of Speed Insights; Speed Insights itself stays off unless you turn it on. Needs the developer role and, for a token, the `deploy` scope. Safe to repeat."
-        : "Page views are refused. What was kept stays until it expires. Needs the developer role and, for a token, the `deploy` scope. Safe to repeat.",
+        : "Page views are refused. What was kept stays. Needs the developer role and, for a token, the `deploy` scope. Safe to repeat.",
       "Which app: --app <slug>, else the one linked to this folder by `deploy`. With no terminal it never guesses for a change.",
     ].join("\n"));
   }

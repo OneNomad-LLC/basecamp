@@ -881,7 +881,7 @@ export const analyticsVisitorDaily = pgTable("analytics_visitor_daily", {
   index("analytics_visitor_daily_day_idx").on(t.day),
 ]);
 
-// Exact figures for an app and environment per hour (grain 'hour', `at` the start of the UTC hour) and per day (grain 'day', `at` the start of the UTC day). Kept 90 days.
+// Exact figures for an app and environment per hour (grain 'hour', `at` the start of the UTC hour) and per day (grain 'day', `at` the start of the UTC day). Kept for as long as the app exists.
 export const analyticsTotal = pgTable("analytics_total", {
   appId: text("app_id").notNull().references(() => app.id, { onDelete: "cascade" }),
   environmentId: text("environment_id").notNull().references(() => environment.id, { onDelete: "cascade" }),

@@ -1,12 +1,13 @@
-import { analyticsLimits } from "@onenomad/schema/entities/analytics";
-import { insightsRanges } from "@onenomad/schema/entities/insights";
+import { analyticsLimits, analyticsRanges } from "@onenomad/schema/entities/analytics";
 import { z } from "zod";
 import { project, app, tool, written, read, dry, type ToolDef } from "./kit.ts";
 
 // Web Analytics: visitors, page views and bounce rate without a cookie, and the per-app switch.
-const range = z.enum(insightsRanges).default("7d").describe("How many days back, today included. `1d` is today, by hour.");
+const range = z.enum(analyticsRanges).default("7d").describe("How many days back, today included. `1d` is today, by hour; `all` is everything since the first view.");
 const environment = z.string().min(1).optional().describe("`production` (the default), `preview`, `all`, or an environment id from list_environments.");
 const filter = (what: string) => z.string().max(analyticsLimits.maxReferrerLength).optional().describe(`Keep only views ${what}, in the totals and in every list.`);
+const over = (r: (typeof analyticsRanges)[number]): string => (r === "all" ? "Since the first view" : `Over ${r}`);
+const none = (r: (typeof analyticsRanges)[number]): string => (r === "all" ? "so far" : `in the last ${r}`);
 const pct = (n: number | null): string => (n === null ? "-" : `${Math.round(n * 1000) / 10}%`);
 
 export const analyticsTools: ToolDef[] = [
@@ -30,8 +31,8 @@ export const analyticsTools: ToolDef[] = [
       const t = r.totals;
       const first = (l: { value: string | null }[]) => l[0]?.value ?? "-";
       return read(r, t.pageViews
-        ? `Over ${r.range} (${r.environment}): ${t.visitors} visitors, ${t.pageViews} page views, bounce rate ${pct(t.bounceRate)}. Top page ${first(r.pages)}, top referrer ${r.referrers[0] ? (r.referrers[0].value ?? "direct") : "-"}, top country ${first(r.countries)}.`
-        : `No page views match in the last ${r.range} (${r.environment}). The pages need ${r.scriptTag}.`);
+        ? `${over(r.range)} (${r.environment}): ${t.visitors} visitors, ${t.pageViews} page views, bounce rate ${pct(t.bounceRate)}. Top page ${first(r.pages)}, top referrer ${r.referrers[0] ? (r.referrers[0].value ?? "direct") : "-"}, top country ${first(r.countries)}.`
+        : `No page views match ${none(r.range)} (${r.environment}). The pages need ${r.scriptTag}.`);
     },
   }),
   tool({
@@ -41,13 +42,13 @@ export const analyticsTools: ToolDef[] = [
     run: async (a, { client, signal }) => {
       const o = await client.analyticsOverview({ query: { range: a.range, ...(a.environment ? { environment: a.environment } : {}) }, signal });
       const rows = o.projects.slice(0, 10).map((p) => `${p.projectSlug}: ${p.visitors} visitors, ${p.pageViews} page views`).join("; ");
-      return read(o, o.totals.pageViews ? `Over ${a.range} (${o.environment}): ${o.totals.visitors} visitors, ${o.totals.pageViews} page views, bounce rate ${pct(o.totals.bounceRate)}. By project: ${rows}.` : `No page views in the last ${a.range} (${o.environment}). ${o.enabledApps} app(s) have Web Analytics on.`);
+      return read(o, o.totals.pageViews ? `${over(a.range)} (${o.environment}): ${o.totals.visitors} visitors, ${o.totals.pageViews} page views, bounce rate ${pct(o.totals.bounceRate)}. By project: ${rows}.` : `No page views ${none(a.range)} (${o.environment}). ${o.enabledApps} app(s) have Web Analytics on.`);
     },
   }),
   tool({
     name: "set_app_analytics", title: "Turn Web Analytics on or off for an app", ops: ["analyticsSet"], idempotent: true,
     input: z.object({ project, app, enabled: z.boolean().describe("true to turn it on, false to turn it off.") }),
-    description: "Turn Web Analytics on or off for an app. On: the server takes page views from the app's pages, and nothing is collected until the pages carry the script tag the answer gives (the same tag as Speed Insights, which stays off unless set_app_insights turns it on). Off: page views are refused; kept figures stay until they expire. Needs the `deploy` scope and the developer role. `dry_run` available.",
+    description: "Turn Web Analytics on or off for an app. On: the server takes page views from the app's pages, and nothing is collected until the pages carry the script tag the answer gives (the same tag as Speed Insights, which stays off unless set_app_insights turns it on). Off: page views are refused; kept figures stay. Needs the `deploy` scope and the developer role. `dry_run` available.",
     run: async (a, { client, signal }) => written(await client.analyticsSet({ params: { project: a.project, app: a.app }, body: { enabled: a.enabled }, dryRun: dry(a), signal }), (x) => (x.enabled ? `Web Analytics is on. Add ${x.scriptTag} to the app's pages.` : "Web Analytics is off.")),
   }),
 ];
