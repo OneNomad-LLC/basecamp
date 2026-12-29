@@ -3,6 +3,18 @@
 All notable changes to Nomad Basecamp. The server image and the npm packages (`@onenomad/schema`, `@onenomad/sdk`,
 `@onenomad/flags`, `@onenomad/insights`, `@onenomad/mcp`, `@onenomad/cli`) share one version number. Releases are named `v<version>`.
 
+## 0.1.0-beta.8
+
+Web Analytics keeps its history for good, and shows all of it.
+
+### Web Analytics
+
+- **The figures are no longer deleted after 90 days.** Hourly and daily visitors, page views, pages, referrers, countries and devices stay
+  for as long as the app exists. They are counts and take little room. Each page view with its visitor hash is still deleted after
+  2 days. Speed Insights figures are still kept 90 days.
+- **A new range, `all`,** covers everything since the first view: in the dashboard, `camp analytics --range all`, the API
+  (`range=all`) and the MCP tools `get_app_analytics` and `get_account_analytics`.
+
 ## 0.1.0-beta.7
 
 Build caches stay within their cap, so they no longer fill the server's disk.
