@@ -1,6 +1,5 @@
 import { useState, type CSSProperties, type ReactNode } from "react";
-import { analyticsFilterKeys, type Analytics as AnalyticsValue, type AnalyticsFigures, type AnalyticsFilterKey } from "@onenomad/schema/entities/analytics";
-import { insightsRanges, type InsightsRange } from "@onenomad/schema/entities/insights";
+import { analyticsFilterKeys, analyticsRanges, type AnalyticsRange, type Analytics as AnalyticsValue, type AnalyticsFigures, type AnalyticsFilterKey } from "@onenomad/schema/entities/analytics";
 import { api, useLoad } from "../api.ts";
 import { analyticsCharts, formatCount } from "../chart.ts";
 import { Link } from "../router.tsx";
@@ -15,7 +14,7 @@ import { Charts } from "./UsageCharts.tsx";
 // Task 10.7: Web Analytics (analyticsOverview, analyticsApp, analyticsSet). The account page is every project; an app's tab is one app by route, where each list
 // is also a filter for the rest: a click on a value sends it as the query's filter (analyticsFilterKeys), and the bar above the figures shows each one with a way to clear it.
 
-const rangeLabel: Record<InsightsRange, string> = { "1d": "today", "7d": "last 7 days", "30d": "last 30 days", "90d": "last 90 days" };
+const rangeLabel: Record<AnalyticsRange, string> = { "1d": "today", "7d": "last 7 days", "30d": "last 30 days", "90d": "last 90 days", all: "whole time it has been on" };
 const pct = (n: number | null): string => (n === null ? "–" : `${Math.round(n * 1000) / 10}%`);
 
 type Filters = Partial<Record<AnalyticsFilterKey, string>>;
@@ -125,7 +124,7 @@ function Unavailable({ onRetry }: { onRetry: () => void }) {
 
 export function Analytics() {
   const [env, setEnv] = useState<Env>("production");
-  const [range, setRange] = useState<InsightsRange>("7d");
+  const [range, setRange] = useState<AnalyticsRange>("7d");
   const o = useLoad((signal) => api.analyticsOverview({ query: { range, environment: env }, signal }), [range, env]);
   useWhile(true, o.reload, 60_000);
   const d = o.data;
@@ -133,7 +132,7 @@ export function Analytics() {
     <Shell nav="Web Analytics" title="Web Analytics">
       <div className="page-head">
         <div><h1 className="h1">Web Analytics</h1><p className="lede">Who visits your apps, counted by this server with no cookie. <Learn topic="analytics" /></p></div>
-        <Pickers env={env} onEnv={setEnv} range={range} ranges={insightsRanges} onRange={setRange} />
+        <Pickers env={env} onEnv={setEnv} range={range} ranges={analyticsRanges} onRange={setRange} />
       </div>
       {o.error && <ProblemNote problem={o.error} className="mb-4" />}
       {!d ? (o.loading ? <Skeleton rows={3} /> : o.error && <Unavailable onRetry={o.reload} />) : d.totals.pageViews === 0 ? (
@@ -173,7 +172,7 @@ function Switch({ enabled, onChange }: { enabled: boolean; onChange: (on: boolea
     <label className="choice-row" htmlFor="an-switch">
       <span className="choice-text">
         <span className="settings-title">Web Analytics</span>
-        <span className="help">{enabled ? "On. Every address of this app (its own, previews and custom domains) sends page views to this server. Turning it off refuses them; what was kept stays until it expires (90 days)." : "Off. Turning it on takes page views from every address of this app (its own, previews and custom domains). A developer or higher can change it."}</span>
+        <span className="help">{enabled ? "On. Every address of this app (its own, previews and custom domains) sends page views to this server. Turning it off refuses them; what was kept stays." : "Off. Turning it on takes page views from every address of this app (its own, previews and custom domains). A developer or higher can change it."}</span>
       </span>
       <input className="switch" id="an-switch" type="checkbox" role="switch" checked={enabled} onChange={(e) => onChange(e.target.checked)} />
     </label>
@@ -183,7 +182,7 @@ function Switch({ enabled, onChange }: { enabled: boolean; onChange: (on: boolea
 export function AppAnalytics({ projectRef, appRef }: { projectRef: string; appRef: string }) {
   const scope = useAppScope(projectRef, appRef);
   const [env, setEnv] = useState<Env>("production");
-  const [range, setRange] = useState<InsightsRange>("7d");
+  const [range, setRange] = useState<AnalyticsRange>("7d");
   const [filters, setFilters] = useState<Filters>({});
   const [planning, setPlanning] = useState<boolean | null>(null);
   const params = { project: projectRef, app: appRef };
@@ -250,13 +249,13 @@ export function AppAnalytics({ projectRef, appRef }: { projectRef: string; appRe
     <Shell nav="Web Analytics" project={project} app={app} title="Web Analytics">
       {planning !== null && (
         <PlanDialog title={planning ? "Turn On Web Analytics" : "Turn Off Web Analytics"} submitLabel={planning ? "Turn On" : "Turn Off"} busyLabel="Saving…" onClose={() => setPlanning(null)}
-          lede={planning ? "The server will take page views from every address of this app. Nothing is counted before this." : "Page views will be refused. What was kept stays until it expires."}
+          lede={planning ? "The server will take page views from every address of this app. Nothing is counted before this." : "Page views will be refused. What was kept stays."}
           plan={(signal) => api.analyticsSet({ params, body: { enabled: planning }, dryRun: true, signal })}
           run={async () => { await api.analyticsSet({ params, body: { enabled: planning } }); toast(`Web Analytics is ${planning ? "on" : "off"}.`); setPlanning(null); m.reload(); }} />
       )}
       <div className="page-head">
         <div><h1 className="h1">Web Analytics</h1><p className="lede">Who visits this app, counted by this server with no cookie. <Learn topic="analytics" /></p></div>
-        <Pickers env={env} onEnv={setEnv} range={range} ranges={insightsRanges} onRange={setRange} />
+        <Pickers env={env} onEnv={setEnv} range={range} ranges={analyticsRanges} onRange={setRange} />
       </div>
       {(scope.error || m.error) && <ProblemNote problem={(scope.error ?? m.error)!} className="mb-4" />}
       {body}

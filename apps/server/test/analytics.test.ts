@@ -282,7 +282,7 @@ describe("the rollups", () => {
     expect((await analytics()).enabled).toBe(false);
   });
 
-  it("is rolled up by the scheduler's round, and the views, figures and salts are removed when they are old", async () => {
+  it("is rolled up by the scheduler's round, the views and salts are removed when they are old, and the figures are kept", async () => {
     await traffic();
     await saltFor(t.db, "2026-12-03");
     const sched = startInsightsScheduler({ db: t.db, clock: () => new Date(now.at), holder: "test", manual: true });
@@ -292,11 +292,28 @@ describe("the rollups", () => {
     expect((await t.db.select().from(analyticsSalt)).map((s) => s.day)).toEqual(["2026-12-04"]); // the 3rd's salt is gone; today's stays
     await prune(t.db, new Date(DAY + 3 * 24 * HOUR));
     expect(await t.db.select().from(analyticsView)).toHaveLength(0); // raw views kept 2 days
-    expect(await t.db.select().from(analyticsDaily)).not.toHaveLength(0);
-    await prune(t.db, new Date(DAY + 91 * 24 * HOUR));
-    expect(await t.db.select().from(analyticsDaily)).toHaveLength(0);
-    expect(await t.db.select().from(analyticsTotal)).toHaveLength(0);
+    const before = await analytics({ range: "7d" });
+    await prune(t.db, new Date(DAY + 800 * 24 * HOUR));
     expect(await t.db.select().from(analyticsSalt)).toHaveLength(0);
+    expect(await analytics({ range: "7d" })).toEqual(before);
+  });
+
+  it("reads everything since the first view with range=all, for an app, under a filter and for the account", async () => {
+    await ok({ path: "/a" });
+    await rollUp(t.db, new Date(DAY));
+    now.at += 400 * 24 * HOUR;
+    await prune(t.db, new Date(now.at));
+    await ok({ path: "/a" });
+    await ok({ path: "/b", ip: "203.0.113.2" });
+    await rollUp(t.db, new Date(DAY + 400 * 24 * HOUR));
+    const today = "2028-01-08";
+    expect((await analytics({ range: "90d" })).totals.visitors).toBe(2);
+    expect(await analytics({ range: "all" })).toMatchObject({ range: "all", granularity: "day", from: "2026-12-04", to: today, totals: { visitors: 3, pageViews: 3 }, pages: [{ value: "/a", visitors: 2 }, { value: "/b", visitors: 1 }] });
+    expect((await analytics({ range: "all", page: "/a" })).totals.visitors).toBe(2);
+    expect(await analytics({ range: "all", environment: "preview" })).toMatchObject({ from: today, to: today, totals: { visitors: 0 } }); // nothing counted there
+    const account = (as: typeof env.owner) => t.call(routes.analyticsOverview, { as, query: { range: "all" } as never });
+    expect((await account(env.owner)).json()).toMatchObject({ from: "2026-12-04", to: today, totals: { visitors: 3 } });
+    expect((await account(await t.signedInOwner())).json()).toMatchObject({ from: today, to: today, totals: { visitors: 0 } }); // an account with no projects
   });
 });
 

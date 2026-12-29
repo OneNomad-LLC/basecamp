@@ -4584,7 +4584,7 @@ Options:
 
 - `--app <app>`: app slug or id (default: the app linked to this folder)
 - `--account`: every project you can see, busiest first, instead of one app
-- `--range <range>`: how far back: 1d, 7d, 30d, 90d (default 7d; 1d is today, by hour) (default: `7d`)
+- `--range <range>`: how far back: 1d, 7d, 30d, 90d, all (default 7d; 1d is today, by hour; all is everything since the first view) (default: `7d`)
 - `--environment <environment>`: production (the default), preview, all, or an environment id
 - `--limit <n>`: how many entries in each list (default 10) (default: `10`)
 - `--page <value>`: only views of this path
@@ -4605,7 +4605,7 @@ Examples:
   camp analytics --account
   camp analytics --json
 
-Visitors, page views and bounce rate over the range, and the top pages, referrers, UTM values, countries, devices, browsers and systems. No cookie is set and no address or user agent is kept: a visitor is a hash that changes every day, so over several days the visitors of each day add up. Bounce rate is the share of visitors who saw one page. Each --page, --referrer, --country ... option keeps only the views with that value, in the totals and in every list. Raw views are kept 2 days, hourly and daily figures 90. --json: the whole answer. Guide: docs/guides/web-analytics.md.
+Visitors, page views and bounce rate over the range, and the top pages, referrers, UTM values, countries, devices, browsers and systems. No cookie is set and no address or user agent is kept: a visitor is a hash that changes every day, so over several days the visitors of each day add up. Bounce rate is the share of visitors who saw one page. Each --page, --referrer, --country ... option keeps only the views with that value, in the totals and in every list. Raw views are kept 2 days, hourly and daily figures for as long as the app exists. --json: the whole answer. Guide: docs/guides/web-analytics.md.
 Which app: --app <slug>, else the one linked to this folder by `deploy`; at a terminal, else the project's only app (it says so). The project comes from --project, then CAMP_PROJECT. --account covers every project you can see. A viewer may read.
 
 Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:
@@ -4656,7 +4656,7 @@ Examples:
   camp analytics off
   camp analytics off --app web --dry-run
 
-Page views are refused. What was kept stays until it expires. Needs the developer role and, for a token, the `deploy` scope. Safe to repeat.
+Page views are refused. What was kept stays. Needs the developer role and, for a token, the `deploy` scope. Safe to repeat.
 Which app: --app <slug>, else the one linked to this folder by `deploy`. With no terminal it never guesses for a change.
 
 Exit codes: 0 success; 3 not signed in; 8 server unreachable; also:

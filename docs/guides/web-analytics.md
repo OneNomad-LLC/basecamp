@@ -54,8 +54,10 @@ What follows from that, and is worth knowing:
 | What | Kept |
 | --- | --- |
 | each page view (with its visitor hash) | 2 days, only so a day can be worked out again |
-| hourly and daily totals; daily figures per page, referrer, UTM value, country, device, browser and system | 90 days |
+| hourly and daily totals; daily figures per page, referrer, UTM value, country, device, browser and system | for as long as the app exists |
 | the day's salt | until the day is over |
+
+The figures hold counts, not people, and stay small: a site with a few hundred visitors a week adds a few megabytes a year. Deleting the app deletes them.
 
 Rollups run every two minutes. They can be worked out again from the views, so running them twice changes nothing.
 
@@ -64,6 +66,7 @@ Rollups run every two minutes. They can be worked out again from the views, so r
 ```sh
 camp analytics                                  # last 7 days: totals and every top list
 camp analytics --range 1d                       # today, by hour
+camp analytics --range all                      # everything since the first view
 camp analytics --country DE --page /pricing     # only views from Germany of /pricing
 camp analytics --referrer ""                    # only direct views
 camp analytics --json                           # the whole answer
